@@ -10,6 +10,21 @@ A dark-cinema matte WebView2 user interface for **foobar2000 v2.x (x64)** built 
 
 Designed for large local lossless libraries with an emphasis on typography, dark artwork-calibrated atmosphere, and studio-grade audio inspection tools.
 
+![Atelier — Dark-Cinema Now Playing](./docs/screenshots/now-playing.png)
+
+---
+
+## Screenshots
+
+### Editorial Library & Recently Added
+![Atelier — Library View](./docs/screenshots/library.png)
+
+### Album Detail
+![Atelier — Album Detail](./docs/screenshots/album.png)
+
+### Studio Analyzer & Spectral Audit
+![Atelier — Studio Analyzer](./docs/screenshots/studio.png)
+
 ---
 
 ## Highlights
