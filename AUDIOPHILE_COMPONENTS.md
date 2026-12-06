@@ -1,42 +1,42 @@
-# Guía de Componentes Audiófilos x64 para foobar2000
+# Recommended x64 Audiophile Components for foobar2000
 
-foobar2000 v2.x (x64) ya incluye **WASAPI Exclusive** nativo y **EBU R128 / True Peak ReplayGain**, pero para alcanzar el nivel técnico de reproductores de referencia (Roon, Audirvana, HQPlayer, JRiver), se recomienda instalar los siguientes componentes **x64** oficiales.
+foobar2000 v2.x (64-bit) ships with native **WASAPI Exclusive** output and **EBU R128 / True Peak ReplayGain**, but pairing it with the official **x64** components below unlocks full mastering-grade playback (native DSD, ASIO, FIR room/headphone convolution, high-precision resampling, and play statistics).
 
-La interfaz **Atelier** detecta automáticamente cuáles están instalados dentro de `Signal Path -> Engine -> Audiophile Components`.
+**Atelier** automatically detects which of these components are installed under `Signal Path → Engine → Audiophile Components`.
 
 ---
 
-## 1. Componentes Recomendados (x64)
+## 1. Recommended Components (x64)
 
-| Componente | Archivo `.fb2k-component` / DLL | Función Audiófila | Fuente Oficial |
+| Component | Package / Module | Audiophile Role | Official Source |
 | :--- | :--- | :--- | :--- |
-| **ASIO Output** | `foo_out_asio` | Salida directa al driver ASIO de DACs dedicados (latencia mínima, DSD nativo / DoP) | [foobar2000.org/components/view/foo_out_asio](https://www.foobar2000.org/components/view/foo_out_asio) |
-| **Super Audio CD Decoder** | `foo_input_sacd` + `foo_dsd_processor` | Reproducción de archivos `.dsf`, `.dff` e imágenes `.iso` SACD en DSD nativo, DoP o PCM | [sourceforge.net/projects/sacddecoder](https://sourceforge.net/projects/sacddecoder/) |
-| **SoX Resampler** | `foo_dsp_resampler` | Resampling de fase lineal / mínima de altísima precisión (superior al resampler stock) | [hydrogenaud.io — SoX Resampler x64](https://hydrogenaud.io/index.php/topic,67373.0.html) |
-| **Convolver (FIR)** | `foo_convolve` | Carga de filtros de respuesta al impulso `.wav` para **AutoEQ / Oratory1990** (auriculares) o corrección de sala (**REW**) | [foobar2000.org/components/view/foo_convolve](https://www.foobar2000.org/components/view/foo_convolve) |
-| **Graphic / Parametric EQ** | `foo_dsp_xgeq` o `MathAudio Headphone EQ` | Ecualizador de fase lineal de 31 bandas o paramétrico sin coloración | [foobar2000.org/components/view/foo_dsp_xgeq](https://www.foobar2000.org/components/view/foo_dsp_xgeq) |
-| **Playback Statistics** | `foo_playcount` | Conteo de reproducciones, ratings (`%rating%`), fechas de escucha y soporte para listas inteligentes | [foobar2000.org/components/view/foo_playcount](https://www.foobar2000.org/components/view/foo_playcount) |
+| **ASIO Output** | `foo_out_asio` | Direct ASIO driver output for dedicated DACs (minimal latency, native DSD / DoP) | [foobar2000.org/components/view/foo_out_asio](https://www.foobar2000.org/components/view/foo_out_asio) |
+| **Super Audio CD Decoder** | `foo_input_sacd` + `foo_dsd_processor` | Playback of `.dsf`, `.dff`, and SACD `.iso` images via native DSD, DoP, or PCM | [sourceforge.net/projects/sacddecoder](https://sourceforge.net/projects/sacddecoder/) |
+| **SoX Resampler** | `foo_dsp_resampler` | High-precision linear / minimum-phase resampling (superior to stock resampler) | [hydrogenaud.io — SoX Resampler x64](https://hydrogenaud.io/index.php/topic,67373.0.html) |
+| **Convolver (FIR)** | `foo_convolve` | Loads `.wav` impulse-response filters for **AutoEQ / Oratory1990** (headphones) or **REW** room correction | [foobar2000.org/components/view/foo_convolve](https://www.foobar2000.org/components/view/foo_convolve) |
+| **Graphic / Parametric EQ** | `foo_dsp_xgeq` or `MathAudio Headphone EQ` | 31-band linear-phase graphic EQ or clean parametric headphone EQ | [foobar2000.org/components/view/foo_dsp_xgeq](https://www.foobar2000.org/components/view/foo_dsp_xgeq) |
+| **Playback Statistics** | `foo_playcount` | Play counts, 1–5★ ratings (`%rating%`), listening timestamps, and Smart Autoplaylists | [foobar2000.org/components/view/foo_playcount](https://www.foobar2000.org/components/view/foo_playcount) |
 
-### Opcionales útiles
-- **Bauer Stereophonic-to-Binaural DSP (`foo_dsp_bs2b`) / Meier Crossfeed**: escena sonora más natural en auriculares abiertos/cerrados.
-- **Monkey's Audio (`foo_input_monkey`) / TAK (`foo_input_tak`) / HDCD (`foo_hdcd`)**: solo si tienes archivos `.ape`, `.tak` o CDs HDCD.
-
----
-
-## 2. Cómo instalarlos en modo Portable
-
-1. Descarga el archivo `.fb2k-component` (asegúrate de elegir la versión **x64** para foobar2000 v2.x).
-2. En foobar2000 abre **Preferences -> Components -> Install…** y selecciona el archivo `.fb2k-component`.
-3. Pulsa **Apply** y permite el reinicio de foobar2000.
-4. En modo estándar o portable, foobar2000 guarda automáticamente el componente dentro de `user-components-x64\`.
+### Optional Extras
+- **Bauer Stereophonic-to-Binaural DSP (`foo_dsp_bs2b`) / Meier Crossfeed**: more natural soundstage on headphones.
+- **Monkey's Audio (`foo_input_monkey`) / TAK (`foo_input_tak`) / HDCD (`foo_hdcd`)**: only needed if your library contains `.ape`, `.tak`, or HDCD-encoded files.
 
 ---
 
-## 3. Configuración Bit-Perfect recomendada
+## 2. Installation
 
-1. **Output Device:** selecciona `Exclusive : [Tu DAC]` (WASAPI Exclusive) o `ASIO : [Tu DAC]`.
-2. **Output Data Format:** `24-bit` o `32-bit` (nunca menor a la profundidad máxima de tus archivos FLAC para evitar truncamiento).
-3. **Dither:** desactivado (`Off`) para reproducción Bit-Perfect pura.
-4. **Fading:** desactivado (`Off`) si buscas cero alteración en transiciones/seeks.
-5. **Volumen de foobar2000:** fijado en **`0.00 dB` (100%)** — usa el botón `0.00 dB` en la barra o `Pure Bit-Perfect` en el panel **Engine** y controla el volumen analógicamente desde tu DAC/amplificador.
-6. **Output Buffer:** `150 ms`–`350 ms` para DACs USB locales (puedes ajustarlo al vuelo desde `Engine -> Output Buffer`).
+1. Download the `.fb2k-component` package (make sure to select the **x64** build for foobar2000 v2.x).
+2. In foobar2000, open **Preferences → Components → Install…** and select the downloaded `.fb2k-component` file.
+3. Click **Apply** and allow foobar2000 to restart.
+4. foobar2000 automatically stores the component inside `user-components-x64\` (works identically in standard and portable installs).
+
+---
+
+## 3. Recommended Bit-Perfect Configuration
+
+1. **Output Device**: choose `Exclusive : [Your DAC]` (WASAPI Exclusive) or `ASIO : [Your DAC]`.
+2. **Output Data Format**: set to `24-bit` or `32-bit` (never lower than your highest-resolution FLAC files to avoid bit truncation).
+3. **Dither**: set to `Off` for pure Bit-Perfect output.
+4. **Fading**: set to `Off` to prevent gain ramps during track transitions and seeks.
+5. **foobar2000 Volume**: lock at **`0.00 dB` (100%)** using the `0.00 dB` button or `Pure Bit-Perfect` in **Signal Path → Engine**, and control listening volume on your DAC/amplifier.
+6. **Output Buffer**: `150 ms`–`350 ms` for local USB DACs (adjustable on the fly in **Signal Path → Engine → Output Buffer**).

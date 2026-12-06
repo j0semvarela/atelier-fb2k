@@ -1,5 +1,11 @@
 # Atelier for foobar2000
 
+[![CI & Release](https://github.com/j0semvarela/atelier-fb2k/actions/workflows/ci.yml/badge.svg)](https://github.com/j0semvarela/atelier-fb2k/actions/workflows/ci.yml)
+[![Latest Release](https://img.shields.io/github/v/release/j0semvarela/atelier-fb2k?label=release&color=222228)](https://github.com/j0semvarela/atelier-fb2k/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-222228.svg)](./LICENSE)
+[![foobar2000](https://img.shields.io/badge/foobar2000-v2.x%20x64-222228.svg)](https://www.foobar2000.org/download)
+[![foo_ui_webview2](https://img.shields.io/badge/foo__ui__webview2-2.2%2B-222228.svg)](https://github.com/NereaFantasia/foo_ui_webview2)
+
 A dark-cinema matte WebView2 user interface for **foobar2000 v2.x (x64)** built with React 19, TypeScript, and [`foo_ui_webview2`](https://github.com/NereaFantasia/foo_ui_webview2).
 
 Designed for large local lossless libraries with an emphasis on typography, dark artwork-calibrated atmosphere, and studio-grade audio inspection tools.
