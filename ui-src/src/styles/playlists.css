@@ -1,0 +1,708 @@
+/* ==================== Cinematic Matte Playlists Stage ==================== */
+
+.playlists-stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: transparent;
+}
+
+/* Full-Bleed Dark-Cinema Blurred Backdrop (matches Now Playing & Album Detail calibration) */
+.pl-backdrop {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 520px;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+  contain: strict;
+  -webkit-mask-image: linear-gradient(180deg, #000000 0%, rgba(0, 0, 0, 0.78) 54%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000000 0%, rgba(0, 0, 0, 0.78) 54%, transparent 100%);
+}
+
+.pl-backdrop-img {
+  position: absolute;
+  inset: -18%;
+  width: 136%;
+  height: 136%;
+  object-fit: cover;
+  filter: blur(82px) saturate(1.68) brightness(0.46);
+  opacity: 0.52;
+  animation: plBackdropIn 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes plBackdropIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 0.52;
+  }
+}
+
+.pl-backdrop-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse 72% 80% at 24% 34%, rgba(6, 6, 10, 0.2) 0%, rgba(6, 6, 10, 0.62) 76%, rgba(6, 6, 10, 0.82) 100%),
+    linear-gradient(180deg, rgba(6, 6, 10, 0.16) 0%, rgba(8, 8, 12, 0.58) 100%);
+}
+
+.pl-scroll-host {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-bottom: calc(var(--playerbar-offset) + 42px);
+}
+
+/* Top Borderless Playlist Switcher (Zero Double Sidebar) */
+.pl-switcher-bar {
+  position: relative;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 54px 40px 10px;
+  max-width: 1120px;
+  margin: 0 auto;
+}
+
+.pl-switcher-rail {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 2px 0;
+}
+
+.pl-switcher-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.pl-switcher-empty {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.pl-tab-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 13px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.pl-tab-pill:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.pl-tab-pill.is-selected {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.pl-tab-icon {
+  color: rgba(255, 255, 255, 0.54);
+  flex-shrink: 0;
+}
+
+.pl-tab-pill.is-selected .pl-tab-icon {
+  color: rgba(246, 224, 174, 0.9);
+}
+
+.pl-tab-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.6);
+  flex-shrink: 0;
+}
+
+.pl-switcher-actions {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.pl-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.54);
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.pl-tool-btn:hover,
+.pl-tool-btn.is-active {
+  background: rgba(255, 255, 255, 0.085);
+  color: #ffffff;
+}
+
+/* Solid Matte Create / Smart Playlist Popover */
+.pl-create-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 280px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 11px;
+  background: #1c1c21;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 22px 52px rgba(0, 0, 0, 0.76);
+  animation: fadeInFast 0.12s ease;
+}
+
+.pl-create-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.pl-preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.pl-preset-chip {
+  height: 24px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.065);
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.pl-preset-chip:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.pl-matte-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.045);
+  color: #ffffff;
+  font-size: 12.5px;
+  outline: none;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.pl-matte-input:focus {
+  border-color: rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.075);
+}
+
+.pl-matte-input.is-mono {
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 11.5px;
+}
+
+.pl-create-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.pl-cancel-btn {
+  height: 30px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.pl-cancel-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+}
+
+.pl-submit-btn {
+  height: 30px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 7px;
+  background: #ffffff;
+  color: #101014;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pl-submit-btn:hover {
+  opacity: 0.92;
+}
+
+/* ==================== Cinematic Editorial Playlist Hero ==================== */
+
+.pl-content-inner {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 16px 40px 0;
+}
+
+.pl-hero {
+  display: flex;
+  align-items: flex-end;
+  gap: clamp(24px, 3vw, 38px);
+  padding: 10px 0 32px;
+}
+
+.pl-hero-art-wrap {
+  position: relative;
+  width: clamp(168px, 16vw, 212px);
+  height: clamp(168px, 16vw, 212px);
+  flex-shrink: 0;
+}
+
+.pl-hero-art-glow {
+  position: absolute;
+  inset: 12% 4% -12%;
+  width: 92%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 16px;
+  filter: blur(36px) saturate(1.75) brightness(0.74);
+  opacity: 0.36;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.pl-hero-art,
+.pl-mosaic-frame,
+.pl-hero-art-empty {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow:
+    0 22px 54px rgba(0, 0, 0, 0.56),
+    0 4px 14px rgba(0, 0, 0, 0.3) !important;
+}
+
+.pl-mosaic-frame {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  background: #141418;
+}
+
+.pl-mosaic-cell {
+  width: 100%;
+  height: 100%;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.pl-hero-art-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.28);
+}
+
+.pl-hero-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 2px;
+}
+
+.pl-hero-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.005em;
+  color: rgba(255, 255, 255, 0.52);
+}
+
+.pl-hero-dot {
+  color: rgba(255, 255, 255, 0.28);
+}
+
+.pl-lossless-wave {
+  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.pl-col-spec.is-hires .pl-lossless-wave {
+  color: rgba(246, 224, 174, 0.92);
+}
+
+.pl-hero-title {
+  margin: 0;
+  font-size: clamp(26px, 3vw, 38px);
+  font-weight: 700;
+  letter-spacing: -0.032em;
+  line-height: 1.24;
+  padding-bottom: 0.1em;
+  margin-bottom: -0.1em;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pl-hero-rename-input {
+  width: min(460px, 100%);
+  height: 44px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  outline: none;
+}
+
+.pl-hero-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.54);
+  font-variant-numeric: tabular-nums;
+}
+
+.pl-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.pl-play-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 26px;
+  border: none;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #101014;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32);
+  transition: transform 0.14s ease, opacity 0.14s ease;
+}
+
+.pl-play-pill:hover {
+  opacity: 0.94;
+  transform: scale(1.02);
+}
+
+.pl-play-pill:active {
+  transform: scale(0.97);
+}
+
+.pl-action-circle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.085);
+  color: rgba(255, 255, 255, 0.86);
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, transform 0.13s ease;
+}
+
+.pl-action-circle:hover,
+.pl-action-circle.is-open {
+  background: rgba(255, 255, 255, 0.15);
+  color: #ffffff;
+}
+
+.pl-action-circle:active {
+  transform: scale(0.94);
+}
+
+.pl-more-wrap {
+  position: relative;
+}
+
+.pl-actions-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  min-width: 176px;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border-radius: 10px;
+  background: #1c1c21;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.74);
+  animation: fadeInFast 0.12s ease;
+}
+
+.pl-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 32px;
+  padding: 0 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 12.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.pl-menu-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.pl-menu-item.is-danger {
+  color: rgba(255, 130, 140, 0.88);
+}
+
+.pl-menu-item.is-danger:hover {
+  background: rgba(255, 92, 106, 0.14);
+  color: #ff9ea6;
+}
+
+.pl-menu-sep {
+  height: 1px;
+  margin: 3px 4px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* ==================== Unified Matte Tracklist ==================== */
+
+.pl-tracklist-section {
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+  padding-top: 4px;
+}
+
+.pl-track-row {
+  display: grid;
+  grid-template-columns: 36px 38px minmax(180px, 1.8fr) minmax(110px, 1.1fr) auto 52px;
+  align-items: center;
+  gap: 14px;
+  height: 54px;
+  padding: 0 10px;
+  border-radius: 7px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+  cursor: pointer;
+  contain: layout style paint;
+  transition: background-color 0.12s ease;
+}
+
+.pl-track-row.is-editable {
+  grid-template-columns: 36px 38px minmax(180px, 1.8fr) minmax(100px, 1fr) auto 50px 76px;
+}
+
+.pl-track-row:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.pl-track-row.is-current {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.pl-col-idx {
+  text-align: center;
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.44);
+  font-variant-numeric: tabular-nums;
+}
+
+.pl-track-thumb {
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.34) !important;
+}
+
+.pl-col-title {
+  min-width: 0;
+}
+
+.pl-track-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.92);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pl-track-row.is-current .pl-track-title {
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.pl-track-artist {
+  margin-top: 1px;
+  font-size: 11.75px;
+  color: rgba(255, 255, 255, 0.48);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pl-col-album {
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.46);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pl-col-spec {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.48);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  transition: color 0.14s ease;
+}
+
+.pl-col-spec .pl-lossless-wave.is-compact {
+  color: rgba(255, 255, 255, 0.5);
+  transition: color 0.14s ease;
+}
+
+.pl-track-row:hover .pl-col-spec,
+.pl-track-row.is-current .pl-col-spec {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.pl-track-row:hover .pl-col-spec .pl-lossless-wave.is-compact,
+.pl-track-row.is-current .pl-col-spec .pl-lossless-wave.is-compact {
+  color: rgba(255, 255, 255, 0.84);
+}
+
+.pl-track-row:hover .pl-col-spec.is-hires .pl-lossless-wave.is-compact,
+.pl-track-row.is-current .pl-col-spec.is-hires .pl-lossless-wave.is-compact {
+  color: rgba(246, 224, 174, 0.96);
+}
+
+.pl-col-dur {
+  text-align: right;
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.52);
+  font-variant-numeric: tabular-nums;
+}
+
+.pl-row-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+.pl-track-row:hover .pl-row-controls {
+  opacity: 1;
+}
+
+.pl-row-controls button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.54);
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.pl-row-controls button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.pl-row-controls button.is-remove:hover:not(:disabled) {
+  background: rgba(255, 92, 106, 0.16);
+  color: #ff9ea6;
+}
+
+.pl-row-controls button:disabled {
+  opacity: 0.24;
+  cursor: default;
+}

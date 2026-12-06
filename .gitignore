@@ -1,0 +1,28 @@
+# Never commit local foobar2000 binaries, user profiles, music libraries, or proprietary encoder DLLs
+foobar2000-portable/
+foobar2000*/
+*.fb2k-component
+*.exe
+*.dll
+*.msi
+*.cab
+
+# Node & build artifacts
+node_modules/
+ui-src/node_modules/
+dist/
+ui-src/dist/
+*.tsbuildinfo
+
+# Logs & local environment
+*.log
+npm-debug.log*
+.env
+.env.*
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/

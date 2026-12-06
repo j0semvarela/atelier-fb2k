@@ -1,0 +1,494 @@
+import type { Track } from 'foo-webview-sdk';
+import type { AlbumGroup, AlbumSortMode } from '@/types/models';
+
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+export function formatDuration(seconds: number | undefined | null): string {
+  if (!seconds || !Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const total = Math.floor(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) {
+    return `${h}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+  }
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+export function formatTotalDuration(seconds: number): string {
+  if (!seconds || !Number.isFinite(seconds) || seconds <= 0) return '0 min';
+  const totalMin = Math.round(seconds / 60);
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (h > 0) return m > 0 ? `${h} hr ${m} min` : `${h} hr`;
+  return `${m} min`;
+}
+
+export function formatLongDuration(seconds: number): string {
+  if (!seconds || !Number.isFinite(seconds) || seconds <= 0) return '0 minutes';
+  const totalMin = Math.max(1, Math.round(seconds / 60));
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (h > 0 && m > 0) return `${h} ${h === 1 ? 'hour' : 'hours'}, ${m} ${m === 1 ? 'minute' : 'minutes'}`;
+  if (h > 0) return `${h} ${h === 1 ? 'hour' : 'hours'}`;
+  return `${m} ${m === 1 ? 'minute' : 'minutes'}`;
+}
+
+export function formatSignedDb(val: number, decimals = 2): string {
+  if (!Number.isFinite(val)) return `${(0).toFixed(decimals)} dB`;
+  const sign = val > 0.004 ? '+' : '';
+  return `${sign}${val.toFixed(decimals)} dB`;
+}
+
+export function formatSampleRate(hz: number | undefined): string {
+  if (!hz || hz <= 0) return '';
+  // Native DSD rates (64x..1024x 44.1 kHz / 48 kHz)
+  if (hz >= 2_800_000) {
+    const mhz = (hz / 1_000_000).toFixed(2);
+    if (hz >= 45_000_000) return `${mhz} MHz (DSD1024)`;
+    if (hz >= 22_000_000) return `${mhz} MHz (DSD512)`;
+    if (hz >= 11_000_000) return `${mhz} MHz (DSD256)`;
+    if (hz >= 5_600_000) return `${mhz} MHz (DSD128)`;
+    return `${mhz} MHz (DSD64)`;
+  }
+  const khz = hz / 1000;
+  return Number.isInteger(khz) ? `${khz} kHz` : `${khz.toFixed(1)} kHz`;
+}
+
+export function formatBitrate(kbps: number | undefined): string {
+  if (!kbps || kbps <= 0) return '';
+  return `${Math.round(kbps)} kbps`;
+}
+
+export function formatChannels(channels: number | undefined): string {
+  if (!channels) return '';
+  if (channels === 1) return 'Mono';
+  if (channels === 2) return 'Stereo';
+  if (channels === 6) return '5.1';
+  if (channels === 8) return '7.1';
+  return `${channels}ch`;
+}
+
+export function extractYear(dateStr: string | undefined): string {
+  if (!dateStr) return '';
+  const m = dateStr.match(/\b(19|20)\d{2}\b/);
+  return m ? m[0] : dateStr.slice(0, 4);
+}
+
+export function trackKey(track: Pick<Track, 'path' | 'subsong'>): string {
+  return track.subsong ? `${track.path}|subsong:${track.subsong}` : track.path;
+}
+
+export function trackToContextHandle(track: Pick<Track, 'path' | 'subsong'>): { path: string; subsong: number } {
+  return { path: track.path, subsong: track.subsong ?? 0 };
+}
+
+export const LOSSLESS_CODEC_RE =
+  /FLAC|ALAC|WAV|PCM|AIFF|DSD|DSF|DFF|SACD|WV|WAVPACK|APE|MONKEY|TAK|TTA|SHN/i;
+export const DSD_CODEC_RE = /DSD|DSF|DFF|SACD|DST/i;
+const DISC_SUBFOLDER_RE = /^(?:cd|disc|disk|d|side|part|vol(?:ume)?|lp)[\s._-]*(?:\d+[a-z]?|[a-d])$/i;
+
+export function isLosslessCodec(codec: string | undefined | null): boolean {
+  return Boolean(codec && LOSSLESS_CODEC_RE.test(codec));
+}
+
+export function isDsdCodec(codec: string | undefined | null): boolean {
+  return Boolean(codec && DSD_CODEC_RE.test(codec));
+}
+
+export interface AlbumQualityInfo {
+  tier: string;
+  spec: string;
+  isLossless: boolean;
+  isHiRes: boolean;
+}
+
+export function getAlbumQualityInfo(
+  album: Pick<AlbumGroup, 'isDsd' | 'isHiRes' | 'isLossless' | 'bitDepth' | 'maxSampleRate' | 'codecSummary'>,
+  overrideBitDepth?: number | null,
+): AlbumQualityInfo {
+  const isLossless =
+    album.isLossless || album.isDsd || isLosslessCodec(album.codecSummary);
+  const isHiRes = album.isHiRes || album.isDsd;
+  const bps = album.bitDepth ?? overrideBitDepth ?? null;
+  const rate = album.maxSampleRate > 0 ? formatSampleRate(album.maxSampleRate) : '';
+  const spec =
+    bps && rate ? `${bps}-bit/${rate}` : rate || (bps ? `${bps}-bit` : '');
+  const tier = album.isDsd
+    ? 'DSD'
+    : isHiRes
+      ? 'Hi-Res Lossless'
+      : isLossless
+        ? 'Lossless'
+        : album.codecSummary.split('/')[0]?.trim().toUpperCase() || '';
+  return { tier, spec, isLossless, isHiRes };
+}
+
+export function getAlbumKey(track: Pick<Track, 'album' | 'albumArtist' | 'artist'>): string {
+  const albumName = (track.album || '').trim() || 'Singles & Uncategorized';
+  const albumArtist = (track.albumArtist || track.artist || '').trim() || 'Unknown Artist';
+  return `${albumArtist.toLowerCase()}|||${albumName.toLowerCase()}`;
+}
+
+export function getArtistKey(track: Pick<Track, 'albumArtist' | 'artist'>): string {
+  return ((track.albumArtist || track.artist || '').trim() || 'Unknown Artist').toLowerCase();
+}
+
+/**
+ * Normalizes a track's filesystem folder to its album root directory so multi-disc
+ * subfolders (CD1 / Disc 2 / Side A) merge into one album, while distinct folders
+ * containing different masters/editions of the same album remain cleanly separated.
+ */
+function getAlbumFolderRoot(track: Pick<Track, 'absolutePath' | 'path'>): string {
+  const raw = (track.absolutePath || track.path || '').replace(/^file:\/\/+/i, '').replace(/\\/g, '/');
+  const lastSlash = raw.lastIndexOf('/');
+  if (lastSlash <= 0) return '';
+  let dir = raw.slice(0, lastSlash);
+  const segSlash = dir.lastIndexOf('/');
+  const lastSeg = segSlash >= 0 ? dir.slice(segSlash + 1) : dir;
+  if (DISC_SUBFOLDER_RE.test(lastSeg.trim()) && segSlash > 0) {
+    dir = dir.slice(0, segSlash);
+  }
+  return dir.toLowerCase();
+}
+
+function extractFolderEditionHint(track: Pick<Track, 'absolutePath' | 'path'>): string {
+  const raw = (track.absolutePath || track.path || '').replace(/^file:\/\/+/i, '').replace(/\\/g, '/');
+  const lastSlash = raw.lastIndexOf('/');
+  if (lastSlash <= 0) return '';
+  let dir = raw.slice(0, lastSlash);
+  const segSlash = dir.lastIndexOf('/');
+  let folderName = segSlash >= 0 ? dir.slice(segSlash + 1) : dir;
+  if (DISC_SUBFOLDER_RE.test(folderName.trim()) && segSlash > 0) {
+    dir = dir.slice(0, segSlash);
+    const prevSlash = dir.lastIndexOf('/');
+    folderName = prevSlash >= 0 ? dir.slice(prevSlash + 1) : dir;
+  }
+  // Look for explicit edition/master tags inside [brackets] or (parentheses)
+  const bracketMatches = Array.from(folderName.matchAll(/[\[(]([^\]()]{2,36})[\])]/g))
+    .map((m) => m[1].trim())
+    .filter((tag) => !/^\d{4}$/.test(tag) && !/^explicit$/i.test(tag));
+  if (bracketMatches.length > 0) {
+    return bracketMatches[bracketMatches.length - 1];
+  }
+  return '';
+}
+
+function formatCompactSampleRate(hz: number): string {
+  if (!hz || hz <= 0) return '';
+  if (hz >= 45_000_000) return 'DSD1024';
+  if (hz >= 22_000_000) return 'DSD512';
+  if (hz >= 11_000_000) return 'DSD256';
+  if (hz >= 5_600_000) return 'DSD128';
+  if (hz >= 2_800_000) return 'DSD64';
+  const khz = hz / 1000;
+  return `${Number.isInteger(khz) ? khz : khz.toFixed(1)}k`;
+}
+
+function buildEditionRawLabel(group: AlbumGroup, yearsDiffer: boolean): string {
+  if (group.editionFolderHint) return group.editionFolderHint;
+  const fmtParts = [
+    group.codecSummary.split(' / ')[0] || '',
+    group.bitDepth && !group.isDsd ? `${group.bitDepth}-bit` : '',
+    formatCompactSampleRate(group.maxSampleRate),
+  ].filter(Boolean);
+  const formatTag = fmtParts.join(' ');
+  return (
+    (yearsDiffer && group.year && formatTag
+      ? `${group.year} · ${formatTag}`
+      : formatTag || (yearsDiffer ? group.year : '') || 'Alt Edition')
+  );
+}
+
+function assignEditionLabels(editions: AlbumGroup[]): void {
+  const distinctYears = new Set<string>();
+  for (let i = 0; i < editions.length; i++) {
+    if (editions[i].year) distinctYears.add(editions[i].year);
+  }
+  const yearsDiffer = distinctYears.size > 1;
+
+  const labeled = editions.map((group) => ({
+    group,
+    baseLabel: buildEditionRawLabel(group, yearsDiffer),
+  }));
+
+  const labelCounts = new Map<string, number>();
+  for (let i = 0; i < labeled.length; i++) {
+    const k = labeled[i].baseLabel.toLowerCase();
+    labelCounts.set(k, (labelCounts.get(k) ?? 0) + 1);
+  }
+
+  labeled.sort(
+    (a, b) =>
+      (b.group.maxSampleRate - a.group.maxSampleRate) ||
+      ((b.group.bitDepth || 0) - (a.group.bitDepth || 0)) ||
+      (b.group.yearNum - a.group.yearNum) ||
+      (b.group.trackCount - a.group.trackCount),
+  );
+
+  const perLabelCursor = new Map<string, number>();
+  labeled.forEach(({ group, baseLabel }) => {
+    const k = baseLabel.toLowerCase();
+    const dupCount = labelCounts.get(k) ?? 1;
+    let label = baseLabel;
+    if (dupCount > 1) {
+      const idx = (perLabelCursor.get(k) ?? 0) + 1;
+      perLabelCursor.set(k, idx);
+      label = `${baseLabel} · Ed. ${idx}`;
+    }
+    group.editionLabel = label;
+    const lowerLabel = label.toLowerCase();
+    if (!group.searchBlob.includes(lowerLabel)) {
+      group.searchBlob = `${group.searchBlob} ${lowerLabel}`;
+    }
+  });
+}
+
+function buildSingleAlbumGroup(
+  id: string,
+  list: Track[],
+  bitDepthByPath?: ReadonlyMap<string, number>,
+): AlbumGroup {
+  list.sort((a, b) => {
+    const discDiff = (a.discNumber || 1) - (b.discNumber || 1);
+    if (discDiff !== 0) return discDiff;
+    const numDiff = (a.trackNumber || 0) - (b.trackNumber || 0);
+    if (numDiff !== 0) return numDiff;
+    return collator.compare(a.path || '', b.path || '');
+  });
+
+  const first = list[0];
+  const title = (first.album || '').trim() || 'Singles & Uncategorized';
+  const artist = (first.albumArtist || first.artist || '').trim() || 'Unknown Artist';
+
+  let year = '';
+  let genre = '';
+  let maxDisc = 1;
+  let totalDuration = 0;
+  let maxSampleRate = 0;
+  let hasLossless = false;
+  let hasDsd = false;
+  const codecs = new Set<string>();
+  const artistTokens = new Set<string>([artist.toLowerCase(), title.toLowerCase()]);
+
+  for (let i = 0; i < list.length; i++) {
+    const tr = list[i];
+    if (!year && tr.date) year = extractYear(tr.date);
+    if (!genre && tr.genre) genre = tr.genre;
+    if (tr.discNumber && tr.discNumber > maxDisc) maxDisc = tr.discNumber;
+    totalDuration += tr.duration || 0;
+    if (tr.sampleRate && tr.sampleRate > maxSampleRate) maxSampleRate = tr.sampleRate;
+    if (tr.codec) {
+      const upper = tr.codec.toUpperCase();
+      codecs.add(upper);
+      if (LOSSLESS_CODEC_RE.test(upper)) hasLossless = true;
+      if (DSD_CODEC_RE.test(upper)) hasDsd = true;
+    }
+    if (tr.artist) artistTokens.add(tr.artist.toLowerCase());
+    if (tr.title) artistTokens.add(tr.title.toLowerCase());
+  }
+
+  const yearNum = year ? parseInt(year, 10) || 0 : 0;
+  const codecSummary = Array.from(codecs).slice(0, 2).join(' / ');
+  const isHiRes = (hasLossless && maxSampleRate > 48000) || hasDsd;
+  const bitDepth = bitDepthByPath?.get(trackKey(first)) ?? null;
+
+  if (year) artistTokens.add(year);
+  if (genre) artistTokens.add(genre.toLowerCase());
+  if (codecSummary) artistTokens.add(codecSummary.toLowerCase());
+
+  return {
+    id,
+    title,
+    artist,
+    year,
+    yearNum,
+    genre,
+    coverTrackPath: first.path,
+    coverTrackSubsong: first.subsong ?? 0,
+    tracks: list,
+    trackCount: list.length,
+    discCount: maxDisc,
+    totalDuration,
+    codecSummary,
+    maxSampleRate,
+    bitDepth,
+    isLossless: hasLossless,
+    isHiRes,
+    isDsd: hasDsd,
+    searchBlob: Array.from(artistTokens).join(' '),
+  };
+}
+
+export function buildAlbumGroups(
+  tracks: Track[],
+  bitDepthByPath?: ReadonlyMap<string, number>,
+): AlbumGroup[] {
+  const byLogicalAlbum = new Map<string, Track[]>();
+
+  for (let i = 0; i < tracks.length; i++) {
+    const t = tracks[i];
+    const key = getAlbumKey(t);
+    let list = byLogicalAlbum.get(key);
+    if (!list) {
+      list = [];
+      byLogicalAlbum.set(key, list);
+    }
+    list.push(t);
+  }
+
+  const albums: AlbumGroup[] = [];
+
+  for (const [baseId, list] of byLogicalAlbum.entries()) {
+    const isSinglesBucket = baseId.endsWith('|||singles & uncategorized');
+    if (isSinglesBucket) {
+      albums.push(buildSingleAlbumGroup(baseId, list, bitDepthByPath));
+      continue;
+    }
+
+    // Check whether this logical album spans multiple distinct edition/master folders
+    const byFolder = new Map<string, Track[]>();
+    for (let i = 0; i < list.length; i++) {
+      const tr = list[i];
+      const folder = getAlbumFolderRoot(tr);
+      let bucket = byFolder.get(folder);
+      if (!bucket) {
+        bucket = [];
+        byFolder.set(folder, bucket);
+      }
+      bucket.push(tr);
+    }
+
+    if (byFolder.size <= 1) {
+      albums.push(buildSingleAlbumGroup(baseId, list, bitDepthByPath));
+      continue;
+    }
+
+    // Check whether tracks across different folders actually have overlapping (disc, trackNumber)
+    // slots. If slots are disjoint (e.g., Disc 1 in folder A + Disc 2 or bonus tracks in folder B),
+    // they belong to ONE multi-disc / deluxe album and MUST stay merged together!
+    const seenSlots = new Set<string>();
+    let hasCollidingTrackSlots = false;
+    for (const subTracks of byFolder.values()) {
+      const folderSlots = new Set<string>();
+      for (let i = 0; i < subTracks.length; i++) {
+        const tr = subTracks[i];
+        if (!tr.trackNumber) continue;
+        const slot = `${tr.discNumber || 1}:${tr.trackNumber}`;
+        folderSlots.add(slot);
+      }
+      for (const slot of folderSlots) {
+        if (seenSlots.has(slot)) {
+          hasCollidingTrackSlots = true;
+          break;
+        }
+      }
+      if (hasCollidingTrackSlots) break;
+      for (const slot of folderSlots) seenSlots.add(slot);
+    }
+
+    if (!hasCollidingTrackSlots) {
+      albums.push(buildSingleAlbumGroup(baseId, list, bitDepthByPath));
+      continue;
+    }
+
+    // Genuine alternate editions/masters (overlapping disc+track numbers in separate folders)
+    const editions: AlbumGroup[] = [];
+    const folderEntries = Array.from(byFolder.entries());
+
+    for (const [folderKey, subTracks] of folderEntries) {
+      const group = buildSingleAlbumGroup(`${baseId}|||${folderKey}`, subTracks, bitDepthByPath);
+      group.logicalAlbumId = baseId;
+      group.editionFolderHint = extractFolderEditionHint(group.tracks[0]) || undefined;
+      editions.push(group);
+    }
+
+    assignEditionLabels(editions);
+    for (let i = 0; i < editions.length; i++) {
+      albums.push(editions[i]);
+    }
+  }
+
+  return albums;
+}
+
+/**
+ * O(albums) fast patch that attaches real $info(bitspersample) values to already-grouped
+ * albums without re-grouping or re-sorting thousands of tracks, and refreshes multi-edition
+ * labels + searchable bit-depth tokens so e.g. 16-bit vs 24-bit masters distinguish cleanly.
+ */
+export function applyBitDepthsToAlbums(
+  albums: AlbumGroup[],
+  bitDepthByPath: ReadonlyMap<string, number>,
+): AlbumGroup[] {
+  if (bitDepthByPath.size === 0 || albums.length === 0) return albums;
+  let changed = false;
+  const multiEditionBuckets = new Map<string, AlbumGroup[]>();
+
+  const out = albums.map((alb) => {
+    const bps = bitDepthByPath.get(trackKey({ path: alb.coverTrackPath, subsong: alb.coverTrackSubsong })) ?? null;
+    let next = alb;
+    if (bps !== alb.bitDepth) {
+      changed = true;
+      const bitToken = bps && !alb.isDsd ? `${bps}-bit` : '';
+      const nextBlob =
+        bitToken && !alb.searchBlob.includes(bitToken)
+          ? `${alb.searchBlob} ${bitToken}`
+          : alb.searchBlob;
+      next = { ...alb, bitDepth: bps, searchBlob: nextBlob };
+    }
+    if (next.logicalAlbumId) {
+      let bucket = multiEditionBuckets.get(next.logicalAlbumId);
+      if (!bucket) {
+        bucket = [];
+        multiEditionBuckets.set(next.logicalAlbumId, bucket);
+      }
+      bucket.push(next);
+    }
+    return next;
+  });
+
+  if (!changed) return albums;
+
+  // Refresh edition labels only for logical albums that have multiple masters
+  for (const editions of multiEditionBuckets.values()) {
+    if (editions.length > 1) {
+      assignEditionLabels(editions);
+    }
+  }
+
+  return out;
+}
+
+export function sortAlbums(albums: AlbumGroup[], mode: AlbumSortMode): AlbumGroup[] {
+  const copy = albums.slice();
+  switch (mode) {
+    case 'album-asc':
+      copy.sort((a, b) => collator.compare(a.title, b.title) || collator.compare(a.artist, b.artist));
+      break;
+    case 'artist-asc':
+      copy.sort(
+        (a, b) =>
+          collator.compare(a.artist, b.artist) ||
+          (b.yearNum - a.yearNum) ||
+          collator.compare(a.title, b.title),
+      );
+      break;
+    case 'year-desc':
+      copy.sort(
+        (a, b) =>
+          (b.yearNum - a.yearNum) ||
+          collator.compare(a.artist, b.artist) ||
+          collator.compare(a.title, b.title),
+      );
+      break;
+    case 'year-asc':
+      copy.sort((a, b) => {
+        const ay = a.yearNum || 9999;
+        const by = b.yearNum || 9999;
+        return (ay - by) || collator.compare(a.artist, b.artist) || collator.compare(a.title, b.title);
+      });
+      break;
+  }
+  return copy;
+}

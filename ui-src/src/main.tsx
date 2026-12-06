@@ -1,0 +1,24 @@
+import React, { Suspense, lazy } from 'react';
+import ReactDOM from 'react-dom/client';
+import App from './App';
+import './styles/app.css';
+
+const MiniPlayerView = lazy(() =>
+  import('@/components/MiniPlayerView').then((m) => ({ default: m.MiniPlayerView })),
+);
+
+const isMiniRoute =
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('route') === 'mini';
+
+ReactDOM.createRoot(document.getElementById('root')!).render(
+  <React.StrictMode>
+    {isMiniRoute ? (
+      <Suspense fallback={null}>
+        <MiniPlayerView />
+      </Suspense>
+    ) : (
+      <App />
+    )}
+  </React.StrictMode>,
+);

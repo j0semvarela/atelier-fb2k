@@ -1,0 +1,242 @@
+/* ==========================================================================
+   Synced Lyrics (.lrc) & Editorial Unsynced View
+   ========================================================================== */
+.lrc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding: 26vh 0 36vh;
+}
+
+.lrc-line {
+  display: block;
+  width: 100%;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  text-align: left;
+  font-family: inherit;
+  font-size: clamp(22px, 2.15vw, 36px);
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.025em;
+  color: rgba(255, 255, 255, 0.4);
+  cursor: pointer;
+  transition:
+    color 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.26s ease,
+    filter 0.28s ease,
+    text-shadow 0.26s ease;
+}
+
+.lrc-line:hover {
+  color: rgba(255, 255, 255, 0.94);
+  opacity: 1;
+  filter: none;
+}
+
+.lrc-line.is-past {
+  color: rgba(255, 255, 255, 0.26);
+}
+
+.lrc-line.is-active {
+  color: #ffffff;
+  opacity: 1;
+  filter: none;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.26);
+}
+
+.lrc-interlude {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 0;
+  opacity: 0.22;
+  transition: opacity 0.28s ease;
+}
+
+.lrc-interlude.is-active {
+  opacity: 0.9;
+}
+
+.lrc-interlude i {
+  display: block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ffffff;
+}
+
+.lyrics-plain-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14vh 0 20vh;
+}
+
+.lyrics-plain-line {
+  margin: 0;
+  font-size: clamp(18px, 1.6vw, 22px);
+  font-weight: 600;
+  line-height: 1.5;
+  letter-spacing: -0.015em;
+  color: rgba(255, 255, 255, 0.82);
+  text-shadow: 0 1px 14px rgba(0, 0, 0, 0.24);
+}
+
+.lyrics-plain-gap {
+  height: 16px;
+}
+
+/* ==========================================================================
+   Full-Resolution Artwork & Booklet Lightbox
+   ========================================================================== */
+.np-cover-frame.is-clickable,
+.album-hero-art-wrap.is-clickable {
+  cursor: zoom-in;
+}
+
+.lightbox-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 52px 24px 24px;
+  background: rgba(8, 8, 12, 0.78);
+  backdrop-filter: blur(26px) saturate(1.3);
+  animation: fadeInFast 0.16s ease;
+}
+
+.lightbox-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: min(920px, 100%);
+  max-height: 100%;
+}
+
+.lightbox-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  max-width: 720px;
+}
+
+.lightbox-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.lightbox-album {
+  font-size: 15px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lightbox-meta {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.62);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lightbox-canvas {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 0;
+}
+
+.lightbox-img-frame {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: min(720px, calc(100vw - 140px));
+  max-height: calc(100vh - 180px);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow:
+    0 24px 72px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+.lightbox-img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(100vh - 180px);
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+
+.lightbox-loading {
+  padding: 48px 64px;
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 13px;
+}
+
+.lightbox-nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.84);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, color 0.14s ease, transform 0.14s ease;
+}
+
+.lightbox-nav:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  transform: scale(1.04);
+}
+
+.lightbox-pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  max-width: 720px;
+}
+
+.lightbox-pill {
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.lightbox-pill:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.lightbox-pill.is-active {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(255, 255, 255, 0.92);
+  color: #0e0e11;
+}

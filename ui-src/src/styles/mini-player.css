@@ -1,0 +1,372 @@
+/* ==========================================================================
+   Floating Mini-Player Popup (Mode A: Liquid Cinema · Mode B: Album Jewel)
+   ========================================================================== */
+.mini-player-shell {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  background: #101014;
+  color: #ffffff;
+  overflow: hidden;
+  user-select: none;
+}
+
+/* Real Blurred Artwork Backdrop (Horizontal Mode) */
+.mini-bg-art {
+  position: absolute;
+  inset: -24%;
+  width: 148%;
+  height: 148%;
+  object-fit: cover;
+  filter: blur(46px) saturate(1.75) brightness(0.56);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.mini-bg-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(
+    105deg,
+    rgba(6, 6, 10, 0.22) 0%,
+    rgba(6, 6, 10, 0.54) 65%,
+    rgba(4, 4, 8, 0.66) 100%
+  );
+}
+
+.mini-horiz-inner {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  height: 100%;
+  padding: 12px 15px 15px 12px;
+}
+
+.mini-cover-btn {
+  height: 100%;
+  aspect-ratio: 1 / 1;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+  border-radius: 10px;
+  transition: transform 0.16s ease;
+}
+
+.mini-cover-btn:hover {
+  transform: scale(1.02);
+}
+
+.mini-cover {
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.48) !important;
+}
+
+.mini-body {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 2px 0;
+}
+
+.mini-top-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mini-meta {
+  min-width: 0;
+  flex: 1;
+}
+
+.mini-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.24;
+  color: rgba(255, 255, 255, 0.96);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini-artist {
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.28;
+  color: rgba(255, 255, 255, 0.62);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Hover-Only Window Controls (zero clutter at rest!) */
+.mini-win-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  opacity: 0;
+  transform: translateY(-2px);
+  pointer-events: none;
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.mini-player-shell:hover .mini-win-actions,
+.mini-win-actions:focus-within {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.mini-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.72);
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.mini-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+
+.mini-icon-btn.is-close:hover {
+  background: rgba(232, 17, 35, 0.85);
+  color: #ffffff;
+}
+
+.mini-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mini-transport-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mini-trans-btn,
+.mini-play-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.86);
+  cursor: pointer;
+  transition: transform 0.13s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.mini-trans-btn {
+  width: 28px;
+  height: 28px;
+}
+
+.mini-play-ghost {
+  width: 34px;
+  height: 34px;
+}
+
+.mini-trans-btn.lg {
+  width: 38px;
+  height: 38px;
+}
+
+.mini-play-ghost.lg {
+  width: 48px;
+  height: 48px;
+}
+
+.mini-trans-btn:hover,
+.mini-play-ghost:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.12);
+  transform: scale(1.06);
+}
+
+.mini-trans-btn:active,
+.mini-play-ghost:active {
+  transform: scale(0.92);
+}
+
+.mini-time {
+  font-size: 11px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.5);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Edge-Integrated Bottom Progress Bar (3px at rest -> 6px seekable on hover) */
+.mini-edge-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  height: 12px;
+  display: flex;
+  align-items: flex-end;
+  cursor: pointer;
+}
+
+.mini-edge-progress::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.14);
+  transition: height 0.15s ease;
+}
+
+.mini-edge-progress-fill {
+  position: relative;
+  z-index: 1;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.88);
+  transition: height 0.15s ease;
+}
+
+.mini-edge-progress:hover::before,
+.mini-edge-progress:hover .mini-edge-progress-fill {
+  height: 5px;
+}
+
+/* Floating Volume Toast on Wheel Scroll */
+.mini-vol-toast {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(12, 12, 16, 0.78);
+  backdrop-filter: blur(12px);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  animation: fadeInFast 0.12s ease;
+}
+
+/* ==================== Mode B: Square "Album Jewel" ==================== */
+.mini-square-cover {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  box-shadow: none !important;
+}
+
+.mini-square-rest-caption {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  padding: 28px 14px 10px;
+  background: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.58) 100%);
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+.mini-square-rest-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.86);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mini-player-shell.is-square:hover .mini-square-rest-caption {
+  opacity: 0;
+}
+
+.mini-square-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 12px 14px 16px;
+  background: linear-gradient(
+    180deg,
+    rgba(6, 6, 10, 0.54) 0%,
+    rgba(6, 6, 10, 0.36) 48%,
+    rgba(6, 6, 10, 0.76) 100%
+  );
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+.mini-player-shell.is-square:hover .mini-square-overlay,
+.mini-square-overlay:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.mini-square-top {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.mini-square-transport {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+
+.mini-square-bottom {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.mini-square-meta {
+  min-width: 0;
+  flex: 1;
+}

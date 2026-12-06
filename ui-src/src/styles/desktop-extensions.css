@@ -1,0 +1,582 @@
+/* ==================== Desktop Extensions: Lyrics, Artist Hero & Playlist Controls ==================== */
+
+/* Frameless Editorial Artist Hero Header inside LibraryView (Zero Box) */
+.artist-hero-banner {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  margin: 12px 28px 6px;
+  padding: 14px 0 22px;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.artist-hero-avatar {
+  width: 82px;
+  height: 82px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.48) !important;
+}
+
+.artist-hero-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.artist-hero-kicker {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.48);
+}
+
+.artist-hero-name {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.artist-hero-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.artist-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* NowPlayingView: Clickable Editorial Links & Opt-in Stars */
+.np-link-btn {
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color 0.16s ease;
+}
+
+.np-link-btn:hover {
+  color: #ffffff;
+}
+
+.np-stars-inline {
+  margin-top: 10px;
+}
+
+.np-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 4px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.065);
+}
+
+.np-star-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.34);
+  cursor: pointer;
+  padding: 0;
+  transition: color 0.12s ease, transform 0.12s ease;
+}
+
+.np-star-btn:hover {
+  color: rgba(255, 255, 255, 0.88);
+  transform: scale(1.15);
+}
+
+.np-star-btn.is-filled {
+  color: #ffffff;
+}
+
+.np-vol-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.65);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 0.14s ease, background-color 0.14s ease;
+}
+
+.np-vol-icon:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.np-vol-slider {
+  flex: 1;
+}
+
+/* Enhanced Word-by-Word Lyrics, Offset & LRCLIB Fetch */
+.lyrics-empty-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+  padding: 28px 18px;
+}
+
+.lyrics-empty-wrap p {
+  margin: 0;
+}
+
+.lyrics-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease, transform 0.12s ease;
+}
+
+.lyrics-action-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+/* Hover-only Minimal Floating Tools inside Frameless Lyrics Stage */
+.lyrics-floating-tools {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 10px;
+  background: rgba(20, 20, 24, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  transform: translateY(4px);
+  pointer-events: none;
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+
+.lyrics-stage:hover .lyrics-floating-tools,
+.lyrics-floating-tools:focus-within,
+.lyrics-floating-tools.is-pinned {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.lyrics-subtle-origin {
+  padding: 0 4px 0 6px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.52);
+  white-space: nowrap;
+}
+
+.lyrics-offset-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.lyrics-offset-pill button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  padding: 0 5px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+
+.lyrics-offset-pill button:hover {
+  color: #ffffff;
+}
+
+.lyrics-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.11);
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lyrics-mini-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.lyrics-mini-btn.is-accent {
+  background: rgba(255, 255, 255, 0.92);
+  color: #101014;
+}
+
+.lrc-line.is-far {
+  opacity: 0.56;
+  filter: none;
+}
+
+.lrc-line:hover {
+  opacity: 1;
+  filter: none;
+}
+
+.lrc-word-row {
+  display: inline;
+}
+
+.lrc-word {
+  transition: color 0.12s ease, opacity 0.12s ease, text-shadow 0.15s ease;
+}
+
+.lrc-word.is-sung-past {
+  color: #ffffff;
+  opacity: 0.94;
+}
+
+.lrc-word.is-sung-now {
+  color: #ffffff;
+  opacity: 1;
+  text-shadow: 0 0 18px rgba(255, 255, 255, 0.55);
+}
+
+.lrc-word.is-sung-next {
+  color: rgba(255, 255, 255, 0.42);
+}
+
+/* AlbumDetailPanel: Artist Link, DR/RG Badges, Playlist Picker & Row Stars */
+.album-artist-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  text-align: left;
+}
+
+.album-artist-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.apple-meta-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.album-page-bar .liquid-pill-group {
+  position: relative;
+}
+
+.album-pl-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 248px;
+  border-radius: 11px;
+  background: #1c1c21;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.72);
+  overflow: hidden;
+  z-index: 40;
+}
+
+.album-pl-list {
+  max-height: 210px;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.album-pl-count {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.album-pl-create {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.album-pl-create input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+  font-size: 12px;
+  outline: none;
+}
+
+.apple-track-row.has-ratings-col {
+  grid-template-columns: 38px minmax(0, 1fr) auto auto 52px 34px;
+}
+
+.pl-track-row.is-editable {
+  grid-template-columns: 36px 36px minmax(0, 1.5fr) minmax(0, 1fr) 110px 52px 68px;
+}
+
+.apple-track-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+.apple-track-stars.has-rating,
+.apple-track-row:hover .apple-track-stars {
+  opacity: 1;
+}
+
+.row-star-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.28);
+  cursor: pointer;
+}
+
+.row-star-btn:hover {
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.row-star-btn.is-filled {
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.pl-row-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  margin-left: 6px;
+  transition: opacity 0.12s ease;
+}
+
+.pl-track-row:hover .pl-row-controls {
+  opacity: 1;
+}
+
+.pl-row-controls button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.pl-row-controls button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.pl-row-controls button:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+
+/* ==================== Phase 4: NowPlaying Volume HUD/Popover, Themes, Mini-Player, Settings & Metadata ==================== */
+
+/* Theme Modes: OLED Pure Black & Windows 11 Mica */
+html.theme-oled {
+  --bg-base: #000000;
+  --bg-sidebar: rgba(255, 255, 255, 0.035);
+  --bg-bar: rgba(12, 12, 14, 0.86);
+  --bg-elevated: rgba(16, 16, 18, 0.96);
+  --border-hairline: rgba(255, 255, 255, 0.07);
+}
+
+html.theme-mica,
+html.theme-mica body,
+html.theme-mica #root,
+html.theme-mica .app-shell:not(.has-album-theme):not(.is-now-playing) {
+  background: transparent;
+}
+
+html.theme-mica .titlebar {
+  background: rgba(16, 16, 20, 0.34);
+}
+
+/* Transient Volume HUD in NowPlayingView (floats cleanly near bottom, zero overlap with auto-hide bar) */
+.np-volume-hud {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  transform: translate3d(-50%, 8px, 0);
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 10px;
+  background: #1a1a1f;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.56);
+  color: #ffffff;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.22s ease;
+}
+
+.np-volume-hud.is-visible {
+  opacity: 1;
+  transform: translate3d(-50%, 0, 0);
+}
+
+.np-volume-hud-bar {
+  width: 112px;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.np-volume-hud-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: #ffffff;
+  transition: width 0.08s linear;
+}
+
+.np-volume-hud-val {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.86);
+  font-variant-numeric: tabular-nums;
+  min-width: 48px;
+  text-align: right;
+}
+
+/* Discreet Volume Popover in NowPlayingView bottom utility strip */
+.np-vol-attenuated-dot {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #f0b86e;
+  box-shadow: 0 0 6px rgba(240, 184, 110, 0.7);
+}
+
+.np-vol-popover {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: 248px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  z-index: 50;
+}
+
+/* Signal Path Footer Tag Button */
+.signal-footer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.signal-footer-tag-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.84);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.signal-footer-tag-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}

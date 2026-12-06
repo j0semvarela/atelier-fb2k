@@ -1,0 +1,920 @@
+/* ==========================================================================
+   Audiophile Signal Path Card & DAC Telemetry
+   ========================================================================== */
+.np-signal-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  outline: none;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 0.18s ease, color 0.18s ease;
+}
+
+.np-signal-trigger:hover,
+.np-signal-trigger.is-open {
+  background: rgba(255, 255, 255, 0.085);
+  color: #ffffff;
+}
+
+.np-signal-trigger:focus-visible {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.36);
+}
+
+.np-lossless-glyph {
+  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.52);
+  transition: color 0.18s ease, opacity 0.18s ease;
+}
+
+.np-lossless-glyph.is-bit-perfect {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.np-lossless-glyph.is-enhanced {
+  color: rgba(168, 222, 255, 0.72);
+}
+
+.np-lossless-glyph.is-os-mixer {
+  color: rgba(242, 200, 136, 0.68);
+}
+
+.np-lossless-glyph.is-lossy,
+.np-lossless-glyph.is-idle {
+  color: rgba(255, 255, 255, 0.36);
+}
+
+.np-lossless-tier {
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.62);
+  transition: color 0.18s ease;
+}
+
+.np-lossless-sep {
+  color: rgba(255, 255, 255, 0.24);
+  font-weight: 500;
+}
+
+.np-lossless-spec {
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.4);
+  font-variant-numeric: tabular-nums;
+  transition: color 0.18s ease;
+}
+
+.np-signal-trigger:hover .np-lossless-tier,
+.np-signal-trigger.is-open .np-lossless-tier {
+  color: #ffffff;
+}
+
+.np-signal-trigger:hover .np-lossless-spec,
+.np-signal-trigger.is-open .np-lossless-spec {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+/* Fixed viewport-clamped portal card */
+.signal-card {
+  position: fixed;
+  right: auto;
+  bottom: auto;
+  width: min(384px, calc(100vw - 28px));
+  z-index: 250;
+  border-radius: 13px;
+  animation: fadeInFast 0.14s ease;
+}
+
+.signal-hero {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 13px 14px 11px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.signal-emblem {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+}
+
+.signal-emblem.is-bit-perfect {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.signal-emblem.is-enhanced {
+  background: rgba(143, 211, 255, 0.14);
+  color: #a8dcff;
+}
+
+.signal-emblem.is-os-mixer {
+  background: rgba(240, 184, 110, 0.14);
+  color: #f4c47f;
+}
+
+.signal-emblem.is-lossy,
+.signal-emblem.is-idle {
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.signal-hero-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.signal-hero-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #ffffff;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+}
+
+.signal-hero-sub {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.64);
+  margin-top: 2px;
+  line-height: 1.3;
+}
+
+.signal-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: none;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.72);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.signal-refresh-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+/* DAC Telemetry Strip */
+.signal-telemetry-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 0 14px 11px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.signal-chip {
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+
+.signal-chip.is-highlight {
+  background: rgba(255, 255, 255, 0.13);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+.signal-chip.is-warn {
+  background: rgba(240, 184, 110, 0.15);
+  border-color: rgba(240, 184, 110, 0.3);
+  color: #f5c988;
+}
+
+/* Structured Pipeline Rows */
+.signal-rows {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 8px;
+  max-height: min(300px, 52vh);
+  overflow-y: auto;
+}
+
+.signal-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 8px;
+  border-radius: 10px;
+  transition: background-color 0.12s ease;
+}
+
+.signal-row:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.signal-row-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.84);
+}
+
+.signal-row-icon.tone-enhanced {
+  background: rgba(143, 211, 255, 0.14);
+  color: #a8dcff;
+}
+
+.signal-row-icon.tone-warn {
+  background: rgba(240, 184, 110, 0.14);
+  color: #f4c47f;
+}
+
+.signal-row-icon.tone-muted {
+  color: rgba(255, 255, 255, 0.5);
+}
+
+.signal-row-main {
+  flex: 1;
+  min-width: 0;
+}
+
+:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.signal-row-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.94);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.signal-row-sub {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.56);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.signal-row-badge {
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.signal-row-badge.tone-enhanced {
+  background: rgba(143, 211, 255, 0.16);
+  color: #b4e1ff;
+}
+
+.signal-row-badge.tone-warn {
+  background: rgba(240, 184, 110, 0.18);
+  color: #f5c988;
+}
+
+.signal-row-badge.tone-muted {
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.56);
+}
+
+.signal-lock-btn {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+
+.signal-lock-btn:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.signal-footer {
+  padding: 6px 8px 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.signal-footer-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.signal-footer-btn:hover {
+  background: rgba(255, 255, 255, 0.13);
+  color: #ffffff;
+}
+
+/* Segmented Top Bar inside Signal Path / Audio Engine Card */
+.signal-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.signal-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.24);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+}
+
+.signal-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 11px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.signal-seg-btn:hover {
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.signal-seg-btn.is-active {
+  background: rgba(255, 255, 255, 0.13);
+  color: #ffffff;
+}
+
+.signal-row.is-interactive {
+  cursor: pointer;
+}
+
+.signal-row.is-interactive:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* Audio Engine Tab (ReplayGain + DSP Presets) */
+.engine-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 11px 12px 12px;
+  max-height: min(370px, 58vh);
+  overflow-y: auto;
+}
+
+.engine-pure-banner {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 8px 11px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.engine-pure-banner:hover {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.engine-pure-hint {
+  margin-left: auto;
+  font-size: 10px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.engine-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: 13px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.engine-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.engine-section-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.94);
+  letter-spacing: -0.01em;
+}
+
+.engine-section-status {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.56);
+}
+
+.engine-seg-group {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.24);
+}
+
+.engine-seg-opt {
+  padding: 5px 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.engine-seg-opt:hover {
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.engine-seg-opt.is-active {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.engine-chip-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.engine-proc-pill {
+  padding: 4px 6px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.65);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.engine-proc-pill:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}
+
+.engine-proc-pill.is-active {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.engine-preamp-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.engine-preamp-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.engine-preamp-label {
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.5);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.engine-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 26px;
+  padding: 0 3px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.engine-stepper > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 20px;
+  min-width: 22px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.78);
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.engine-stepper > button:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.engine-stepper-val {
+  flex: 1;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.engine-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.engine-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.engine-mini-btn:hover,
+.engine-mini-btn.is-active {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.engine-mini-btn.is-accent {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+
+.engine-empty-note {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.5);
+  line-height: 1.35;
+}
+
+.engine-dsp-rack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.engine-dsp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 7px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.engine-dsp-idx {
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.engine-dsp-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #ffffff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.engine-dsp-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.engine-dsp-actions > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.engine-dsp-actions > button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.engine-dsp-actions > button:disabled {
+  opacity: 0.28;
+  cursor: default;
+}
+
+.engine-add-list,
+.engine-preset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 132px;
+  overflow-y: auto;
+  padding-top: 2px;
+}
+
+.engine-presets-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.engine-sub-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.engine-preset-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.engine-preset-row:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.engine-preset-row.is-active {
+  background: rgba(255, 255, 255, 0.13);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.engine-preset-check,
+.engine-row-lead {
+  width: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.engine-preset-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ==========================================================================
+   Sidebar Audiophile Taxonomy Sections & Multi-Edition Badge
+   ========================================================================== */
+.sidebar-audio-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 0 12px;
+}
+
+.sidebar-audio-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sidebar-audio-heading {
+  padding: 4px 10px 5px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  color: rgba(255, 255, 255, 0.34);
+}
+
+.sidebar-item.audio-tier {
+  height: 46px;
+}
+
+/* Subtle edition/master tag shown ONLY when an album has 2+ distinct editions */
+.album-edition-badge {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  max-width: calc(100% - 56px);
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(12, 12, 16, 0.8);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* ==========================================================================
+   Audiophile Hi-Res Continuous Waveform Seekbar (Dual-Canvas + 60fps Glide)
+   ========================================================================== */
+.np-progress.is-waveform {
+  height: 34px;
+  display: flex;
+  align-items: center;
+}
+
+.pb-progress.is-waveform {
+  height: 22px;
+  display: flex;
+  align-items: center;
+}
+
+.wave-stack {
+  position: relative;
+  width: 100%;
+  cursor: pointer;
+}
+
+.wave-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  pointer-events: none;
+}
+
+.wave-canvas-played.is-gliding {
+  transition: clip-path 168ms linear;
+}
+
+.wave-playhead {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  width: 1.5px;
+  border-radius: 2px;
+  transform: translateX(-50%);
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.45);
+  pointer-events: none;
+}
+
+.wave-playhead.is-gliding {
+  transition: left 168ms linear;
+}
+
+.wave-hover-line {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.48);
+  pointer-events: none;
+}
+
+.np-progress-fill.is-gliding,
+.pb-progress-fill.is-gliding {
+  transition: width 168ms linear;
+}
+
+.pb-progress-thumb.is-gliding {
+  transition: left 168ms linear;
+}
+
+.wave-hover-tip {
+  position: absolute;
+  bottom: calc(100% + 5px);
+  transform: translateX(-50%);
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #1c1c21;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 12;
+}
+
+.engine-section.engine-inline-row {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.engine-seg-two {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.24);
+  flex-shrink: 0;
+  min-width: 138px;
+}

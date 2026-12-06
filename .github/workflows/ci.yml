@@ -1,0 +1,61 @@
+name: CI & Release Package
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui-src/package-lock.json
+
+      - name: Install dependencies
+        run: npm --prefix ui-src ci
+
+      - name: TypeScript strict check
+        run: npx --prefix ui-src tsc -p ui-src/tsconfig.json --noEmit --noUnusedLocals --noUnusedParameters
+
+      - name: Run unit tests
+        run: npm --prefix ui-src run test
+
+      - name: Build production UI
+        run: npm --prefix ui-src run build
+
+      - name: Package prebuilt release archive
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-pkg | Out-Null
+          Copy-Item -Force ui-src/dist/index.html release-pkg/index.html
+          Copy-Item -Recurse -Force ui-src/dist/assets release-pkg/assets
+          Copy-Item -Force Install.ps1 release-pkg/Install.ps1
+          Copy-Item -Force LICENSE release-pkg/LICENSE
+          Copy-Item -Force README.md release-pkg/README.md
+          Compress-Archive -Path release-pkg/* -DestinationPath atelier-ui.zip -Force
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: atelier-ui
+          path: atelier-ui.zip
+
+      - name: Create GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: atelier-ui.zip
+          generate_release_notes: true
