@@ -1,42 +1,64 @@
-# Atelier for foobar2000
+<div align="center">
 
-[![CI & Release](https://github.com/j0semvarela/atelier-fb2k/actions/workflows/ci.yml/badge.svg)](https://github.com/j0semvarela/atelier-fb2k/actions/workflows/ci.yml)
-[![Latest Release](https://img.shields.io/github/v/release/j0semvarela/atelier-fb2k?label=release&color=222228)](https://github.com/j0semvarela/atelier-fb2k/releases/latest)
-[![License: MIT](https://img.shields.io/badge/license-MIT-222228.svg)](./LICENSE)
-[![foobar2000](https://img.shields.io/badge/foobar2000-v2.x%20x64-222228.svg)](https://www.foobar2000.org/download)
-[![foo_ui_webview2](https://img.shields.io/badge/foo__ui__webview2-2.2%2B-222228.svg)](https://github.com/NereaFantasia/foo_ui_webview2)
+# Atelier
 
-A dark-cinema matte WebView2 user interface for **foobar2000 v2.x (x64)** built with React 19, TypeScript, and [`foo_ui_webview2`](https://github.com/NereaFantasia/foo_ui_webview2).
+**Dark-cinema matte WebView2 interface for foobar2000 v2.x (x64)**
 
-Designed for large local lossless libraries with an emphasis on typography, dark artwork-calibrated atmosphere, and studio-grade audio inspection tools.
+[![CI](https://img.shields.io/github/actions/workflow/status/j0semvarela/atelier-fb2k/ci.yml?branch=main&style=flat-square&label=CI&labelColor=09090b)](https://github.com/j0semvarela/atelier-fb2k/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/j0semvarela/atelier-fb2k?style=flat-square&label=release&color=18181b&labelColor=09090b)](https://github.com/j0semvarela/atelier-fb2k/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-18181b?style=flat-square&labelColor=09090b)](./LICENSE)
+[![foobar2000](https://img.shields.io/badge/foobar2000-v2.x%20x64-18181b?style=flat-square&labelColor=09090b)](https://www.foobar2000.org/download)
+[![foo_ui_webview2](https://img.shields.io/badge/foo__ui__webview2-2.2%2B-18181b?style=flat-square&labelColor=09090b)](https://github.com/NereaFantasia/foo_ui_webview2)
+
+Built with **React 19**, **TypeScript**, and [`foo_ui_webview2`](https://github.com/NereaFantasia/foo_ui_webview2) for large local lossless libraries —<br/>
+combining editorial typography, artwork-calibrated dark atmosphere, and off-main-thread forensic audio inspection.
+
+[Screenshots](#screenshots) · [Highlights](#highlights) · [Installation](#installation) · [Shortcuts](#keyboard-shortcuts) · [Development](#development) · [Changelog](./CHANGELOG.md)
+
+<br/>
 
 ![Atelier — Dark-Cinema Now Playing](./docs/screenshots/now-playing.png)
+
+</div>
 
 ---
 
 ## Screenshots
 
-### Editorial Library & Recently Added
-![Atelier — Library View](./docs/screenshots/library.png)
+<p align="center">
+  <img src="./docs/screenshots/library.png" alt="Atelier — Editorial Library & Recently Added" />
+  <br/>
+  <sub><strong>Editorial Library &amp; Recently Added</strong> — Rediscover hero, cinema shelf, virtualized album grid, and Pure Art hover spotlight</sub>
+</p>
 
-### Album Detail
-![Atelier — Album Detail](./docs/screenshots/album.png)
+<br/>
 
-### Spectral Audit & Mastering Lab
-![Atelier — Spectral Audit](./docs/screenshots/studio.png)
+<p align="center">
+  <img src="./docs/screenshots/album.png" alt="Atelier — Album Detail" />
+  <br/>
+  <sub><strong>Album Detail</strong> — Synchronized atmospheric header, tracklist inspection, and inline metadata editing</sub>
+</p>
+
+<br/>
+
+<p align="center">
+  <img src="./docs/screenshots/studio.png" alt="Atelier — Forensic Spectral Audit Lab" />
+  <br/>
+  <sub><strong>Forensic Spectral Audit Lab</strong> — Off-main-thread DSP Web Worker, True Peak, TT-DR, Effective Bit Depth, and 2D crosshair spectrograms</sub>
+</p>
 
 ---
 
 ## Highlights
 
-- **Editorial Library & 3D Showcase** — Full-bleed *Rediscover / Now Playing* hero, *Recently Added* cinema shelf, virtualized album grid (scales smoothly across thousands of albums), *Pure Art* hover mode, synchronized cover & metadata hover spotlight, zero-flicker 3-tier HiDPI artwork pipeline, and a 3D perspective *Showcase* view with drag scrubbing and A–Z jumping.
+- **Editorial Library & 3D Showcase** — Full-bleed *Rediscover / Now Playing* hero, *Recently Added* cinema shelf, virtualized album grid scaling smoothly across thousands of albums, CSS-driven *Pure Art* hover spotlight, 3-tier zero-flicker HiDPI artwork pipeline with cached `96×96` GPU ambient textures, and a 3D perspective *Showcase* view with drag scrubbing and A–Z jumping.
 - **Dark-Cinema Now Playing** — Luminance-calibrated blurred artwork backdrop with micro-grain, frameless synced `.lrc` lyrics (embedded tags, sidecar files, and optional [LRCLIB](https://lrclib.net) lookup), virtualized *Playing Next* queue, Zen idle mode, and full-resolution artwork/booklet lightbox.
-- **Docked Audio Console (Signal Path, Engine & Spectrum)** — Atmospheric side console with an 8-stage real-time signal chain inspection (*Source → Core/DSD → ReplayGain → DSP → Volume → Bit-Depth → Transport → Output Endpoint*), live 60 fps stereo `L/R` output meter, 1-click *Restore Bit-Perfect* lock, live ReplayGain/DSP/buffer/output switching, and a silky Bezier FFT spectrum with EBU R128 LUFS, True Peak, and Crest Factor.
-- **Forensic Spectral Audit Lab** — Zero-copy stereo PCM auditor powered by a 4096-pt 4-term Blackman-Harris FFT (`-92 dB` sidelobes), ITU-R BS.1770-4 4× oversampled polyphase FIR True Peak, AES17 block-based TT-DR, Effective Bit Depth detection (active 24-bit vs. 16/20-bit zero-padded), brickwall/upsampling/DSD noise-shaping & spurious hardware-tone classification, studio-calibrated 5-band Tonal Balance, `Quick (5 Passages)` & `Full Track` scan modes with LRU caching, `Lin / Log` scales, `Silver / Thermal` spectrograms with 2D crosshair inspection, and 1-click `1600×900` PNG forensic report export.
+- **Docked Audio Console (Signal Path, Engine & Spectrum)** — Persistent side console across all views backed by deduplicated host snapshot polling (zero IPC storms during volume drags or playback-order switches), 8-stage signal chain telemetry (*Source → Core/DSD → ReplayGain → DSP → Volume → Bit-Depth → Transport → Output Endpoint*), live 60 fps stereo `L/R` meter, 1-click *Restore Bit-Perfect* lock, live ReplayGain/DSP/buffer/output switching, and Bezier FFT spectrum with EBU R128 LUFS, True Peak, and Crest Factor.
+- **Forensic Spectral Audit Lab** — Off-main-thread **Web Worker** PCM auditor (`Float64Array` 4096-pt periodic 4-term Blackman-Harris FFT with `< -90 dB` sidelobes, overlap-save ITU-R BS.1770-4 4× polyphase FIR True Peak, continuous AES17 TT-DR blocks, Effective Bit Depth detection distinguishing active 24-bit PCM from 16/20-bit zero-padded containers, brickwall/upsampling/DSD noise-shaping & hardware-tone classification, studio-calibrated 5-band Tonal Balance, `Quick (5 Passages)` with honest `~DR · Est.` vs. exact `Full Track` scan modes, `Lin / Log` scales, `Silver / Thermal` spectrograms, and 1-click `1600×900` PNG dossier export).
 - **Dual-Mode Floating Mini-Player** — DPI-aware *Cinema Pill* and square *Album Jewel* popup modes (`Ctrl+Shift+M`).
-- **Unified Playlists & Album Detail** — 2×2 mosaic covers, smart autoplaylists, track reordering, inline metadata/tag editor, and native foobar2000 context menus (Convert, Properties, File Operations).
+- **Unified Playlists & Album Detail** — 2×2 mosaic covers, smart autoplaylists, track reordering, inline metadata/tag editor, recoverable view Error Boundaries, and native foobar2000 context menus (Convert, Properties, File Operations).
 
-See [CHANGELOG.md](./CHANGELOG.md) for full release history.
+See [CHANGELOG.md](./CHANGELOG.md) for the complete version history.
 
 ---
 
@@ -53,7 +75,7 @@ See [CHANGELOG.md](./CHANGELOG.md) for full release history.
 
 ### Option A — Prebuilt Release (No Node.js required)
 
-1. Download the latest `atelier-ui.zip` from **GitHub Releases** and extract it.
+1. Download the latest `atelier-ui.zip` from [**GitHub Releases**](https://github.com/j0semvarela/atelier-fb2k/releases/latest) and extract it.
 2. Run the included installer in PowerShell (auto-detects standard `%APPDATA%\foobar2000-v2` installs):
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\Install.ps1
@@ -97,13 +119,11 @@ powershell -ExecutionPolicy Bypass -File .\Install.ps1
 ## Development
 
 ```powershell
-# Install dependencies & run unit tests / lint
+# Install dependencies & run strict QA gates
 npm --prefix ui-src install
 npm --prefix ui-src run lint
-npm --prefix ui-src run test:coverage
-
-# TypeScript strict check
 npm --prefix ui-src run typecheck
+npm --prefix ui-src run test:coverage
 
 # Build to ./ui-src/dist (or auto-deploy if ./foobar2000-portable/profile exists)
 powershell -ExecutionPolicy Bypass -File .\Build_UI.ps1
@@ -117,16 +137,18 @@ powershell -ExecutionPolicy Bypass -File .\Build_UI.ps1 -OutDir "$env:APPDATA\fo
 ```text
 ui-src/
   src/
-    components/       # Views & modular feature folders (library/, now-playing/, playlists/, signal-path/)
+    components/       # Views, ErrorBoundary, and feature modules (library/, now-playing/, playlists/, signal-path/, studio/)
     contexts/         # Lightweight AppActionsContext
-    hooks/            # Playback, library, artwork, queue, shortcuts, drag-and-drop hooks
-    services/         # SDK actions, audio engine, signal path, playback clock, preferences, IndexedDB cache
-    styles/           # Feature-scoped stylesheets bundled via app.css
-    utils/            # Formatting, library queries, sidebar taxonomy, DSP primitives, forensic audit, Canvas 2D & PNG export
-    __tests__/        # Vitest unit & mocked-SDK integration suites
+    hooks/            # Playback, library, derived selectors, artwork, queue, shortcuts, and drag-and-drop hooks
+    services/         # SDK actions, audio engine, signal path snapshot, playback clock, preferences, IndexedDB cache
+    styles/           # Feature-scoped stylesheets bundled via app.css (base, sidebar, library, now-playing, modals)
+    utils/            # Pure DSP primitives, forensic audit core & Web Worker, GPU ambient thumb cache, Canvas 2D & PNG export
+    __tests__/        # Vitest unit & mocked-SDK integration suites with per-file coverage thresholds
 Build_UI.ps1          # Local dev / CI build helper
-Install.ps1           # Universal 1-command installer for standard & portable foobar2000
+Install.ps1           # Hardened 1-command installer for standard & portable foobar2000
 ```
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for architecture rules, coding standards, and PR guidelines.
 
 ---
 
@@ -139,9 +161,10 @@ Install.ps1           # Universal 1-command installer for standard & portable fo
 
 ---
 
-## Legal Notice & Credits
+## Legal Notice, Security & Credits
 
 - **License**: Released under the [MIT License](./LICENSE).
+- **Security**: See [SECURITY.md](./SECURITY.md) for supported versions and responsible vulnerability reporting.
 - **Independence**: Atelier is an independent open-source interface. It is **not affiliated with, endorsed by, or sponsored by** foobar2000 / Peter Pawłowski or any third-party audio hardware or software vendor.
 - **No Proprietary Redistribution**: This repository contains **source code only** and does **not** redistribute foobar2000 binaries, third-party encoders, or proprietary DLLs.
 - **Privacy & Network**: Atelier runs **100% locally and offline** by default, communicating only with your local foobar2000 process via `foo_ui_webview2`. The sole optional external request is synced lyrics lookup against [LRCLIB](https://lrclib.net) when online lyrics are enabled in Settings (sends track title, artist, album, and duration only).
