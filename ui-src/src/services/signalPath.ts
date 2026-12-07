@@ -9,6 +9,7 @@ import {
   formatSignedDb,
   isDsdCodec,
   isLosslessCodec,
+  normalizeBufferMs,
   trackKey,
 } from '@/utils/format';
 
@@ -20,7 +21,16 @@ interface ActiveDspItem {
 
 export type SignalVerdictKind = 'bit-perfect' | 'enhanced' | 'os-mixer' | 'lossy' | 'idle';
 export type StageTone = 'pure' | 'enhanced' | 'warn' | 'muted';
-export type StageIconKind = 'source' | 'replaygain' | 'dsp' | 'volume' | 'output';
+export type StageIconKind =
+  | 'source'
+  | 'decoder'
+  | 'replaygain'
+  | 'dsp'
+  | 'volume'
+  | 'dither'
+  | 'transport'
+  | 'output';
+export type StageTarget = 'engine' | 'output';
 export type OutputBackendKind = 'asio' | 'ks' | 'wasapi-exclusive' | 'shared';
 
 const RESAMPLER_DSP_RE = /resampl|sox|ssrc|pgb|r8brain/i;
@@ -73,11 +83,13 @@ export function formatBackendShortBadge(kind: OutputBackendKind): string {
 }
 
 export interface SignalPathStage {
-  id: StageIconKind;
+  id: string;
+  icon: StageIconKind;
   label: string;
   subtitle: string;
   badge: string;
   tone: StageTone;
+  target?: StageTarget;
   action?: 'lock-volume';
 }
 
@@ -90,9 +102,8 @@ export interface SignalPathReport {
 }
 
 function formatBufferMs(raw: number): string {
-  if (!raw || !Number.isFinite(raw) || raw <= 0) return '';
-  const ms = raw < 50 ? Math.round(raw * 1000) : Math.round(raw);
-  return `${ms} ms`;
+  const ms = normalizeBufferMs(raw);
+  return ms > 0 ? `${ms} ms` : '';
 }
 
 export async function inspectSignalPath(
@@ -231,7 +242,7 @@ export async function inspectSignalPath(
     telemetryChips.push({ label: 'Resampled', warn: true });
   }
 
-  // 1. Source stage
+  // 1. Source File stage
   const sourceSub = [
     formatChannels(channels),
     isDsd ? '1-bit' : bitDepth ? `${bitDepth}-bit` : '',
@@ -243,13 +254,35 @@ export async function inspectSignalPath(
 
   stages.push({
     id: 'source',
+    icon: 'source',
     label: `Source · ${codec}`,
     subtitle: sourceSub,
     badge: isDsd ? 'DSD' : isHiRes ? 'Hi-Res' : isLossless ? 'Lossless' : 'Lossy',
     tone: isLossless ? 'pure' : 'muted',
   });
 
-  // 2. ReplayGain stage
+  // 2. Decoder & Core Engine stage (foobar2000 v2 real internal 64-bit float pipeline or native DSD)
+  stages.push(
+    isDsd
+      ? {
+          id: 'decoder',
+          icon: 'decoder',
+          label: 'DSD Stream Engine',
+          subtitle: 'Direct 1-bit DSD · No PCM conversion',
+          badge: '1-bit DSD',
+          tone: 'pure',
+        }
+      : {
+          id: 'decoder',
+          icon: 'decoder',
+          label: 'Core Audio Engine',
+          subtitle: 'foobar2000 v2 · 64-bit Float PCM',
+          badge: '64-bit',
+          tone: 'pure',
+        },
+  );
+
+  // 3. ReplayGain stage
   const isShuffled = playback.order.startsWith('shuffle') || playback.order === 'random';
   const effectiveSource =
     rgSourceMode === 'auto' ? (isShuffled ? 'track' : 'album') : rgSourceMode;
@@ -303,34 +336,46 @@ export async function inspectSignalPath(
 
   stages.push({
     id: 'replaygain',
+    icon: 'replaygain',
     label: 'ReplayGain',
     subtitle: rgSubtitle,
     badge: rgBadge,
-    tone: rgApplied ? 'enhanced' : 'pure',
+    tone: rgApplied ? 'enhanced' : rgEnabled ? 'pure' : 'muted',
+    target: 'engine',
   });
 
-  // 3. DSP Chain stage
+  // 4. DSP Chain (single bypassed node when empty, or one node per active DSP in execution order)
   if (dsps.length === 0) {
     stages.push({
       id: 'dsp',
+      icon: 'dsp',
       label: 'DSP Chain',
       subtitle: 'No active processors',
       badge: 'Bypassed',
-      tone: 'pure',
+      tone: 'muted',
+      target: 'engine',
     });
   } else {
-    const names = dsps.map((d) => d.name).join(' → ');
     reasonsEnhanced.push(resamplerDsp ? `Resampler (${resamplerDsp.name})` : `DSP (${dsps.length})`);
-    stages.push({
-      id: 'dsp',
-      label: dspPreset ? `DSP · ${dspPreset}` : 'DSP Chain',
-      subtitle: names,
-      badge: resamplerDsp ? 'Resampling' : `${dsps.length} Active`,
-      tone: 'enhanced',
+    dsps.forEach((d, idx) => {
+      const isResampler = RESAMPLER_DSP_RE.test(d.name);
+      stages.push({
+        id: `dsp-${d.index}-${idx}`,
+        icon: 'dsp',
+        label: dsps.length > 1 ? `DSP ${String(idx + 1).padStart(2, '0')} · ${d.name}` : d.name,
+        subtitle: isResampler
+          ? 'Sample-rate conversion active'
+          : dspPreset
+            ? `Preset · ${dspPreset}`
+            : 'Active DSP processor',
+        badge: isResampler ? 'Resampling' : 'Active',
+        tone: 'enhanced',
+        target: 'engine',
+      });
     });
   }
 
-  // 4. Volume & Dither stage
+  // 5. Volume & Output Fades stage
   const isUnityVol =
     !playback.isMuted && (playback.volume >= 100 || Math.abs(playback.volumeDb) < 0.05);
 
@@ -339,57 +384,123 @@ export async function inspectSignalPath(
   } else if (!isUnityVol) {
     reasonsEnhanced.push(`Vol ${formatSignedDb(playback.volumeDb)}`);
   }
-  if (useDither) {
-    reasonsEnhanced.push('Dither');
+  if (useFades) {
+    reasonsEnhanced.push('Output Fades');
   }
 
   stages.push({
     id: 'volume',
-    label: 'Volume & Dither',
+    icon: 'volume',
+    label: 'Volume & Fades',
     subtitle: playback.isMuted
       ? 'Output muted'
       : isUnityVol
-        ? useDither
-          ? 'Unity gain · Dither enabled (alters LSB)'
-          : 'Unity gain · Dither off'
-        : `Software scaling${useDither ? ' · Dither on' : ''}`,
+        ? useFades
+          ? 'Unity gain · Output fades on'
+          : 'Unity gain · Fades off'
+        : `Software scaling · ${useFades ? 'Fades on' : 'Fades off'}`,
     badge: playback.isMuted ? 'Muted' : isUnityVol ? '0.00 dB' : formatSignedDb(playback.volumeDb),
-    tone: isUnityVol && !useDither ? 'pure' : 'enhanced',
+    tone: isUnityVol && !useFades ? 'pure' : 'enhanced',
     action: !isUnityVol || playback.isMuted ? 'lock-volume' : undefined,
   });
 
-  // 5. Audio Output / DAC stage
+  // 6. Bit-Depth Quantization & Dither stage
+  if (useDither) {
+    reasonsEnhanced.push('Dither');
+  }
+
+  if (isDsd) {
+    stages.push({
+      id: 'dither',
+      icon: 'dither',
+      label: 'Bit-Depth & Dither',
+      subtitle: 'Native 1-bit stream · Dither bypassed',
+      badge: 'Native',
+      tone: 'pure',
+    });
+  } else if (isBitTruncated) {
+    stages.push({
+      id: 'dither',
+      icon: 'dither',
+      label: 'Bit-Depth & Dither',
+      subtitle: `${bitDepth}→${outputBitDepth}-bit truncated · ${useDither ? 'Dither on' : 'Dither off'}`,
+      badge: `${bitDepth}→${outputBitDepth}-bit`,
+      tone: 'warn',
+    });
+  } else if (bitDepth && outputBitDepth > bitDepth) {
+    stages.push({
+      id: 'dither',
+      icon: 'dither',
+      label: 'Bit-Depth & Dither',
+      subtitle: `${bitDepth}→${outputBitDepth}-bit zero-padded · ${useDither ? 'Dither on (alters LSB)' : 'Dither off'}`,
+      badge: `${bitDepth}→${outputBitDepth}-bit`,
+      tone: useDither ? 'enhanced' : 'pure',
+    });
+  } else if (bitDepth && outputBitDepth === bitDepth) {
+    stages.push({
+      id: 'dither',
+      icon: 'dither',
+      label: 'Bit-Depth & Dither',
+      subtitle: `${bitDepth}-bit exact match · ${useDither ? 'Dither on (alters LSB)' : 'Dither off'}`,
+      badge: `${bitDepth}-bit`,
+      tone: useDither ? 'enhanced' : 'pure',
+    });
+  } else {
+    stages.push({
+      id: 'dither',
+      icon: 'dither',
+      label: 'Bit-Depth & Dither',
+      subtitle: `${outputBitDepth > 0 ? `${outputBitDepth}-bit output` : 'Float output'} · ${useDither ? 'Dither on' : 'Dither off'}`,
+      badge: outputBitDepth > 0 ? `${outputBitDepth}-bit` : 'PCM',
+      tone: useDither ? 'enhanced' : 'pure',
+    });
+  }
+
+  // 7. Output Transport (Driver & Buffer) stage
   if (!isExclusive) {
     reasonsWarn.push('Windows Shared Mixer (may resample)');
   }
   if (isBitTruncated) {
     reasonsWarn.push(`Bit depth truncated (${bitDepth}→${outputBitDepth}-bit)`);
   }
-  if (useFades) {
-    reasonsEnhanced.push('Output Fades');
-  }
 
+  const backendLabel = formatBackendLabel(backendKind);
+  const backendBadge =
+    backendKind === 'wasapi-exclusive' ? 'Exclusive' : formatBackendShortBadge(backendKind);
+  const bufStr = formatBufferMs(bufferLength);
+  const transportSub = [
+    bufStr ? `${bufStr} buffer` : '',
+    isExclusive ? 'OS mixer bypassed' : 'OS mixer active (may resample)',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  stages.push({
+    id: 'transport',
+    icon: 'transport',
+    label: backendLabel,
+    subtitle: transportSub,
+    badge: backendBadge,
+    tone: isExclusive ? 'pure' : 'warn',
+    target: 'output',
+  });
+
+  // 8. Hardware Endpoint stage
   const cleanOutputName = outputDeviceName
     .replace(/^(?:Default|Exclusive|WASAPI[^:]*|ASIO|KS)\s*:\s*/i, '')
     .replace(/\s*\[(?:exclusive|shared)\]\s*$/i, '')
     .trim();
-  const outMeta = [
-    outputBitDepth > 0 && !isDsd ? `${outputBitDepth}-bit` : '',
-    formatBufferMs(bufferLength),
-    useFades ? 'Fades On' : '',
-  ]
-    .filter(Boolean)
-    .join(' · ');
-  const backendLabel = formatBackendLabel(backendKind);
-  const backendBadge =
-    backendKind === 'wasapi-exclusive' ? 'Exclusive' : formatBackendShortBadge(backendKind);
 
   stages.push({
     id: 'output',
+    icon: 'output',
     label: cleanOutputName || outputDeviceName,
-    subtitle: outMeta ? `${backendLabel} · ${outMeta}` : backendLabel,
-    badge: backendBadge,
+    subtitle: isExclusive
+      ? 'Direct hardware endpoint'
+      : 'System shared audio endpoint',
+    badge: isExclusive ? 'Direct' : 'Shared',
     tone: isExclusive && !isBitTruncated ? 'pure' : 'warn',
+    target: 'output',
   });
 
   // Overall audiophile verdict

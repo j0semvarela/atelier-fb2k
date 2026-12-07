@@ -87,11 +87,20 @@ export const VolumePopoverContent: React.FC<VolumePopoverContentProps> = React.m
           onClick={() => void player.setBitPerfectVolume()}
           title={
             isBitPerfect
-              ? 'Volume is at 100% (0.00 dB) — Bit-Perfect level'
-              : `Current volume: ${playback.volumeDb.toFixed(2)} dB — Click to lock at 0.00 dB (Bit-Perfect)`
+              ? 'Volume is at 100% (0.00 dB) — Bit-Perfect Unity Gain'
+              : playback.isMuted
+                ? 'Muted — Click to restore 0.00 dB (Bit-Perfect)'
+                : `Current volume: ${playback.volumeDb.toFixed(2)} dB — Click to lock at 0.00 dB (Bit-Perfect)`
           }
         >
-          {isBitPerfect ? '0.00 dB' : `${playback.volumeDb.toFixed(1)} dB`}
+          {isBitPerfect && <span className="bitperfect-dot" aria-hidden="true" />}
+          <span>
+            {isBitPerfect
+              ? '0.00 dB'
+              : playback.isMuted
+                ? 'Muted'
+                : `${playback.volumeDb.toFixed(1)} dB`}
+          </span>
         </button>
       </div>
     );

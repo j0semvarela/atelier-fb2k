@@ -2,7 +2,6 @@ import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import fb from 'foo-webview-sdk';
 import type { Track } from 'foo-webview-sdk';
 import {
-  Activity,
   Disc3,
   ListMusic,
   MessageSquareQuote,
@@ -48,8 +47,9 @@ const ArtworkLightbox = lazy(() =>
 interface NowPlayingViewProps {
   player: PlaybackHookResult;
   cacheVersion: number;
-  onOpenStudioAnalyzer: () => void;
-  onOpenMetadata?: () => void;
+  audioConsoleOpen: boolean;
+  onToggleAudioConsole: () => void;
+  outputPopoverSignal: number;
   onNavigateToArtist?: (artistName: string) => void;
   onNavigateToTrackAlbum?: (track: Track) => void;
   onToast?: (msg: string) => void;
@@ -58,8 +58,9 @@ interface NowPlayingViewProps {
 export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(({
   player,
   cacheVersion,
-  onOpenStudioAnalyzer,
-  onOpenMetadata,
+  audioConsoleOpen,
+  onToggleAudioConsole,
+  outputPopoverSignal,
   onNavigateToArtist,
   onNavigateToTrackAlbum,
   onToast,
@@ -72,6 +73,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(({
   const [isExplicit, setIsExplicit] = useState(false);
   const [trackRating, setTrackRating] = useState<number>(0);
   const [volOpen, setVolOpen] = useState(false);
+  const [outputOpen, setOutputOpen] = useState(false);
   const [volHudVisible, setVolHudVisible] = useState(false);
   const [isZenIdle, setIsZenIdle] = useState(false);
 
@@ -131,6 +133,13 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(({
   }, [sidePanel, volOpen, lightboxOpen, playback.state]);
 
   useDismissable(volOpen, volPopoverRef, () => setVolOpen(false));
+
+  useEffect(() => {
+    if (outputPopoverSignal > 0) {
+      setVolOpen(false);
+      setOutputOpen(true);
+    }
+  }, [outputPopoverSignal]);
 
   // Show transient Volume HUD pill whenever foobar2000 volume changes (skip initial mount)
   useEffect(() => {
@@ -300,7 +309,6 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(({
                 }}
               >
                 <CoverArt
-                  key={coverUrl || 'empty-cover'}
                   src={coverUrl}
                   alt={track?.album || 'Now Playing'}
                   className="np-cover-art"
@@ -395,13 +403,12 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(({
                           outputState={outputState}
                           pillLabel={qualityTierLabel}
                           pillMeta={qualitySpecLabel}
-                          onLockBitPerfectVolume={player.setBitPerfectVolume}
-                          onSetPlaybackOrder={player.setPlaybackOrder}
-                          onToggleStopAfterCurrent={player.toggleStopAfterCurrent}
-                          onSetOutputBufferMs={player.setOutputBufferMs}
-                          onOpenStudioAnalyzer={onOpenStudioAnalyzer}
-                          onOpenMetadata={onOpenMetadata}
-                          onToast={onToast}
+                          isOpen={audioConsoleOpen}
+                          onToggle={() => {
+                            setVolOpen(false);
+                            setOutputOpen(false);
+                            onToggleAudioConsole();
+                          }}
                         />
                       ) : undefined
                     }
@@ -420,17 +427,6 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(({
                       aria-label="Toggle Lyrics"
                     >
                       <MessageSquareQuote size={18} strokeWidth={1.65} />
-                    </button>
-
-                    <button
-                      type="button"
-                      className="np-util-btn"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={onOpenStudioAnalyzer}
-                      title="Studio Analyzer (FFT · LUFS · True Peak · Hi-Res Spectrogram Audit)"
-                      aria-label="Open Studio Analyzer"
-                    >
-                      <Activity size={18} strokeWidth={1.65} />
                     </button>
 
                     <div
@@ -459,9 +455,10 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(({
                       {volOpen && (
                         <VolumePopoverContent
                           player={player}
-                          popoverClassName="output-popover np-vol-popover"
+                          popoverClassName="np-vol-popover"
                           muteBtnClassName="np-vol-icon"
                           sliderClassName="np-vol-slider"
+                          pillAttenuatedClass="is-attenuated"
                         />
                       )}
                     </div>
@@ -471,6 +468,8 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(({
                       outputState={outputState}
                       refreshOutputDevices={refreshOutputDevices}
                       selectOutputDevice={selectOutputDevice}
+                      isOpen={outputOpen}
+                      onOpenChange={setOutputOpen}
                       onToast={onToast}
                     />
 

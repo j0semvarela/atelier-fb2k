@@ -112,12 +112,45 @@ describe('inspectSignalPath', () => {
     expect(report.stages).toHaveLength(0);
   });
 
-  it('verifies Bit-Perfect on 24/96 FLAC with WASAPI Exclusive and unity volume', async () => {
+  it('verifies Bit-Perfect on 24/96 FLAC with WASAPI Exclusive and unity volume across all 8 real stages', async () => {
     const report = await inspectSignalPath(makePlayback(), makeOutput());
     expect(report.verdict).toBe('bit-perfect');
     expect(report.verdictTitle).toBe('Bit-Perfect');
     expect(report.telemetryChips.some((c) => c.label === '24-bit Match')).toBe(true);
     expect(report.telemetryChips.some((c) => c.label === '96 kHz')).toBe(true);
+    expect(report.stages.map((s) => s.icon)).toEqual([
+      'source',
+      'decoder',
+      'replaygain',
+      'dsp',
+      'volume',
+      'dither',
+      'transport',
+      'output',
+    ]);
+    expect(report.stages.find((s) => s.id === 'decoder')?.badge).toBe('64-bit');
+    expect(report.stages.find((s) => s.id === 'dither')?.badge).toBe('24-bit');
+    expect(report.stages.find((s) => s.id === 'transport')?.label).toBe('WASAPI Exclusive');
+    expect(report.stages.find((s) => s.id === 'output')?.badge).toBe('Direct');
+  });
+
+  it('distinguishes lossless 16→24-bit zero-padding from bit-depth truncation', async () => {
+    const pb16 = makePlayback({
+      tech: {
+        codec: 'FLAC',
+        bitDepth: 16,
+        sampleRate: 44100,
+        bitrate: 920,
+        channels: 2,
+        encoding: 'lossless',
+        profile: '',
+      },
+    });
+    const report = await inspectSignalPath(pb16, makeOutput({ bitDepth: 24 }));
+    expect(report.verdict).toBe('bit-perfect');
+    const ditherStage = report.stages.find((s) => s.id === 'dither');
+    expect(ditherStage?.tone).toBe('pure');
+    expect(ditherStage?.subtitle).toContain('16→24-bit zero-padded');
   });
 
   it('flags OS Mixer Active on Windows Shared output', async () => {

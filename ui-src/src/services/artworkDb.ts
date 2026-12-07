@@ -1,7 +1,7 @@
 import type { DynamicPalette } from '@/types/models';
 
 const DB_NAME = 'atelier-cache-v1';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const STORE_ARTWORK = 'artworks';
 const STORE_PALETTES = 'palettes';
 const STORE_WAVEFORMS = 'waveforms';
@@ -37,6 +37,10 @@ function openDb(): Promise<IDBDatabase | null> {
         const db = req.result;
         if (!db.objectStoreNames.contains(STORE_ARTWORK)) {
           db.createObjectStore(STORE_ARTWORK, { keyPath: 'key' });
+        } else if (event.oldVersion > 0 && event.oldVersion < 4) {
+          // One-time upgrade: flush legacy 480px covers so crisp 720px artwork populates cleanly
+          // while preserving 100% of cached palettes and waveforms.
+          req.transaction?.objectStore(STORE_ARTWORK).clear();
         }
         if (!db.objectStoreNames.contains(STORE_PALETTES)) {
           db.createObjectStore(STORE_PALETTES, { keyPath: 'key' });

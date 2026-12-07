@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import fb from 'foo-webview-sdk';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { getModalPortalTarget, useDragSafeBackdrop } from '@/components/ModalShell';
+import { getParentDir } from '@/utils/format';
 
 interface ArtworkLightboxProps {
   isOpen: boolean;
@@ -39,13 +40,6 @@ function guessMime(filename: string): string {
   if (lower.endsWith('.gif')) return 'image/gif';
   if (lower.endsWith('.bmp')) return 'image/bmp';
   return 'image/jpeg';
-}
-
-function getParentDir(path: string | undefined): string {
-  if (!path) return '';
-  const cleaned = path.replace(/^file:\/\/+/i, '');
-  const idx = Math.max(cleaned.lastIndexOf('\\'), cleaned.lastIndexOf('/'));
-  return idx > 0 ? cleaned.slice(0, idx) : '';
 }
 
 function cleanFileLabel(name: string): string {
@@ -107,9 +101,9 @@ export const ArtworkLightbox: React.FC<ArtworkLightboxProps> = React.memo(
         const collected: GalleryItem[] = [];
         const seenIds = new Set<string>();
 
-        // 1) High-res front cover (up to 1600px)
+        // 1) Original uncompressed front cover (maxSize: 0 keeps original resolution)
         try {
-          const frontRes = await fb.artwork.getFb2kUrlByPath(trackPath, 'front', { maxSize: 1600 });
+          const frontRes = await fb.artwork.getFb2kUrlByPath(trackPath, 'front', { maxSize: 0 });
           if (frontRes.success && frontRes.available && frontRes.dataUrl) {
             collected.push({ id: 'embedded-front', label: 'Front Cover', url: frontRes.dataUrl });
             seenIds.add('front');
@@ -134,7 +128,7 @@ export const ArtworkLightbox: React.FC<ArtworkLightboxProps> = React.memo(
               const urlRes = await fb.artwork.getFb2kUrlByPath(
                 trackPath,
                 entry.type as 'back' | 'disc' | 'artist' | 'icon',
-                { maxSize: 1600 },
+                { maxSize: 0 },
               );
               if (!active) return;
               if (urlRes.success && urlRes.available && urlRes.dataUrl) {

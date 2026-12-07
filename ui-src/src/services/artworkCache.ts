@@ -12,18 +12,20 @@ type ArtworkListener = (url: string | null) => void;
 
 /**
  * Single canonical resolution shared across Sidebar, Library Grid, Album Page,
- * Playlists, and Queue Popover. Eliminates 5x redundant cover extractions when
- * switching screens or adjusting the cover size slider.
+ * Playlists, and Queue Popover. 720px delivers crisp 2x Retina detail for cards
+ * and heroes while staying compact (~70–130 KB) and ~1ms to load from IndexedDB.
  */
-export const CANONICAL_COVER_SIZE = 480;
+export const CANONICAL_COVER_SIZE = 720;
+export const NOW_PLAYING_COVER_SIZE = 1400;
 
 const BATCH_DELAY_MS = 22;
 const BATCH_CHUNK_SIZE = 24;
-const MAX_MEM_ENTRIES = 320;
+const MAX_MEM_ENTRIES = 600;
+const MAX_HIRES_MEM_ENTRIES = 20;
 const MAX_CONCURRENT_BLOB_FETCHES = 6;
 const PREWARM_CHUNK_SIZE = 10;
 const PREWARM_INTERVAL_MS = 320;
-const MAX_PREWARM_PER_SESSION = 120;
+const MAX_PREWARM_PER_SESSION = 180;
 
 interface PendingRequest {
   path: string;
@@ -41,7 +43,7 @@ async function fetchUrlAsBlob(url: string): Promise<Blob | null> {
     const resp = await fetch(url, { mode: 'cors' });
     if (resp.ok) {
       const blob = await resp.blob();
-      if (blob.size > 0 && blob.size < 2_500_000) return blob;
+      if (blob.size > 0 && blob.size < 4_500_000) return blob;
     }
   } catch {
     // Fallback to offscreen canvas encode below
@@ -60,7 +62,7 @@ async function fetchUrlAsBlob(url: string): Promise<Blob | null> {
         const ctx = canvas.getContext('2d');
         if (!ctx) return resolve(null);
         ctx.drawImage(img, 0, 0, w, h);
-        canvas.toBlob((blob) => resolve(blob), 'image/webp', 0.88);
+        canvas.toBlob((blob) => resolve(blob), 'image/webp', 0.92);
       } catch {
         resolve(null);
       }
@@ -71,11 +73,16 @@ async function fetchUrlAsBlob(url: string): Promise<Blob | null> {
 }
 
 class ArtworkCacheService {
-  // Ref-counted LRU session memory map: normalizedPath -> objectUrl (or hostUrl fallback) | null
+  // Ref-counted LRU session memory map: canonicalKey -> objectUrl (or hostUrl fallback) | null
   private memCache = new Map<string, string | null>();
+  private hiResCache = new Map<string, string>();
   private refCounts = new Map<string, number>();
   private objectUrls = new Set<string>();
   private decodedUrls = new Set<string>();
+
+  // Album track-path alias map so every track of a known album hits the same cached cover at 0ms
+  private aliasToCanonicalKey = new Map<string, string>();
+  private canonicalPathByKey = new Map<string, string>();
 
   // IndexedDB readiness & known persisted keys
   private idbReadyPromise: Promise<void>;
@@ -143,9 +150,80 @@ class ArtworkCacheService {
     }
   }
 
+  registerAlbumAliases(
+    albums: ReadonlyArray<{
+      title: string;
+      coverTrackPath: string;
+      tracks: ReadonlyArray<{ path: string }>;
+    }>,
+  ): void {
+    const nextAliases = new Map<string, string>();
+    const nextPaths = new Map<string, string>();
+    for (let i = 0; i < albums.length; i++) {
+      const album = albums[i];
+      if (!album.coverTrackPath || album.tracks.length <= 1) continue;
+      const titleLower = (album.title || '').trim().toLowerCase();
+      if (!titleLower || titleLower === 'unknown album') continue;
+
+      const canonKey = normalizeArtworkKey(album.coverTrackPath);
+      nextPaths.set(canonKey, album.coverTrackPath);
+      for (let j = 0; j < album.tracks.length; j++) {
+        const tp = album.tracks[j]?.path;
+        if (!tp) continue;
+        nextAliases.set(normalizeArtworkKey(tp), canonKey);
+      }
+    }
+    this.aliasToCanonicalKey = nextAliases;
+    this.canonicalPathByKey = nextPaths;
+  }
+
+  resolveCanonicalKey(path: string): string {
+    const norm = normalizeArtworkKey(path);
+    return this.aliasToCanonicalKey.get(norm) ?? norm;
+  }
+
+  private resolveCanonicalPath(path: string): string {
+    const canonKey = this.resolveCanonicalKey(path);
+    return this.canonicalPathByKey.get(canonKey) ?? path;
+  }
+
+  private touchHiResLru(key: string, url: string): void {
+    if (this.hiResCache.has(key)) {
+      this.hiResCache.delete(key);
+    }
+    this.hiResCache.set(key, url);
+    while (this.hiResCache.size > MAX_HIRES_MEM_ENTRIES) {
+      const oldestKey = this.hiResCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldUrl = this.hiResCache.get(oldestKey);
+      this.hiResCache.delete(oldestKey);
+      if (oldUrl) {
+        this.decodedUrls.delete(oldUrl);
+        if (this.objectUrls.has(oldUrl)) {
+          this.objectUrls.delete(oldUrl);
+          try {
+            URL.revokeObjectURL(oldUrl);
+          } catch {
+            // Ignore revoke errors
+          }
+        }
+      }
+    }
+  }
+
+  getCachedHighRes(trackPath: string | undefined): string | undefined {
+    if (!trackPath) return undefined;
+    const key = this.resolveCanonicalKey(trackPath);
+    const hit = this.hiResCache.get(key);
+    if (!hit) return undefined;
+    this.hiResCache.delete(key);
+    this.hiResCache.set(key, hit);
+    return hit;
+  }
+
   retain(path: string | undefined): void {
     if (!path) return;
-    const key = normalizeArtworkKey(path);
+    const key = this.resolveCanonicalKey(path);
     this.refCounts.set(key, (this.refCounts.get(key) ?? 0) + 1);
     if (this.memCache.has(key)) {
       const val = this.memCache.get(key) ?? null;
@@ -156,7 +234,7 @@ class ArtworkCacheService {
 
   release(path: string | undefined): void {
     if (!path) return;
-    const key = normalizeArtworkKey(path);
+    const key = this.resolveCanonicalKey(path);
     const next = (this.refCounts.get(key) ?? 0) - 1;
     if (next <= 0) {
       this.refCounts.delete(key);
@@ -178,7 +256,7 @@ class ArtworkCacheService {
 
   getCached(path: string | undefined): string | null | undefined {
     if (!path) return undefined;
-    const key = normalizeArtworkKey(path);
+    const key = this.resolveCanonicalKey(path);
     if (!this.memCache.has(key)) return undefined;
     const val = this.memCache.get(key) ?? null;
     // Refresh recency on hit
@@ -193,7 +271,8 @@ class ArtworkCacheService {
       return () => {};
     }
 
-    const key = normalizeArtworkKey(path);
+    const key = this.resolveCanonicalKey(path);
+    const canonicalPath = this.resolveCanonicalPath(path);
     if (this.memCache.has(key)) {
       const hit = this.memCache.get(key) ?? null;
       this.touchLru(key, hit);
@@ -232,7 +311,7 @@ class ArtworkCacheService {
       // 2) Cache miss -> batch-fetch from foobar2000 host once, create Blob URL & persist to IDB
       let req = this.pending.get(key);
       if (!req) {
-        req = { path, key, listeners: new Set() };
+        req = { path: canonicalPath, key, listeners: new Set() };
         this.pending.set(key, req);
       }
       req.listeners.add(deliver);
@@ -483,12 +562,15 @@ class ArtworkCacheService {
    * Targeted invalidation for modified/re-tagged tracks without wiping the entire library cache.
    */
   invalidatePaths(paths: string[]): void {
-    const keys: string[] = [];
+    const keys = new Set<string>();
     for (let i = 0; i < paths.length; i++) {
       const p = paths[i];
       if (!p) continue;
-      const key = normalizeArtworkKey(p);
-      keys.push(key);
+      keys.add(normalizeArtworkKey(p));
+      keys.add(this.resolveCanonicalKey(p));
+    }
+
+    for (const key of keys) {
       this.persistedKeys.delete(key);
       const url = this.memCache.get(key);
       this.memCache.delete(key);
@@ -503,31 +585,64 @@ class ArtworkCacheService {
           }
         }
       }
+      const hiUrl = this.hiResCache.get(key);
+      this.hiResCache.delete(key);
+      if (hiUrl) {
+        this.decodedUrls.delete(hiUrl);
+        if (this.objectUrls.has(hiUrl)) {
+          this.objectUrls.delete(hiUrl);
+          try {
+            URL.revokeObjectURL(hiUrl);
+          } catch {
+            // Ignore
+          }
+        }
+      }
     }
-    if (keys.length > 0) {
-      void idbDeleteKeys(keys);
+
+    if (keys.size > 0) {
+      void idbDeleteKeys(Array.from(keys));
     }
   }
 
-  async getCurrentHighRes(trackPath?: string, maxSize = 900): Promise<string | null> {
+  async getCurrentHighRes(
+    trackPath?: string,
+    maxSize = NOW_PLAYING_COVER_SIZE,
+  ): Promise<string | null> {
+    const canonKey = trackPath ? this.resolveCanonicalKey(trackPath) : null;
+    if (canonKey) {
+      const hiHit = this.getCachedHighRes(trackPath);
+      if (hiHit) return hiHit;
+    }
+
     if (!fb.isAvailable()) return null;
+    const gen = this.generation;
     try {
-      const res = await fb.artwork.getFb2kUrl('front', { maxSize });
+      // Use path-bound URL when trackPath is known so hiResCache entries stay permanently pinned to this album
+      const res = trackPath
+        ? await fb.artwork.getFb2kUrlByPath(this.resolveCanonicalPath(trackPath), 'front', { maxSize })
+        : await fb.artwork.getFb2kUrl('front', { maxSize });
       if (res.success && res.available && res.dataUrl) {
+        if (canonKey && gen === this.generation) {
+          this.touchHiResLru(canonKey, res.dataUrl);
+        }
         return res.dataUrl;
       }
     } catch {
       // Fallback below
     }
-    if (trackPath) {
+    if (trackPath && canonKey) {
       const cached = this.getCached(trackPath);
       if (cached) return cached;
-      const fromIdb = await this.tryReadFromIdb(normalizeArtworkKey(trackPath));
+      const fromIdb = await this.tryReadFromIdb(canonKey);
       if (fromIdb) return fromIdb;
     }
     try {
       const cur = await fb.artwork.getCurrent('front');
       if (cur.success && cur.available && cur.dataUrl) {
+        if (canonKey && gen === this.generation) {
+          this.touchHiResLru(canonKey, cur.dataUrl);
+        }
         return cur.dataUrl;
       }
     } catch {
@@ -555,6 +670,7 @@ class ArtworkCacheService {
     }
     this.objectUrls.clear();
     this.memCache.clear();
+    this.hiResCache.clear();
     this.decodedUrls.clear();
     this.pending.clear();
     this.idbReadInFlight.clear();

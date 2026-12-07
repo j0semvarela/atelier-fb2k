@@ -73,7 +73,6 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
           {heroCoverUrl && (
             <div className="lib-hero-backdrop" aria-hidden="true">
               <img
-                key={heroCoverUrl}
                 src={heroCoverUrl}
                 alt=""
                 className="lib-hero-backdrop-img"

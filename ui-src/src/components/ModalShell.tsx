@@ -35,7 +35,9 @@ interface ModalShellProps {
   kickerText: string;
   title: string;
   subtitle?: string;
+  headerLeading?: React.ReactNode;
   headerRight?: React.ReactNode;
+  subheader?: React.ReactNode;
   closeAriaLabel?: string;
   children: React.ReactNode;
 }
@@ -49,7 +51,9 @@ export const ModalShell: React.FC<ModalShellProps> = ({
   kickerText,
   title,
   subtitle,
+  headerLeading,
   headerRight,
+  subheader,
   closeAriaLabel = 'Close dialog',
   children,
 }) => {
@@ -84,7 +88,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
 
   return createPortal(
     <div
-      className="lightbox-backdrop"
+      className="modal-backdrop"
       role="dialog"
       aria-modal="true"
       aria-label={ariaLabel}
@@ -93,33 +97,38 @@ export const ModalShell: React.FC<ModalShellProps> = ({
       <div
         ref={cardRef}
         tabIndex={-1}
-        className={cardClassName}
+        className={`modal-card ${cardClassName}`}
         onClick={(e) => e.stopPropagation()}
       >
-        <header className="studio-modal-header">
-          <div className="studio-modal-title-wrap">
-            <div className="studio-modal-kicker">
-              {kickerIcon}
-              <span>{kickerText}</span>
+        <header className={`modal-header ${subheader ? 'has-subheader' : ''}`}>
+          <div className="modal-header-main">
+            {headerLeading}
+            <div className="modal-title-wrap">
+              <div className="modal-kicker">
+                {kickerIcon}
+                <span>{kickerText}</span>
+              </div>
+              <h2 className="modal-title">{title}</h2>
+              {subtitle && <div className="modal-subtitle">{subtitle}</div>}
             </div>
-            <h2 className="studio-modal-track">{title}</h2>
-            {subtitle && <div className="studio-modal-spec">{subtitle}</div>}
           </div>
 
-          <div className="studio-modal-controls">
+          <div className="modal-header-actions">
             {headerRight}
             <button
               type="button"
-              className="liquid-circle-btn sm"
+              className="modal-close-btn"
               onMouseDown={(e) => e.preventDefault()}
               onClick={onClose}
               title="Close (Esc)"
               aria-label={closeAriaLabel}
             >
-              <X size={16} />
+              <X size={16} strokeWidth={1.75} />
             </button>
           </div>
         </header>
+
+        {subheader}
 
         {children}
       </div>

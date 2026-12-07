@@ -1,13 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
 import fb from 'foo-webview-sdk';
-import { FolderOpen, RefreshCw, Save, Tag } from 'lucide-react';
+import { Check, Copy, FolderOpen, RefreshCw, RotateCcw, Save, Tag } from 'lucide-react';
 import type { Track } from '@/types/models';
-import { formatBitrate, formatChannels, formatDuration, formatSampleRate, trackKey } from '@/utils/format';
+import {
+  formatBitrate,
+  formatChannels,
+  formatDuration,
+  formatSampleRate,
+  trackKey,
+} from '@/utils/format';
+import { CoverArt } from '@/components/CoverArt';
 import { ModalShell } from '@/components/ModalShell';
 
 interface MetadataModalProps {
   isOpen: boolean;
   track: Track | null;
+  coverUrl?: string | null;
   onClose: () => void;
   onToast?: (msg: string) => void;
 }
@@ -37,15 +45,16 @@ function extractTagString(tags: Record<string, unknown>, targetKey: string): str
 }
 
 function formatBytes(bytes: number | undefined): string {
-  if (!bytes || bytes <= 0) return '—';
+  if (!bytes || bytes <= 0) return '';
   const mb = bytes / (1024 * 1024);
   return mb >= 100 ? `${mb.toFixed(0)} MB` : `${mb.toFixed(1)} MB`;
 }
 
 export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
-  ({ isOpen, track, onClose, onToast }) => {
+  ({ isOpen, track, coverUrl, onClose, onToast }) => {
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
+    const [copiedPath, setCopiedPath] = useState(false);
     const [initialValues, setInitialValues] = useState<Record<string, string>>({});
     const [values, setValues] = useState<Record<string, string>>({});
     const [techLine, setTechLine] = useState<string>('');
@@ -58,10 +67,12 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
       const tr = trackRef.current;
       if (!isOpen || !tr?.path) {
         setLoading(false);
+        setCopiedPath(false);
         return;
       }
       let active = true;
       setLoading(true);
+      setCopiedPath(false);
       setTechLine('');
 
       const fallback: Record<string, string> = {
@@ -110,7 +121,9 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
             const info = res.info;
             const parts = [
               (info?.codec || tr.codec || '').toUpperCase(),
-              info?.sampleRate ? formatSampleRate(info.sampleRate) : formatSampleRate(tr.sampleRate),
+              info?.sampleRate
+                ? formatSampleRate(info.sampleRate)
+                : formatSampleRate(tr.sampleRate),
               info?.bitrate ? formatBitrate(info.bitrate) : formatBitrate(tr.bitrate),
               info?.channels ? formatChannels(info.channels) : formatChannels(tr.channels),
               formatDuration(info?.duration || tr.duration),
@@ -149,6 +162,25 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
       }
     }
     const dirtyCount = Object.keys(dirtyEntries).length;
+    const filePath = track.absolutePath || track.path;
+
+    const handleCopyPath = () => {
+      if (!filePath || !navigator.clipboard?.writeText) return;
+      void navigator.clipboard
+        .writeText(filePath)
+        .then(() => {
+          setCopiedPath(true);
+          onToast?.('File path copied to clipboard');
+          window.setTimeout(() => setCopiedPath(false), 1800);
+        })
+        .catch(() => {
+          // Ignore clipboard denial
+        });
+    };
+
+    const handleRevert = () => {
+      setValues({ ...initialValues });
+    };
 
     const handleSave = async (e: React.FormEvent) => {
       e.preventDefault();
@@ -180,16 +212,26 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
         onClose={onClose}
         ariaLabel="Track Metadata Inspector"
         cardClassName="metadata-modal-card"
-        kickerIcon={<Tag size={13} />}
-        kickerText="Metadata Inspector & Tag Editor"
+        kickerIcon={<Tag size={12} />}
+        kickerText="Track Tag Editor"
         title={track.title || track.path}
         subtitle={techLine || undefined}
         closeAriaLabel="Close Metadata Inspector"
+        headerLeading={
+          <CoverArt
+            src={coverUrl}
+            path={track.path}
+            alt={track.album || track.title}
+            className="metadata-cover"
+            iconSize={18}
+          />
+        }
         headerRight={
           <button
             type="button"
             className="engine-mini-btn"
-            onClick={() => fb.isAvailable() && void fb.shell.showInExplorer(track.absolutePath || track.path)}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => fb.isAvailable() && void fb.shell.showInExplorer(filePath)}
             title="Show file in Windows Explorer"
           >
             <FolderOpen size={12} />
@@ -200,40 +242,74 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
         <form className="metadata-form" onSubmit={(e) => void handleSave(e)}>
           {loading ? (
             <div className="output-empty">
-              <RefreshCw size={16} className="spin-icon" /> Reading file tags…
+              <RefreshCw size={15} className="spin-icon" /> Reading file tags…
             </div>
           ) : (
             <div className="metadata-grid">
-              {EDITABLE_FIELDS.map((f) => (
-                <label
-                  key={f.key}
-                  className={`metadata-field ${f.key === 'COMMENT' ? 'is-full' : ''}`}
-                >
-                  <span className="metadata-label">{f.label}</span>
-                  <input
-                    type="text"
-                    className="metadata-input"
-                    value={values[f.key] ?? ''}
-                    placeholder={f.placeholder}
-                    onChange={(e) =>
-                      setValues((prev) => ({ ...prev, [f.key]: e.target.value }))
-                    }
-                  />
-                </label>
-              ))}
+              {EDITABLE_FIELDS.map((f) => {
+                const isDirty = (values[f.key] ?? '') !== (initialValues[f.key] ?? '');
+                return (
+                  <label
+                    key={f.key}
+                    className={`metadata-field ${f.key === 'COMMENT' ? 'is-full' : ''}`}
+                  >
+                    <span className={`metadata-label ${isDirty ? 'is-dirty' : ''}`}>{f.label}</span>
+                    <input
+                      type="text"
+                      className={`metadata-input ${isDirty ? 'is-dirty' : ''}`}
+                      value={values[f.key] ?? ''}
+                      placeholder={f.placeholder}
+                      onChange={(e) =>
+                        setValues((prev) => ({ ...prev, [f.key]: e.target.value }))
+                      }
+                    />
+                  </label>
+                );
+              })}
             </div>
           )}
 
-          <div className="metadata-path-bar" title={track.absolutePath || track.path}>
-            {track.absolutePath || track.path}
+          <div className="metadata-path-wrap">
+            <span className="metadata-path-bar" title={filePath}>
+              {filePath}
+            </span>
+            <button
+              type="button"
+              className="metadata-copy-btn"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleCopyPath}
+              title="Copy file path"
+              aria-label="Copy file path"
+            >
+              {copiedPath ? <Check size={12} /> : <Copy size={12} />}
+            </button>
           </div>
 
           <footer className="metadata-footer">
-            <span className="metadata-dirty-note">
-              {dirtyCount > 0 ? `${dirtyCount} unsaved change${dirtyCount > 1 ? 's' : ''}` : 'No changes'}
+            <span className={`metadata-dirty-note ${dirtyCount > 0 ? 'is-dirty' : ''}`}>
+              {dirtyCount > 0
+                ? `${dirtyCount} unsaved change${dirtyCount > 1 ? 's' : ''}`
+                : 'No unsaved changes'}
             </span>
             <div className="metadata-footer-btns">
-              <button type="button" className="btn-secondary-sm" onClick={onClose}>
+              {dirtyCount > 0 && (
+                <button
+                  type="button"
+                  className="btn-ghost-sm"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleRevert}
+                  title="Discard unsaved edits"
+                >
+                  <RotateCcw size={12} />
+                  <span>Revert</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-secondary-sm"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={onClose}
+              >
                 Cancel
               </button>
               <button

@@ -23,9 +23,28 @@
   --glow-3: rgba(56, 56, 62, 0.14);
   --surface-tint: rgba(255, 255, 255, 0.06);
 
-  /* Monochrome Apple Glass Bit-Perfect tokens (zero neon green clash) */
+  /* Monochrome Bit-Perfect & Hi-Res acoustic tokens */
   --bitperfect: #ffffff;
-  --bitperfect-bg: rgba(255, 255, 255, 0.15);
+  --tone-gold: rgba(246, 224, 174, 0.92);
+  --tone-gold-bg: rgba(246, 224, 174, 0.13);
+  --tone-warn: #ebb878;
+  --tone-warn-bg: rgba(235, 184, 120, 0.14);
+
+  /* Live album ambient anchors (overridden inline on .app-shell) */
+  --ambient-top: #242428;
+  --ambient-mid: #1a1a1e;
+  --ambient-bottom: #121215;
+
+  /* Unified Dark-Cinema Matte floating surfaces (subtle live album tint, zero glass blur) */
+  --surface-modal: color-mix(in srgb, var(--ambient-bottom) 38%, #121216);
+  --surface-popover: color-mix(in srgb, var(--ambient-mid) 34%, #131317);
+  --surface-menu: color-mix(in srgb, var(--ambient-mid) 30%, #15151a);
+  --surface-control-track: color-mix(in srgb, var(--ambient-bottom) 24%, #0d0d10);
+  --surface-control-active: color-mix(in srgb, var(--ambient-top) 36%, #202026);
+  --border-floating: rgba(255, 255, 255, 0.09);
+  --border-floating-subtle: rgba(255, 255, 255, 0.065);
+  --shadow-popover: 0 22px 54px rgba(0, 0, 0, 0.72);
+  --shadow-modal: 0 28px 80px rgba(0, 0, 0, 0.78);
 
   --titlebar-h: 52px;
   --playerbar-h: 72px;
@@ -126,8 +145,8 @@ svg {
   width: 136%;
   height: 136%;
   object-fit: cover;
-  filter: blur(92px) saturate(1.64) brightness(0.46);
-  opacity: 0.36;
+  filter: blur(92px) saturate(1.68) brightness(0.48);
+  opacity: 0.46;
   transform: scale(1.04);
   transition: opacity 0.85s ease, filter 0.85s ease;
   animation: appAmbientIn 0.72s cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -138,7 +157,7 @@ svg {
     opacity: 0;
   }
   to {
-    opacity: 0.36;
+    opacity: 0.46;
   }
 }
 
@@ -161,14 +180,14 @@ svg {
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(ellipse 85% 65% at 14% 0%, rgba(255, 255, 255, 0.035) 0%, transparent 72%),
+    radial-gradient(ellipse 85% 65% at 14% 0%, rgba(255, 255, 255, 0.03) 0%, transparent 72%),
     linear-gradient(
-      95deg,
-      rgba(8, 8, 12, 0.56) 0%,
-      rgba(8, 8, 12, 0.74) 32%,
-      rgba(8, 8, 12, 0.82) 100%
+      90deg,
+      rgba(8, 8, 12, 0.58) 0%,
+      rgba(8, 8, 12, 0.64) 50%,
+      rgba(8, 8, 12, 0.6) 100%
     ),
-    linear-gradient(180deg, rgba(8, 8, 12, 0.22) 0%, rgba(8, 8, 12, 0.56) 100%);
+    linear-gradient(180deg, rgba(8, 8, 12, 0.16) 0%, rgba(8, 8, 12, 0.54) 100%);
   transition: background 0.75s ease;
 }
 
@@ -230,11 +249,11 @@ svg {
 /* ==================== Floating Borderless Titlebar (Zero Solid Top Strip) ==================== */
 
 .titlebar {
-  position: absolute;
+  position: fixed;
   top: 0;
   left: 0;
   right: 0;
-  z-index: 40;
+  z-index: 60;
   height: var(--titlebar-h);
   min-height: var(--titlebar-h);
   display: flex;
@@ -626,9 +645,9 @@ svg {
   gap: 2px;
   padding: 6px;
   border-radius: 10px;
-  background: #1c1c21;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.74);
+  background: var(--surface-menu);
+  border: 1px solid var(--border-floating);
+  box-shadow: var(--shadow-popover);
   animation: fadeInFast 0.12s ease;
 }
 
@@ -981,6 +1000,11 @@ svg {
   object-fit: cover;
   opacity: 0;
   transition: opacity 0.22s ease;
+}
+
+.cover-art-prev {
+  position: absolute;
+  inset: 0;
 }
 
 .cover-art-img.is-loaded {

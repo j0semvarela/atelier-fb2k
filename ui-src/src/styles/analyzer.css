@@ -1,59 +1,70 @@
 /* ==========================================================================
-   Live FFT Spectrum Analyzer & Stereo Peak/RMS Meter
+   Frameless Editorial Spectrum Tab (Audio Console) & Studio Meters
    ========================================================================== */
 .spectrum-body {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 11px 12px 12px;
+  gap: clamp(14px, 2vh, 24px);
+  padding: clamp(20px, 2.5vh, 30px) clamp(20px, 1.6vw, 28px) clamp(16px, 2vh, 24px);
 }
 
-.spectrum-meta-row {
+.spectrum-console-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
+  flex-shrink: 0;
 }
 
-.spectrum-badges {
-  display: flex;
-  flex-wrap: wrap;
+.spectrum-console-kicker {
+  display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.46);
 }
 
-.spectrum-pill {
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  color: rgba(255, 255, 255, 0.86);
-  font-size: 10.5px;
-  font-weight: 600;
+.spectrum-clip-flag {
+  color: #ff9c9c;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
-.spectrum-pill.is-hires {
-  background: rgba(255, 255, 255, 0.16);
-  border-color: rgba(255, 255, 255, 0.28);
-  color: #ffffff;
+.spectrum-lufs-block {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  flex-shrink: 0;
 }
 
-.spectrum-pill.is-clip {
-  background: rgba(255, 96, 96, 0.22);
-  border-color: rgba(255, 110, 110, 0.45);
-  color: #ff9c9c;
-  letter-spacing: 0.04em;
+.spectrum-lufs-readout {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: clamp(26px, 2.2vw, 34px);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.08;
+  color: rgba(255, 255, 255, 0.96);
+  font-variant-numeric: tabular-nums;
 }
 
-.spectrum-canvas-box {
+.spectrum-lufs-unit {
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.spectrum-canvas-stage {
   position: relative;
   width: 100%;
-  height: 158px;
-  border-radius: 12px;
-  background: rgba(0, 0, 0, 0.28);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  flex: 1 1 200px;
+  min-height: 176px;
+  max-height: 440px;
+  background: transparent;
   overflow: hidden;
 }
 
@@ -63,40 +74,49 @@
   height: 100%;
 }
 
-.spectrum-meter-box {
+.spectrum-ledger {
+  margin: auto 0 0;
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 9px 11px 7px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-top: 1px solid var(--border-floating-subtle);
+  flex-shrink: 0;
 }
 
-.spectrum-meter-head {
+.spectrum-ledger-row {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  font-size: 10px;
+  gap: 12px;
+  padding: clamp(9px, 1.15vh, 13px) 0;
+  border-bottom: 1px solid var(--border-floating-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.spectrum-ledger-row dt {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.46);
+}
+
+.spectrum-ledger-row dd {
+  margin: 0;
+  font-size: 12.5px;
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.54);
-  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.9);
+  text-align: right;
 }
 
-.spectrum-meter-canvas {
-  display: block;
-  width: 100%;
-  height: 44px;
+.spectrum-ledger-row.is-warn dd {
+  color: #ff9c9c;
+}
+
+.spectrum-ledger-row dd.is-hires {
+  color: var(--tone-gold);
 }
 
 
-/* ==================== Phase 2: Studio Meters, Audio Engine & Hi-Res Auditor ==================== */
-
-.engine-order-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 5px;
-}
+/* ==================== Audio Engine Components ==================== */
 
 .engine-collapse-head {
   display: flex;
@@ -113,27 +133,34 @@
 .engine-collapse-meta {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-size: 11px;
-  color: var(--text-muted);
+  gap: 5px;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.46);
   font-variant-numeric: tabular-nums;
+}
+
+.engine-collapse-meta.is-value {
+  color: rgba(255, 255, 255, 0.84);
+  font-weight: 500;
 }
 
 .engine-comp-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
   padding-top: 4px;
 }
 
 .engine-comp-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 5px 8px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.04);
-  font-size: 11.5px;
+  gap: 9px;
+  padding: 6px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+  font-size: 12px;
+}
+
+.engine-comp-row:last-child {
+  border-bottom: none;
 }
 
 .engine-comp-dot {
@@ -144,8 +171,8 @@
 }
 
 .engine-comp-dot.is-ok {
-  background: #8fd3ff;
-  box-shadow: 0 0 6px rgba(143, 211, 255, 0.55);
+  background: var(--tone-gold);
+  box-shadow: 0 0 6px rgba(246, 224, 174, 0.45);
 }
 
 .engine-comp-dot.is-miss {
@@ -170,104 +197,12 @@
 .spectrum-head-actions {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-}
-
-.spectrum-body.is-expanded {
-  padding: 0;
-  gap: 14px;
-}
-
-.spectrum-canvas-box.is-expanded {
-  height: 232px;
-}
-
-.studio-kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.studio-kpi-card {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 7px 9px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.045);
-  min-width: 0;
-}
-
-.studio-kpi-card.is-warn {
-  background: rgba(255, 118, 118, 0.14);
-  box-shadow: inset 0 0 0 1px rgba(255, 132, 132, 0.34);
-}
-
-.studio-kpi-label {
-  font-size: 9.5px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.46);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.studio-kpi-val {
-  font-size: 12px;
-  font-weight: 700;
-  color: #ffffff;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.studio-kpi-card.is-warn .studio-kpi-val {
-  color: #ff9c9c;
-}
-
-.phase-meter-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-}
-
-.phase-label {
-  font-size: 10px;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.5);
-  min-width: 34px;
-}
-
-.phase-scale {
-  font-size: 9px;
-  color: rgba(255, 255, 255, 0.34);
-  font-variant-numeric: tabular-nums;
-}
-
-.phase-meter-canvas {
-  flex: 1;
-  min-width: 60px;
-  height: 11px;
-  display: block;
-}
-
-.phase-val {
-  font-size: 10px;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.78);
-  font-variant-numeric: tabular-nums;
-  min-width: 34px;
-  text-align: right;
+  gap: 12px;
+  flex-shrink: 0;
 }
 
 /* ==========================================================================
-   Full-Stage Studio Analyzer (2-Column Editorial Mastering Suite · Zero Boxes)
+   Full-Stage Spectral Audit Lab (2-Column Editorial Forensic Suite · Zero Boxes)
    ========================================================================== */
 .studio-stage-overlay {
   position: fixed;
@@ -275,9 +210,7 @@
   z-index: 260;
   display: flex;
   justify-content: center;
-  background: rgba(6, 7, 10, 0.88);
-  backdrop-filter: blur(28px) saturate(1.25);
-  -webkit-backdrop-filter: blur(28px) saturate(1.25);
+  background: rgba(7, 7, 10, 0.94);
   overflow: hidden;
   animation: fadeInFast 0.18s ease;
 }
@@ -508,13 +441,16 @@
   color: rgba(255, 255, 255, 0.56);
 }
 
-.dossier-verdict.is-authentic-hires .dossier-verdict-kicker,
+.dossier-verdict.is-authentic-hires .dossier-verdict-kicker {
+  color: var(--tone-gold);
+}
+
 .dossier-verdict.is-clean-lossless .dossier-verdict-kicker {
-  color: rgba(168, 222, 255, 0.9);
+  color: rgba(255, 255, 255, 0.78);
 }
 
 .dossier-verdict.is-upsampled .dossier-verdict-kicker {
-  color: #f4c884;
+  color: var(--tone-warn);
 }
 
 .dossier-verdict.is-suspected-transcode .dossier-verdict-kicker {
@@ -526,7 +462,9 @@
   font-size: clamp(22px, 1.9vw, 30px);
   font-weight: 700;
   letter-spacing: -0.025em;
-  line-height: 1.16;
+  line-height: 1.22;
+  padding-bottom: 0.08em;
+  margin-bottom: -0.08em;
   color: rgba(255, 255, 255, 0.96);
 }
 
@@ -537,35 +475,10 @@
   color: rgba(255, 255, 255, 0.52);
 }
 
-/* Live Loudness Hero (Spectrum Tab) */
-.dossier-lufs-hero {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
 .dossier-section-label {
   font-size: 11px;
   font-weight: 600;
   color: rgba(255, 255, 255, 0.44);
-}
-
-.dossier-lufs-value {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
-  font-size: clamp(28px, 2.5vw, 38px);
-  font-weight: 600;
-  letter-spacing: -0.03em;
-  line-height: 1.08;
-  color: rgba(255, 255, 255, 0.96);
-  font-variant-numeric: tabular-nums;
-}
-
-.dossier-lufs-unit {
-  font-size: 13px;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.42);
 }
 
 /* Sleek Hairline Gauge (Bandwidth Integrity / Live LUFS) */
@@ -605,11 +518,11 @@
 }
 
 .dossier-gauge-fill.is-authentic-hires {
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.84) 0%, rgba(168, 222, 255, 0.96) 100%);
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.86) 0%, var(--tone-gold) 100%);
 }
 
 .dossier-gauge-fill.is-upsampled {
-  background: #f4c884;
+  background: var(--tone-warn);
 }
 
 .dossier-gauge-fill.is-suspected-transcode {
@@ -666,18 +579,10 @@
   color: #ff9c9c;
 }
 
-.dossier-ledger-row dd.is-hires-text {
-  color: rgba(168, 222, 255, 0.92);
-}
-
 .dossier-dd-tag {
   font-size: 10.5px;
   font-weight: 600;
   color: rgba(255, 255, 255, 0.44);
-}
-
-.dossier-dd-tag.is-warn {
-  color: #ff9c9c;
 }
 
 /* 5-Band Tonal Balance Signature (Spectral Audit Dossier) */
@@ -723,29 +628,6 @@
   color: rgba(255, 255, 255, 0.44);
 }
 
-/* Integrated Stereo L/R & Phase inside Live Dossier */
-.dossier-meters {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.dossier-meters-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 11px;
-  font-weight: 500;
-  color: rgba(255, 255, 255, 0.44);
-}
-
-.dossier-phase-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding-top: 4px;
-}
-
 .dossier-footer {
   margin-top: auto;
   padding-top: 4px;
@@ -783,39 +665,6 @@
   font-weight: 500;
   color: rgba(255, 255, 255, 0.44);
   font-variant-numeric: tabular-nums;
-}
-
-.studio-viz-meta {
-  font-size: 11px;
-  font-weight: 500;
-  color: rgba(255, 255, 255, 0.36);
-}
-
-/* Clean Borderless Sub-View Switch (Response / Spectrogram) */
-.studio-sub-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 16px;
-}
-
-.studio-sub-btn {
-  padding: 2px 0;
-  border: none;
-  background: transparent;
-  font-size: 12px;
-  font-weight: 500;
-  color: rgba(255, 255, 255, 0.4);
-  cursor: pointer;
-  transition: color 0.16s ease;
-}
-
-.studio-sub-btn:hover {
-  color: rgba(255, 255, 255, 0.82);
-}
-
-.studio-sub-btn.is-active {
-  color: rgba(255, 255, 255, 0.96);
-  font-weight: 600;
 }
 
 .studio-viz-canvas-wrap {
@@ -891,10 +740,4 @@
   .studio-viz-canvas-wrap {
     min-height: 280px;
   }
-}
-
-.spectrogram-canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
 }

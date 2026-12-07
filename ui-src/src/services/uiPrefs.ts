@@ -2,10 +2,14 @@ import { useSyncExternalStore } from 'react';
 import fb from 'foo-webview-sdk';
 import { readJson, readStorage, writeJson } from '@/utils/storage';
 
+import type { ViewTab } from '@/types/models';
+
 export type ThemeMode = 'liquid-dark' | 'oled-black' | 'mica';
+export type StartupView = ViewTab;
 
 export interface UiPreferences {
   themeMode: ThemeMode;
+  startupView: StartupView;
   showRatings: boolean;
   taskbarProgress: boolean;
 }
@@ -16,11 +20,16 @@ const HOST_CONFIG_KEY = 'atelier.uiPrefs';
 
 const DEFAULT_PREFS: UiPreferences = {
   themeMode: 'liquid-dark',
+  startupView: 'library',
   showRatings: false,
   taskbarProgress: true,
 };
 
 const listeners = new Set<() => void>();
+
+function sanitizeStartupView(raw: unknown): StartupView {
+  return raw === 'playlists' || raw === 'now-playing' ? raw : 'library';
+}
 
 function sanitizePrefs(raw: Partial<UiPreferences> | null | undefined, legacyRatings = false): UiPreferences {
   if (!raw || typeof raw !== 'object') {
@@ -29,6 +38,7 @@ function sanitizePrefs(raw: Partial<UiPreferences> | null | undefined, legacyRat
   return {
     themeMode:
       raw.themeMode === 'oled-black' || raw.themeMode === 'mica' ? raw.themeMode : 'liquid-dark',
+    startupView: sanitizeStartupView(raw.startupView),
     showRatings: raw.showRatings !== undefined ? Boolean(raw.showRatings) : legacyRatings,
     taskbarProgress: raw.taskbarProgress !== false,
   };
@@ -62,6 +72,7 @@ function persistPrefs(next: UiPreferences): void {
   if (fb.isAvailable()) {
     void fb.config.set(HOST_CONFIG_KEY, {
       themeMode: next.themeMode,
+      startupView: next.startupView,
       showRatings: next.showRatings,
       taskbarProgress: next.taskbarProgress,
     });
@@ -83,6 +94,7 @@ if (typeof window !== 'undefined' && fb.isAvailable()) {
       const hydrated = sanitizePrefs(res.value as Partial<UiPreferences>);
       if (
         hydrated.themeMode !== currentPrefs.themeMode ||
+        hydrated.startupView !== currentPrefs.startupView ||
         hydrated.showRatings !== currentPrefs.showRatings ||
         hydrated.taskbarProgress !== currentPrefs.taskbarProgress
       ) {
@@ -101,6 +113,7 @@ export function updateUiPrefs(patch: Partial<UiPreferences>): void {
   const next: UiPreferences = { ...currentPrefs, ...patch };
   if (
     next.themeMode === currentPrefs.themeMode &&
+    next.startupView === currentPrefs.startupView &&
     next.showRatings === currentPrefs.showRatings &&
     next.taskbarProgress === currentPrefs.taskbarProgress
   ) {
@@ -123,8 +136,16 @@ export function setThemeMode(mode: ThemeMode): void {
   updateUiPrefs({ themeMode: mode });
 }
 
+export function setStartupView(view: StartupView): void {
+  updateUiPrefs({ startupView: view });
+}
+
 export function setTaskbarProgress(enabled: boolean): void {
   updateUiPrefs({ taskbarProgress: enabled });
+}
+
+export function getInitialStartupView(): StartupView {
+  return currentPrefs.startupView;
 }
 
 function subscribe(listener: () => void): () => void {

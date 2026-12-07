@@ -27,10 +27,11 @@ import { usePersistedState } from '@/utils/storage';
 import { clamp } from '@/utils/math';
 import { Titlebar } from '@/components/Titlebar';
 import { Sidebar } from '@/components/Sidebar';
+import { AudioConsole, type AudioConsoleTab } from '@/components/AudioConsole';
 import { LibraryView } from '@/components/LibraryView';
 import { AlbumDetailPanel } from '@/components/AlbumDetailPanel';
 import { PlayerBar } from '@/components/PlayerBar';
-import { useUiPrefs } from '@/services/uiPrefs';
+import { getInitialStartupView, useUiPrefs } from '@/services/uiPrefs';
 import { useWindowsIntegration } from '@/services/windowsIntegration';
 
 const loadNowPlayingView = () =>
@@ -62,7 +63,7 @@ const sanitizeCoverSize = (v: unknown): number =>
   clamp(typeof v === 'number' ? v : 216, 156, 284);
 
 export const App: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<ViewTab>('library');
+  const [activeTab, setActiveTab] = useState<ViewTab>(() => getInitialStartupView());
   const [sidebarOpen, setSidebarOpen] = usePersistedState('atelier.sidebarOpen', true, sanitizeBool);
   const [sidebarMode, setSidebarMode] = usePersistedState<SidebarMode>(
     'atelier.sidebarMode',
@@ -83,6 +84,9 @@ export const App: React.FC = () => {
   const [studioOpen, setStudioOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [metadataOpen, setMetadataOpen] = useState(false);
+  const [audioConsoleOpen, setAudioConsoleOpen] = useState(false);
+  const [audioConsoleTab, setAudioConsoleTab] = useState<AudioConsoleTab>('signal');
+  const [outputPopoverSignal, setOutputPopoverSignal] = useState(0);
   const [sidebarSearchSignal, setSidebarSearchSignal] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -141,6 +145,8 @@ export const App: React.FC = () => {
     setSelectedAlbumId,
     activeFilter,
     setActiveFilter,
+    audioConsoleOpen,
+    setAudioConsoleOpen,
     anyModalOpen,
   });
 
@@ -235,6 +241,9 @@ export const App: React.FC = () => {
   const handleCloseSettings = useCallback(() => setSettingsOpen(false), []);
   const handleOpenMetadata = useCallback(() => setMetadataOpen(true), []);
   const handleCloseMetadata = useCallback(() => setMetadataOpen(false), []);
+  const handleToggleAudioConsole = useCallback(() => setAudioConsoleOpen((v) => !v), []);
+  const handleCloseAudioConsole = useCallback(() => setAudioConsoleOpen(false), []);
+  const handleRequestOutputPopover = useCallback(() => setOutputPopoverSignal((n) => n + 1), []);
 
   const handleNavigateToArtist = useCallback((artistName: string) => {
     const clean = artistName.trim();
@@ -304,13 +313,19 @@ export const App: React.FC = () => {
   );
   const shellAmbientUrl =
     hasAlbumTheme && selectedAlbumCoverUrl ? selectedAlbumCoverUrl : player.coverUrl;
-  const shellStyle = hasAlbumTheme
-    ? ({
-        '--album-shell-top': albumTheme.canvasTop,
-        '--album-shell-mid': albumTheme.canvasMid,
-        '--album-shell-bottom': albumTheme.canvasBottom,
-      } as React.CSSProperties)
-    : undefined;
+  const activePalette = hasAlbumTheme ? albumTheme : player.palette;
+  const shellStyle = {
+    '--ambient-top': activePalette.canvasTop,
+    '--ambient-mid': activePalette.canvasMid,
+    '--ambient-bottom': activePalette.canvasBottom,
+    ...(hasAlbumTheme
+      ? {
+          '--album-shell-top': albumTheme.canvasTop,
+          '--album-shell-mid': albumTheme.canvasMid,
+          '--album-shell-bottom': albumTheme.canvasBottom,
+        }
+      : {}),
+  } as React.CSSProperties;
 
   const showPlayerBar = activeTab !== 'now-playing' && Boolean(player.playback.track);
 
@@ -431,6 +446,26 @@ export const App: React.FC = () => {
               )}
             </main>
           </div>
+
+          {activeTab !== 'now-playing' && (
+            <AudioConsole
+              isOpen={audioConsoleOpen}
+              variant="docked"
+              activeTab={audioConsoleTab}
+              onTabChange={setAudioConsoleTab}
+              playback={player.playback}
+              outputState={player.outputState}
+              onClose={handleCloseAudioConsole}
+              onLockBitPerfectVolume={player.setBitPerfectVolume}
+              onSetPlaybackOrder={player.setPlaybackOrder}
+              onToggleStopAfterCurrent={player.toggleStopAfterCurrent}
+              onSetOutputBufferMs={player.setOutputBufferMs}
+              onOpenStudioAnalyzer={handleOpenStudioAnalyzer}
+              onOpenMetadata={handleOpenMetadata}
+              onOpenOutputDevice={handleRequestOutputPopover}
+              onToast={showToast}
+            />
+          )}
         </div>
 
         {activeTab === 'now-playing' && (
@@ -439,13 +474,34 @@ export const App: React.FC = () => {
               <NowPlayingView
                 player={player}
                 cacheVersion={library.cacheVersion}
-                onOpenStudioAnalyzer={handleOpenStudioAnalyzer}
-                onOpenMetadata={handleOpenMetadata}
+                audioConsoleOpen={audioConsoleOpen}
+                onToggleAudioConsole={handleToggleAudioConsole}
+                outputPopoverSignal={outputPopoverSignal}
                 onNavigateToArtist={handleNavigateToArtist}
                 onNavigateToTrackAlbum={handleNavigateToTrackAlbum}
                 onToast={showToast}
               />
             </Suspense>
+            <AudioConsole
+              isOpen={audioConsoleOpen}
+              variant="now-playing"
+              activeTab={audioConsoleTab}
+              onTabChange={setAudioConsoleTab}
+              playback={player.playback}
+              outputState={player.outputState}
+              onClose={handleCloseAudioConsole}
+              onLockBitPerfectVolume={player.setBitPerfectVolume}
+              onSetPlaybackOrder={player.setPlaybackOrder}
+              onToggleStopAfterCurrent={player.toggleStopAfterCurrent}
+              onSetOutputBufferMs={player.setOutputBufferMs}
+              onOpenStudioAnalyzer={handleOpenStudioAnalyzer}
+              onOpenMetadata={handleOpenMetadata}
+              onOpenOutputDevice={() => {
+                setAudioConsoleOpen(false);
+                handleRequestOutputPopover();
+              }}
+              onToast={showToast}
+            />
           </div>
         )}
 
@@ -453,10 +509,11 @@ export const App: React.FC = () => {
           <PlayerBar
             player={player}
             cacheVersion={library.cacheVersion}
+            audioConsoleOpen={audioConsoleOpen}
+            onToggleAudioConsole={handleToggleAudioConsole}
+            outputPopoverSignal={outputPopoverSignal}
             onOpenNowPlaying={handleOpenNowPlaying}
-            onOpenStudioAnalyzer={handleOpenStudioAnalyzer}
             onOpenSettings={handleOpenSettings}
-            onOpenMetadata={handleOpenMetadata}
             onToast={showToast}
           />
         )}
@@ -489,6 +546,7 @@ export const App: React.FC = () => {
             <MetadataModal
               isOpen={metadataOpen}
               track={player.playback.track}
+              coverUrl={player.coverUrl}
               onClose={handleCloseMetadata}
               onToast={showToast}
             />

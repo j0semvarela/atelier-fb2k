@@ -1,8 +1,9 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import fb from 'foo-webview-sdk';
 import type { Track } from 'foo-webview-sdk';
 import {
   ListOrdered,
+  Play,
   Settings,
   Trash2,
   X,
@@ -31,25 +32,26 @@ import {
 interface PlayerBarProps {
   player: PlaybackHookResult;
   cacheVersion: number;
+  audioConsoleOpen: boolean;
+  onToggleAudioConsole: () => void;
+  outputPopoverSignal: number;
   onOpenNowPlaying: () => void;
-  onOpenStudioAnalyzer: () => void;
   onOpenSettings: () => void;
-  onOpenMetadata: () => void;
   onToast?: (msg: string) => void;
 }
 
 export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
   player,
   cacheVersion,
+  audioConsoleOpen,
+  onToggleAudioConsole,
+  outputPopoverSignal,
   onOpenNowPlaying,
-  onOpenStudioAnalyzer,
   onOpenSettings,
-  onOpenMetadata,
   onToast,
 }) => {
   const { playback, coverUrl, outputState, refreshOutputDevices, selectOutputDevice } = player;
   const [outputOpen, setOutputOpen] = useState(false);
-  const [signalOpen, setSignalOpen] = useState(false);
   const [queueOpen, setQueueOpen] = useState(false);
   const [volumeOpen, setVolumeOpen] = useState(false);
 
@@ -73,20 +75,16 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
   const handleOutputOpenChange = useCallback((next: boolean) => {
     if (next) {
       setQueueOpen(false);
-      setSignalOpen(false);
       setVolumeOpen(false);
     }
     setOutputOpen(next);
   }, []);
 
-  const handleSignalOpenChange = useCallback((next: boolean) => {
-    if (next) {
-      setQueueOpen(false);
-      setOutputOpen(false);
-      setVolumeOpen(false);
+  useEffect(() => {
+    if (outputPopoverSignal > 0) {
+      handleOutputOpenChange(true);
     }
-    setSignalOpen(next);
-  }, []);
+  }, [outputPopoverSignal, handleOutputOpenChange]);
 
   const handleVolumeWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     stepVolume(playback, player.setVolume, e.deltaY < 0 ? 2 : -2);
@@ -165,7 +163,6 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
             onClick={() => {
               setQueueOpen(false);
               setOutputOpen(false);
-              setSignalOpen(false);
               setVolumeOpen((v) => !v);
             }}
             title={`Volume: ${playback.isMuted ? 'Muted' : `${Math.round(playback.volume)}% (${isBitPerfectVol ? '0.00' : playback.volumeDb.toFixed(1)} dB)`} · Scroll to adjust`}
@@ -193,7 +190,6 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
               setOutputOpen(false);
-              setSignalOpen(false);
               setVolumeOpen(false);
               setQueueOpen((v) => !v);
             }}
@@ -209,18 +205,56 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
           {queueOpen && (
             <div className="output-popover queue-popover" role="dialog" aria-label="Up Next">
               <div className="output-popover-header">
-                <span>Up Next</span>
+                <div className="output-popover-heading">
+                  <div className="output-popover-title">Up Next</div>
+                  <div className="output-popover-sub">
+                    {queueItems.length > 0
+                      ? `${queueItems.length} queued · ${upcomingTracks.length} upcoming`
+                      : upcomingTracks.length > 0
+                        ? `${upcomingTracks.length} upcoming in playlist`
+                        : 'Playback queue'}
+                  </div>
+                </div>
                 {queueItems.length > 0 && (
                   <button
                     type="button"
-                    className="np-text-btn"
+                    className="queue-clear-btn"
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => void handleClearQueue()}
                   >
                     <Trash2 size={12} />
-                    <span>Clear queue ({queueItems.length})</span>
+                    <span>Clear</span>
                   </button>
                 )}
               </div>
+
+              {playback.track && (
+                <div className="queue-now-strip">
+                  <CoverArt
+                    src={coverUrl}
+                    path={playback.track.path}
+                    cacheVersion={cacheVersion}
+                    alt={playback.track.title}
+                    className="queue-pop-thumb"
+                    iconSize={13}
+                  />
+                  <div className="queue-pop-meta">
+                    <div className="queue-now-title">{playback.track.title}</div>
+                    <div className="queue-pop-sub">
+                      {playback.track.artist || 'Unknown Artist'}
+                    </div>
+                  </div>
+                  {playback.state === 'playing' ? (
+                    <span className="eq-bars" aria-label="Playing">
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                  ) : (
+                    <span className="queue-now-state">Paused</span>
+                  )}
+                </div>
+              )}
 
               <div className="queue-popover-scroll">
                 {queueItems.length > 0 && (
@@ -236,13 +270,25 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
                           void showNativeContextMenu([item]);
                         }}
                       >
-                        <CoverArt
-                          path={item.path}
-                          cacheVersion={cacheVersion}
-                          alt={item.title}
-                          className="queue-pop-thumb"
-                          iconSize={13}
-                        />
+                        <button
+                          type="button"
+                          className="queue-thumb-play"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => fb.isAvailable() && void fb.queue.playNow(item.queueIndex)}
+                          title={`Play ${item.title}`}
+                          aria-label={`Play ${item.title}`}
+                        >
+                          <CoverArt
+                            path={item.path}
+                            cacheVersion={cacheVersion}
+                            alt={item.title}
+                            className="queue-pop-thumb"
+                            iconSize={13}
+                          />
+                          <span className="queue-thumb-overlay" aria-hidden="true">
+                            <Play size={11} fill="currentColor" />
+                          </span>
+                        </button>
                         <div className="queue-pop-meta">
                           <div className="queue-pop-title">{item.title}</div>
                           <div className="queue-pop-sub">{item.artist}</div>
@@ -251,6 +297,8 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
                           type="button"
                           className="queue-pop-remove"
                           title="Remove from queue"
+                          aria-label={`Remove ${item.title} from queue`}
+                          onMouseDown={(e) => e.preventDefault()}
                           onClick={(e) => {
                             e.stopPropagation();
                             void removeQueueItem(item.queueIndex);
@@ -273,27 +321,40 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
                       const key = tr.path
                         ? trackKey({ path: tr.path, subsong: tr.subsong ?? 0 })
                         : `${idx}`;
+                      const playRow = () => {
+                        if (fb.isAvailable()) {
+                          void fb.playlist.playTrack(playingPlaylistIdx, rowIdx);
+                        }
+                      };
                       return (
                         <div
                           key={`up-${key}-${rowIdx}`}
                           className="queue-pop-row"
-                          onDoubleClick={() => {
-                            if (fb.isAvailable()) {
-                              void fb.playlist.playTrack(playingPlaylistIdx, rowIdx);
-                            }
-                          }}
+                          onDoubleClick={playRow}
                           onContextMenu={(e) => {
                             e.preventDefault();
                             if (tr.path) void showNativeContextMenu([tr as Track]);
                           }}
                         >
-                          <CoverArt
-                            path={tr.path}
-                            cacheVersion={cacheVersion}
-                            alt={tr.title || ''}
-                            className="queue-pop-thumb"
-                            iconSize={13}
-                          />
+                          <button
+                            type="button"
+                            className="queue-thumb-play"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={playRow}
+                            title={`Play ${tr.title || tr.path}`}
+                            aria-label={`Play ${tr.title || tr.path}`}
+                          >
+                            <CoverArt
+                              path={tr.path}
+                              cacheVersion={cacheVersion}
+                              alt={tr.title || ''}
+                              className="queue-pop-thumb"
+                              iconSize={13}
+                            />
+                            <span className="queue-thumb-overlay" aria-hidden="true">
+                              <Play size={11} fill="currentColor" />
+                            </span>
+                          </button>
                           <div className="queue-pop-meta">
                             <div className="queue-pop-title">{tr.title || tr.path}</div>
                             <div className="queue-pop-sub">{tr.artist || 'Unknown Artist'}</div>
@@ -309,20 +370,18 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
           )}
         </div>
 
-        {/* Live Audio Signal Path Inspector (Bit-Perfect Verifier) */}
+        {/* Docked Atmospheric Audio Console Trigger */}
         <SignalPathPopover
           variant="bar"
           playback={playback}
           outputState={outputState}
-          isOpen={signalOpen}
-          onOpenChange={handleSignalOpenChange}
-          onLockBitPerfectVolume={player.setBitPerfectVolume}
-          onSetPlaybackOrder={player.setPlaybackOrder}
-          onToggleStopAfterCurrent={player.toggleStopAfterCurrent}
-          onSetOutputBufferMs={player.setOutputBufferMs}
-          onOpenStudioAnalyzer={onOpenStudioAnalyzer}
-          onOpenMetadata={onOpenMetadata}
-          onToast={onToast}
+          isOpen={audioConsoleOpen}
+          onToggle={() => {
+            setQueueOpen(false);
+            setOutputOpen(false);
+            setVolumeOpen(false);
+            onToggleAudioConsole();
+          }}
         />
 
         {/* Shared Safe Audio Output Device Popover */}

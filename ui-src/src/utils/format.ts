@@ -83,6 +83,20 @@ export function trackToContextHandle(track: Pick<Track, 'path' | 'subsong'>): { 
   return { path: track.path, subsong: track.subsong ?? 0 };
 }
 
+/** Normalizes foobar2000 output buffer values (seconds when < 50, milliseconds otherwise) to integer ms. */
+export function normalizeBufferMs(raw: number | undefined | null): number {
+  if (!raw || !Number.isFinite(raw) || raw <= 0) return 0;
+  return raw < 50 ? Math.round(raw * 1000) : Math.round(raw);
+}
+
+/** Extracts the parent directory path (stripped of `file://` prefix) for a track or file path. */
+export function getParentDir(path: string | undefined): string {
+  if (!path) return '';
+  const cleaned = path.replace(/^file:\/\/+/i, '');
+  const idx = Math.max(cleaned.lastIndexOf('\\'), cleaned.lastIndexOf('/'));
+  return idx > 0 ? cleaned.slice(0, idx) : '';
+}
+
 export const LOSSLESS_CODEC_RE =
   /FLAC|ALAC|WAV|PCM|AIFF|DSD|DSF|DFF|SACD|WV|WAVPACK|APE|MONKEY|TAK|TTA|SHN/i;
 export const DSD_CODEC_RE = /DSD|DSF|DFF|SACD|DST/i;

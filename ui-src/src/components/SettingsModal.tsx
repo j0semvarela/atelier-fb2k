@@ -1,19 +1,27 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import fb from 'foo-webview-sdk';
 import {
+  Check,
+  ChevronRight,
   Keyboard,
   Palette,
   PictureInPicture2,
+  RotateCw,
   Settings,
   Sliders,
   Tag,
   Trash2,
+  Wrench,
 } from 'lucide-react';
 import { ModalShell } from '@/components/ModalShell';
+import { SegmentedControl, ToggleSwitch } from '@/components/FloatingControls';
 import {
   setShowRatings,
+  setStartupView,
   setTaskbarProgress,
   setThemeMode,
   useUiPrefs,
+  type StartupView,
   type ThemeMode,
 } from '@/services/uiPrefs';
 import { setScrubberMode, useScrubberMode } from '@/services/scrubberPrefs';
@@ -31,213 +39,381 @@ interface SettingsModalProps {
   onToast?: (msg: string) => void;
 }
 
-const THEME_OPTIONS: Array<{ value: ThemeMode; label: string }> = [
-  { value: 'liquid-dark', label: 'Obsidian Matte' },
-  { value: 'oled-black', label: 'OLED Black' },
-  { value: 'mica', label: 'Win 11 Mica' },
+type SettingsTab = 'interface' | 'tools' | 'shortcuts';
+
+const THEME_OPTIONS: Array<{
+  value: ThemeMode;
+  label: string;
+  caption: string;
+  swatchClass: string;
+}> = [
+  {
+    value: 'liquid-dark',
+    label: 'Obsidian Matte',
+    caption: 'Solid cinema dark',
+    swatchClass: 'is-obsidian',
+  },
+  {
+    value: 'oled-black',
+    label: 'OLED Black',
+    caption: 'Pure #000 canvas',
+    swatchClass: 'is-oled',
+  },
+  {
+    value: 'mica',
+    label: 'Win 11 Mica',
+    caption: 'Desktop tint',
+    swatchClass: 'is-mica',
+  },
 ];
 
-const SHORTCUTS: Array<{ keys: string; desc: string }> = [
-  { keys: 'Space', desc: 'Play / Pause' },
-  { keys: '← / →', desc: 'Seek −5s / +5s' },
-  { keys: 'Ctrl + ← / →', desc: 'Previous / Next track' },
-  { keys: '↑ / ↓', desc: 'Volume +2% / −2%' },
-  { keys: 'M', desc: 'Mute / Unmute' },
-  { keys: '1 / 2 / 3', desc: 'Library / Playlists / Now Playing' },
-  { keys: 'Ctrl + F', desc: 'Search library' },
-  { keys: 'Ctrl + Shift + M', desc: 'Floating Mini Player' },
-  { keys: 'F11', desc: 'Toggle Fullscreen' },
-  { keys: 'Esc', desc: 'Close panel / clear filter' },
+const STARTUP_VIEW_OPTIONS: ReadonlyArray<{ value: StartupView; label: string }> = [
+  { value: 'library', label: 'Library' },
+  { value: 'playlists', label: 'Playlists' },
+  { value: 'now-playing', label: 'Now Playing' },
 ];
-
-function SegmentedToggle<T extends string>({
-  options,
-  value,
-  onChange,
-  ariaLabel,
-  groupClass = 'engine-seg-two',
-}: {
-  options: readonly { value: T; label: string }[];
-  value: T;
-  onChange: (next: T) => void;
-  ariaLabel: string;
-  groupClass?: string;
-}) {
-  return (
-    <div className={groupClass} role="radiogroup" aria-label={ariaLabel}>
-      {options.map((opt) => (
-        <button
-          key={opt.value}
-          type="button"
-          role="radio"
-          aria-checked={value === opt.value}
-          className={`engine-seg-opt ${value === opt.value ? 'is-active' : ''}`}
-          onClick={() => onChange(opt.value)}
-        >
-          {opt.label}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 const SCRUBBER_OPTIONS = [
   { value: 'minimal', label: 'Minimal' },
   { value: 'waveform', label: 'Waveform' },
 ] as const;
 
-const ON_OFF_OPTIONS = [
-  { value: 'off', label: 'Off' },
-  { value: 'on', label: 'On' },
-] as const;
+const SHORTCUT_GROUPS: Array<{
+  title: string;
+  items: Array<{ keys: string; desc: string }>;
+}> = [
+  {
+    title: 'Playback',
+    items: [
+      { keys: 'Space', desc: 'Play / Pause' },
+      { keys: '← / →', desc: 'Seek −5s / +5s' },
+      { keys: 'Ctrl + ← / →', desc: 'Previous / Next track' },
+      { keys: '↑ / ↓', desc: 'Volume +2% / −2%' },
+      { keys: 'M', desc: 'Mute / Unmute' },
+    ],
+  },
+  {
+    title: 'Navigation',
+    items: [
+      { keys: '1 / 2 / 3', desc: 'Library / Playlists / Now Playing' },
+      { keys: 'Ctrl + F', desc: 'Search library' },
+      { keys: 'Esc', desc: 'Close panel / clear filter' },
+    ],
+  },
+  {
+    title: 'Window',
+    items: [
+      { keys: 'Ctrl + Shift + M', desc: 'Floating Mini Player' },
+      { keys: 'F11', desc: 'Toggle Fullscreen' },
+      { keys: 'F5', desc: 'Reload interface' },
+    ],
+  },
+];
 
 export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
   ({ isOpen, hasActiveTrack, onClose, onOpenMetadata, onToast }) => {
     const prefs = useUiPrefs();
     const scrubberMode = useScrubberMode();
+    const [tab, setTab] = useState<SettingsTab>('interface');
+    const [cacheCleared, setCacheCleared] = useState(false);
+
+    useEffect(() => {
+      if (!isOpen) setCacheCleared(false);
+    }, [isOpen]);
 
     const handleClearCache = () => {
       artworkCache.clear(true, true);
       clearPaletteCache();
       clearWaveformCache();
+      setCacheCleared(true);
       onToast?.('Artwork, palette & waveform caches cleared');
     };
+
+    const hostConnected = fb.isAvailable();
+
+    const tabBar = (
+      <nav className="modal-tabs" role="tablist" aria-label="Preference sections">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'interface'}
+          className={`modal-tab ${tab === 'interface' ? 'is-active' : ''}`}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => setTab('interface')}
+        >
+          <Palette size={13} strokeWidth={1.85} />
+          <span>Interface</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'tools'}
+          className={`modal-tab ${tab === 'tools' ? 'is-active' : ''}`}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => setTab('tools')}
+        >
+          <Wrench size={13} strokeWidth={1.85} />
+          <span>Tools &amp; System</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'shortcuts'}
+          className={`modal-tab ${tab === 'shortcuts' ? 'is-active' : ''}`}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => setTab('shortcuts')}
+        >
+          <Keyboard size={13} strokeWidth={1.85} />
+          <span>Shortcuts</span>
+        </button>
+      </nav>
+    );
 
     return (
       <ModalShell
         isOpen={isOpen}
         onClose={onClose}
-        ariaLabel="Interface Preferences"
+        ariaLabel="Atelier Preferences"
         cardClassName="settings-modal-card"
-        kickerIcon={<Sliders size={13} />}
+        kickerIcon={<Sliders size={12} />}
         kickerText="Preferences"
-        title="Interface & Desktop Controls"
+        title="Atelier Settings"
+        subheader={tabBar}
         closeAriaLabel="Close Settings"
       >
         <div className="settings-modal-body">
-          {/* Appearance */}
-          <section className="settings-group">
-            <div className="settings-group-title">
-              <Palette size={13} />
-              <span>Appearance</span>
-            </div>
-            <SegmentedToggle
-              options={THEME_OPTIONS}
-              value={prefs.themeMode}
-              onChange={setThemeMode}
-              ariaLabel="Theme mode"
-              groupClass="engine-seg-group"
-            />
-          </section>
-
-          {/* Interface & Windows 11 Behavior */}
-          <section className="settings-group">
-            <div className="settings-row">
-              <div>
-                <div className="settings-row-title">Seekbar Style</div>
-                <div className="settings-row-sub">Minimal Apple line or 600-pt RMS waveform</div>
-              </div>
-              <SegmentedToggle
-                options={SCRUBBER_OPTIONS}
-                value={scrubberMode}
-                onChange={setScrubberMode}
-                ariaLabel="Seekbar style"
-              />
-            </div>
-
-            <div className="settings-row">
-              <div>
-                <div className="settings-row-title">Track Star Ratings</div>
-                <div className="settings-row-sub">Opt-in 1–5★ controls &amp; Favorites filter</div>
-              </div>
-              <SegmentedToggle
-                options={ON_OFF_OPTIONS}
-                value={prefs.showRatings ? 'on' : 'off'}
-                onChange={(v) => setShowRatings(v === 'on')}
-                ariaLabel="Track star ratings"
-              />
-            </div>
-
-            <div className="settings-row">
-              <div>
-                <div className="settings-row-title">Windows Taskbar Progress</div>
-                <div className="settings-row-sub">Show live playback progress on taskbar icon</div>
-              </div>
-              <SegmentedToggle
-                options={ON_OFF_OPTIONS}
-                value={prefs.taskbarProgress ? 'on' : 'off'}
-                onChange={(v) => setTaskbarProgress(v === 'on')}
-                ariaLabel="Windows taskbar progress"
-              />
-            </div>
-          </section>
-
-          {/* Quick Utilities */}
-          <section className="settings-group">
-            <div className="settings-actions-grid">
-              <button
-                type="button"
-                className="settings-action-tile"
-                onClick={() => {
-                  onClose();
-                  void openMiniPlayerPopup();
-                }}
-              >
-                <PictureInPicture2 size={15} />
-                <span>Open Mini Player</span>
-              </button>
-
-              <button
-                type="button"
-                className="settings-action-tile"
-                disabled={!hasActiveTrack}
-                onClick={() => {
-                  onClose();
-                  onOpenMetadata();
-                }}
-              >
-                <Tag size={15} />
-                <span>Track Tag Editor</span>
-              </button>
-
-              <button
-                type="button"
-                className="settings-action-tile"
-                onClick={handleClearCache}
-              >
-                <Trash2 size={15} />
-                <span>Clear Disk Cache</span>
-              </button>
-
-              <button
-                type="button"
-                className="settings-action-tile"
-                onClick={() => {
-                  onClose();
-                  void openPreferences();
-                }}
-              >
-                <Settings size={15} />
-                <span>foobar2000 Native Prefs…</span>
-              </button>
-            </div>
-          </section>
-
-          {/* Keyboard Shortcuts Cheat-sheet */}
-          <section className="settings-group">
-            <div className="settings-group-title">
-              <Keyboard size={13} />
-              <span>Keyboard Shortcuts</span>
-            </div>
-            <div className="shortcuts-grid">
-              {SHORTCUTS.map((s) => (
-                <div key={s.keys} className="shortcut-item">
-                  <kbd className="shortcut-kbd">{s.keys}</kbd>
-                  <span className="shortcut-desc">{s.desc}</span>
+          {tab === 'interface' && (
+            <>
+              {/* Theme Surface Swatch Picker */}
+              <section className="settings-group">
+                <div className="settings-group-title">
+                  <span>Surface Theme</span>
                 </div>
+                <div className="theme-card-grid" role="radiogroup" aria-label="Surface theme">
+                  {THEME_OPTIONS.map((opt) => {
+                    const selected = prefs.themeMode === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        className={`theme-card ${selected ? 'is-active' : ''}`}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => setThemeMode(opt.value)}
+                      >
+                        <span className={`theme-swatch ${opt.swatchClass}`} aria-hidden="true">
+                          <span className="theme-swatch-bar" />
+                        </span>
+                        <span className="theme-card-copy">
+                          <span className="theme-card-label">{opt.label}</span>
+                          <span className="theme-card-caption">{opt.caption}</span>
+                        </span>
+                        {selected && (
+                          <Check size={13} strokeWidth={2.2} className="theme-card-check" aria-hidden="true" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* Hairline Interface Preferences */}
+              <section className="settings-group">
+                <div className="settings-rows">
+                  <div className="settings-row">
+                    <div>
+                      <div className="settings-row-title">Startup View</div>
+                      <div className="settings-row-sub">Initial workspace when Atelier opens</div>
+                    </div>
+                    <SegmentedControl
+                      options={STARTUP_VIEW_OPTIONS}
+                      value={prefs.startupView}
+                      onChange={setStartupView}
+                      ariaLabel="Startup view"
+                    />
+                  </div>
+
+                  <div className="settings-row">
+                    <div>
+                      <div className="settings-row-title">Seekbar Style</div>
+                      <div className="settings-row-sub">Thin hairline bar or 600-pt RMS waveform</div>
+                    </div>
+                    <SegmentedControl
+                      options={SCRUBBER_OPTIONS}
+                      value={scrubberMode}
+                      onChange={setScrubberMode}
+                      ariaLabel="Seekbar style"
+                    />
+                  </div>
+
+                  <div className="settings-row">
+                    <div>
+                      <div className="settings-row-title">Track Star Ratings</div>
+                      <div className="settings-row-sub">Opt-in 1–5★ controls &amp; Favorites filter</div>
+                    </div>
+                    <ToggleSwitch
+                      checked={prefs.showRatings}
+                      onChange={setShowRatings}
+                      ariaLabel="Track star ratings"
+                    />
+                  </div>
+
+                  <div className="settings-row">
+                    <div>
+                      <div className="settings-row-title">Windows Taskbar Progress</div>
+                      <div className="settings-row-sub">Show live playback progress on taskbar icon</div>
+                    </div>
+                    <ToggleSwitch
+                      checked={prefs.taskbarProgress}
+                      onChange={setTaskbarProgress}
+                      ariaLabel="Windows taskbar progress"
+                    />
+                  </div>
+                </div>
+              </section>
+            </>
+          )}
+
+          {tab === 'tools' && (
+            <>
+              <div className="settings-tool-list">
+                <button
+                  type="button"
+                  className="settings-tool-row"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    onClose();
+                    void openMiniPlayerPopup();
+                  }}
+                >
+                  <span className="settings-tool-icon" aria-hidden="true">
+                    <PictureInPicture2 size={15} strokeWidth={1.75} />
+                  </span>
+                  <span className="settings-tool-copy">
+                    <span className="settings-row-title">Floating Mini Player</span>
+                    <span className="settings-row-sub">Compact always-on-top playback window</span>
+                  </span>
+                  <ChevronRight size={14} className="settings-tool-chevron" />
+                </button>
+
+                <button
+                  type="button"
+                  className="settings-tool-row"
+                  disabled={!hasActiveTrack}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    onClose();
+                    onOpenMetadata();
+                  }}
+                >
+                  <span className="settings-tool-icon" aria-hidden="true">
+                    <Tag size={15} strokeWidth={1.75} />
+                  </span>
+                  <span className="settings-tool-copy">
+                    <span className="settings-row-title">Track Tag Editor</span>
+                    <span className="settings-row-sub">
+                      {hasActiveTrack
+                        ? 'Inspect and write metadata tags for the active track'
+                        : 'Play a track first to edit its file tags'}
+                    </span>
+                  </span>
+                  <ChevronRight size={14} className="settings-tool-chevron" />
+                </button>
+
+                <button
+                  type="button"
+                  className="settings-tool-row"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={handleClearCache}
+                >
+                  <span className="settings-tool-icon" aria-hidden="true">
+                    <Trash2 size={15} strokeWidth={1.75} />
+                  </span>
+                  <span className="settings-tool-copy">
+                    <span className="settings-row-title">Clear Local Caches</span>
+                    <span className="settings-row-sub">
+                      Reset cached artwork, dynamic palettes &amp; waveforms
+                    </span>
+                  </span>
+                  {cacheCleared ? (
+                    <span className="settings-tool-done">
+                      <Check size={13} strokeWidth={2.2} />
+                      <span>Cleared</span>
+                    </span>
+                  ) : (
+                    <ChevronRight size={14} className="settings-tool-chevron" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  className="settings-tool-row"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => window.location.reload()}
+                >
+                  <span className="settings-tool-icon" aria-hidden="true">
+                    <RotateCw size={15} strokeWidth={1.75} />
+                  </span>
+                  <span className="settings-tool-copy">
+                    <span className="settings-row-title">Reload Interface</span>
+                    <span className="settings-row-sub">
+                      Refresh WebView2 without restarting foobar2000
+                    </span>
+                  </span>
+                  <ChevronRight size={14} className="settings-tool-chevron" />
+                </button>
+
+                <button
+                  type="button"
+                  className="settings-tool-row"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    onClose();
+                    void openPreferences();
+                  }}
+                >
+                  <span className="settings-tool-icon" aria-hidden="true">
+                    <Settings size={15} strokeWidth={1.75} />
+                  </span>
+                  <span className="settings-tool-copy">
+                    <span className="settings-row-title">foobar2000 Native Preferences</span>
+                    <span className="settings-row-sub">
+                      Output devices, DSP manager, media library &amp; components
+                    </span>
+                  </span>
+                  <ChevronRight size={14} className="settings-tool-chevron" />
+                </button>
+              </div>
+
+              <div className="settings-system-foot">
+                <span>Atelier · WebView2 Interface</span>
+                <span className={`settings-host-status ${hostConnected ? 'is-live' : ''}`}>
+                  {hostConnected ? 'foobar2000 Connected' : 'Standalone Preview'}
+                </span>
+              </div>
+            </>
+          )}
+
+          {tab === 'shortcuts' && (
+            <div className="shortcuts-groups">
+              {SHORTCUT_GROUPS.map((group) => (
+                <section key={group.title} className="shortcuts-group">
+                  <div className="settings-group-title">
+                    <span>{group.title}</span>
+                  </div>
+                  <div className="shortcuts-list">
+                    {group.items.map((s) => (
+                      <div key={s.keys} className="shortcut-item">
+                        <span className="shortcut-desc">{s.desc}</span>
+                        <kbd className="shortcut-kbd">{s.keys}</kbd>
+                      </div>
+                    ))}
+                  </div>
+                </section>
               ))}
             </div>
-          </section>
+          )}
         </div>
       </ModalShell>
     );

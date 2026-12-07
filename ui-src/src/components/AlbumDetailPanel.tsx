@@ -5,6 +5,7 @@ import {
   Check,
   ChevronLeft,
   FolderPlus,
+  ListMusic,
   ListPlus,
   ListStart,
   MoreHorizontal,
@@ -384,7 +385,12 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(({
           {plMenuOpen && (
             <div className="album-pl-popover" role="dialog" aria-label="Add album to playlist">
               <div className="output-popover-header">
-                <span>Add to Playlist</span>
+                <div className="output-popover-heading">
+                  <div className="output-popover-title">Add to Playlist</div>
+                  <div className="output-popover-sub">
+                    {album.tracks.length} track{album.tracks.length === 1 ? '' : 's'}
+                  </div>
+                </div>
               </div>
               <div className="album-pl-list">
                 {userPlaylists.length === 0 ? (
@@ -394,11 +400,12 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(({
                     <button
                       key={pl.guid || pl.index}
                       type="button"
-                      className="output-device-item"
+                      className="album-pl-row"
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => void handleAddToPlaylist(pl)}
                     >
-                      <span className="output-device-name">{pl.name}</span>
+                      <ListMusic size={13} strokeWidth={1.8} className="album-pl-icon" aria-hidden="true" />
+                      <span className="album-pl-name">{pl.name}</span>
                       <span className="album-pl-count">{pl.trackCount}</span>
                     </button>
                   ))
@@ -413,9 +420,16 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(({
                   value={newPlName}
                   onChange={(e) => setNewPlName(e.target.value)}
                   placeholder="New playlist name…"
+                  aria-label="New playlist name"
                 />
-                <button type="submit" className="engine-mini-btn is-accent" aria-label="Create playlist">
-                  <Plus size={12} />
+                <button
+                  type="submit"
+                  className="album-pl-create-btn"
+                  disabled={!newPlName.trim()}
+                  title="Create playlist and add album"
+                  aria-label="Create playlist"
+                >
+                  <Plus size={13} strokeWidth={2.2} />
                 </button>
               </form>
             </div>

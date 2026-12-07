@@ -499,9 +499,10 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
     [baseAlbums, bitDepthMap],
   );
 
-  // Silently persist a bounded set of uncached album covers to IndexedDB once during idle time
+  // Map every album track to its canonical cover key and gently prewarm uncached covers in IDB
   useEffect(() => {
     if (isLoading || baseAlbums.length === 0) return;
+    artworkCache.registerAlbumAliases(baseAlbums);
     artworkCache.scheduleBackgroundPrewarm(baseAlbums.map((a) => a.coverTrackPath));
   }, [baseAlbums, isLoading, cacheVersion]);
 

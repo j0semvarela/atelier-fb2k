@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -9,8 +9,8 @@ import {
   Plus,
   RotateCcw,
   ScanLine,
+  Search,
   ShieldCheck,
-  StopCircle,
   X,
 } from 'lucide-react';
 import type { PlaybackOrder, PlaybackSnapshot } from '@/types/models';
@@ -20,8 +20,7 @@ import type {
   RgProcessingMode,
   RgSourceMode,
 } from '@/services/audioEngine';
-import { setScrubberMode, useScrubberMode } from '@/services/scrubberPrefs';
-import { setShowRatings, useShowRatings } from '@/services/uiPrefs';
+import { ToggleSwitch } from '@/components/FloatingControls';
 
 export interface SavedBypassState {
   presetIndex: number;
@@ -39,9 +38,9 @@ export const RG_SOURCE_OPTIONS: Array<{ value: RgSourceMode; label: string }> = 
 export const ORDER_OPTIONS: Array<{ value: PlaybackOrder; label: string }> = [
   { value: 'default', label: 'Sequential' },
   { value: 'repeat-playlist', label: 'Repeat All' },
-  { value: 'repeat-track', label: 'Repeat 1' },
-  { value: 'shuffle-tracks', label: 'Shuffle Trk' },
-  { value: 'shuffle-albums', label: 'Shuffle Alb' },
+  { value: 'repeat-track', label: 'Repeat One' },
+  { value: 'shuffle-tracks', label: 'Shuffle Tracks' },
+  { value: 'shuffle-albums', label: 'Shuffle Albums' },
   { value: 'random', label: 'Random' },
 ];
 
@@ -63,6 +62,7 @@ interface AudioEngineTabProps {
   playback: PlaybackSnapshot;
   engine: AudioEngineSnapshot;
   rgStageBadge?: string;
+  isTrackRgUntagged?: boolean;
   components: AudiophileComponentStatus[];
   showComponents: boolean;
   onToggleShowComponents: () => void;
@@ -95,6 +95,7 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
     playback,
     engine,
     rgStageBadge,
+    isTrackRgUntagged,
     components,
     showComponents,
     onToggleShowComponents,
@@ -121,26 +122,38 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
     onOrderSelect,
     onToggleStopAfter,
   }) => {
-    const scrubberMode = useScrubberMode();
-    const showRatings = useShowRatings();
+    const [dspQuery, setDspQuery] = useState('');
+    const [orderExpanded, setOrderExpanded] = useState(false);
     const installedCompCount = components.filter((c) => c.installed).length;
+
+    const filteredAvailableDsps = useMemo(() => {
+      const q = dspQuery.trim().toLowerCase();
+      if (!q) return engine.availableDsps;
+      return engine.availableDsps.filter((d) => d.name.toLowerCase().includes(q));
+    }, [engine.availableDsps, dspQuery]);
+
+    const currentOrderLabel =
+      ORDER_OPTIONS.find((o) => o.value === playback.order)?.label ?? 'Sequential';
 
     return (
       <div className="engine-body">
         {pendingPureSteps.length > 0 && (
-          <button
-            type="button"
-            className="engine-pure-banner"
-            disabled={mutating}
-            onClick={onPureBitPerfect}
-          >
-            <ShieldCheck size={14} />
-            <span>Pure Bit-Perfect</span>
-            <span className="engine-pure-hint">{pendingPureSteps.join(' · ')}</span>
-          </button>
+          <div className="engine-pure-bar">
+            <button
+              type="button"
+              className="signal-pure-link"
+              disabled={mutating}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={onPureBitPerfect}
+            >
+              <ShieldCheck size={13} strokeWidth={2} />
+              <span>Restore Bit-Perfect</span>
+              <span className="signal-pure-hint">{pendingPureSteps.join(' · ')}</span>
+            </button>
+          </div>
         )}
 
-        {/* ReplayGain Controls */}
+        {/* ReplayGain (Borderless Inline Text Selector) */}
         <section className="engine-section">
           <div className="engine-section-head">
             <span className="engine-section-title">ReplayGain</span>
@@ -148,50 +161,58 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
               {playback.track && (
                 <button
                   type="button"
-                  className="engine-mini-btn"
+                  className="engine-text-action"
                   disabled={mutating}
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={onScanCurrentTrackRg}
                   title="Scan EBU R128 ReplayGain for the playing track"
                 >
-                  <ScanLine size={11} />
-                  <span>Scan Track</span>
+                  <ScanLine size={12} />
+                  <span>Scan</span>
                 </button>
               )}
               <span className="engine-section-status">
                 {engine.rgSourceMode === 'none'
                   ? 'Bypassed'
                   : rgStageBadge && rgStageBadge !== 'Off'
-                    ? `Now: ${rgStageBadge}`
+                    ? rgStageBadge
                     : 'Active'}
               </span>
             </div>
           </div>
 
-          <div className="engine-seg-group" role="radiogroup" aria-label="ReplayGain source mode">
-            {RG_SOURCE_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                role="radio"
-                aria-checked={engine.rgSourceMode === opt.value}
-                disabled={mutating}
-                className={`engine-seg-opt ${engine.rgSourceMode === opt.value ? 'is-active' : ''}`}
-                onClick={() => onRgSource(opt.value)}
-              >
-                {opt.label}
-              </button>
-            ))}
+          <div className="engine-text-tabs" role="radiogroup" aria-label="ReplayGain source mode">
+            {RG_SOURCE_OPTIONS.map((opt) => {
+              const selected = engine.rgSourceMode === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  disabled={mutating}
+                  className={`engine-text-tab ${selected ? 'is-active' : ''}`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => onRgSource(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
           </div>
 
           {engine.rgSourceMode !== 'none' && (
-            <>
-              <div className="engine-chip-row">
+            <div className="engine-rg-details">
+              <div className="engine-inline-choices" role="radiogroup" aria-label="ReplayGain processing">
                 {RG_PROC_OPTIONS.map((opt) => (
                   <button
                     key={opt.value}
                     type="button"
+                    role="radio"
+                    aria-checked={engine.rgProcessingMode === opt.value}
                     disabled={mutating}
-                    className={`engine-proc-pill ${engine.rgProcessingMode === opt.value ? 'is-active' : ''}`}
+                    className={`engine-inline-choice ${engine.rgProcessingMode === opt.value ? 'is-active' : ''}`}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => onRgProc(opt.value)}
                   >
                     {opt.label}
@@ -199,23 +220,25 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
                 ))}
               </div>
 
-              <div className="engine-preamp-grid">
-                <div className="engine-preamp-item">
-                  <span className="engine-preamp-label">With RG</span>
+              <div className="engine-preamp-rows">
+                <div className="engine-preamp-row">
+                  <span className="engine-preamp-label">Preamp with RG</span>
                   <div className="engine-stepper">
                     <button
                       type="button"
                       disabled={mutating}
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={() => onPreampStep('with', engine.preampWithRg - 0.5)}
                       aria-label="Decrease ReplayGain preamp"
                     >
-                      <Minus size={11} />
+                      <Minus size={12} />
                     </button>
                     <button
                       type="button"
                       className="engine-stepper-val"
                       disabled={mutating}
                       title="Click to reset to 0.0 dB"
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={() => onPreampStep('with', 0)}
                     >
                       {formatPreamp(engine.preampWithRg)}
@@ -223,30 +246,33 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
                     <button
                       type="button"
                       disabled={mutating}
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={() => onPreampStep('with', engine.preampWithRg + 0.5)}
                       aria-label="Increase ReplayGain preamp"
                     >
-                      <Plus size={11} />
+                      <Plus size={12} />
                     </button>
                   </div>
                 </div>
 
-                <div className="engine-preamp-item">
-                  <span className="engine-preamp-label">No RG</span>
+                <div className="engine-preamp-row">
+                  <span className="engine-preamp-label">Preamp without RG</span>
                   <div className="engine-stepper">
                     <button
                       type="button"
                       disabled={mutating}
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={() => onPreampStep('without', engine.preampWithoutRg - 0.5)}
                       aria-label="Decrease non-RG preamp"
                     >
-                      <Minus size={11} />
+                      <Minus size={12} />
                     </button>
                     <button
                       type="button"
                       className="engine-stepper-val"
                       disabled={mutating}
                       title="Click to reset to 0.0 dB"
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={() => onPreampStep('without', 0)}
                     >
                       {formatPreamp(engine.preampWithoutRg)}
@@ -254,15 +280,22 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
                     <button
                       type="button"
                       disabled={mutating}
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={() => onPreampStep('without', engine.preampWithoutRg + 0.5)}
                       aria-label="Increase non-RG preamp"
                     >
-                      <Plus size={11} />
+                      <Plus size={12} />
                     </button>
                   </div>
                 </div>
               </div>
-            </>
+
+              {isTrackRgUntagged && (
+                <div className="engine-empty-note">
+                  This track has no ReplayGain tags (0.00 dB pass-through) — click Scan above or adjust Preamp without RG.
+                </div>
+              )}
+            </div>
           )}
         </section>
 
@@ -274,18 +307,20 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
               {engine.dsps.length > 0 ? (
                 <button
                   type="button"
-                  className="engine-mini-btn"
+                  className="engine-text-action"
                   disabled={mutating}
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={onBypassOrRestoreDsp}
                   title="Temporarily bypass all DSPs for A/B comparison"
                 >
-                  <span>Bypass All</span>
+                  <span>Bypass</span>
                 </button>
               ) : bypassSnapshot ? (
                 <button
                   type="button"
-                  className="engine-mini-btn is-accent"
+                  className="engine-text-action is-accent"
                   disabled={mutating}
+                  onMouseDown={(e) => e.preventDefault()}
                   onClick={onBypassOrRestoreDsp}
                   title={`Restore ${bypassSnapshot.label}`}
                 >
@@ -296,11 +331,18 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
 
               <button
                 type="button"
-                className={`engine-mini-btn ${showAddDsp ? 'is-active' : ''}`}
+                className={`engine-text-action ${showAddDsp ? 'is-active' : ''}`}
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={onToggleAddDsp}
               >
-                <Plus size={11} />
-                <span>Add DSP</span>
+                {showAddDsp ? (
+                  <span>Done</span>
+                ) : (
+                  <>
+                    <Plus size={12} />
+                    <span>Add</span>
+                  </>
+                )}
               </button>
             </div>
           </div>
@@ -313,7 +355,7 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
             <div className="engine-dsp-rack">
               {engine.dsps.map((d, idx) => (
                 <div key={`${d.guid}-${d.index}`} className="engine-dsp-row">
-                  <span className="engine-dsp-idx">{idx + 1}</span>
+                  <span className="engine-dsp-idx">{String(idx + 1).padStart(2, '0')}</span>
                   <span className="engine-dsp-name">{d.name}</span>
                   <div className="engine-dsp-actions">
                     {engine.dsps.length > 1 && (
@@ -321,31 +363,34 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
                         <button
                           type="button"
                           disabled={mutating || idx === 0}
+                          onMouseDown={(e) => e.preventDefault()}
                           onClick={() => onMoveDsp(idx, idx - 1)}
                           title="Move earlier in chain"
                           aria-label={`Move ${d.name} up`}
                         >
-                          <ArrowUp size={11} />
+                          <ArrowUp size={12} />
                         </button>
                         <button
                           type="button"
                           disabled={mutating || idx === engine.dsps.length - 1}
+                          onMouseDown={(e) => e.preventDefault()}
                           onClick={() => onMoveDsp(idx, idx + 1)}
                           title="Move later in chain"
                           aria-label={`Move ${d.name} down`}
                         >
-                          <ArrowDown size={11} />
+                          <ArrowDown size={12} />
                         </button>
                       </>
                     )}
                     <button
                       type="button"
                       disabled={mutating}
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={() => onRemoveDsp(idx, d.name)}
                       title={`Remove ${d.name}`}
                       aria-label={`Remove ${d.name}`}
                     >
-                      <X size={11} />
+                      <X size={12} />
                     </button>
                   </div>
                 </div>
@@ -354,23 +399,51 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
           )}
 
           {showAddDsp && (
-            <div className="engine-add-list">
-              {engine.availableDsps.length === 0 ? (
-                <div className="engine-empty-note">Loading installed DSP processors…</div>
-              ) : (
-                engine.availableDsps.map((d) => (
-                  <button
-                    key={d.guid}
-                    type="button"
-                    disabled={mutating}
-                    className="engine-preset-row"
-                    onClick={() => onAddDsp(d.guid, d.name)}
-                  >
-                    <Plus size={12} className="engine-row-lead" />
-                    <span className="engine-preset-name">{d.name}</span>
-                  </button>
-                ))
+            <div className="engine-add-wrap">
+              {engine.availableDsps.length >= 6 && (
+                <div className="engine-dsp-search">
+                  <Search size={12} className="engine-dsp-search-icon" />
+                  <input
+                    type="text"
+                    value={dspQuery}
+                    onChange={(e) => setDspQuery(e.target.value)}
+                    placeholder="Filter installed DSPs…"
+                    aria-label="Filter installed DSPs"
+                  />
+                  {dspQuery && (
+                    <button
+                      type="button"
+                      className="engine-dsp-search-clear"
+                      onClick={() => setDspQuery('')}
+                      aria-label="Clear DSP filter"
+                    >
+                      <X size={11} />
+                    </button>
+                  )}
+                </div>
               )}
+              <div className="engine-add-list">
+                {engine.availableDsps.length === 0 ? (
+                  <div className="engine-empty-note">Loading installed DSP processors…</div>
+                ) : filteredAvailableDsps.length === 0 ? (
+                  <div className="engine-empty-note">No DSP matching “{dspQuery}”</div>
+                ) : (
+                  filteredAvailableDsps.map((d) => (
+                    <button
+                      key={d.guid}
+                      type="button"
+                      disabled={mutating}
+                      className="engine-preset-row"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => onAddDsp(d.guid, d.name)}
+                    >
+                      <Plus size={12} className="engine-row-lead" />
+                      <span className="engine-preset-name">{d.name}</span>
+                      {d.hasConfig && <span className="engine-dsp-cfg-hint">Config</span>}
+                    </button>
+                  ))
+                )}
+              </div>
             </div>
           )}
 
@@ -384,6 +457,7 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
                     type="button"
                     disabled={mutating}
                     className={`engine-preset-row ${p.active ? 'is-active' : ''}`}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => onApplyPreset(p.index, p.name)}
                   >
                     <span className="engine-preset-check">
@@ -397,25 +471,30 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
           )}
         </section>
 
-        {/* Output Buffer & Playback Order */}
+        {/* Output Buffer (Hi-Fi Horizontal Scale · Zero Boxes) */}
         {hasSetOutputBufferMs && (
           <section className="engine-section">
             <div className="engine-section-head">
               <span className="engine-section-title">Output Buffer</span>
               <span className="engine-section-status">{currentBufferMs} ms</span>
             </div>
-            <div className="engine-chip-row">
+            <div className="engine-scale" role="radiogroup" aria-label="Output buffer length">
+              <span className="engine-scale-rail" aria-hidden="true" />
               {BUFFER_PRESETS_MS.map((ms) => {
                 const isNear = Math.abs(currentBufferMs - ms) <= 20;
                 return (
                   <button
                     key={ms}
                     type="button"
+                    role="radio"
+                    aria-checked={isNear}
                     disabled={mutating}
-                    className={`engine-proc-pill ${isNear ? 'is-active' : ''}`}
+                    className={`engine-scale-stop ${isNear ? 'is-active' : ''}`}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => onBufferSelect(ms)}
                   >
-                    {ms} ms
+                    <span className="engine-scale-dot" aria-hidden="true" />
+                    <span className="engine-scale-label">{ms}</span>
                   </button>
                 );
               })}
@@ -423,102 +502,80 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
           </section>
         )}
 
+        {/* Playback Order & Stop After Current (Compact Hairline Ledger) */}
         {(hasSetPlaybackOrder || hasToggleStopAfterCurrent) && (
           <section className="engine-section">
-            <div className="engine-section-head">
-              <span className="engine-section-title">Playback Order</span>
-              {hasToggleStopAfterCurrent && (
+            {hasSetPlaybackOrder && (
+              <div className="engine-order-block">
                 <button
                   type="button"
-                  className={`engine-mini-btn ${playback.stopAfterCurrent ? 'is-accent' : ''}`}
-                  onClick={onToggleStopAfter}
-                  title="Stop playback automatically when the current track finishes"
+                  className="engine-collapse-head"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setOrderExpanded((v) => !v)}
+                  aria-expanded={orderExpanded}
                 >
-                  <StopCircle size={11} />
-                  <span>Stop After</span>
+                  <span className="engine-section-title">Playback Order</span>
+                  <span className="engine-collapse-meta is-value">
+                    <span>{currentOrderLabel}</span>
+                    <ChevronDown
+                      size={13}
+                      className={`engine-chevron ${orderExpanded ? 'is-open' : ''}`}
+                    />
+                  </span>
                 </button>
-              )}
-            </div>
-            {hasSetPlaybackOrder && (
-              <div className="engine-order-grid">
-                {ORDER_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    disabled={mutating}
-                    className={`engine-proc-pill ${playback.order === opt.value ? 'is-active' : ''}`}
-                    onClick={() => onOrderSelect(opt.value)}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+                {orderExpanded && (
+                  <div className="engine-order-list" role="radiogroup" aria-label="Playback order">
+                    {ORDER_OPTIONS.map((opt) => {
+                      const selected = playback.order === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          disabled={mutating}
+                          className={`engine-preset-row ${selected ? 'is-active' : ''}`}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            onOrderSelect(opt.value);
+                            setOrderExpanded(false);
+                          }}
+                        >
+                          <span className="engine-preset-check">
+                            {selected && <Check size={13} />}
+                          </span>
+                          <span className="engine-preset-name">{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {hasToggleStopAfterCurrent && (
+              <div className="engine-toggle-row">
+                <div>
+                  <div className="engine-section-title">Stop After Current</div>
+                  <div className="engine-empty-note">Pause queue when this track ends</div>
+                </div>
+                <ToggleSwitch
+                  checked={playback.stopAfterCurrent}
+                  onChange={onToggleStopAfter}
+                  ariaLabel="Stop after current track"
+                />
               </div>
             )}
           </section>
         )}
 
-        {/* Seekbar Style Switch */}
-        <section className="engine-section engine-inline-row">
-          <div>
-            <div className="engine-section-title">Seekbar Style</div>
-            <div className="engine-empty-note">Right-click seekbar to toggle anytime</div>
-          </div>
-          <div className="engine-seg-two" role="radiogroup" aria-label="Seekbar style">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={scrubberMode === 'minimal'}
-              className={`engine-seg-opt ${scrubberMode === 'minimal' ? 'is-active' : ''}`}
-              onClick={() => setScrubberMode('minimal')}
-            >
-              Minimal
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={scrubberMode === 'waveform'}
-              className={`engine-seg-opt ${scrubberMode === 'waveform' ? 'is-active' : ''}`}
-              onClick={() => setScrubberMode('waveform')}
-            >
-              Waveform
-            </button>
-          </div>
-        </section>
-
-        {/* Opt-in Track Star Ratings */}
-        <section className="engine-section engine-inline-row">
-          <div>
-            <div className="engine-section-title">Track Ratings</div>
-            <div className="engine-empty-note">Show 1–5★ controls &amp; Favorites filter</div>
-          </div>
-          <div className="engine-seg-two" role="radiogroup" aria-label="Show track ratings">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={!showRatings}
-              className={`engine-seg-opt ${!showRatings ? 'is-active' : ''}`}
-              onClick={() => setShowRatings(false)}
-            >
-              Off
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={showRatings}
-              className={`engine-seg-opt ${showRatings ? 'is-active' : ''}`}
-              onClick={() => setShowRatings(true)}
-            >
-              On
-            </button>
-          </div>
-        </section>
-
         {/* Audiophile Component Readiness Strip */}
         {components.length > 0 && (
-          <section className="engine-section">
+          <section className="engine-section engine-components-section">
             <button
               type="button"
               className="engine-collapse-head"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={onToggleShowComponents}
               aria-expanded={showComponents}
             >

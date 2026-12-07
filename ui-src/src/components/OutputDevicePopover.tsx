@@ -1,14 +1,25 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Check, Radio, Settings, Speaker } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  ChevronRight,
+  Cpu,
+  Headphones,
+  Radio,
+  RefreshCw,
+  Settings,
+  Speaker,
+  Tv,
+  VolumeOff,
+} from 'lucide-react';
 import type { OutputDeviceState } from '@/hooks/usePlayback';
 import { useDismissable } from '@/hooks/useDismissable';
 import { openPreferences } from '@/services/fbActions';
+import { classifyOutputBackend, isExclusiveBackend } from '@/services/signalPath';
 import {
-  classifyOutputBackend,
-  formatBackendLabel,
-  formatBackendShortBadge,
-  isExclusiveBackend,
-} from '@/services/signalPath';
+  formatOutputTelemetry,
+  groupOutputDevices,
+  type OutputDeviceIconKind,
+} from '@/utils/outputDevices';
 
 interface OutputDevicePopoverProps {
   variant: 'bar' | 'now-playing';
@@ -18,6 +29,21 @@ interface OutputDevicePopoverProps {
   isOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
   onToast?: (msg: string) => void;
+}
+
+function renderDeviceIcon(kind: OutputDeviceIconKind) {
+  switch (kind) {
+    case 'headphones':
+      return <Headphones size={14} strokeWidth={1.75} />;
+    case 'tv':
+      return <Tv size={14} strokeWidth={1.75} />;
+    case 'dac':
+      return <Cpu size={14} strokeWidth={1.75} />;
+    case 'null':
+      return <VolumeOff size={14} strokeWidth={1.75} />;
+    default:
+      return <Speaker size={14} strokeWidth={1.75} />;
+  }
 }
 
 export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.memo(
@@ -32,7 +58,9 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
   }) => {
     const [internalOpen, setInternalOpen] = useState(false);
     const [switchingOutput, setSwitchingOutput] = useState(false);
+    const [refreshing, setRefreshing] = useState(false);
     const popoverRef = useRef<HTMLDivElement>(null);
+    const listRef = useRef<HTMLDivElement>(null);
     const onOpenChangeRef = useRef(onOpenChange);
     onOpenChangeRef.current = onOpenChange;
 
@@ -48,6 +76,26 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
     );
     const isExclusiveOut = isExclusiveBackend(activeBackend);
 
+    const groups = useMemo(
+      () => groupOutputDevices(outputState.devices),
+      [outputState.devices],
+    );
+
+    const telemetry = useMemo(
+      () => formatOutputTelemetry(outputState),
+      [outputState],
+    );
+
+    const triggerRefresh = useCallback(async () => {
+      if (refreshing) return;
+      setRefreshing(true);
+      try {
+        await refreshOutputDevices();
+      } finally {
+        setRefreshing(false);
+      }
+    }, [refreshing, refreshOutputDevices]);
+
     // Fetch devices once when opened; close on outside click or Escape
     useEffect(() => {
       if (open) void refreshOutputDevices();
@@ -55,18 +103,47 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
 
     useDismissable(open, popoverRef, () => setOpen(false));
 
-    const handleDevicePick = async (outputId: string, deviceId: string, name: string) => {
+    const handleDevicePick = async (
+      outputId: string,
+      deviceId: string,
+      displayName: string,
+    ) => {
       if (switchingOutput) return;
       setSwitchingOutput(true);
       setOpen(false);
       try {
         const ok = await selectOutputDevice(outputId, deviceId);
         if (ok) {
-          onToast?.(`Output switched to ${name}`);
+          onToast?.(`Output switched to ${displayName}`);
         }
       } finally {
         setSwitchingOutput(false);
       }
+    };
+
+    const handleListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') {
+        return;
+      }
+      const container = listRef.current;
+      if (!container) return;
+      const buttons = Array.from(
+        container.querySelectorAll<HTMLButtonElement>('button.output-device-row:not(:disabled)'),
+      );
+      if (buttons.length === 0) return;
+      e.preventDefault();
+      const idx = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      let nextIdx = 0;
+      if (e.key === 'Home') {
+        nextIdx = 0;
+      } else if (e.key === 'End') {
+        nextIdx = buttons.length - 1;
+      } else if (e.key === 'ArrowDown') {
+        nextIdx = idx < 0 ? 0 : (idx + 1) % buttons.length;
+      } else {
+        nextIdx = idx <= 0 ? buttons.length - 1 : idx - 1;
+      }
+      buttons[nextIdx]?.focus();
     };
 
     const title = `Audio Output: ${outputState.currentDeviceName || outputState.currentOutputName}`;
@@ -104,49 +181,106 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
             aria-label="Audio output devices"
           >
             <div className="output-popover-header">
-              <span>Audio Output Device</span>
-              {isExclusiveOut && (
-                <span className="exclusive-tag">{formatBackendLabel(activeBackend).toUpperCase()}</span>
-              )}
+              <div className="output-popover-heading">
+                <div className="output-popover-title">Audio Output</div>
+                <div className={`output-popover-sub ${isExclusiveOut ? 'is-exclusive' : ''}`}>
+                  {isExclusiveOut && <span className="output-mode-dot" aria-hidden="true" />}
+                  <span>{telemetry}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="output-refresh-btn"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => void triggerRefresh()}
+                title="Refresh audio devices"
+                aria-label="Refresh audio devices"
+              >
+                <RefreshCw size={13} className={refreshing ? 'spin-icon' : ''} />
+              </button>
             </div>
-            <div className="output-device-list">
-              {outputState.devices.length === 0 ? (
+
+            <div
+              ref={listRef}
+              className="output-device-list"
+              role="listbox"
+              aria-label="Available output devices"
+              onKeyDown={handleListKeyDown}
+            >
+              {groups.length === 0 ? (
                 <div className="output-empty">Open in foobar2000 to switch audio devices</div>
               ) : (
-                outputState.devices.map((dev) => {
-                  const devBackend = classifyOutputBackend(undefined, dev.name);
-                  const isDevExclusive = isExclusiveBackend(devBackend);
-                  return (
-                    <button
-                      key={`${dev.outputId}:${dev.deviceId}`}
-                      type="button"
-                      disabled={switchingOutput}
-                      className={`output-device-item ${dev.isCurrent ? 'is-current' : ''}`}
-                      onClick={() => void handleDevicePick(dev.outputId, dev.deviceId, dev.name)}
-                    >
-                      <span className="output-device-check">
-                        {dev.isCurrent && <Check size={14} />}
-                      </span>
-                      <span className="output-device-name">{dev.name}</span>
-                      {isDevExclusive && (
-                        <span className="output-badge-ex">{formatBackendShortBadge(devBackend)}</span>
-                      )}
-                    </button>
-                  );
-                })
+                groups.map((group) => (
+                  <div
+                    key={group.id}
+                    className={`output-group ${group.id === 'virtual' ? 'is-virtual' : ''}`}
+                  >
+                    <div className="output-group-label">{group.label}</div>
+                    {group.items.map((item) => {
+                      const { device } = item;
+                      const toastLabel = item.secondaryLabel
+                        ? `${item.primaryLabel} (${item.secondaryLabel})`
+                        : item.primaryLabel;
+                      return (
+                        <button
+                          key={`${device.outputId}:${device.deviceId}`}
+                          type="button"
+                          role="option"
+                          aria-selected={device.isCurrent}
+                          disabled={switchingOutput}
+                          className={`output-device-row ${device.isCurrent ? 'is-current' : ''} ${item.isExclusive ? 'is-exclusive' : ''}`}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() =>
+                            void handleDevicePick(device.outputId, device.deviceId, toastLabel)
+                          }
+                        >
+                          <span className="output-device-icon" aria-hidden="true">
+                            {renderDeviceIcon(item.iconKind)}
+                          </span>
+                          <span className="output-device-copy">
+                            <span className="output-device-primary">{item.primaryLabel}</span>
+                            {item.secondaryLabel && (
+                              <span className="output-device-secondary">
+                                {item.secondaryLabel}
+                              </span>
+                            )}
+                          </span>
+                          <span className="output-device-tail">
+                            {item.modeTag && (
+                              <span className="output-mode-tag">{item.modeTag}</span>
+                            )}
+                            {device.isCurrent && (
+                              <Check
+                                size={14}
+                                strokeWidth={2.2}
+                                className="output-active-check"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))
               )}
             </div>
+
             <div className="output-popover-footer">
               <button
                 type="button"
                 className="output-prefs-link"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   setOpen(false);
                   void openPreferences();
                 }}
               >
-                <Settings size={13} />
-                <span>Open Output Preferences…</span>
+                <span className="output-prefs-link-left">
+                  <Settings size={13} />
+                  <span>Output Preferences</span>
+                </span>
+                <ChevronRight size={13} className="output-prefs-chevron" />
               </button>
             </div>
           </div>

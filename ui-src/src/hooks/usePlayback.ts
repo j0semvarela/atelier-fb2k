@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import fb from 'foo-webview-sdk';
 import type { ConfigOutputDevice, PlaybackOrder, Track } from 'foo-webview-sdk';
 import type { DynamicPalette, PlaybackSnapshot } from '@/types/models';
-import { artworkCache } from '@/services/artworkCache';
+import { artworkCache, NOW_PLAYING_COVER_SIZE } from '@/services/artworkCache';
 import {
   DEFAULT_PALETTE,
   extractPaletteFromUrl,
@@ -11,6 +11,7 @@ import {
 import { fetchTrackTechInfo } from '@/services/fbActions';
 import { setOutputBufferMs as applyOutputBufferMs } from '@/services/audioEngine';
 import { playbackClock } from '@/services/playbackClock';
+import { getParentDir } from '@/utils/format';
 import { clamp } from '@/utils/math';
 
 export interface OutputDeviceState {
@@ -80,6 +81,40 @@ const PLAYBACK_ORDERS: PlaybackOrder[] = [
   'shuffle-folders',
 ];
 
+function albumContinuityKey(track: Track): string {
+  const canon = artworkCache.resolveCanonicalKey(track.path);
+  const album = (track.album || '').trim().toLowerCase();
+  if (!album || album === 'unknown album') return canon;
+  const dir = getParentDir(track.absolutePath || track.path).toLowerCase();
+  return dir ? `${dir}|${album}` : canon;
+}
+
+function preloadAndDecode(url: string): Promise<void> {
+  if (artworkCache.isDecoded(url)) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    let settled = false;
+    const finish = (markOk: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (markOk) artworkCache.markDecoded(url);
+      resolve();
+    };
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => finish(true);
+    img.onerror = () => finish(false);
+    img.src = url;
+    if (typeof img.decode === 'function') {
+      img.decode().then(
+        () => finish(true),
+        () => {
+          // onload/onerror handles fallback settlement
+        },
+      );
+    }
+  });
+}
+
 export function usePlayback(cacheVersion = 0): PlaybackHookResult {
   const [playback, setPlayback] = useState<PlaybackSnapshot>(INITIAL_PLAYBACK);
   const [coverUrl, setCoverUrl] = useState<string | null>(null);
@@ -87,6 +122,8 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
   const [outputState, setOutputState] = useState<OutputDeviceState>(INITIAL_OUTPUT);
 
   const currentTrackRef = useRef<Track | null>(null);
+  const coverUrlRef = useRef<string | null>(null);
+  const lastAlbumKeyRef = useRef<string | null>(null);
   const orderRef = useRef<PlaybackOrder>('default');
   const trackReqSeqRef = useRef(0);
   const trackChangeSeqRef = useRef(0);
@@ -96,26 +133,51 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
   const pendingVolumeRef = useRef<number | null>(null);
 
   currentTrackRef.current = playback.track;
+  coverUrlRef.current = coverUrl;
   orderRef.current = playback.order;
 
-  const refreshTrackExtras = useCallback(async (track: Track | null) => {
+  const refreshTrackExtras = useCallback(async (track: Track | null, forceArtwork = false) => {
     const reqSeq = ++trackReqSeqRef.current;
 
     if (!track) {
+      lastAlbumKeyRef.current = null;
       setCoverUrl(null);
       setPalette(DEFAULT_PALETTE);
       setPlayback((prev) => (prev.tech === null ? prev : { ...prev, tech: null }));
       return;
     }
 
-    // 0ms instant preview from session/IndexedDB cache before high-res finishes
-    const instantCover = artworkCache.getCached(track.path);
-    if (instantCover) setCoverUrl(instantCover);
+    const nextAlbumKey = albumContinuityKey(track);
+    const sameAlbumActive =
+      !forceArtwork &&
+      Boolean(coverUrlRef.current) &&
+      lastAlbumKeyRef.current === nextAlbumKey;
+
+    if (sameAlbumActive) {
+      // Same album & folder: keep the decoded 1400px cover & palette untouched (0 IPC, 0 flicker)
+      const tech = await fetchTrackTechInfo(track);
+      if (reqSeq !== trackReqSeqRef.current) return;
+      setPlayback((prev) => {
+        if (prev.track?.path !== track.path || prev.track?.subsong !== track.subsong) return prev;
+        return { ...prev, tech };
+      });
+      return;
+    }
+
+    // 0ms instant preview from session cache (preferring 1400px hi-res cache, then 720px canonical)
+    const instantHiRes = !forceArtwork ? artworkCache.getCachedHighRes(track.path) : undefined;
+    const instantCover = instantHiRes || (!forceArtwork ? artworkCache.getCached(track.path) : undefined);
+    if (instantCover) {
+      setCoverUrl(instantCover);
+      lastAlbumKeyRef.current = nextAlbumKey;
+    }
     const instantPalette = getCachedPaletteForPath(track.path);
     if (instantPalette) setPalette(instantPalette);
 
     const [artUrl, tech] = await Promise.all([
-      artworkCache.getCurrentHighRes(track.path, 900),
+      instantHiRes
+        ? Promise.resolve(instantHiRes)
+        : artworkCache.getCurrentHighRes(track.path, NOW_PLAYING_COVER_SIZE),
       fetchTrackTechInfo(track),
     ]);
 
@@ -127,13 +189,19 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
       return { ...prev, tech };
     });
 
-    setCoverUrl(artUrl);
     if (artUrl) {
+      // Pre-decode offscreen BEFORE swapping coverUrl so CoverArt upgrades seamlessly with 0 flicker
+      await preloadAndDecode(artUrl);
+      if (reqSeq !== trackReqSeqRef.current) return;
+      lastAlbumKeyRef.current = nextAlbumKey;
+      setCoverUrl((prev) => (prev === artUrl ? prev : artUrl));
       const extracted = await extractPaletteFromUrl(artUrl, track.path);
       if (reqSeq === trackReqSeqRef.current) {
         setPalette(extracted);
       }
     } else {
+      lastAlbumKeyRef.current = null;
+      setCoverUrl(null);
       setPalette(DEFAULT_PALETTE);
     }
   }, []);
@@ -223,7 +291,7 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
 
   useEffect(() => {
     if (cacheVersion === 0) return;
-    void refreshTrackExtras(currentTrackRef.current);
+    void refreshTrackExtras(currentTrackRef.current, true);
   }, [cacheVersion, refreshTrackExtras]);
 
   useEffect(() => {

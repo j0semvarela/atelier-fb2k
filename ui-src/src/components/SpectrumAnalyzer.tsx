@@ -1,11 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import fb from 'foo-webview-sdk';
-import { Maximize2, RotateCcw } from 'lucide-react';
+import { ArrowUpRight, RotateCcw } from 'lucide-react';
 import { StudioAudioMeters } from '@/utils/audioMeters';
 import {
   drawLiveSpectrumCanvas,
-  drawPhaseCorrelationCanvas,
-  drawStereoMetersCanvas,
   formatFreq,
   SPECTRUM_MIN_DB as MIN_DB,
   SPECTRUM_MIN_FREQ as MIN_FREQ,
@@ -17,8 +15,6 @@ interface SpectrumAnalyzerProps {
   trackPath?: string;
   sampleRate: number;
   isPlaying: boolean;
-  expanded?: boolean;
-  dossierHeader?: React.ReactNode;
   onExpand?: () => void;
 }
 
@@ -36,10 +32,8 @@ function formatTruePeak(db: number): string {
 }
 
 export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
-  ({ trackPath, sampleRate, isPlaying, expanded = false, dossierHeader, onExpand }) => {
+  ({ trackPath, sampleRate, isPlaying, onExpand }) => {
     const specCanvasRef = useRef<HTMLCanvasElement>(null);
-    const meterCanvasRef = useRef<HTMLCanvasElement>(null);
-    const phaseCanvasRef = useRef<HTMLCanvasElement>(null);
 
     const smoothColsRef = useRef<Float32Array>(new Float32Array(NUM_COLS).fill(MIN_DB));
     const peakColsRef = useRef<Float32Array>(new Float32Array(NUM_COLS).fill(MIN_DB));
@@ -61,8 +55,6 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
       shortTermLufs: number;
       maxTruePeakDb: number;
       crestDb: number;
-      phaseCorrelation: number;
-      pcmReady: boolean;
       specReady: boolean;
     }>({
       nyquist: Math.max(22050, (sampleRate || 44100) / 2),
@@ -73,8 +65,6 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
       shortTermLufs: -70,
       maxTruePeakDb: -100,
       crestDb: 0,
-      phaseCorrelation: 1,
-      pcmReady: false,
       specReady: true,
     });
 
@@ -91,7 +81,7 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
       }));
     }, []);
 
-    // Reset all DSP meter state whenever the playing track changes
+      // Reset all DSP meter state whenever the playing track changes
     useEffect(() => {
       liveNyquistRef.current = Math.max(22050, (sampleRate || 44100) / 2);
       peakColsRef.current.fill(MIN_DB);
@@ -210,12 +200,11 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
         }
       });
 
-      // 2) Subscribe to real 32-bit float PCM stream for True Peak, EBU R128 LUFS & Phase Correlation
+      // 2) Subscribe to real 32-bit float PCM stream for True Peak & EBU R128 LUFS
       const pcmStream = fb.audio.subscribeStream({ bufferSeconds: 0.3, interval: 0.032 });
       void pcmStream.ready.then((outcome) => {
         if (!alive) return;
         pcmAvailableRef.current = outcome.ok;
-        setStats((prev) => ({ ...prev, pcmReady: outcome.ok }));
       });
 
       const drawSpectrum = () => {
@@ -226,12 +215,11 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
           smooth: smoothColsRef.current,
           peak: peakColsRef.current,
           nyquist: liveNyquistRef.current,
-          expanded,
           hoverNormX: hoverNormXRef.current,
         });
       };
 
-      const drawMeters = (now: number) => {
+      const updateMeters = (now: number) => {
         const meters = studioMetersRef.current;
 
         if (pcmAvailableRef.current && !pcmStream.ended) {
@@ -251,16 +239,12 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
         } else {
           meters.decayIdle(now, isPlayingRef.current);
         }
-
-        const m = meters.getSnapshot();
-        if (meterCanvasRef.current) drawStereoMetersCanvas(meterCanvasRef.current, m);
-        if (phaseCanvasRef.current) drawPhaseCorrelationCanvas(phaseCanvasRef.current, m.phaseCorrelation);
       };
 
       const loop = (now: number) => {
         if (!alive) return;
         drawSpectrum();
-        drawMeters(now);
+        updateMeters(now);
 
         if (now - lastStatsSync > 260) {
           lastStatsSync = now;
@@ -277,7 +261,6 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
             shortTermLufs: m.shortTermLufs,
             maxTruePeakDb: m.maxTruePeakDb,
             crestDb: m.crestDb,
-            phaseCorrelation: m.phaseCorrelation,
           }));
         }
 
@@ -292,14 +275,14 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
         stopSpectrum();
         pcmStream.unsubscribe();
       };
-    }, [sampleRate, expanded]);
+    }, [sampleRate]);
 
     const handleCanvasMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
       const canvas = specCanvasRef.current;
       if (!canvas) return;
       const rect = canvas.getBoundingClientRect();
-      const padLeft = expanded ? 34 : 28;
-      const padRight = expanded ? 14 : 10;
+      const padLeft = 4;
+      const padRight = 4;
       const plotW = rect.width - padLeft - padRight;
       if (plotW <= 0) return;
       const x = e.clientX - rect.left - padLeft;
@@ -316,178 +299,75 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
       ? clamp(((stats.momentaryLufs + 36) / 36) * 100, 0, 100)
       : 0;
 
-    if (expanded) {
-      return (
-        <div className="studio-master-grid">
-          {/* Left Live Telemetry Dossier (exact locked geometry with Spectral Audit!) */}
-          <aside className="studio-dossier">
-            {dossierHeader}
-
-            {/* Hero Momentary Loudness Display */}
-            <div className="dossier-lufs-hero">
-              <div className="dossier-section-label">Momentary Loudness · EBU R128</div>
-              <div className="dossier-lufs-value">
-                <span>{formatLufs(stats.momentaryLufs)}</span>
-                <span className="dossier-lufs-unit">LUFS</span>
-              </div>
-              <div className="dossier-gauge-track" title="Loudness scale: -36 to 0 LUFS (tick at -14 LUFS)">
-                <div
-                  className="dossier-gauge-fill is-live-lufs"
-                  style={{ width: `${lufsGaugePct}%` }}
-                />
-                <span
-                  className="dossier-gauge-tick"
-                  style={{ left: `${((-14 + 36) / 36) * 100}%` }}
-                  title="−14 LUFS reference"
-                />
-              </div>
-            </div>
-
-            {/* Swiss Precision Live Telemetry Ledger */}
-            <dl className="dossier-ledger">
-              <div className="dossier-ledger-row" title="EBU R128 Short-Term Loudness (3.0 s window)">
-                <dt>Short-Term (3 s)</dt>
-                <dd>{formatLufs(stats.shortTermLufs)} LUFS</dd>
-              </div>
-              <div
-                className={`dossier-ledger-row ${stats.interSampleClip ? 'is-warn' : ''}`}
-                title="ITU-R BS.1770-4 4x Oversampled True Peak (dBTP)"
-              >
-                <dt>4× True Peak</dt>
-                <dd>
-                  {formatTruePeak(stats.maxTruePeakDb)} dBTP
-                  {stats.interSampleClip && <span className="dossier-dd-tag is-warn">ISP</span>}
-                </dd>
-              </div>
-              <div className="dossier-ledger-row" title="Live Peak-to-Loudness Ratio (Dynamic Punch)">
-                <dt>Crest / PLR</dt>
-                <dd>{stats.crestDb > 0.5 ? `${stats.crestDb.toFixed(1)} dB` : '—'}</dd>
-              </div>
-              <div className="dossier-ledger-row">
-                <dt>{hasUltrasonic ? 'Ultrasonic Ceiling' : 'Live Bandwidth'}</dt>
-                <dd className={hasUltrasonic ? 'is-hires-text' : undefined}>
-                  {stats.ceilingHz > 1000
-                    ? `${formatFreq(stats.ceilingHz)} / ${formatFreq(stats.nyquist)}`
-                    : `Nyquist ${formatFreq(stats.nyquist)}`}
-                </dd>
-              </div>
-            </dl>
-
-            {/* Integrated Precision Stereo L/R & Phase Console */}
-            <div className="dossier-meters">
-              <div className="dossier-meters-head">
-                <span>Stereo RMS · 4× Peak</span>
-                <span>{stats.pcmReady ? '32-bit Float' : 'Idle'}</span>
-              </div>
-              <canvas ref={meterCanvasRef} className="spectrum-meter-canvas" />
-
-              <div className="dossier-phase-row">
-                <span className="phase-label">Phase</span>
-                <span className="phase-scale">−1</span>
-                <canvas ref={phaseCanvasRef} className="phase-meter-canvas" />
-                <span className="phase-scale">+1</span>
-                <span className="phase-val">
-                  {stats.phaseCorrelation >= 0 ? '+' : ''}
-                  {stats.phaseCorrelation.toFixed(2)}
-                </span>
-              </div>
-            </div>
-
-            <div className="dossier-footer">
-              <button
-                type="button"
-                className="studio-ghost-action"
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={resetPeaks}
-                title="Reset peak hold, True Peak & clip indicator"
-              >
-                <RotateCcw size={12} />
-                <span>Reset Peaks</span>
-              </button>
-            </div>
-          </aside>
-
-          {/* Right Full-Height Silky Live FFT Stage */}
-          <section className="studio-viz-stage">
-            <div className="studio-viz-bar">
-              <span className="studio-viz-caption">
-                Real-Time 8192-pt FFT · 20 Hz – {formatFreq(stats.nyquist)} · Hover to inspect
-              </span>
-              <span className="studio-viz-meta">
-                {stats.pcmReady ? '32-bit Float PCM' : 'Spectrum Active'}
-              </span>
-            </div>
-
-            <div className="studio-viz-canvas-wrap">
-              {!stats.specReady ? (
-                <div className="studio-empty-state">FFT spectrum unavailable on current host</div>
-              ) : (
-                <canvas
-                  ref={specCanvasRef}
-                  className="spectrum-canvas"
-                  onMouseMove={handleCanvasMove}
-                  onMouseLeave={() => {
-                    hoverNormXRef.current = null;
-                  }}
-                />
-              )}
-            </div>
-          </section>
-        </div>
-      );
-    }
-
     return (
       <div className="spectrum-body">
-        <div className="spectrum-meta-row">
-          <div className="spectrum-badges">
-            <span className="spectrum-pill">Nyquist {formatFreq(stats.nyquist)}</span>
-            {stats.ceilingHz > 1000 && (
-              <span className={`spectrum-pill ${hasUltrasonic ? 'is-hires' : ''}`}>
-                {hasUltrasonic
-                  ? `Ultrasonic ${formatFreq(stats.ceilingHz)}`
-                  : `Bandwidth ${formatFreq(stats.ceilingHz)}`}
-              </span>
-            )}
+        {/* Editorial Header: Momentary Loudness Hero + Borderless Actions */}
+        <div className="spectrum-console-head">
+          <div className="spectrum-console-kicker">
+            <span>Momentary Loudness</span>
             {stats.interSampleClip ? (
               <span
-                className="spectrum-pill is-clip"
+                className="spectrum-clip-flag"
                 title={`Inter-sample True Peak overshoot: ${formatTruePeak(stats.maxTruePeakDb)} dBTP`}
               >
-                ISP {formatTruePeak(stats.maxTruePeakDb)}
+                · ISP {formatTruePeak(stats.maxTruePeakDb)}
               </span>
             ) : stats.clipped ? (
-              <span className="spectrum-pill is-clip" title="0.00 dBFS digital clipping detected">
-                CLIP
+              <span className="spectrum-clip-flag" title="0.00 dBFS digital clipping detected">
+                · Clip
               </span>
             ) : null}
           </div>
 
           <div className="spectrum-head-actions">
-            {onExpand && !expanded && (
-              <button
-                type="button"
-                className="engine-mini-btn"
-                onClick={onExpand}
-                title="Open Expanded Studio Analyzer & Hi-Res Spectrogram Audit"
-              >
-                <Maximize2 size={11} />
-                <span>Studio</span>
-              </button>
-            )}
             <button
               type="button"
-              className="engine-mini-btn"
+              className="engine-text-action"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={resetPeaks}
               title="Reset peak hold, True Peak & clip indicator"
             >
               <RotateCcw size={11} />
               <span>Reset</span>
             </button>
+            {onExpand && (
+              <button
+                type="button"
+                className="engine-text-action is-accent"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={onExpand}
+                title="Open Hi-Res Spectral Audit & Spectrogram"
+              >
+                <span>Spectral Audit</span>
+                <ArrowUpRight size={13} />
+              </button>
+            )}
           </div>
         </div>
 
-        <div className={`spectrum-canvas-box ${expanded ? 'is-expanded' : ''}`}>
+        <div className="spectrum-lufs-block">
+          <div className="spectrum-lufs-readout">
+            <span>{formatLufs(stats.momentaryLufs)}</span>
+            <span className="spectrum-lufs-unit">LUFS</span>
+          </div>
+          <div
+            className="dossier-gauge-track"
+            title="Loudness scale: -36 to 0 LUFS (tick at -14 LUFS)"
+          >
+            <div
+              className="dossier-gauge-fill"
+              style={{ width: `${lufsGaugePct}%` }}
+            />
+            <span
+              className="dossier-gauge-tick"
+              style={{ left: `${((-14 + 36) / 36) * 100}%` }}
+              title="−14 LUFS reference"
+            />
+          </div>
+        </div>
+
+        {/* Frameless Floating Silky FFT Curve (Zero Box · Zero Grid) */}
+        <div className="spectrum-canvas-stage">
           {!stats.specReady ? (
             <div className="output-empty">FFT spectrum unavailable on current host</div>
           ) : (
@@ -502,49 +382,32 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
           )}
         </div>
 
-        {/* Studio Telemetry Grid: EBU R128 LUFS (M / S), 4x True Peak (dBTP), Live Crest */}
-        <div className="studio-kpi-grid">
-          <div className="studio-kpi-card" title="EBU R128 Momentary Loudness (400 ms window)">
-            <span className="studio-kpi-label">LUFS · M</span>
-            <span className="studio-kpi-val">{formatLufs(stats.momentaryLufs)}</span>
-          </div>
-          <div className="studio-kpi-card" title="EBU R128 Short-Term Loudness (3.0 s window)">
-            <span className="studio-kpi-label">LUFS · S</span>
-            <span className="studio-kpi-val">{formatLufs(stats.shortTermLufs)}</span>
+        {/* Serene Hairline Acoustic Ledger */}
+        <dl className="spectrum-ledger">
+          <div className="spectrum-ledger-row" title="EBU R128 Short-Term Loudness (3.0 s window)">
+            <dt>Short-Term (3 s)</dt>
+            <dd>{formatLufs(stats.shortTermLufs)} LUFS</dd>
           </div>
           <div
-            className={`studio-kpi-card ${stats.interSampleClip ? 'is-warn' : ''}`}
+            className={`spectrum-ledger-row ${stats.interSampleClip ? 'is-warn' : ''}`}
             title="ITU-R BS.1770-4 4x Oversampled True Peak (dBTP)"
           >
-            <span className="studio-kpi-label">True Peak</span>
-            <span className="studio-kpi-val">{formatTruePeak(stats.maxTruePeakDb)} dBTP</span>
+            <dt>4× True Peak</dt>
+            <dd>{formatTruePeak(stats.maxTruePeakDb)} dBTP</dd>
           </div>
-          <div className="studio-kpi-card" title="Live Peak-to-Loudness Ratio (Dynamic Punch)">
-            <span className="studio-kpi-label">Crest / PLR</span>
-            <span className="studio-kpi-val">
-              {stats.crestDb > 0.5 ? `${stats.crestDb.toFixed(1)} dB` : '—'}
-            </span>
+          <div className="spectrum-ledger-row" title="Live Peak-to-Loudness Ratio (Dynamic Punch)">
+            <dt>Crest / PLR</dt>
+            <dd>{stats.crestDb > 0.5 ? `${stats.crestDb.toFixed(1)} dB` : '—'}</dd>
           </div>
-        </div>
-
-        <div className="spectrum-meter-box">
-          <div className="spectrum-meter-head">
-            <span>Stereo Level (RMS / 4× True Peak)</span>
-            <span>{stats.pcmReady ? '32-bit Float PCM' : 'Idle'}</span>
+          <div className="spectrum-ledger-row">
+            <dt>{hasUltrasonic ? 'Ultrasonic Ceiling' : 'Bandwidth'}</dt>
+            <dd className={hasUltrasonic ? 'is-hires' : undefined}>
+              {stats.ceilingHz > 1000
+                ? `${formatFreq(stats.ceilingHz)} / ${formatFreq(stats.nyquist)}`
+                : `Nyquist ${formatFreq(stats.nyquist)}`}
+            </dd>
           </div>
-          <canvas ref={meterCanvasRef} className="spectrum-meter-canvas" />
-
-          <div className="phase-meter-row">
-            <span className="phase-label">Phase</span>
-            <span className="phase-scale">−1</span>
-            <canvas ref={phaseCanvasRef} className="phase-meter-canvas" />
-            <span className="phase-scale">+1</span>
-            <span className="phase-val">
-              {stats.phaseCorrelation >= 0 ? '+' : ''}
-              {stats.phaseCorrelation.toFixed(2)}
-            </span>
-          </div>
-        </div>
+        </dl>
       </div>
     );
   },

@@ -20,6 +20,8 @@ interface GlobalShortcutsOptions {
   setSelectedAlbumId: React.Dispatch<React.SetStateAction<string | null>>;
   activeFilter: SidebarFilter | null;
   setActiveFilter: React.Dispatch<React.SetStateAction<SidebarFilter | null>>;
+  audioConsoleOpen: boolean;
+  setAudioConsoleOpen: React.Dispatch<React.SetStateAction<boolean>>;
   anyModalOpen: boolean;
 }
 
@@ -36,6 +38,8 @@ export function useGlobalShortcuts({
   setSelectedAlbumId,
   activeFilter,
   setActiveFilter,
+  audioConsoleOpen,
+  setAudioConsoleOpen,
   anyModalOpen,
 }: GlobalShortcutsOptions): void {
   const playerRef = useRef(player);
@@ -77,6 +81,8 @@ export function useGlobalShortcuts({
         if (document.activeElement === searchInputRef.current) {
           if (searchInput) setSearchInput('');
           searchInputRef.current?.blur();
+        } else if (audioConsoleOpen) {
+          setAudioConsoleOpen(false);
         } else if (activeTab === 'now-playing') {
           setActiveTab('library');
         } else if (selectedAlbumId) {
@@ -176,11 +182,13 @@ export function useGlobalShortcuts({
     activeFilter,
     activeTab,
     anyModalOpen,
+    audioConsoleOpen,
     searchInput,
     searchInputRef,
     selectedAlbumId,
     setActiveFilter,
     setActiveTab,
+    setAudioConsoleOpen,
     setSearchInput,
     setSelectedAlbumId,
     setSidebarOpen,

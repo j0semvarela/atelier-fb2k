@@ -1,139 +1,353 @@
 import React from 'react';
 import {
-  AlertTriangle,
-  AudioLines,
+  Binary,
+  Cable,
+  ChevronRight,
   Cpu,
   Disc3,
+  Gauge,
+  Headphones,
+  Layers,
+  Radio,
   ShieldCheck,
-  SlidersHorizontal,
   Speaker,
+  Tv,
+  Volume1,
   Volume2,
+  VolumeOff,
+  VolumeX,
 } from 'lucide-react';
-import type {
-  SignalPathReport,
-  SignalVerdictKind,
-  StageIconKind,
+import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
+import { SignalOutputMeter } from '@/components/signal-path/SignalOutputMeter';
+import type { PlaybackSnapshot } from '@/types/models';
+import type { OutputDeviceState } from '@/hooks/usePlayback';
+import {
+  classifyOutputBackend,
+  type OutputBackendKind,
+  type SignalPathReport,
+  type SignalVerdictKind,
+  type StageIconKind,
 } from '@/services/signalPath';
+import { classifyOutputDeviceIcon } from '@/utils/outputDevices';
+import {
+  formatBitrate,
+  formatChannels,
+  formatSampleRate,
+  isDsdCodec,
+} from '@/utils/format';
 
 interface SignalPathTabProps {
   report: SignalPathReport | null;
+  playback: PlaybackSnapshot;
+  outputState: OutputDeviceState;
   quickTone: SignalVerdictKind;
   loading: boolean;
+  mutating: boolean;
+  pendingPureSteps: string[];
+  onPureBitPerfect: () => void;
   onOpenEngineTab: () => void;
+  onOpenOutputDevice?: () => void;
   onLockVolume: () => Promise<void>;
 }
 
-function renderStageIcon(kind: StageIconKind) {
+function renderStageGlyph(
+  kind: StageIconKind,
+  playback: Pick<PlaybackSnapshot, 'isMuted' | 'volume'>,
+  outputName: string,
+  backendKind: OutputBackendKind,
+) {
   switch (kind) {
     case 'source':
-      return <Disc3 size={14} />;
+      return <Disc3 size={15} strokeWidth={1.65} />;
+    case 'decoder':
+      return <Binary size={15} strokeWidth={1.65} />;
     case 'replaygain':
-      return <SlidersHorizontal size={14} />;
+      return <Gauge size={15} strokeWidth={1.65} />;
     case 'dsp':
-      return <Cpu size={14} />;
+      return <Cpu size={15} strokeWidth={1.65} />;
     case 'volume':
-      return <Volume2 size={14} />;
-    case 'output':
-      return <Speaker size={14} />;
-  }
-}
-
-function renderVerdictIcon(kind: SignalVerdictKind) {
-  switch (kind) {
-    case 'bit-perfect':
-      return <ShieldCheck size={16} strokeWidth={2.1} />;
-    case 'enhanced':
-      return <SlidersHorizontal size={15} strokeWidth={2.1} />;
-    case 'os-mixer':
-      return <AlertTriangle size={15} strokeWidth={2.1} />;
-    default:
-      return <AudioLines size={15} strokeWidth={2.1} />;
+      if (playback.isMuted || playback.volume === 0) {
+        return <VolumeX size={15} strokeWidth={1.65} />;
+      }
+      if (playback.volume < 50) {
+        return <Volume1 size={15} strokeWidth={1.65} />;
+      }
+      return <Volume2 size={15} strokeWidth={1.65} />;
+    case 'dither':
+      return <Layers size={15} strokeWidth={1.65} />;
+    case 'transport':
+      return <Cable size={15} strokeWidth={1.65} />;
+    case 'output': {
+      const iconKind = classifyOutputDeviceIcon(outputName, backendKind);
+      switch (iconKind) {
+        case 'headphones':
+          return <Headphones size={15} strokeWidth={1.65} />;
+        case 'tv':
+          return <Tv size={15} strokeWidth={1.65} />;
+        case 'dac':
+          return <Radio size={15} strokeWidth={1.65} />;
+        case 'null':
+          return <VolumeOff size={15} strokeWidth={1.65} />;
+        default:
+          return <Speaker size={15} strokeWidth={1.65} />;
+      }
+    }
   }
 }
 
 export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
-  ({ report, quickTone, loading, onOpenEngineTab, onLockVolume }) => (
-    <>
-      <div className="signal-hero">
-        <div
-          className={`signal-emblem is-${report?.verdict ?? quickTone}`}
-          aria-hidden="true"
-        >
-          {renderVerdictIcon(report?.verdict ?? quickTone)}
-        </div>
-        <div className="signal-hero-copy">
-          <div className="signal-hero-title">
-            {report?.verdictTitle || 'Inspecting Signal Path…'}
+  ({
+    report,
+    playback,
+    outputState,
+    quickTone,
+    loading,
+    mutating,
+    pendingPureSteps,
+    onPureBitPerfect,
+    onOpenEngineTab,
+    onOpenOutputDevice,
+    onLockVolume,
+  }) => {
+    const verdict = report?.verdict ?? quickTone;
+    const sourceStage = report?.stages.find((s) => s.id === 'source');
+    const outputStage = report?.stages.find((s) => s.id === 'output') ?? null;
+    const pipelineStages = report ? report.stages.filter((s) => s.id !== 'output') : [];
+    const isHiResSource = sourceStage?.badge === 'Hi-Res' || sourceStage?.badge === 'DSD';
+
+    const track = playback.track;
+    const tech = playback.tech;
+    const codec = (tech?.codec || track?.codec || '').toUpperCase();
+    const sr = tech?.sampleRate || track?.sampleRate || 0;
+    const bps = tech?.bitDepth || 0;
+    const bitrate = tech?.bitrate || track?.bitrate || 0;
+    const channels = tech?.channels || track?.channels || 0;
+    const isDsd = isDsdCodec(codec);
+
+    const backendKind = classifyOutputBackend(
+      outputState.currentOutputModule,
+      outputState.currentDeviceName || outputState.currentOutputName,
+    );
+    const drChip = report?.telemetryChips.find((c) => /^DR\d+$/i.test(c.label));
+    const hasWarnChip = Boolean(report?.telemetryChips.some((c) => c.warn));
+    const nyquistKhz = sr > 0 ? `${(sr / 2000).toFixed(1)} kHz` : '';
+
+    const dacMetrics: Array<{ label: string; value: string; tone?: 'hires' | 'warn' }> = [];
+    if (track) {
+      const fmtVal = [codec, isDsd ? '1-bit' : bps > 0 ? `${bps}-bit` : '']
+        .filter(Boolean)
+        .join(' ');
+      if (fmtVal) {
+        dacMetrics.push({
+          label: 'Format',
+          value: fmtVal,
+          tone: hasWarnChip ? 'warn' : isHiResSource ? 'hires' : undefined,
+        });
+      }
+      if (sr > 0) {
+        dacMetrics.push({ label: 'Rate', value: formatSampleRate(sr) });
+      }
+      if (bitrate > 0) {
+        dacMetrics.push({ label: 'Bitrate', value: formatBitrate(bitrate) });
+      }
+      if (drChip) {
+        dacMetrics.push({ label: 'Dynamics', value: drChip.label });
+      } else if (nyquistKhz) {
+        dacMetrics.push({ label: 'Nyquist', value: nyquistKhz });
+      } else if (channels > 0) {
+        dacMetrics.push({ label: 'Channels', value: formatChannels(channels) });
+      }
+    }
+
+    return (
+      <div className="signal-pane">
+        <div className="signal-hero">
+          <div className={`signal-kicker is-${verdict} ${isHiResSource ? 'is-hires' : ''}`}>
+            <LosslessWaveGlyph className="signal-kicker-glyph" width={18} height={11} />
+            <span>Signal Path</span>
           </div>
+
+          <h2 className="signal-hero-title">
+            {report?.verdictTitle || 'Inspecting Signal Path…'}
+          </h2>
+
           {report?.verdictSubtitle && (
-            <div className="signal-hero-sub">{report.verdictSubtitle}</div>
+            <p className="signal-hero-sub">{report.verdictSubtitle}</p>
+          )}
+
+          {dacMetrics.length > 0 && (
+            <dl className="signal-dac-strip" aria-label="Stream specifications">
+              {dacMetrics.map((metric) => (
+                <div key={metric.label} className="signal-dac-cell">
+                  <dt className="signal-dac-label">{metric.label}</dt>
+                  <dd
+                    className={`signal-dac-value ${metric.tone ? `is-${metric.tone}` : ''}`}
+                    title={`${metric.label}: ${metric.value}`}
+                  >
+                    {metric.value}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          )}
+
+          {report && pendingPureSteps.length > 0 && (
+            <button
+              type="button"
+              className="signal-pure-link"
+              disabled={mutating}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={onPureBitPerfect}
+            >
+              <ShieldCheck size={13} strokeWidth={2} />
+              <span>Restore Bit-Perfect</span>
+              <span className="signal-pure-hint">{pendingPureSteps.join(' · ')}</span>
+            </button>
           )}
         </div>
-      </div>
 
-      {report && report.telemetryChips.length > 0 && (
-        <div className="signal-telemetry-strip">
-          {report.telemetryChips.map((chip, idx) => (
-            <span
-              key={`${chip.label}-${idx}`}
-              className={`signal-chip ${chip.warn ? 'is-warn' : chip.highlight ? 'is-highlight' : ''}`}
-            >
-              {chip.label}
-            </span>
-          ))}
-        </div>
-      )}
+        <div className="signal-rows">
+          {!report || pipelineStages.length === 0 ? (
+            <div className="output-empty">
+              {loading
+                ? 'Analyzing audio pipeline…'
+                : 'Start playing a track to inspect Signal Path'}
+            </div>
+          ) : (
+            pipelineStages.map((stage, idx) => {
+              const opensEngine = stage.target === 'engine';
+              const opensOutput = stage.target === 'output' && Boolean(onOpenOutputDevice);
+              const isInteractive = opensEngine || opensOutput;
+              const isFirst = idx === 0;
+              const isLast = idx === pipelineStages.length - 1;
+              const isBypassed = stage.tone === 'muted' && stage.id !== 'source';
+              const handleRowClick = opensEngine
+                ? onOpenEngineTab
+                : opensOutput
+                  ? onOpenOutputDevice
+                  : undefined;
 
-      <div className="signal-rows">
-        {!report || report.stages.length === 0 ? (
-          <div className="output-empty">
-            {loading
-              ? 'Analyzing audio pipeline…'
-              : 'Start playing a track to inspect Signal Path'}
-          </div>
-        ) : (
-          report.stages.map((stage) => {
-            const opensEngine = stage.id === 'replaygain' || stage.id === 'dsp';
-            return (
-              <div
-                key={stage.id}
-                className={`signal-row ${opensEngine ? 'is-interactive' : ''}`}
-                onClick={opensEngine ? onOpenEngineTab : undefined}
-                title={opensEngine ? 'Click to configure in Audio Engine' : undefined}
-              >
-                <div className={`signal-row-icon tone-${stage.tone}`} aria-hidden="true">
-                  {renderStageIcon(stage.id)}
-                </div>
-                <div className="signal-row-main">
-                  <div className="signal-row-label">{stage.label}</div>
-                  <div className="signal-row-sub" title={stage.subtitle}>
-                    {stage.subtitle}
+              const isSourceHiRes =
+                stage.id === 'source' && (stage.badge === 'Hi-Res' || stage.badge === 'DSD');
+              const stageToneClass = isSourceHiRes ? 'tone-hires' : `tone-${stage.tone}`;
+
+              return (
+                <div
+                  key={stage.id}
+                  className={`signal-row ${isInteractive ? 'is-interactive' : ''} ${isBypassed ? 'is-bypassed' : ''} ${isFirst ? 'is-first' : ''} ${isLast ? 'is-last' : ''}`}
+                  onClick={handleRowClick}
+                  title={
+                    isBypassed
+                      ? `${stage.subtitle}${opensEngine ? ' · Configure in Audio Engine' : ''}`
+                      : opensEngine
+                        ? 'Configure in Audio Engine'
+                        : opensOutput
+                          ? 'Switch audio output device'
+                          : undefined
+                  }
+                >
+                  <div className="signal-rail-col" aria-hidden="true">
+                    <span className={`signal-stage-glyph ${stageToneClass}`}>
+                      {renderStageGlyph(
+                        stage.icon,
+                        playback,
+                        outputState.currentDeviceName || outputState.currentOutputName,
+                        backendKind,
+                      )}
+                    </span>
+                  </div>
+
+                  <div className="signal-row-main">
+                    <div className="signal-row-label">{stage.label}</div>
+                    {!isBypassed && (
+                      <div className="signal-row-sub" title={stage.subtitle}>
+                        {stage.subtitle}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="signal-row-right">
+                    {stage.action === 'lock-volume' ? (
+                      <button
+                        type="button"
+                        className="signal-lock-link"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void onLockVolume();
+                        }}
+                        title="Set volume to 0.00 dB (Bit-Perfect)"
+                      >
+                        Lock 0 dB
+                      </button>
+                    ) : (
+                      <span className={`signal-row-status ${stageToneClass}`}>
+                        {stage.badge}
+                      </span>
+                    )}
+                    <span className="signal-row-chevron-slot" aria-hidden="true">
+                      {isInteractive && (
+                        <ChevronRight size={13} className="signal-row-chevron" />
+                      )}
+                    </span>
                   </div>
                 </div>
-                {stage.action === 'lock-volume' ? (
-                  <button
-                    type="button"
-                    className="signal-lock-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void onLockVolume();
-                    }}
-                    title="Set volume to 0.00 dB (Bit-Perfect)"
-                  >
-                    Lock 0 dB
-                  </button>
-                ) : (
-                  <span className={`signal-row-badge tone-${stage.tone}`}>
-                    {stage.badge}
-                  </span>
-                )}
+              );
+            })
+          )}
+        </div>
+
+        {/* Hardware Endpoint Closing Dock + Live Stereo Output Level */}
+        {outputStage && (
+          <div className="signal-output-dock">
+            <div className="signal-output-head">Output Hardware</div>
+            <div
+              className={`signal-row signal-output-endpoint is-first is-last ${onOpenOutputDevice ? 'is-interactive' : ''}`}
+              onClick={onOpenOutputDevice}
+              title={onOpenOutputDevice ? 'Switch audio output device' : undefined}
+            >
+              <div className="signal-rail-col" aria-hidden="true">
+                <span className={`signal-stage-glyph tone-${outputStage.tone}`}>
+                  {renderStageGlyph(
+                    'output',
+                    playback,
+                    outputState.currentDeviceName || outputState.currentOutputName,
+                    backendKind,
+                  )}
+                </span>
               </div>
-            );
-          })
+
+              <div className="signal-row-main">
+                <div className="signal-row-label" title={outputStage.label}>
+                  {outputStage.label}
+                </div>
+                <div className="signal-row-sub" title={outputStage.subtitle}>
+                  {outputStage.subtitle}
+                </div>
+              </div>
+
+              <div className="signal-row-right">
+                <span className={`signal-row-status tone-${outputStage.tone}`}>
+                  {outputStage.badge}
+                </span>
+                <span className="signal-row-chevron-slot" aria-hidden="true">
+                  {onOpenOutputDevice && (
+                    <ChevronRight size={13} className="signal-row-chevron" />
+                  )}
+                </span>
+              </div>
+            </div>
+
+            <SignalOutputMeter
+              isPlaying={playback.state === 'playing'}
+              sampleRate={sr || 44100}
+              trackPath={track?.path}
+            />
+          </div>
         )}
       </div>
-    </>
-  ),
+    );
+  },
 );
 
 SignalPathTab.displayName = 'SignalPathTab';
