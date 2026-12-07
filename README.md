@@ -17,7 +17,29 @@ combining editorial typography, artwork-calibrated dark atmosphere, and off-main
 
 <br/>
 
-![Atelier — Dark-Cinema Now Playing](./docs/screenshots/now-playing.png)
+![Atelier — Dark-Cinema Now Playing](./docs/screenshots/now-playing-prism.png)
+
+<table>
+  <tr>
+    <td width="33.3%" align="center">
+      <img src="./docs/screenshots/now-playing-midnight.png" alt="Atelier — Now Playing (Midnight Blue)" />
+      <br/>
+      <sub><em>Midnight Blue</em></sub>
+    </td>
+    <td width="33.3%" align="center">
+      <img src="./docs/screenshots/now-playing-sepia.png" alt="Atelier — Now Playing (Warm Sepia)" />
+      <br/>
+      <sub><em>Warm Sepia</em></sub>
+    </td>
+    <td width="33.3%" align="center">
+      <img src="./docs/screenshots/now-playing-mono.png" alt="Atelier — Now Playing (Monochrome Silver)" />
+      <br/>
+      <sub><em>Monochrome Silver</em></sub>
+    </td>
+  </tr>
+</table>
+
+<sub><strong>Artwork-Calibrated Atmosphere</strong> — Every album dynamically recalibrates ambient luminance, color temperature, and micro-grain. Click any screenshot to inspect at full resolution.</sub>
 
 </div>
 
@@ -25,27 +47,56 @@ combining editorial typography, artwork-calibrated dark atmosphere, and off-main
 
 ## Screenshots
 
-<p align="center">
-  <img src="./docs/screenshots/library.png" alt="Atelier — Editorial Library & Recently Added" />
-  <br/>
-  <sub><strong>Editorial Library &amp; Recently Added</strong> — Rediscover hero, cinema shelf, virtualized album grid, and Pure Art hover spotlight</sub>
-</p>
+### Editorial Library & Adaptive Hero
 
-<br/>
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/library-gold.png" alt="Atelier — Editorial Library (Warm Gold Hero)" />
+      <br/>
+      <sub><strong>Warm Gold Atmosphere</strong> — Full-bleed <em>Rediscover</em> hero &amp; <em>Recently Added</em> cinema shelf</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/library-slate.png" alt="Atelier — Editorial Library (Cool Slate Hero)" />
+      <br/>
+      <sub><strong>Cool Slate Atmosphere</strong> — Adaptive hero typography &amp; virtualized album grid</sub>
+    </td>
+  </tr>
+</table>
 
-<p align="center">
-  <img src="./docs/screenshots/album.png" alt="Atelier — Album Detail" />
-  <br/>
-  <sub><strong>Album Detail</strong> — Synchronized atmospheric header, tracklist inspection, and inline metadata editing</sub>
-</p>
+### Album Detail & Docked Audio Console
 
-<br/>
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/console-signal-path.png" alt="Atelier — Album Detail & 8-Stage Signal Path" />
+      <br/>
+      <sub><strong>8-Stage Signal Path</strong> — Bit-Perfect telemetry, DAC lock, and live output diagnostics</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/console-spectrum.png" alt="Atelier — Album Detail & Live Bezier FFT Spectrum" />
+      <br/>
+      <sub><strong>Live Studio Spectrum</strong> — 60 fps Bezier FFT curve, EBU R128 LUFS, True Peak &amp; Crest Factor</sub>
+    </td>
+  </tr>
+</table>
 
-<p align="center">
-  <img src="./docs/screenshots/studio.png" alt="Atelier — Forensic Spectral Audit Lab" />
-  <br/>
-  <sub><strong>Forensic Spectral Audit Lab</strong> — Off-main-thread DSP Web Worker, True Peak, TT-DR, Effective Bit Depth, and 2D crosshair spectrograms</sub>
-</p>
+### Forensic Spectral Audit Lab
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/audit-frequency-response.png" alt="Atelier — Forensic Spectral Audit (Frequency Response)" />
+      <br/>
+      <sub><strong>Frequency Response &amp; Mastering Dossier</strong> — 4096-pt Blackman-Harris FFT, True Peak, TT-DR &amp; Effective Bit Depth</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/audit-thermal-spectrogram.png" alt="Atelier — Forensic Spectral Audit (Thermal Spectrogram)" />
+      <br/>
+      <sub><strong>Thermal Spectrogram Lab</strong> — Off-main-thread Web Worker waterfall with 2D crosshair inspection</sub>
+    </td>
+  </tr>
+</table>
 
 ---
 
