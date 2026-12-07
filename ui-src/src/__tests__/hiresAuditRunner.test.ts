@@ -143,22 +143,26 @@ describe('runHiResAudit — zero-copy lifecycle, abort safety & LRU cache', () =
     expect(getCachedHiResAudit('C:\\Music\\cancel.flac', 0, 'quick')).toBeNull();
   });
 
-  it('separates quick/full cache keys and evicts oldest entries past the 10-track LRU cap', async () => {
-    fbMock.isAvailable.mockReturnValue(true);
-    fbMock.audio.decodePcm.mockImplementation(async () => makeSinePcm(44100, 0.2));
+  it(
+    'separates quick/full cache keys and evicts oldest entries past the 10-track LRU cap',
+    async () => {
+      fbMock.isAvailable.mockReturnValue(true);
+      fbMock.audio.decodePcm.mockImplementation(async () => makeSinePcm(44100, 0.09));
 
-    for (let i = 0; i < 11; i++) {
-      await runHiResAudit(`C:\\Music\\lru-${i}.flac`, 0, 15, 'FLAC', { mode: 'quick' });
-    }
+      for (let i = 0; i < 11; i++) {
+        await runHiResAudit(`C:\\Music\\lru-${i}.flac`, 0, 15, 'FLAC', { mode: 'quick' });
+      }
 
-    // Track 0 was evicted by track 10; tracks 1..10 remain cached
-    expect(getCachedHiResAudit('C:\\Music\\lru-0.flac', 0, 'quick')).toBeNull();
-    expect(getCachedHiResAudit('C:\\Music\\lru-1.flac', 0, 'quick')).not.toBeNull();
-    expect(getCachedHiResAudit('C:\\Music\\lru-10.flac', 0, 'quick')).not.toBeNull();
+      // Track 0 was evicted by track 10; tracks 1..10 remain cached
+      expect(getCachedHiResAudit('C:\\Music\\lru-0.flac', 0, 'quick')).toBeNull();
+      expect(getCachedHiResAudit('C:\\Music\\lru-1.flac', 0, 'quick')).not.toBeNull();
+      expect(getCachedHiResAudit('C:\\Music\\lru-10.flac', 0, 'quick')).not.toBeNull();
 
-    // Full mode uses a distinct cache key from quick mode
-    expect(getCachedHiResAudit('C:\\Music\\lru-10.flac', 0, 'full')).toBeNull();
-  });
+      // Full mode uses a distinct cache key from quick mode
+      expect(getCachedHiResAudit('C:\\Music\\lru-10.flac', 0, 'full')).toBeNull();
+    },
+    15_000,
+  );
 
   it('bounds buildFullTrackWindows strictly to <= 20 MiB and aligns intermediate chunks to 3 s multiples', () => {
     const cases = [

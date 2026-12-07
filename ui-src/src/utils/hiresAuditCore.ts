@@ -487,6 +487,7 @@ export class AuditAccumulator {
     const maxStart = Math.max(0, frames - AUDIT_FFT_SIZE);
     const step = numCols > 1 ? maxStart / (numCols - 1) : 0;
 
+    let lastOffset = -1;
     for (let col = 0; col < numCols; col++) {
       const offset = Math.min(maxStart, Math.floor(col * step));
       if (offset + AUDIT_FFT_SIZE > frames) {
@@ -494,22 +495,25 @@ export class AuditAccumulator {
         continue;
       }
 
-      this.frameMeanPwr.fill(0);
-      this.framePeakPwr.fill(0);
+      if (offset !== lastOffset) {
+        lastOffset = offset;
+        this.frameMeanPwr.fill(0);
+        this.framePeakPwr.fill(0);
 
-      for (let c = 0; c < chUsedForFft; c++) {
-        const ch = chans[c];
-        for (let i = 0; i < AUDIT_FFT_SIZE; i++) {
-          this.re[i] = ch[offset + i] * blackmanHarrisWindow[i];
-          this.im[i] = 0;
-        }
+        for (let c = 0; c < chUsedForFft; c++) {
+          const ch = chans[c];
+          for (let i = 0; i < AUDIT_FFT_SIZE; i++) {
+            this.re[i] = ch[offset + i] * blackmanHarrisWindow[i];
+            this.im[i] = 0;
+          }
 
-        fftInPlace(this.re, this.im);
+          fftInPlace(this.re, this.im);
 
-        for (let b = 0; b < AUDIT_HALF_FFT; b++) {
-          const pwr = (this.re[b] * this.re[b] + this.im[b] * this.im[b]) * MAG_SCALE_SQ;
-          this.frameMeanPwr[b] += pwr;
-          if (pwr > this.framePeakPwr[b]) this.framePeakPwr[b] = pwr;
+          for (let b = 0; b < AUDIT_HALF_FFT; b++) {
+            const pwr = (this.re[b] * this.re[b] + this.im[b] * this.im[b]) * MAG_SCALE_SQ;
+            this.frameMeanPwr[b] += pwr;
+            if (pwr > this.framePeakPwr[b]) this.framePeakPwr[b] = pwr;
+          }
         }
       }
 
