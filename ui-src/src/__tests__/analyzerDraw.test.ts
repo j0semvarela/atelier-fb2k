@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { dbToNorm, formatDbfs, formatFreq } from '@/utils/analyzerDraw';
+import {
+  auditFreqToNorm,
+  auditNormToFreq,
+  dbToNorm,
+  formatDbfs,
+  formatFreq,
+  layoutNonOverlappingAnnotations,
+  resolveSpectrogramPoint,
+  sampleSpecColor,
+} from '@/utils/analyzerDraw';
+import { buildAuditExportFilename } from '@/utils/auditExport';
+import type { HiResAuditReport } from '@/utils/hiresAudit';
 import { clamp, clamp01, shuffleCopy } from '@/utils/math';
 import { playbackClock } from '@/services/playbackClock';
 
@@ -17,6 +28,106 @@ describe('analyzerDraw & math utilities', () => {
     expect(formatDbfs(-12.34)).toBe('-12.3 dB');
     expect(formatDbfs(-95)).toBe('−∞ dB');
     expect(formatDbfs(Number.NEGATIVE_INFINITY)).toBe('−∞ dB');
+  });
+
+  it('inverts Linear and Logarithmic audit frequency mappings accurately', () => {
+    for (const nyquist of [22050, 48000, 96000]) {
+      for (const scale of ['linear', 'log'] as const) {
+        for (const hz of [50, 1000, 10000, 22050]) {
+          if (hz > nyquist) continue;
+          const norm = auditFreqToNorm(hz, nyquist, scale);
+          const back = auditNormToFreq(norm, nyquist, scale);
+          expect(back).toBeCloseTo(hz, 1);
+        }
+      }
+    }
+
+    // In log scale, 22.05 kHz on a 96 kHz Nyquist canvas sits well to the right of linear (23%)
+    expect(auditFreqToNorm(22050, 96000, 'log')).toBeGreaterThan(0.75);
+    expect(auditFreqToNorm(22050, 96000, 'linear')).toBeCloseTo(22050 / 96000, 4);
+  });
+
+  it('places nearby CD Limit and Ceiling annotations with true Canvas textAlign and zero overlap', () => {
+    // Models Vivid Light (Ceiling 21.4 kHz vs CD Limit 22.05 kHz) and Pink Floyd 192 kHz (22.05 vs 27.2 kHz)
+    const widths: Record<string, number> = { cd: 112, ceil: 88, tone: 78 };
+    const placed = layoutNonOverlappingAnnotations(
+      [
+        { id: 'cd', x: 430, text: '22.05 kHz · CD Limit', width: widths.cd, color: '#f6e0ae', preferSide: 'right' },
+        { id: 'ceil', x: 418, text: 'Ceiling 21.4 kHz', width: widths.ceil, color: '#ffffff', preferSide: 'left' },
+        { id: 'tone', x: 452, text: 'Tone 29.0 kHz', width: widths.tone, color: '#f6c880', preferSide: 'right' },
+      ],
+      40,
+      900,
+    );
+
+    expect(placed).toHaveLength(3);
+
+    // Explicit Canvas 2D textAlign direction check: right of line -> align 'left'; left of line -> align 'right'
+    const cd = placed.find((p) => p.id === 'cd')!;
+    const ceil = placed.find((p) => p.id === 'ceil')!;
+    expect(cd.textX).toBeGreaterThan(cd.x);
+    expect(cd.align).toBe('left');
+    expect(ceil.textX).toBeLessThan(ceil.x);
+    expect(ceil.align).toBe('right');
+
+    // Verify no pair on the same row overlaps horizontally using real Canvas 2D bounding boxes
+    const getBox = (p: (typeof placed)[number]) => {
+      const w = widths[p.id];
+      const left = p.align === 'left' ? p.textX : p.textX - w;
+      return { left, right: left + w };
+    };
+    for (let i = 0; i < placed.length; i++) {
+      for (let j = i + 1; j < placed.length; j++) {
+        if (placed[i].row !== placed[j].row) continue;
+        const a = getBox(placed[i]);
+        const b = getBox(placed[j]);
+        expect(a.right <= b.left || b.right <= a.left).toBe(true);
+      }
+    }
+  });
+
+  it('renders transparent spectrogram silence floor and resolves 2D hover probes accurately', () => {
+    // Silence floor must be fully transparent (no milky box)
+    expect(sampleSpecColor(0, 'silver-gold', false)[3]).toBe(0);
+    expect(sampleSpecColor(0.02, 'thermal', false)[3]).toBe(0);
+
+    // High intensity ultrasonic pixel in silver-gold must be warm gold (R > B)
+    const [ur, , ub, ua] = sampleSpecColor(0.85, 'silver-gold', true);
+    expect(ua).toBeGreaterThan(200);
+    expect(ur).toBeGreaterThan(ub + 40);
+
+    // 2D spectrogram probe resolves exact passage timestamp, frequency, and dB
+    const specCols = 10;
+    const specRows = 16;
+    const specData = new Float32Array(specCols * specRows).fill(-100);
+    // Put a -18 dB marker at col 7, row 8 (mid frequency)
+    specData[7 * specRows + 8] = -18;
+
+    const fakeReport = {
+      specCols,
+      specRows,
+      specData,
+      nyquist: 48000,
+      durationSec: 200,
+      passages: [
+        { label: 'Intro', startSec: 20, endSec: 23.2, startCol: 0, endCol: 5 },
+        { label: 'Mid', startSec: 100, endSec: 103.2, startCol: 5, endCol: 10 },
+      ],
+    } as unknown as HiResAuditReport;
+
+    const probe = resolveSpectrogramPoint(fakeReport, 7 / 9, 1 - 8 / 15, 'linear');
+    expect(probe.passageLabel).toBe('Mid');
+    expect(probe.timeSec).toBeGreaterThanOrEqual(100);
+    expect(probe.timeSec).toBeLessThanOrEqual(103.2);
+    expect(probe.hz).toBeCloseTo((8 / 15) * 48000, 0);
+    expect(probe.db).toBe(-18);
+  });
+
+  it('sanitizes Windows-unsafe characters when building PNG export filenames', () => {
+    expect(buildAuditExportFilename('Pink Floyd', 'Shine On: Pts. 1/5?', 'spectrogram')).toBe(
+      'atelier-audit-Pink Floyd - Shine On Pts. 15-spectrogram.png',
+    );
+    expect(buildAuditExportFilename('', '', 'response')).toBe('atelier-audit-track-response.png');
   });
 
   it('clamps values safely and shuffles without mutating source arrays', () => {
