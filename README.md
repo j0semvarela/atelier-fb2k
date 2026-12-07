@@ -17,7 +17,7 @@ combining editorial typography, artwork-calibrated dark atmosphere, and off-main
 
 <br/>
 
-![Atelier — Dark-Cinema Now Playing](./docs/screenshots/now-playing-prism.png)
+![Atelier — Dark-Cinema Now Playing](./docs/screenshots/now-playing-sepia.png)
 
 <table>
   <tr>
@@ -27,9 +27,9 @@ combining editorial typography, artwork-calibrated dark atmosphere, and off-main
       <sub><em>Midnight Blue</em></sub>
     </td>
     <td width="33.3%" align="center">
-      <img src="./docs/screenshots/now-playing-sepia.png" alt="Atelier — Now Playing (Warm Sepia)" />
+      <img src="./docs/screenshots/now-playing-prism.png" alt="Atelier — Now Playing (Obsidian Prism)" />
       <br/>
-      <sub><em>Warm Sepia</em></sub>
+      <sub><em>Obsidian Prism</em></sub>
     </td>
     <td width="33.3%" align="center">
       <img src="./docs/screenshots/now-playing-mono.png" alt="Atelier — Now Playing (Monochrome Silver)" />
