@@ -4,6 +4,36 @@ All notable changes to **Atelier for foobar2000** are documented in this file.
 
 ---
 
+## [1.3.0] — DSP Web Worker, Zero-IPC-Storm Architecture & 120 fps UI Polish
+
+### Added
+- **Off-Main-Thread Forensic DSP Web Worker (`hiresAudit.worker.ts`, `hiresAuditCore.ts`):**
+  - Moved 4096-pt FFTs, 4× polyphase FIR True Peak, TT-DR, and forensic classification into an inlined Web Worker (`?worker&inline`) with `Transferable` buffer passing, immediate C++ shared-memory release (`pcm.release()`), instant `worker.terminate()` cancellation, and automatic in-process fallback.
+- **Seamless Streaming DSP Primitives (`audioDsp.ts`):**
+  - Added overlap-save `measureChannelTruePeakStreaming` (preserving inter-sample peaks across chunk seams) and `DrBlockStream` (exact continuous 3 s TT-DR blocks across chunk boundaries).
+- **Resilient View Error Boundaries (`ErrorBoundary.tsx`):**
+  - Wrapped lazy views, modals, and `AudioConsole` in recoverable Dark-Cinema Matte error boundaries with automatic `resetKey` recovery.
+- **Quality & CI Hardening:**
+  - Added ESLint (`typescript-eslint` + `react-hooks/exhaustive-deps: error`), Prettier, `.editorconfig`, per-file V8 coverage thresholds in `vitest.config.ts`, mocked `foo-webview-sdk` integration suites (`signalPath`, `audioEngine`, `audioConsoleSnapshot`, `artworkCache`, `hiresAuditRunner`, `storage`, `errorBoundary`), GitHub Issue/PR templates, and a least-privilege CI workflow with an automated `Install.ps1` smoke test.
+
+### Changed
+- **DSP & Signal Path Precision:**
+  - Upgraded `audioDsp.ts` to a periodic (DFT-even) 4-term Blackman-Harris window and `Float64Array` radix-2 FFT (`< -90 dB` sidelobes), excluded 32-bit float containers from 24-bit zero-padding checks, and bounded `buildFullTrackWindows` strictly to `<= 20 MiB` aligned to 3 s multiples using actual track `sampleRate` and `channels` (up to 384 kHz / multichannel).
+  - Labeled Quick 5-passage Dynamic Range honestly as estimated (`~DR · Est.`) vs. exact Full Track TT-DR in both the Studio Dossier and PNG export.
+  - Hardened `classifyOutputBackend` to prioritize `outputName` and structural foobar2000 tags (preventing false Bit-Perfect flags from hardware names like `"Exclusive"` / `"KS"`), and made DSD signal path reporting honest (`DSD→PCM`) on Windows Shared Mixer, active DSP chains, or PCM-rate SACD output.
+- **Architecture & Zero IPC Storms:**
+  - Unified Signal Path + Audio Engine host polling into a single deduplicated `fetchAudioConsoleSnapshot` batch with pure synchronous `buildSignalPathReport` derivation — eliminating C++ IPC storms during volume drags and playback-order switches.
+  - Consolidated `AudioConsole` into a single mounted instance across Library/Playlists/Now Playing (preserving `bypassSnapshot` and drawer state), extracted `useLibraryDerived`, fixed `Recently Added` invalidation and removed-track cache cleanup in `useLibrary.ts`, and added optimistic `volumeDb` + IPC error guards in `usePlayback.ts`.
+- **120 fps Rendering & Modularization:**
+  - Added offscreen HiDPI caching for *Frequency Response* + `requestAnimationFrame` hover coalescing + cached `DOMRect` in `StudioAnalyzerModal`.
+  - Shared the cached `96×96` GPU ambient texture (`ambientThumb.ts`) across `App`, `LibraryHeroStage`, `LibrarySpotlightWash`, `AlbumCard` under-glow, and `NowPlayingBackdrop` (55×–210× lower GPU blur bandwidth).
+  - Eliminated `LibraryView` hover re-renders via CSS `:has(.album-card:hover)` dimming and imperative `LibrarySpotlightWash`, switched un-decoded `CoverArt` blobs to `decoding="async"`, deferred `URL.revokeObjectURL` while retained in `artworkCache`, and throttled the Zen idle timer in `NowPlayingView`.
+  - Split monolithic modules into focused units (`analyzerMath.ts`, `analyzerSpectrogram.ts`, `StudioAuditDossier.tsx`, `sidebar.css`) and surfaced PNG export failures via toast + warning log.
+- **Installer & Docs Security:**
+  - Hardened `Install.ps1` with strict `-ThemeName` validation, destination containment checks before `Remove-Item`, and `Build_UI.ps1` exit-code verification; aligned docs and `package.json` `engines` to **Node.js 20.19+ / 22 LTS** and added Troubleshooting & Privacy documentation.
+
+---
+
 ## [1.2.0] — Forensic Spectral Audit Overhaul & Library Hover Polish
 
 ### Added

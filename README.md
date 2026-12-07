@@ -67,7 +67,7 @@ See [CHANGELOG.md](./CHANGELOG.md) for full release history.
    - Open **Preferences → Display → WebView2 UI** and choose **`atelier`**.
    - Restart foobar2000.
 
-### Option B — Build & Install From Source (Node.js 18+)
+### Option B — Build & Install From Source (Node.js 20.19+ / 22 LTS)
 
 ```powershell
 git clone https://github.com/j0semvarela/atelier-fb2k.git
@@ -97,9 +97,10 @@ powershell -ExecutionPolicy Bypass -File .\Install.ps1
 ## Development
 
 ```powershell
-# Install dependencies & run unit tests
+# Install dependencies & run unit tests / lint
 npm --prefix ui-src install
-npm --prefix ui-src run test
+npm --prefix ui-src run lint
+npm --prefix ui-src run test:coverage
 
 # TypeScript strict check
 npm --prefix ui-src run typecheck
@@ -122,10 +123,19 @@ ui-src/
     services/         # SDK actions, audio engine, signal path, playback clock, preferences, IndexedDB cache
     styles/           # Feature-scoped stylesheets bundled via app.css
     utils/            # Formatting, library queries, sidebar taxonomy, DSP primitives, forensic audit, Canvas 2D & PNG export
-    __tests__/        # Vitest unit test suites (59 tests across 11 suites)
+    __tests__/        # Vitest unit & mocked-SDK integration suites
 Build_UI.ps1          # Local dev / CI build helper
 Install.ps1           # Universal 1-command installer for standard & portable foobar2000
 ```
+
+---
+
+## Troubleshooting
+
+- **Blank window or WebView2 prompt on launch:** Ensure **Microsoft Edge WebView2 Runtime** (Evergreen x64) is installed and that you are running **foobar2000 v2.x 64-bit** with **`foo_ui_webview2` v2.2.0+** installed under `Preferences → Components`.
+- **Theme not listed in WebView2 UI preferences:** Verify `atelier/index.html` and `atelier/assets/` exist inside `<profile>\webview-ui\atelier\` (or re-run `Install.ps1 -TargetDir "<your-foobar-folder>"`).
+- **WASAPI Exclusive / ASIO reports device in use:** Exclusive output drivers lock the hardware DAC exclusively to foobar2000; close other exclusive audio apps or switch output endpoints from the Audio Console / Output Device popover.
+- **Reloading or inspecting the UI:** Press `F5` inside foobar2000 to reload Atelier after rebuilding, or open WebView2 DevTools (`F12` when enabled in `foo_ui_webview2` preferences) to inspect console logs.
 
 ---
 
@@ -134,4 +144,5 @@ Install.ps1           # Universal 1-command installer for standard & portable fo
 - **License**: Released under the [MIT License](./LICENSE).
 - **Independence**: Atelier is an independent open-source interface. It is **not affiliated with, endorsed by, or sponsored by** foobar2000 / Peter Pawłowski or any third-party audio hardware or software vendor.
 - **No Proprietary Redistribution**: This repository contains **source code only** and does **not** redistribute foobar2000 binaries, third-party encoders, or proprietary DLLs.
+- **Privacy & Network**: Atelier runs **100% locally and offline** by default, communicating only with your local foobar2000 process via `foo_ui_webview2`. The sole optional external request is synced lyrics lookup against [LRCLIB](https://lrclib.net) when online lyrics are enabled in Settings (sends track title, artist, album, and duration only).
 - **Powered by**: [`foo_ui_webview2` / `foo-webview-sdk`](https://github.com/NereaFantasia/foo_ui_webview2) (MIT), React (MIT), TanStack Virtual (MIT), Lucide Icons (ISC), and optional lyrics lookup via [LRCLIB](https://lrclib.net).
