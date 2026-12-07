@@ -1,0 +1,48 @@
+# Changelog
+
+All notable changes to **Atelier for foobar2000** are documented in this file.
+
+---
+
+## [1.2.0] — Forensic Spectral Audit Overhaul & Library Hover Polish
+
+### Added
+- **Pure DSP Measurement Primitives (`audioDsp.ts`):**
+  - 4096-point radix-2 FFT with a 4-term minimum Blackman-Harris window (`-92 dB` sidelobe rejection) and Parseval band-power integration.
+  - Per-channel ITU-R BS.1770-4 4× oversampled polyphase Kaiser-sinc True Peak detector.
+  - Block-based AES17 TT-DR Dynamic Range estimator (3 s RMS blocks, top 20% RMS vs. 2nd-highest peak, averaged across channels).
+  - Effective Bit Depth analyzer distinguishing active 24-bit PCM from 16-bit / 20-bit zero-padded 24-bit containers.
+  - Studio-calibrated 5-band Tonal Balance signature with fractional-bin power integration (accurate up to 192 kHz+).
+- **Full-Track Scanning & LRU Cache (`hiresAudit.ts`):**
+  - Default `Quick` mode upgraded to 5 balanced stereo passages (`360` spectrogram columns) plus on-demand `Full Track` chunked stereo scanning (`420` continuous columns, memory-bounded `< 24 MiB` per decode) with live progress and instant cancellation.
+  - In-memory LRU cache (last 10 tracks by scan depth) for instant `0 ms` reopening.
+- **Studio Visualization & Forensic Export (`analyzerDraw.ts`, `auditExport.ts`, `StudioAnalyzerModal.tsx`):**
+  - `Lin / Log` frequency axis toggle on both Frequency Response and Spectrogram.
+  - `Silver / Thermal` Dark-Cinema mastering palettes with a transparent silence floor, `22.05 kHz · CD Limit` reference line, real `mm:ss` passage/timeline ticks, right-edge `0` to `-108 dB` scale bar, and 2D spectrogram hover crosshair (`kHz · mm:ss · dB`).
+  - Persisted `Lin / Log` and `Silver / Thermal` view preferences in `localStorage`.
+  - 1-click **Export PNG** composing a self-contained `1600×900` Dark-Cinema forensic mastering card.
+- **Expanded Test Suite:** Added `audioDsp.test.ts`, `hiresAudit.test.ts`, and expanded `analyzerDraw.test.ts` (11 suites · 59 tests).
+
+### Changed
+- **Stereo Forensic Classifier (`hiresAudit.ts`):**
+  - Switched from mono downmix to native stereo decoding (`(P_L + P_R) / 2` + `max(L, R)`) to preserve out-of-phase high-frequency air and accurate per-channel peaks.
+  - Replaced fixed `-76 dB` ceiling and diluted `22.5–44 kHz` ultrasonic averaging with adaptive noise-floor ceiling detection, near-ultrasonic (`22.5–30 kHz`) analysis, real brickwall cliff detection (`16–20 / 22.05 / 24 kHz`), DSD sigma-delta noise-shaping recognition, and narrowband spurious hardware-tone filtering — eliminating false `Upsampled` warnings on organic 96/192 kHz analog masters.
+- **Collision-Free Frequency Response & Editorial Dossier:**
+  - Sampled Frequency Response directly from all 2048 FFT bins with `-116 dB` clipped plot bounds (removing bottom-axis glow artifacts), dual Mean + Peak hover markers, and deterministic anti-collision placement for `CD Limit`, `Ceiling`, `Tone`, and band headers across 44.1 / 96 / 192 kHz.
+  - Redesigned the Hi-Res spectral coverage bar into a dual-zone `Spectral Extension` gauge (`0–22.05 kHz` audible + champagne-gold ultrasonic extension) with exact `22.05 kHz` tick alignment, opaque `#07070a` backdrop (zero bleed-through), `ResizeObserver`, and non-breaking `kHz` typography.
+- **Library Album Card Hover Spotlight (`library.css`):**
+  - Coupled `.album-card-meta` with a synchronized `-2 px` parallax lift, lifted resting-to-hover luminance contrast on both album title and artist name, and added subtle shadow separation over bright cover under-glows in *Recently Added* and *All Albums*.
+
+---
+
+## [1.1.0] — Audio Console, 8-Stage Signal Path, Spectral Audit & Zero-Flicker HiDPI Artwork
+
+- Docked atmospheric **Audio Console** (`Signal`, `Engine`, `Spectrum`) with an 8-stage real-time signal chain, live HiDPI `L/R` stereo output meter, and frameless inline Engine controls.
+- Unified **Dark-Cinema Matte** floating surfaces (`ModalShell`, `FloatingControls`, `SettingsModal`, `MetadataModal`, `OutputDevicePopover`, Queue & Volume popovers).
+- 3-tier zero-flicker HiDPI artwork pipeline (`720 px` library/IndexedDB v4, `1400 px` Now Playing LRU, `maxSize: 0` Lightbox) with album route aliasing and double-buffered `CoverArt`.
+
+---
+
+## [1.0.0] — Initial Release
+
+- Initial open-source release of **Atelier for foobar2000** (Dark-Cinema Matte React 19 + TypeScript UI for `foo_ui_webview2` v2.2.0+, editorial Library & 3D Showcase, synced `.lrc` lyrics, Studio Analyzer, floating Mini-Player, and universal `Install.ps1` / CI release packaging).

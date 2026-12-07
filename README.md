@@ -22,19 +22,21 @@ Designed for large local lossless libraries with an emphasis on typography, dark
 ### Album Detail
 ![Atelier — Album Detail](./docs/screenshots/album.png)
 
-### Studio Analyzer & Spectral Audit
-![Atelier — Studio Analyzer](./docs/screenshots/studio.png)
+### Spectral Audit & Mastering Lab
+![Atelier — Spectral Audit](./docs/screenshots/studio.png)
 
 ---
 
 ## Highlights
 
-- **Editorial Library & 3D Showcase** — Full-bleed *Rediscover / Now Playing* hero, *Recently Added* cinema shelf, virtualized album grid (scales smoothly across thousands of albums), *Pure Art* hover mode, dual-layer cover spotlight, and a 3D perspective *Showcase* view with continuous drag scrubbing and A–Z jumping.
+- **Editorial Library & 3D Showcase** — Full-bleed *Rediscover / Now Playing* hero, *Recently Added* cinema shelf, virtualized album grid (scales smoothly across thousands of albums), *Pure Art* hover mode, synchronized cover & metadata hover spotlight, zero-flicker 3-tier HiDPI artwork pipeline, and a 3D perspective *Showcase* view with drag scrubbing and A–Z jumping.
 - **Dark-Cinema Now Playing** — Luminance-calibrated blurred artwork backdrop with micro-grain, frameless synced `.lrc` lyrics (embedded tags, sidecar files, and optional [LRCLIB](https://lrclib.net) lookup), virtualized *Playing Next* queue, Zen idle mode, and full-resolution artwork/booklet lightbox.
-- **Signal Path & Audio Engine** — Real-time signal chain inspection (*Bit-Perfect / Enhanced / OS Mixer*), 1-click *Pure Bit-Perfect* lock (`0.00 dB`, ReplayGain off, DSP bypass), live ReplayGain controls, active DSP rack & presets, output device switcher, and buffer tuning.
-- **Studio Analyzer Mastering Suite** — Live 8192-point logarithmic FFT spectrum with cubic Bezier curves, EBU R128 Momentary/Short-Term LUFS, True Peak, Crest Factor, Stereo Phase Correlation, and an on-demand Hi-Res Spectrogram & Frequency Response Auditor.
+- **Docked Audio Console (Signal Path, Engine & Spectrum)** — Atmospheric side console with an 8-stage real-time signal chain inspection (*Source → Core/DSD → ReplayGain → DSP → Volume → Bit-Depth → Transport → Output Endpoint*), live 60 fps stereo `L/R` output meter, 1-click *Restore Bit-Perfect* lock, live ReplayGain/DSP/buffer/output switching, and a silky Bezier FFT spectrum with EBU R128 LUFS, True Peak, and Crest Factor.
+- **Forensic Spectral Audit Lab** — Zero-copy stereo PCM auditor powered by a 4096-pt 4-term Blackman-Harris FFT (`-92 dB` sidelobes), ITU-R BS.1770-4 4× oversampled polyphase FIR True Peak, AES17 block-based TT-DR, Effective Bit Depth detection (active 24-bit vs. 16/20-bit zero-padded), brickwall/upsampling/DSD noise-shaping & spurious hardware-tone classification, studio-calibrated 5-band Tonal Balance, `Quick (5 Passages)` & `Full Track` scan modes with LRU caching, `Lin / Log` scales, `Silver / Thermal` spectrograms with 2D crosshair inspection, and 1-click `1600×900` PNG forensic report export.
 - **Dual-Mode Floating Mini-Player** — DPI-aware *Cinema Pill* and square *Album Jewel* popup modes (`Ctrl+Shift+M`).
 - **Unified Playlists & Album Detail** — 2×2 mosaic covers, smart autoplaylists, track reordering, inline metadata/tag editor, and native foobar2000 context menus (Convert, Properties, File Operations).
+
+See [CHANGELOG.md](./CHANGELOG.md) for full release history.
 
 ---
 
@@ -119,8 +121,8 @@ ui-src/
     hooks/            # Playback, library, artwork, queue, shortcuts, drag-and-drop hooks
     services/         # SDK actions, audio engine, signal path, playback clock, preferences, IndexedDB cache
     styles/           # Feature-scoped stylesheets bundled via app.css
-    utils/            # Formatting, library queries, sidebar taxonomy, DSP meters, Canvas 2D renderers
-    __tests__/        # Vitest unit test suites
+    utils/            # Formatting, library queries, sidebar taxonomy, DSP primitives, forensic audit, Canvas 2D & PNG export
+    __tests__/        # Vitest unit test suites (59 tests across 11 suites)
 Build_UI.ps1          # Local dev / CI build helper
 Install.ps1           # Universal 1-command installer for standard & portable foobar2000
 ```
