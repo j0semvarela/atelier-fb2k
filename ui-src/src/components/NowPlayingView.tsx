@@ -80,7 +80,11 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(({
   const volPopoverRef = useRef<HTMLDivElement>(null);
   const volHudTimerRef = useRef<number | null>(null);
   const zenTimerRef = useRef<number | null>(null);
+  const lastZenResetRef = useRef(0);
+  const isZenIdleRef = useRef(false);
   const lastVolSigRef = useRef<string | null>(null);
+
+  isZenIdleRef.current = isZenIdle;
 
   const ambientBackdrop = useAmbientBackdrop(coverUrl);
   const trackSig = playback.track ? trackKey(playback.track) : '';
@@ -110,8 +114,15 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(({
       return;
     }
 
-    const resetZen = () => {
-      setIsZenIdle(false);
+    const scheduleZen = (force: boolean) => {
+      const now = performance.now();
+      if (!force && !isZenIdleRef.current && now - lastZenResetRef.current < 350) {
+        return;
+      }
+      lastZenResetRef.current = now;
+      if (isZenIdleRef.current) {
+        setIsZenIdle(false);
+      }
       clearZen();
       zenTimerRef.current = window.setTimeout(() => {
         zenTimerRef.current = null;
@@ -119,16 +130,19 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(({
       }, 5500);
     };
 
-    resetZen();
-    window.addEventListener('mousemove', resetZen, { passive: true });
-    window.addEventListener('mousedown', resetZen, { passive: true });
-    window.addEventListener('keydown', resetZen, { passive: true });
+    const onMouseMove = () => scheduleZen(false);
+    const onActiveInput = () => scheduleZen(true);
+
+    scheduleZen(true);
+    window.addEventListener('mousemove', onMouseMove, { passive: true });
+    window.addEventListener('mousedown', onActiveInput, { passive: true });
+    window.addEventListener('keydown', onActiveInput, { passive: true });
 
     return () => {
       clearZen();
-      window.removeEventListener('mousemove', resetZen);
-      window.removeEventListener('mousedown', resetZen);
-      window.removeEventListener('keydown', resetZen);
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mousedown', onActiveInput);
+      window.removeEventListener('keydown', onActiveInput);
     };
   }, [sidePanel, volOpen, lightboxOpen, playback.state]);
 
@@ -167,21 +181,24 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(({
   }, []);
 
   // Fetch Explicit badge & live rating on track change
+  const trackPath = playback.track?.path;
+  const trackSubsong = playback.track?.subsong ?? 0;
+  const trackInitialRating = playback.track?.rating ?? 0;
+
   useEffect(() => {
     let active = true;
-    const track = playback.track;
-    if (!track?.path || !fb.isAvailable()) {
+    if (!trackPath || !fb.isAvailable()) {
       setIsExplicit(false);
-      setTrackRating(track?.rating ?? 0);
+      setTrackRating(trackInitialRating);
       return;
     }
-    setTrackRating(track.rating ?? 0);
-    void fetchTrackExplicit(track).then((ex) => {
+    setTrackRating(trackInitialRating);
+    void fetchTrackExplicit({ path: trackPath, subsong: trackSubsong }).then((ex) => {
       if (active) setIsExplicit(ex);
     });
     if (showRatings) {
       void fb.rating
-        .get(track.path, track.subsong ? { cueIndex: track.subsong } : undefined)
+        .get(trackPath, trackSubsong ? { cueIndex: trackSubsong } : undefined)
         .then((res) => {
           if (active && res.success) {
             setTrackRating(res.rating || 0);
@@ -194,7 +211,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(({
     return () => {
       active = false;
     };
-  }, [playback.track?.path, playback.track?.subsong, playback.track?.rating, showRatings]);
+  }, [trackPath, trackSubsong, trackInitialRating, showRatings]);
 
   const track = playback.track;
   const tech = playback.tech;

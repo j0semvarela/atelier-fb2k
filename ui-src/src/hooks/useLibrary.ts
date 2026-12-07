@@ -151,15 +151,19 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
   const [isReloading, setIsReloading] = useState(false);
   const [libraryEnabled, setLibraryEnabled] = useState(true);
   const [cacheVersion, setCacheVersion] = useState(0);
+  const [libraryRevision, setLibraryRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [bitDepthMap, setBitDepthMap] = useState<Map<string, number>>(() => new Map());
   const hostAvailable = fb.isAvailable();
+  const tracksRef = useRef<Track[]>([]);
   const loadingRef = useRef(false);
   const reloadingRef = useRef(false);
   const refreshTimerRef = useRef<number | null>(null);
   const syncCursorRef = useRef<SyncCursor | null>(null);
   const pendingModifiedFlagRef = useRef(false);
   const probedBitDepthKeysRef = useRef<Set<string>>(new Set());
+
+  tracksRef.current = tracks;
 
   const captureSyncCursor = useCallback(async () => {
     if (!fb.isAvailable()) return;
@@ -181,6 +185,7 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
 
       if (!fb.isAvailable()) {
         setTracks(DEMO_TRACKS);
+        setLibraryRevision((r) => r + 1);
         setLibraryEnabled(true);
         setIsLoading(false);
         loadingRef.current = false;
@@ -194,6 +199,7 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
           const total = status.count ?? status.itemCount ?? 0;
           if (!status.enabled || total === 0) {
             setTracks([]);
+            setLibraryRevision((r) => r + 1);
             setIsLoading(false);
             loadingRef.current = false;
             void captureSyncCursor();
@@ -241,6 +247,7 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
             setTracks(collected);
           }
 
+          setLibraryRevision((r) => r + 1);
           void captureSyncCursor();
         } else {
           setError(status.error || 'Unable to query media library');
@@ -306,6 +313,10 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
         }
 
         const removedSet = new Set(removedHandles);
+        const removedTracks =
+          removedSet.size > 0
+            ? tracksRef.current.filter((tr) => removedSet.has(handleId(tr)))
+            : [];
         const updatedByHandle = new Map<string, Track>();
         for (let i = 0; i < updatedTracks.length; i++) {
           updatedByHandle.set(handleId(updatedTracks[i]), updatedTracks[i]);
@@ -331,10 +342,19 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
           }
           return next;
         });
+        setLibraryRevision((r) => r + 1);
 
         // Targeted invalidation ONLY for changed/removed paths (zero full-library flicker!)
+        const invalidatedTracks: Track[] = [];
         if (hadModifiedEvent && updatedTracks.length > 0) {
-          const affectedPaths = updatedTracks.map((t) => t.path);
+          invalidatedTracks.push(...updatedTracks);
+        }
+        if (removedTracks.length > 0) {
+          invalidatedTracks.push(...removedTracks);
+        }
+
+        if (invalidatedTracks.length > 0) {
+          const affectedPaths = invalidatedTracks.map((t) => t.path);
           artworkCache.invalidatePaths(affectedPaths);
           invalidatePalettePaths(affectedPaths);
           invalidateWaveformPaths(affectedPaths);
@@ -342,14 +362,16 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
           setBitDepthMap((prev) => {
             if (prev.size === 0) return prev;
             const copy = new Map(prev);
-            for (let i = 0; i < updatedTracks.length; i++) {
-              const k = trackKey(updatedTracks[i]);
+            for (let i = 0; i < invalidatedTracks.length; i++) {
+              const k = trackKey(invalidatedTracks[i]);
               probedBitDepthKeysRef.current.delete(k);
               copy.delete(k);
             }
             return copy;
           });
-          setCacheVersion((v) => v + 1);
+          if (hadModifiedEvent && updatedTracks.length > 0) {
+            setCacheVersion((v) => v + 1);
+          }
         }
       } catch {
         await loadAllTracks(true);
@@ -506,9 +528,10 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
     artworkCache.scheduleBackgroundPrewarm(baseAlbums.map((a) => a.coverTrackPath));
   }, [baseAlbums, isLoading, cacheVersion]);
 
-  // Fetch Recently Added track keys in background for the Recently Added shelf & filter
+  // Fetch Recently Added track keys whenever library content changes (even if net track count is unchanged)
+  const hasTracks = tracks.length > 0;
   useEffect(() => {
-    if (isLoading || tracks.length === 0 || !fb.isAvailable()) return;
+    if (isLoading || !hasTracks || !fb.isAvailable()) return;
     let active = true;
     void fb.library
       .getRecentlyAdded(240, 'added')
@@ -529,7 +552,7 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
     return () => {
       active = false;
     };
-  }, [isLoading, tracks.length, cacheVersion]);
+  }, [isLoading, hasTracks, libraryRevision, cacheVersion]);
 
   return {
     tracks,

@@ -1,5 +1,6 @@
 /* Atelier UI — Modular Stylesheet Manifest (bundled by Vite into 1 CSS asset) */
 @import './base.css';
+@import './sidebar.css';
 @import './library.css';
 @import './showcase.css';
 @import './album.css';

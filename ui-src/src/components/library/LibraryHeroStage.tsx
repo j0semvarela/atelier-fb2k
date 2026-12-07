@@ -5,6 +5,7 @@ import { CoverArt } from '@/components/CoverArt';
 import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
 import { AlbumCard } from '@/components/library/AlbumCard';
 import { useArtwork } from '@/hooks/useArtwork';
+import { useAmbientThumbUrl } from '@/utils/ambientThumb';
 import { formatTotalDuration, getAlbumQualityInfo } from '@/utils/format';
 import { clamp } from '@/utils/math';
 import { playAlbumTracks, showNativeContextMenu } from '@/services/fbActions';
@@ -20,12 +21,10 @@ interface LibraryHeroStageProps {
   selectedAlbumId: string | null;
   playingAlbumKey: string | null;
   isPlaying: boolean;
-  hoveredCardId: string | null;
   pureArt: boolean;
   onSelectAlbum: (album: AlbumGroup) => void;
   onShuffleHeroPick: () => void;
   onCardHoverStart: (album: AlbumGroup) => void;
-  onCardHoverEnd: (albumId: string) => void;
   onRailMouseLeave: () => void;
 }
 
@@ -41,16 +40,15 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
     selectedAlbumId,
     playingAlbumKey,
     isPlaying,
-    hoveredCardId,
     pureArt,
     onSelectAlbum,
     onShuffleHeroPick,
     onCardHoverStart,
-    onCardHoverEnd,
     onRailMouseLeave,
   }) => {
     const recentRailRef = useRef<HTMLDivElement>(null);
     const heroCoverUrl = useArtwork(heroAlbum.coverTrackPath, cacheVersion);
+    const heroBackdropThumbUrl = useAmbientThumbUrl(heroCoverUrl);
 
     const heroQuality = useMemo(() => {
       const info = getAlbumQualityInfo(heroAlbum);
@@ -70,10 +68,10 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
     return (
       <>
         <section className="lib-hero-stage" aria-label={`Featured album: ${heroAlbum.title}`}>
-          {heroCoverUrl && (
+          {heroBackdropThumbUrl && (
             <div className="lib-hero-backdrop" aria-hidden="true">
               <img
-                src={heroCoverUrl}
+                src={heroBackdropThumbUrl}
                 alt=""
                 className="lib-hero-backdrop-img"
                 decoding="async"
@@ -92,8 +90,13 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
               }}
               title={`Open ${heroAlbum.title}`}
             >
-              {heroCoverUrl && (
-                <img src={heroCoverUrl} alt="" className="lib-hero-art-glow" aria-hidden="true" />
+              {heroBackdropThumbUrl && (
+                <img
+                  src={heroBackdropThumbUrl}
+                  alt=""
+                  className="lib-hero-art-glow"
+                  aria-hidden="true"
+                />
               )}
               <CoverArt
                 src={heroCoverUrl}
@@ -227,12 +230,9 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
                     isSelected={selectedAlbumId === album.id}
                     isCurrAlbum={playingAlbumKey === album.id}
                     isPlaying={isPlaying}
-                    isHovered={hoveredCardId === album.id}
-                    isDimmed={hoveredCardId !== null && hoveredCardId !== album.id}
                     pureArt={pureArt}
                     onSelect={onSelectAlbum}
                     onHoverStart={onCardHoverStart}
-                    onHoverEnd={onCardHoverEnd}
                   />
                 </div>
               ))}

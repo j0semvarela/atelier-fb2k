@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import fb from 'foo-webview-sdk';
 import {
   Activity,
@@ -22,17 +22,18 @@ import {
 } from '@/components/signal-path/AudioEngineTab';
 import { normalizeBufferMs, trackKey } from '@/utils/format';
 import {
+  EMPTY_SIGNAL_HOST_DATA,
+  buildSignalPathReport,
   classifyOutputBackend,
-  inspectSignalPath,
+  fetchAudioConsoleSnapshot,
   isExclusiveBackend,
-  type SignalPathReport,
+  type SignalPathHostData,
   type SignalVerdictKind,
 } from '@/services/signalPath';
 import {
   addDspToChain,
   applyDspPreset,
   clearDspChain,
-  fetchAudioEngineSnapshot,
   fetchAudiophileComponents,
   INITIAL_AUDIO_ENGINE,
   moveDspInChain,
@@ -91,7 +92,8 @@ export const AudioConsole: React.FC<AudioConsoleProps> = React.memo(
     onOpenOutputDevice,
     onToast,
   }) => {
-    const [report, setReport] = useState<SignalPathReport | null>(null);
+    const [hostData, setHostData] = useState<SignalPathHostData>(EMPTY_SIGNAL_HOST_DATA);
+    const [hasFetchedHost, setHasFetchedHost] = useState(false);
     const [engine, setEngine] = useState<AudioEngineSnapshot>(INITIAL_AUDIO_ENGINE);
     const [components, setComponents] = useState<AudiophileComponentStatus[]>([]);
     const [showComponents, setShowComponents] = useState(
@@ -106,36 +108,57 @@ export const AudioConsole: React.FC<AudioConsoleProps> = React.memo(
     const reqSeqRef = useRef(0);
     const showAddDspRef = useRef(showAddDsp);
     showAddDspRef.current = showAddDsp;
+    const trackRef = useRef(playback.track);
+    trackRef.current = playback.track;
+    const outputStateRef = useRef(outputState);
+    outputStateRef.current = outputState;
 
-    const runRefresh = useCallback(
-      async (includeAvailableDsps = false) => {
-        const seq = ++reqSeqRef.current;
-        setLoading(true);
-        try {
-          const [sigRes, engRes] = await Promise.all([
-            inspectSignalPath(playback, outputState),
-            fetchAudioEngineSnapshot(includeAvailableDsps || showAddDspRef.current),
-          ]);
-          if (seq === reqSeqRef.current) {
-            setReport(sigRes);
-            setEngine(engRes);
-          }
-        } finally {
-          if (seq === reqSeqRef.current) {
-            setLoading(false);
-          }
+    // Stable IPC refresh keys: volume / mute / playback order NEVER trigger C++ IPC storms
+    const trackSig = playback.track ? trackKey(playback.track) : '';
+    const outputSig = `${outputState.currentOutputModule}|${outputState.currentDeviceName}|${outputState.currentOutputName}|${outputState.bitDepth}|${outputState.bufferLength}|${outputState.useDither ? 1 : 0}|${outputState.useFades ? 1 : 0}`;
+    const refreshKey = `${trackSig}::${outputSig}`;
+    const lastRefreshKeyRef = useRef('');
+
+    const runRefresh = useCallback(async (includeAvailableDsps = false) => {
+      const seq = ++reqSeqRef.current;
+      setLoading(true);
+      try {
+        const snap = await fetchAudioConsoleSnapshot(
+          trackRef.current,
+          outputStateRef.current,
+          includeAvailableDsps || showAddDspRef.current,
+        );
+        if (seq === reqSeqRef.current) {
+          setHostData(snap.hostData);
+          setEngine((prev) => ({
+            ...snap.engine,
+            availableDsps:
+              snap.engine.availableDsps.length > 0 || includeAvailableDsps || showAddDspRef.current
+                ? snap.engine.availableDsps
+                : prev.availableDsps,
+          }));
+          setHasFetchedHost(true);
         }
-      },
-      [playback, outputState],
+      } finally {
+        if (seq === reqSeqRef.current) {
+          setLoading(false);
+        }
+      }
+    }, []);
+
+    const report = useMemo(
+      () => (isOpen && hasFetchedHost ? buildSignalPathReport(playback, outputState, hostData) : null),
+      [isOpen, hasFetchedHost, playback, outputState, hostData],
     );
 
     useEffect(() => {
       if (!isOpen || activeTab === 'spectrum') return;
+      lastRefreshKeyRef.current = refreshKey;
       void runRefresh(false);
       if (activeTab === 'engine' && components.length === 0) {
         void fetchAudiophileComponents().then(setComponents);
       }
-    }, [isOpen, activeTab, runRefresh, components.length]);
+    }, [isOpen, activeTab, refreshKey, runRefresh, components.length]);
 
     // Keep Signal Path & Audio Engine live if DSP or ReplayGain changes outside this console
     useEffect(() => {
@@ -172,7 +195,6 @@ export const AudioConsole: React.FC<AudioConsoleProps> = React.memo(
     const handleLockVolume = async () => {
       await onLockBitPerfectVolume();
       onToast?.('Volume locked at 0.00 dB (Unity Gain)');
-      void runRefresh(showAddDsp);
     };
 
     const handleRgSource = (mode: RgSourceMode) => {

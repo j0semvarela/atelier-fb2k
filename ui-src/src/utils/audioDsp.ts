@@ -56,17 +56,17 @@ export interface TonalBandMetric {
 // 1. 4-Term Minimum Blackman-Harris Window & Radix-2 FFT
 // ============================================================================
 
-export const blackmanHarrisWindow = new Float32Array(AUDIT_FFT_SIZE);
+export const blackmanHarrisWindow = new Float64Array(AUDIT_FFT_SIZE);
 let windowSum = 0;
 let windowSqSum = 0;
 
 {
-  // Harris (1978) 4-term minimum Blackman-Harris coefficients (-92 dB peak sidelobe)
+  // Harris (1978) 4-term minimum Blackman-Harris periodic (DFT-even) window (-92 dB peak sidelobe)
   const a0 = 0.35875;
   const a1 = 0.48829;
   const a2 = 0.14128;
   const a3 = 0.01168;
-  const denom = AUDIT_FFT_SIZE - 1;
+  const denom = AUDIT_FFT_SIZE;
   for (let i = 0; i < AUDIT_FFT_SIZE; i++) {
     const t = (2 * Math.PI * i) / denom;
     const w = a0 - a1 * Math.cos(t) + a2 * Math.cos(2 * t) - a3 * Math.cos(3 * t);
@@ -102,16 +102,19 @@ const bitRev = new Uint16Array(AUDIT_FFT_SIZE);
   }
 }
 
-const cosTable = new Float32Array(AUDIT_HALF_FFT);
-const sinTable = new Float32Array(AUDIT_HALF_FFT);
+const cosTable = new Float64Array(AUDIT_HALF_FFT);
+const sinTable = new Float64Array(AUDIT_HALF_FFT);
 for (let i = 0; i < AUDIT_HALF_FFT; i++) {
   const angle = (-2 * Math.PI * i) / AUDIT_FFT_SIZE;
   cosTable[i] = Math.cos(angle);
   sinTable[i] = Math.sin(angle);
 }
 
-/** In-place radix-2 Cooley-Tukey FFT on pre-allocated `AUDIT_FFT_SIZE` Float32Arrays. */
-export function fftInPlace(re: Float32Array, im: Float32Array): void {
+/** In-place radix-2 Cooley-Tukey FFT on pre-allocated `AUDIT_FFT_SIZE` Float64/Float32 buffers. */
+export function fftInPlace(
+  re: Float64Array | Float32Array,
+  im: Float64Array | Float32Array,
+): void {
   for (let i = 0; i < AUDIT_FFT_SIZE; i++) {
     const j = bitRev[i];
     if (j > i) {
@@ -303,6 +306,66 @@ export function measureChannelTruePeak(samples: Float32Array, oversample: 2 | 4 
   return peak;
 }
 
+export const TRUE_PEAK_TAIL_LEN = TP_TAPS - 1;
+
+export interface TruePeakChannelState {
+  tail: Float32Array;
+  tailLen: number;
+  seamBuf: Float32Array;
+}
+
+export function createTruePeakState(): TruePeakChannelState {
+  return {
+    tail: new Float32Array(TRUE_PEAK_TAIL_LEN),
+    tailLen: 0,
+    seamBuf: new Float32Array(TRUE_PEAK_TAIL_LEN * 2),
+  };
+}
+
+/**
+ * Overlap-save streaming wrapper around `measureChannelTruePeak` so contiguous PCM chunks
+ * never lose inter-sample peaks straddling chunk boundaries.
+ */
+export function measureChannelTruePeakStreaming(
+  samples: Float32Array,
+  oversample: 2 | 4 = 4,
+  state?: TruePeakChannelState,
+): number {
+  const len = samples.length;
+  if (len === 0) return 0;
+  if (!state) return measureChannelTruePeak(samples, oversample);
+
+  let peak = 0;
+  if (state.tailLen > 0) {
+    const headCount = Math.min(len, TRUE_PEAK_TAIL_LEN);
+    const seamLen = state.tailLen + headCount;
+    const seam = state.seamBuf.subarray(0, seamLen);
+    seam.set(state.tail.subarray(0, state.tailLen), 0);
+    seam.set(samples.subarray(0, headCount), state.tailLen);
+    peak = measureChannelTruePeak(seam, oversample);
+
+    if (len < TRUE_PEAK_TAIL_LEN) {
+      const nextTailLen = Math.min(TRUE_PEAK_TAIL_LEN, seamLen);
+      state.tail.set(seam.subarray(seamLen - nextTailLen, seamLen), 0);
+      state.tailLen = nextTailLen;
+      return peak;
+    }
+  }
+
+  const bodyPeak = measureChannelTruePeak(samples, oversample);
+  if (bodyPeak > peak) peak = bodyPeak;
+
+  if (len >= TRUE_PEAK_TAIL_LEN) {
+    state.tail.set(samples.subarray(len - TRUE_PEAK_TAIL_LEN), 0);
+    state.tailLen = TRUE_PEAK_TAIL_LEN;
+  } else {
+    state.tail.set(samples, 0);
+    state.tailLen = len;
+  }
+
+  return peak;
+}
+
 /** Converts a linear amplitude to dBTP (clamped at -100 dBTP for silence). */
 export function linearToDbTp(linearPeak: number): number {
   return linearPeak > 1e-5 ? 20 * Math.log10(linearPeak) : -100;
@@ -351,6 +414,62 @@ export function extractDrBlocks(
   }
 
   return blocks;
+}
+
+/**
+ * Streaming per-channel TT-DR block accumulator that bridges chunk boundaries seamlessly so
+ * chunked full-track scans produce the exact same 3 s RMS/peak blocks as a continuous pass.
+ */
+export class DrBlockStream {
+  private readonly blockSamples: number;
+  private readonly blocks: DrBlock[] = [];
+  private sqSum = 0;
+  private peak = 0;
+  private count = 0;
+  private finished = false;
+
+  constructor(sampleRate: number, blockSec = 3) {
+    this.blockSamples = Math.max(1, Math.round(Math.max(1, sampleRate) * blockSec));
+  }
+
+  private commitCurrent(): void {
+    if (this.count <= 0) return;
+    const rmsSq = this.sqSum / this.count;
+    if (rmsSq > SILENCE_RMS_SQ_FLOOR && this.peak > 1e-5) {
+      this.blocks.push({ rmsSq, peak: this.peak });
+    }
+    this.sqSum = 0;
+    this.peak = 0;
+    this.count = 0;
+  }
+
+  push(samples: Float32Array): void {
+    const len = samples.length;
+    for (let i = 0; i < len; i++) {
+      const s = samples[i];
+      this.sqSum += s * s;
+      const a = Math.abs(s);
+      if (a > this.peak) this.peak = a;
+      this.count++;
+      if (this.count >= this.blockSamples) {
+        this.commitCurrent();
+      }
+    }
+  }
+
+  finish(): DrBlock[] {
+    if (!this.finished) {
+      this.finished = true;
+      if (this.count > 0 && (this.blocks.length === 0 || this.count >= this.blockSamples * 0.3)) {
+        this.commitCurrent();
+      } else {
+        this.sqSum = 0;
+        this.peak = 0;
+        this.count = 0;
+      }
+    }
+    return this.blocks;
+  }
 }
 
 /**
@@ -440,7 +559,7 @@ export function classifyEffectiveBitDepth(
   containerBitDepth?: number,
 ): EffectiveBitDepthResult {
   const n = stats.nonZeroSamples;
-  if (!containerBitDepth || containerBitDepth < 20 || n < 4096) {
+  if (!containerBitDepth || containerBitDepth < 20 || containerBitDepth > 24 || n < 4096) {
     return { effectiveBits: null, isZeroPadded: false, samplesAnalyzed: n };
   }
 

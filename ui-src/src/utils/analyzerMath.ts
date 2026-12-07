@@ -1,0 +1,345 @@
+import type { HiResAuditReport } from '@/utils/hiresAudit';
+import { clamp01 } from '@/utils/math';
+
+export const SPECTRUM_MIN_DB = -108;
+export const SPECTRUM_MAX_DB = 0;
+export const SPECTRUM_MIN_FREQ = 20;
+export const SPECTRUM_NUM_COLS = 180;
+
+export const SPEC_MIN_DB = -108;
+export const SPEC_MAX_DB = 0;
+
+export type AuditFreqScale = 'linear' | 'log';
+export type AuditSpecPalette = 'silver-gold' | 'thermal';
+
+export interface AuditHoverPoint {
+  normX: number;
+  normY?: number;
+}
+
+export interface AuditDrawOptions {
+  freqScale?: AuditFreqScale;
+  specPalette?: AuditSpecPalette;
+  hover?: AuditHoverPoint | null;
+  cssWidth?: number;
+  cssHeight?: number;
+}
+
+export interface AuditAnnotationInput {
+  id: string;
+  x: number;
+  text: string;
+  width: number;
+  color: string;
+  preferSide?: 'left' | 'right';
+}
+
+export interface AuditAnnotationPlacement {
+  id: string;
+  x: number;
+  text: string;
+  color: string;
+  align: 'left' | 'right';
+  textX: number;
+  row: number;
+}
+
+export interface SpectrogramProbeResult {
+  hz: number;
+  timeSec: number;
+  db: number;
+  passageLabel: string | null;
+}
+
+export const AUDIT_RESPONSE_PAD = {
+  left: 40,
+  right: 16,
+  top: 28,
+  bottom: 26,
+} as const;
+
+export const AUDIT_SPEC_PAD = {
+  left: 40,
+  right: 46,
+  top: 14,
+  bottom: 28,
+} as const;
+
+const AUDIT_LOG_MIN_HZ = 20;
+
+const THERMAL_STOPS: ReadonlyArray<readonly [number, number, number, number]> = [
+  [0.0, 7, 8, 13],
+  [0.25, 26, 36, 68],
+  [0.52, 106, 62, 107],
+  [0.78, 201, 123, 66],
+  [1.0, 248, 236, 208],
+];
+
+export function dbToNorm(db: number, minDb: number, maxDb: number): number {
+  if (!Number.isFinite(db)) return 0;
+  return clamp01((db - minDb) / (maxDb - minDb));
+}
+
+export function formatFreq(hz: number): string {
+  if (hz >= 1000) {
+    const k = hz / 1000;
+    return k >= 10 ? `${k.toFixed(1)} kHz` : `${k.toFixed(2)} kHz`;
+  }
+  return `${Math.round(hz)} Hz`;
+}
+
+export function formatDbfs(db: number): string {
+  if (!Number.isFinite(db) || db <= -90) return '−∞ dB';
+  return `${db.toFixed(1)} dB`;
+}
+
+/**
+ * Computes RGBA spectrogram color for normalized intensity `t` in [0..1].
+ * - `silver-gold`: perceptual monochrome studio silver with warm champagne-gold ultrasonics (>22.05 kHz).
+ * - `thermal`: obsidian dark-cinema forensic heatmap (indigo -> plum -> burnished amber -> ivory).
+ * Silent floor (`t <= 0.05` / `0.09`) fades cleanly to transparent alpha = 0 so no milky box appears.
+ */
+export function sampleSpecColor(
+  t: number,
+  palette: AuditSpecPalette,
+  isUltrasonic: boolean,
+): [number, number, number, number] {
+  const clamped = clamp01(t);
+
+  if (palette === 'thermal') {
+    const alpha =
+      clamped <= 0.09 ? 0 : Math.round(Math.pow(clamp01((clamped - 0.09) / 0.91), 0.92) * 255);
+    for (let i = 0; i < THERMAL_STOPS.length - 1; i++) {
+      const s0 = THERMAL_STOPS[i];
+      const s1 = THERMAL_STOPS[i + 1];
+      if (clamped <= s1[0]) {
+        const f = (clamped - s0[0]) / Math.max(1e-6, s1[0] - s0[0]);
+        return [
+          Math.round(s0[1] + (s1[1] - s0[1]) * f),
+          Math.round(s0[2] + (s1[2] - s0[2]) * f),
+          Math.round(s0[3] + (s1[3] - s0[3]) * f),
+          alpha,
+        ];
+      }
+    }
+    const last = THERMAL_STOPS[THERMAL_STOPS.length - 1];
+    return [last[1], last[2], last[3], alpha];
+  }
+
+  const alpha =
+    clamped <= 0.05 ? 0 : Math.round(Math.pow(clamp01((clamped - 0.05) / 0.95), 0.78) * 255);
+  const c = Math.pow(clamped, 1.18);
+  if (isUltrasonic) {
+    return [
+      Math.round(20 + c * 232),
+      Math.round(16 + c * 208),
+      Math.round(10 + c * 152),
+      alpha,
+    ];
+  }
+  const lum = Math.round(12 + c * 236);
+  return [lum, Math.min(255, lum + 1), Math.min(255, lum + 4), alpha];
+}
+
+/** Maps a frequency in Hz to normalized horizontal/vertical plot coordinates [0..1]. */
+export function auditFreqToNorm(hz: number, nyquist: number, scale: AuditFreqScale): number {
+  if (nyquist <= 0) return 0;
+  if (scale === 'log') {
+    const safeNyq = Math.max(AUDIT_LOG_MIN_HZ * 2, nyquist);
+    const logMin = Math.log10(AUDIT_LOG_MIN_HZ);
+    const logMax = Math.log10(safeNyq);
+    const clampedHz = Math.max(AUDIT_LOG_MIN_HZ, Math.min(safeNyq, hz));
+    return clamp01((Math.log10(clampedHz) - logMin) / (logMax - logMin));
+  }
+  return clamp01(hz / nyquist);
+}
+
+/** Inverse of `auditFreqToNorm`: maps normalized coordinate [0..1] back to Hz. */
+export function auditNormToFreq(norm: number, nyquist: number, scale: AuditFreqScale): number {
+  const t = clamp01(norm);
+  if (nyquist <= 0) return 0;
+  if (scale === 'log') {
+    const safeNyq = Math.max(AUDIT_LOG_MIN_HZ * 2, nyquist);
+    const logMin = Math.log10(AUDIT_LOG_MIN_HZ);
+    const logMax = Math.log10(safeNyq);
+    return Math.pow(10, logMin + t * (logMax - logMin));
+  }
+  return t * nyquist;
+}
+
+/**
+ * Deterministic collision-free label placement for vertical reference lines (e.g., CD Limit,
+ * Effective Ceiling, Spurious Tone). Flips sides first, then staggers vertically into rows
+ * so two reference labels can never overlap at any sample rate or canvas width.
+ */
+export function layoutNonOverlappingAnnotations(
+  items: AuditAnnotationInput[],
+  minX: number,
+  maxX: number,
+  gapPx = 8,
+  padPx = 10,
+): AuditAnnotationPlacement[] {
+  const placedBoxes: Array<{ row: number; left: number; right: number }> = [];
+  const results: AuditAnnotationPlacement[] = [];
+
+  const fitsOnRow = (left: number, right: number, row: number): boolean => {
+    if (left < minX + 2 || right > maxX - 2) return false;
+    for (const box of placedBoxes) {
+      if (box.row !== row) continue;
+      if (left < box.right + padPx && right > box.left - padPx) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  for (const item of items) {
+    const order: Array<'left' | 'right'> =
+      item.preferSide === 'left' ? ['left', 'right'] : ['right', 'left'];
+
+    let chosen: { align: 'left' | 'right'; textX: number; left: number; right: number; row: number } | null =
+      null;
+
+    for (let row = 0; row < 4 && !chosen; row++) {
+      for (const side of order) {
+        const textX = side === 'right' ? item.x + gapPx : item.x - gapPx;
+        const left = side === 'right' ? textX : textX - item.width;
+        const right = side === 'right' ? textX + item.width : textX;
+        const align: 'left' | 'right' = side === 'right' ? 'left' : 'right';
+        if (fitsOnRow(left, right, row)) {
+          chosen = { align, textX, left, right, row };
+          break;
+        }
+      }
+    }
+
+    if (!chosen) {
+      const side: 'left' | 'right' = item.x > (minX + maxX) * 0.5 ? 'left' : 'right';
+      const rawTextX = side === 'right' ? item.x + gapPx : item.x - gapPx;
+      const textX =
+        side === 'right'
+          ? Math.min(maxX - item.width - 2, Math.max(minX + 2, rawTextX))
+          : Math.max(minX + item.width + 2, Math.min(maxX - 2, rawTextX));
+      const left = side === 'right' ? textX : textX - item.width;
+      const right = side === 'right' ? textX + item.width : textX;
+      const align: 'left' | 'right' = side === 'right' ? 'left' : 'right';
+      chosen = { align, textX, left, right, row: 2 };
+    }
+
+    placedBoxes.push({ row: chosen.row, left: chosen.left, right: chosen.right });
+    results.push({
+      id: item.id,
+      x: item.x,
+      text: item.text,
+      color: item.color,
+      align: chosen.align,
+      textX: chosen.textX,
+      row: chosen.row,
+    });
+  }
+
+  return results;
+}
+
+/**
+ * Samples high-resolution FFT bin arrays (`fullPeakBinsDb` / `fullAvgBinsDb`) across `sampleCount`
+ * horizontal display columns for either Linear or Logarithmic frequency scales.
+ */
+export function sampleResponseCurves(
+  report: HiResAuditReport,
+  sampleCount: number,
+  freqScale: AuditFreqScale,
+): { peakVals: Float32Array; avgVals: Float32Array } {
+  const peakVals = new Float32Array(sampleCount);
+  const avgVals = new Float32Array(sampleCount);
+
+  const hasFullBins =
+    report.fullPeakBinsDb &&
+    report.fullPeakBinsDb.length > 0 &&
+    report.fullAvgBinsDb &&
+    report.fullAvgBinsDb.length === report.fullPeakBinsDb.length;
+
+  const srcPeak = hasFullBins ? report.fullPeakBinsDb : report.peakEnvelopeDb;
+  const srcAvg = hasFullBins ? report.fullAvgBinsDb : report.avgEnvelopeDb;
+  const srcLen = srcPeak.length;
+  const nyquist = Math.max(1, report.nyquist);
+  const binHz = nyquist / Math.max(1, srcLen - 1);
+
+  for (let i = 0; i < sampleCount; i++) {
+    const fCenter = auditNormToFreq(i / (sampleCount - 1), nyquist, freqScale);
+    const fLo =
+      i === 0
+        ? fCenter
+        : auditNormToFreq((i - 0.5) / (sampleCount - 1), nyquist, freqScale);
+    const fHi =
+      i === sampleCount - 1
+        ? fCenter
+        : auditNormToFreq((i + 0.5) / (sampleCount - 1), nyquist, freqScale);
+
+    const exactBin = Math.max(1, Math.min(srcLen - 1, fCenter / binHz));
+    const b0 = Math.max(1, Math.floor(fLo / binHz));
+    const b1 = Math.min(srcLen - 1, Math.ceil(fHi / binHz));
+
+    if (b1 <= b0 + 1) {
+      const i0 = Math.max(1, Math.floor(exactBin));
+      const i1 = Math.min(srcLen - 1, i0 + 1);
+      const frac = exactBin - i0;
+      peakVals[i] = srcPeak[i0] * (1 - frac) + srcPeak[i1] * frac;
+      avgVals[i] = srcAvg[i0] * (1 - frac) + srcAvg[i1] * frac;
+    } else {
+      let pk = -120;
+      let pwrSum = 0;
+      let cnt = 0;
+      for (let b = b0; b <= b1; b++) {
+        if (srcPeak[b] > pk) pk = srcPeak[b];
+        const db = srcAvg[b];
+        pwrSum += db > -119.5 ? Math.pow(10, db / 10) : 0;
+        cnt++;
+      }
+      peakVals[i] = pk;
+      const meanPwr = cnt > 0 ? pwrSum / cnt : 0;
+      avgVals[i] = meanPwr > 1e-12 ? 10 * Math.log10(meanPwr) : -120;
+    }
+  }
+
+  return { peakVals, avgVals };
+}
+
+/**
+ * Resolves a normalized 2D cursor coordinate `(normX, normY)` on the spectrogram
+ * (`normY = 0` at top/Nyquist, `normY = 1` at bottom/low-freq) into exact frequency,
+ * real track timestamp, and local energy in dB.
+ */
+export function resolveSpectrogramPoint(
+  report: HiResAuditReport,
+  normX: number,
+  normY: number,
+  freqScale: AuditFreqScale,
+): SpectrogramProbeResult {
+  const nx = clamp01(normX);
+  const ny = clamp01(normY);
+  const { specCols, specRows, specData, nyquist, passages, durationSec } = report;
+
+  const col = Math.max(0, Math.min(specCols - 1, Math.round(nx * (specCols - 1))));
+  const hz = auditNormToFreq(1 - ny, nyquist, freqScale);
+  const row = Math.max(
+    0,
+    Math.min(specRows - 1, Math.round((hz / Math.max(1, nyquist)) * (specRows - 1))),
+  );
+  const db = specData[col * specRows + row] ?? -120;
+
+  let timeSec = nx * Math.max(1, durationSec || 60);
+  let passageLabel: string | null = null;
+
+  if (passages && passages.length > 0) {
+    const found =
+      passages.find((p) => col >= p.startCol && col < p.endCol) ??
+      passages[passages.length - 1];
+    const spanCols = Math.max(1, found.endCol - found.startCol - 1);
+    const localFrac = clamp01((col - found.startCol) / spanCols);
+    timeSec = found.startSec + localFrac * Math.max(0, found.endSec - found.startSec);
+    passageLabel = found.label;
+  }
+
+  return { hz, timeSec, db, passageLabel };
+}

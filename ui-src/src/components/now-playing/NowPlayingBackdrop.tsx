@@ -1,85 +1,12 @@
 import React, { useEffect, useState } from 'react';
+import { buildAmbientThumb, type AmbientThumbInfo } from '@/utils/ambientThumb';
 
-export interface AmbientThumbInfo {
-  dataUrl: string;
-  luminance: number; // 0 (pitch black) .. 1 (pure white)
-  saturation: number; // 0 (monochrome) .. 1 (vivid)
-}
+export type { AmbientThumbInfo };
 
 export interface AmbientBackdropState {
   current: AmbientThumbInfo | null;
   previous: AmbientThumbInfo | null;
   epoch: number;
-}
-
-const ambientThumbCache = new Map<string, AmbientThumbInfo>();
-
-function buildAmbientThumb(src: string): Promise<AmbientThumbInfo | null> {
-  const cached = ambientThumbCache.get(src);
-  if (cached) return Promise.resolve(cached);
-
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.decoding = 'async';
-
-    const finishWithFallback = () => {
-      const fallback: AmbientThumbInfo = {
-        dataUrl: src,
-        luminance: 0.42,
-        saturation: 0.35,
-      };
-      resolve(fallback);
-    };
-
-    img.onload = () => {
-      try {
-        const size = 96;
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        if (!ctx) {
-          finishWithFallback();
-          return;
-        }
-        ctx.drawImage(img, 0, 0, size, size);
-
-        // Fast luminance & saturation sampling (~0.05ms) for dark-cinema backdrop calibration
-        let lumSum = 0;
-        let satSum = 0;
-        let count = 0;
-        const { data } = ctx.getImageData(0, 0, size, size);
-        for (let i = 0; i < data.length; i += 16) {
-          const r = data[i] / 255;
-          const g = data[i + 1] / 255;
-          const b = data[i + 2] / 255;
-          const max = Math.max(r, g, b);
-          const min = Math.min(r, g, b);
-          lumSum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
-          satSum += max > 0 ? (max - min) / max : 0;
-          count++;
-        }
-
-        const info: AmbientThumbInfo = {
-          dataUrl: canvas.toDataURL('image/jpeg', 0.84),
-          luminance: count > 0 ? lumSum / count : 0.35,
-          saturation: count > 0 ? satSum / count : 0.3,
-        };
-
-        if (ambientThumbCache.size >= 60) {
-          const oldest = ambientThumbCache.keys().next().value;
-          if (oldest !== undefined) ambientThumbCache.delete(oldest);
-        }
-        ambientThumbCache.set(src, info);
-        resolve(info);
-      } catch {
-        finishWithFallback();
-      }
-    };
-    img.onerror = () => finishWithFallback();
-    img.src = src;
-  });
 }
 
 export function useAmbientBackdrop(coverUrl: string | null): AmbientBackdropState {

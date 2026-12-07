@@ -18,6 +18,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $RootDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
+if ($ThemeName -notmatch '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$' -or $ThemeName -match '\.\.') {
+    throw "Invalid -ThemeName '$ThemeName'. Use 1-64 alphanumeric, dot, dash, or underscore characters (no path separators or '..')."
+}
+
 function Resolve-FoobarProfileDir {
     param([string]$InputPath)
 
@@ -56,16 +60,28 @@ Write-Host '=== Atelier for foobar2000 — Installer ===' -ForegroundColor Cyan
 
 $ProfileDir = Resolve-FoobarProfileDir -InputPath $TargetDir
 if ((Split-Path -Leaf $ProfileDir) -ieq 'webview-ui') {
-    $DestDir = Join-Path $ProfileDir $ThemeName
+    $WebViewRoot = $ProfileDir
+    $DestDir = Join-Path $WebViewRoot $ThemeName
     $ProfileRoot = Split-Path -Parent $ProfileDir
 } else {
-    $DestDir = Join-Path $ProfileDir "webview-ui\$ThemeName"
+    $WebViewRoot = Join-Path $ProfileDir 'webview-ui'
+    $DestDir = Join-Path $WebViewRoot $ThemeName
     $ProfileRoot = $ProfileDir
 }
 
-Write-Host "Target theme folder: $DestDir" -ForegroundColor Gray
+$ResolvedWebViewRoot = [System.IO.Path]::GetFullPath($WebViewRoot)
+$ResolvedDestDir = [System.IO.Path]::GetFullPath($DestDir)
+if (
+    -not $ResolvedDestDir.StartsWith(($ResolvedWebViewRoot.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar), [System.StringComparison]::OrdinalIgnoreCase) -or
+    $ResolvedDestDir.Equals($ResolvedWebViewRoot, [System.StringComparison]::OrdinalIgnoreCase)
+) {
+    throw "Refusing to install outside webview-ui directory: $ResolvedDestDir"
+}
+
+Write-Host "Target theme folder: $ResolvedDestDir" -ForegroundColor Gray
 
 $UiSrcDir = Join-Path $RootDir 'ui-src'
+$BuildScriptPath = Join-Path $RootDir 'Build_UI.ps1'
 $PrebuiltCandidates = @(
     (Join-Path $RootDir 'dist'),
     (Join-Path $UiSrcDir 'dist'),
@@ -76,10 +92,16 @@ $ShouldBuildFromSource = (-not $UsePrebuilt) -and (Test-Path (Join-Path $UiSrcDi
 
 if ($ShouldBuildFromSource) {
     if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
-        throw 'Node.js / npm is required to build from source. Install Node.js 18+ or download a prebuilt Atelier release .zip from GitHub Releases.'
+        throw 'Node.js / npm is required to build from source. Install Node.js 20.19+ or download a prebuilt Atelier release .zip from GitHub Releases.'
     }
-    New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
-    & (Join-Path $RootDir 'Build_UI.ps1') -OutDir $DestDir
+    if (-not (Test-Path $BuildScriptPath)) {
+        throw "Build_UI.ps1 was not found at: $BuildScriptPath"
+    }
+    New-Item -ItemType Directory -Force -Path $ResolvedDestDir | Out-Null
+    & $BuildScriptPath -OutDir $ResolvedDestDir
+    if ($LASTEXITCODE -ne 0) {
+        throw "Build_UI.ps1 failed with exit code $LASTEXITCODE."
+    }
 } else {
     $PrebuiltDir = $null
     foreach ($dir in $PrebuiltCandidates) {
@@ -93,12 +115,12 @@ if ($ShouldBuildFromSource) {
     }
 
     Write-Host "Installing prebuilt files from: $PrebuiltDir" -ForegroundColor Yellow
-    if (Test-Path $DestDir) {
-        Remove-Item -Recurse -Force $DestDir
+    if (Test-Path $ResolvedDestDir) {
+        Remove-Item -Recurse -Force $ResolvedDestDir
     }
-    New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
-    Copy-Item -Force (Join-Path $PrebuiltDir 'index.html') (Join-Path $DestDir 'index.html')
-    Copy-Item -Recurse -Force (Join-Path $PrebuiltDir 'assets') (Join-Path $DestDir 'assets')
+    New-Item -ItemType Directory -Force -Path $ResolvedDestDir | Out-Null
+    Copy-Item -Force (Join-Path $PrebuiltDir 'index.html') (Join-Path $ResolvedDestDir 'index.html')
+    Copy-Item -Recurse -Force (Join-Path $PrebuiltDir 'assets') (Join-Path $ResolvedDestDir 'assets')
 }
 
 # Check whether foo_ui_webview2 component is installed
@@ -107,7 +129,7 @@ $WebViewInstalled = (Test-Path (Join-Path $ProfileRoot 'user-components-x64\foo_
 
 Write-Host ''
 Write-Host "Atelier installed successfully into:" -ForegroundColor Green
-Write-Host "  $DestDir"
+Write-Host "  $ResolvedDestDir"
 Write-Host ''
 
 if (-not $WebViewInstalled) {

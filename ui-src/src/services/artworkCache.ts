@@ -78,6 +78,7 @@ class ArtworkCacheService {
   private hiResCache = new Map<string, string>();
   private refCounts = new Map<string, number>();
   private objectUrls = new Set<string>();
+  private deferredRevocations = new Map<string, Set<string>>();
   private decodedUrls = new Set<string>();
 
   // Album track-path alias map so every track of a known album hits the same cached cover at 0ms
@@ -232,12 +233,46 @@ class ArtworkCacheService {
     }
   }
 
+  private revokeUrlNow(url: string): void {
+    if (!this.objectUrls.has(url)) return;
+    this.objectUrls.delete(url);
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // Ignore revoke errors
+    }
+  }
+
+  private revokeOrDefer(key: string, url: string): void {
+    if (!this.objectUrls.has(url)) return;
+    if ((this.refCounts.get(key) ?? 0) > 0) {
+      let bucket = this.deferredRevocations.get(key);
+      if (!bucket) {
+        bucket = new Set<string>();
+        this.deferredRevocations.set(key, bucket);
+      }
+      bucket.add(url);
+      return;
+    }
+    this.revokeUrlNow(url);
+  }
+
+  private flushDeferredRevocations(key: string): void {
+    const bucket = this.deferredRevocations.get(key);
+    if (!bucket) return;
+    this.deferredRevocations.delete(key);
+    for (const url of bucket) {
+      this.revokeUrlNow(url);
+    }
+  }
+
   release(path: string | undefined): void {
     if (!path) return;
     const key = this.resolveCanonicalKey(path);
     const next = (this.refCounts.get(key) ?? 0) - 1;
     if (next <= 0) {
       this.refCounts.delete(key);
+      this.flushDeferredRevocations(key);
       if (this.memCache.size > MAX_MEM_ENTRIES) {
         this.evictIfNeeded();
       }
@@ -576,27 +611,13 @@ class ArtworkCacheService {
       this.memCache.delete(key);
       if (url) {
         this.decodedUrls.delete(url);
-        if (this.objectUrls.has(url)) {
-          this.objectUrls.delete(url);
-          try {
-            URL.revokeObjectURL(url);
-          } catch {
-            // Ignore
-          }
-        }
+        this.revokeOrDefer(key, url);
       }
       const hiUrl = this.hiResCache.get(key);
       this.hiResCache.delete(key);
       if (hiUrl) {
         this.decodedUrls.delete(hiUrl);
-        if (this.objectUrls.has(hiUrl)) {
-          this.objectUrls.delete(hiUrl);
-          try {
-            URL.revokeObjectURL(hiUrl);
-          } catch {
-            // Ignore
-          }
-        }
+        this.revokeOrDefer(key, hiUrl);
       }
     }
 
@@ -669,6 +690,7 @@ class ArtworkCacheService {
       }
     }
     this.objectUrls.clear();
+    this.deferredRevocations.clear();
     this.memCache.clear();
     this.hiResCache.clear();
     this.decodedUrls.clear();

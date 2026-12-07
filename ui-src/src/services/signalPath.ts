@@ -1,7 +1,13 @@
 import fb from 'foo-webview-sdk';
 import type { ReplayGainTrackInfo } from 'foo-webview-sdk';
-import type { PlaybackSnapshot } from '@/types/models';
+import type { PlaybackSnapshot, Track } from '@/types/models';
 import type { OutputDeviceState } from '@/hooks/usePlayback';
+import {
+  INITIAL_AUDIO_ENGINE,
+  type AudioEngineSnapshot,
+  type RgProcessingMode,
+  type RgSourceMode,
+} from '@/services/audioEngine';
 import {
   formatBitrate,
   formatChannels,
@@ -34,21 +40,40 @@ export type StageTarget = 'engine' | 'output';
 export type OutputBackendKind = 'asio' | 'ks' | 'wasapi-exclusive' | 'shared';
 
 const RESAMPLER_DSP_RE = /resampl|sox|ssrc|pgb|r8brain/i;
+const EXPLICIT_SHARED_MODULE_RE =
+  /^(?:default|primary\s+sound(?:\s+driver)?|directsound|ds|wasapi(?:\s*\(\s*shared\s*\))?|waveout)\b|\bshared\b/i;
+const DEVICE_ASIO_TAG_RE = /^asio\s*[:-]|\[\s*asio\s*\]\s*$/i;
+const DEVICE_KS_TAG_RE = /^(?:ks|kernel\s*streaming)\s*[:-]|\[\s*ks\s*\]\s*$/i;
+const DEVICE_EXCL_TAG_RE =
+  /^(?:wasapi\s*\([^)]*exclusive[^)]*\)|exclusive)\s*[:-]|(?:\[\s*exclusive\s*\]|\(\s*exclusive\s*\))\s*$/i;
 
 /**
- * Inspects BOTH the foobar2000 output module name (`outputName`) and hardware device
- * label (`deviceName`) so ASIO, Kernel Streaming, and WASAPI Exclusive are NEVER
- * misclassified as Windows Shared Mixer when the driver tag only appears in one field.
+ * Inspects the foobar2000 output module (`outputName`) with priority, falling back to
+ * structural foobar2000 driver prefix/suffix tags in `deviceName` (e.g. `ASIO :`, `KS :`,
+ * `[exclusive]`). Hardware brand names containing words like "KS" or "Exclusive" on a
+ * Windows Shared output are never misclassified as Bit-Perfect exclusive transports.
  */
 export function classifyOutputBackend(
   outputName?: string | null,
   deviceName?: string | null,
 ): OutputBackendKind {
-  const combined = `${outputName || ''} ${deviceName || ''}`.trim();
-  if (!combined) return 'shared';
-  if (/\basio\b/i.test(combined)) return 'asio';
-  if (/kernel\s*streaming|\bks\b/i.test(combined)) return 'ks';
-  if (/exclusive/i.test(combined)) return 'wasapi-exclusive';
+  const mod = (outputName || '').trim();
+  const dev = (deviceName || '').trim();
+  if (!mod && !dev) return 'shared';
+
+  if (mod) {
+    if (/\basio\b/i.test(mod)) return 'asio';
+    if (/kernel\s*streaming|\bks\b/i.test(mod)) return 'ks';
+    if (/exclusive/i.test(mod)) return 'wasapi-exclusive';
+    if (EXPLICIT_SHARED_MODULE_RE.test(mod)) return 'shared';
+  }
+
+  if (dev) {
+    if (DEVICE_ASIO_TAG_RE.test(dev)) return 'asio';
+    if (DEVICE_KS_TAG_RE.test(dev)) return 'ks';
+    if (DEVICE_EXCL_TAG_RE.test(dev)) return 'wasapi-exclusive';
+  }
+
   return 'shared';
 }
 
@@ -101,15 +126,161 @@ export interface SignalPathReport {
   stages: SignalPathStage[];
 }
 
+export interface SignalPathHostData {
+  outputBitDepth?: number;
+  bufferLength?: number;
+  useDither?: boolean;
+  useFades?: boolean;
+  outputModuleName?: string;
+  outputDeviceName?: string;
+  dsps: ActiveDspItem[];
+  dspPreset: string | null;
+  rgSourceMode: RgSourceMode;
+  rgProcMode: RgProcessingMode;
+  rgPreampWith: number;
+  rgPreampWithout: number;
+  rgTrackInfo: ReplayGainTrackInfo | null;
+  dynamicRange: string;
+}
+
+export const EMPTY_SIGNAL_HOST_DATA: SignalPathHostData = {
+  dsps: [],
+  dspPreset: null,
+  rgSourceMode: 'none',
+  rgProcMode: 'none',
+  rgPreampWith: 0,
+  rgPreampWithout: 0,
+  rgTrackInfo: null,
+  dynamicRange: '',
+};
+
+export interface AudioConsoleSnapshot {
+  hostData: SignalPathHostData;
+  engine: AudioEngineSnapshot;
+}
+
+const DR_TITLEFORMAT_EXPR =
+  '$if2(%DYNAMIC RANGE%,$if2(%ALBUM DYNAMIC RANGE%,$if2(%DR%,%ALBUM DR%)))';
+
+function parseDynamicRangeTag(raw: string | undefined): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed || trimmed === '?') return '';
+  if (/^\d{1,2}$/.test(trimmed)) return `DR${trimmed}`;
+  if (/^DR\d{1,2}$/i.test(trimmed)) return trimmed.toUpperCase();
+  return '';
+}
+
 function formatBufferMs(raw: number): string {
   const ms = normalizeBufferMs(raw);
   return ms > 0 ? `${ms} ms` : '';
 }
 
-export async function inspectSignalPath(
+/**
+ * Fetches Signal Path + Audio Engine host state in ONE deduplicated parallel IPC batch
+ * (1× getOutputConfig, 1× dsp.getChain, 1× dsp.getPresets, 1× replaygain.getSettings, etc.).
+ */
+export async function fetchAudioConsoleSnapshot(
+  track: Track | null,
+  outputState: OutputDeviceState,
+  includeAvailableDsps = false,
+): Promise<AudioConsoleSnapshot> {
+  if (!fb.isAvailable()) {
+    return {
+      hostData: EMPTY_SIGNAL_HOST_DATA,
+      engine: INITIAL_AUDIO_ENGINE,
+    };
+  }
+
+  const key = track ? trackKey(track) : null;
+  const [outCfgRes, dspRes, presetsRes, rgSetRes, rgTrackRes, extraTfRes, availRes] =
+    await Promise.allSettled([
+      fb.config.getOutputConfig(),
+      fb.dsp.getChain(),
+      fb.dsp.getPresets(),
+      fb.replaygain.getSettings(),
+      key ? fb.replaygain.get(key) : Promise.resolve(null),
+      key ? fb.titleformat.eval(DR_TITLEFORMAT_EXPR, key) : Promise.resolve(null),
+      includeAvailableDsps ? fb.dsp.getAvailable() : Promise.resolve(null),
+    ]);
+
+  const hostData: SignalPathHostData = { ...EMPTY_SIGNAL_HOST_DATA, dsps: [] };
+  const engine: AudioEngineSnapshot = {
+    ...INITIAL_AUDIO_ENGINE,
+    dsps: [],
+    presets: [],
+    availableDsps: [],
+  };
+
+  if (outCfgRes.status === 'fulfilled' && outCfgRes.value.success) {
+    const cfg = outCfgRes.value;
+    hostData.outputBitDepth = cfg.bitDepth || 0;
+    hostData.bufferLength = cfg.bufferLength || 0;
+    hostData.useDither = Boolean(cfg.useDither);
+    hostData.useFades = Boolean(cfg.useFades);
+    hostData.outputModuleName = cfg.outputName || outputState.currentOutputModule || '';
+    hostData.outputDeviceName =
+      cfg.deviceName ||
+      outputState.currentDeviceName ||
+      cfg.outputName ||
+      outputState.currentOutputName ||
+      'Default Output';
+  }
+
+  if (dspRes.status === 'fulfilled' && dspRes.value.success) {
+    const dsps = Array.isArray(dspRes.value.dsps) ? dspRes.value.dsps : [];
+    const activePreset = dspRes.value.activePreset || null;
+    hostData.dsps = dsps;
+    hostData.dspPreset = activePreset;
+    engine.dsps = dsps;
+    engine.activePreset = activePreset;
+    engine.activePresetIndex =
+      typeof dspRes.value.activePresetIndex === 'number' ? dspRes.value.activePresetIndex : -1;
+  }
+
+  if (presetsRes.status === 'fulfilled' && presetsRes.value.success) {
+    engine.presets = Array.isArray(presetsRes.value.presets) ? presetsRes.value.presets : [];
+  }
+
+  if (rgSetRes.status === 'fulfilled' && rgSetRes.value.success) {
+    const withRg = Number.isFinite(rgSetRes.value.preampWithRg) ? rgSetRes.value.preampWithRg : 0;
+    const withoutRg = Number.isFinite(rgSetRes.value.preampWithoutRg)
+      ? rgSetRes.value.preampWithoutRg
+      : 0;
+    hostData.rgSourceMode = rgSetRes.value.sourceMode;
+    hostData.rgProcMode = rgSetRes.value.processingMode;
+    hostData.rgPreampWith = withRg;
+    hostData.rgPreampWithout = withoutRg;
+    engine.rgSourceMode = rgSetRes.value.sourceMode;
+    engine.rgProcessingMode = rgSetRes.value.processingMode;
+    engine.preampWithRg = withRg;
+    engine.preampWithoutRg = withoutRg;
+  }
+
+  if (rgTrackRes.status === 'fulfilled' && rgTrackRes.value && rgTrackRes.value.success) {
+    const row = rgTrackRes.value.results?.[0];
+    if (row && row.success) hostData.rgTrackInfo = row;
+  }
+
+  if (extraTfRes.status === 'fulfilled' && extraTfRes.value && extraTfRes.value.success) {
+    hostData.dynamicRange = parseDynamicRangeTag(extraTfRes.value.result);
+  }
+
+  if (availRes.status === 'fulfilled' && availRes.value && availRes.value.success) {
+    engine.availableDsps = Array.isArray(availRes.value.dsps) ? availRes.value.dsps : [];
+  }
+
+  return { hostData, engine };
+}
+
+/**
+ * Pure synchronous Signal Path evaluator. Recomputes verdicts and all 8 stages instantly
+ * in memory when playback volume, mute, or order changes — zero C++ IPC required.
+ */
+export function buildSignalPathReport(
   playback: PlaybackSnapshot,
   outputState: OutputDeviceState,
-): Promise<SignalPathReport> {
+  hostData: SignalPathHostData = EMPTY_SIGNAL_HOST_DATA,
+): SignalPathReport {
   const track = playback.track;
   if (!track) {
     return {
@@ -131,78 +302,25 @@ export async function inspectSignalPath(
   const isDsd = isDsdCodec(codec);
   const isHiRes = (isLossless && sampleRate > 48000) || isDsd;
 
-  let outputBitDepth = outputState.bitDepth || 0;
-  let bufferLength = outputState.bufferLength || 0;
-  let useDither = outputState.useDither ?? false;
-  let useFades = outputState.useFades ?? false;
-  let outputModuleName = outputState.currentOutputModule || '';
-  let outputDeviceName =
-    outputState.currentDeviceName || outputState.currentOutputName || 'Default Output';
+  const outputBitDepth = hostData.outputBitDepth ?? outputState.bitDepth ?? 0;
+  const bufferLength = hostData.bufferLength ?? outputState.bufferLength ?? 0;
+  const useDither = hostData.useDither ?? outputState.useDither ?? false;
+  const useFades = hostData.useFades ?? outputState.useFades ?? false;
+  const outputModuleName = hostData.outputModuleName ?? outputState.currentOutputModule ?? '';
+  const outputDeviceName =
+    hostData.outputDeviceName ||
+    outputState.currentDeviceName ||
+    outputState.currentOutputName ||
+    'Default Output';
 
-  let dsps: ActiveDspItem[] = [];
-  let dspPreset: string | null = null;
-
-  let rgSourceMode: 'none' | 'track' | 'album' | 'auto' = 'none';
-  let rgProcMode: 'none' | 'gain' | 'gain_and_peak' | 'peak' = 'none';
-  let rgPreampWith = 0;
-  let rgPreampWithout = 0;
-  let rgTrackInfo: ReplayGainTrackInfo | null = null;
-  let dynamicRange = '';
-
-  if (fb.isAvailable()) {
-    const key = trackKey(track);
-    const [outCfgRes, dspRes, rgSetRes, rgTrackRes, extraTfRes] = await Promise.allSettled([
-      fb.config.getOutputConfig(),
-      fb.dsp.getChain(),
-      fb.replaygain.getSettings(),
-      fb.replaygain.get(key),
-      fb.titleformat.eval(
-        '$if2(%DYNAMIC RANGE%,$if2(%ALBUM DYNAMIC RANGE%,$if2(%DR%,%ALBUM DR%)))',
-        key,
-      ),
-    ]);
-
-    if (outCfgRes.status === 'fulfilled' && outCfgRes.value.success) {
-      const cfg = outCfgRes.value;
-      outputBitDepth = cfg.bitDepth || 0;
-      bufferLength = cfg.bufferLength || 0;
-      useDither = Boolean(cfg.useDither);
-      useFades = Boolean(cfg.useFades);
-      outputModuleName = cfg.outputName || outputState.currentOutputModule || '';
-      outputDeviceName =
-        cfg.deviceName ||
-        outputState.currentDeviceName ||
-        cfg.outputName ||
-        outputState.currentOutputName ||
-        'Default Output';
-    }
-
-    if (dspRes.status === 'fulfilled' && dspRes.value.success) {
-      dsps = Array.isArray(dspRes.value.dsps) ? dspRes.value.dsps : [];
-      dspPreset = dspRes.value.activePreset || null;
-    }
-
-    if (rgSetRes.status === 'fulfilled' && rgSetRes.value.success) {
-      rgSourceMode = rgSetRes.value.sourceMode;
-      rgProcMode = rgSetRes.value.processingMode;
-      rgPreampWith = rgSetRes.value.preampWithRg || 0;
-      rgPreampWithout = rgSetRes.value.preampWithoutRg || 0;
-    }
-
-    if (rgTrackRes.status === 'fulfilled' && rgTrackRes.value.success) {
-      const row = rgTrackRes.value.results?.[0];
-      if (row && row.success) rgTrackInfo = row;
-    }
-
-    if (extraTfRes.status === 'fulfilled' && extraTfRes.value.success) {
-      const rawDr = (extraTfRes.value.result || '').trim();
-      if (rawDr && rawDr !== '?' && /^\d{1,2}$/.test(rawDr)) {
-        dynamicRange = `DR${rawDr}`;
-      } else if (rawDr && /^DR\d{1,2}$/i.test(rawDr)) {
-        dynamicRange = rawDr.toUpperCase();
-      }
-    }
-  }
+  const dsps = hostData.dsps;
+  const dspPreset = hostData.dspPreset;
+  const rgSourceMode = hostData.rgSourceMode;
+  const rgProcMode = hostData.rgProcMode;
+  const rgPreampWith = hostData.rgPreampWith;
+  const rgPreampWithout = hostData.rgPreampWithout;
+  const rgTrackInfo = hostData.rgTrackInfo;
+  const dynamicRange = hostData.dynamicRange;
 
   const stages: SignalPathStage[] = [];
   const reasonsEnhanced: string[] = [];
@@ -210,24 +328,33 @@ export async function inspectSignalPath(
 
   const backendKind = classifyOutputBackend(outputModuleName, outputDeviceName);
   const isExclusive = isExclusiveBackend(backendKind);
+  const hasActiveDsps = dsps.length > 0;
+  const isNativeDsdRate = sampleRate >= 2_000_000;
+  const isNativeDsdTransport = isDsd && isExclusive && !hasActiveDsps && isNativeDsdRate;
+  const pcmBitDepth = isDsd ? null : bitDepth;
   const isBitTruncated = Boolean(
-    !isDsd && bitDepth && outputBitDepth > 0 && outputBitDepth < bitDepth,
+    !isDsd && pcmBitDepth && outputBitDepth > 0 && outputBitDepth < pcmBitDepth,
   );
   const resamplerDsp = dsps.find((d) => RESAMPLER_DSP_RE.test(d.name));
 
   // Telemetry chips strip (DAC-style instant read)
   const telemetryChips: Array<{ label: string; highlight?: boolean; warn?: boolean }> = [];
   telemetryChips.push({ label: codec, highlight: isLossless });
-  if (isDsd) {
+  if (isNativeDsdTransport) {
     telemetryChips.push({ label: '1-bit DSD', highlight: true });
-  } else if (bitDepth && outputBitDepth > 0) {
+  } else if (isDsd) {
+    telemetryChips.push({ label: 'DSD→PCM', highlight: isExclusive, warn: !isExclusive });
+  } else if (pcmBitDepth && outputBitDepth > 0) {
     telemetryChips.push({
-      label: bitDepth === outputBitDepth ? `${bitDepth}-bit Match` : `${bitDepth}→${outputBitDepth}-bit`,
+      label:
+        pcmBitDepth === outputBitDepth
+          ? `${pcmBitDepth}-bit Match`
+          : `${pcmBitDepth}→${outputBitDepth}-bit`,
       highlight: !isBitTruncated,
       warn: isBitTruncated,
     });
-  } else if (bitDepth) {
-    telemetryChips.push({ label: `${bitDepth}-bit` });
+  } else if (pcmBitDepth) {
+    telemetryChips.push({ label: `${pcmBitDepth}-bit` });
   }
   if (sampleRate > 0) {
     telemetryChips.push({ label: formatSampleRate(sampleRate), highlight: isHiRes });
@@ -262,25 +389,42 @@ export async function inspectSignalPath(
   });
 
   // 2. Decoder & Core Engine stage (foobar2000 v2 real internal 64-bit float pipeline or native DSD)
-  stages.push(
-    isDsd
-      ? {
-          id: 'decoder',
-          icon: 'decoder',
-          label: 'DSD Stream Engine',
-          subtitle: 'Direct 1-bit DSD · No PCM conversion',
-          badge: '1-bit DSD',
-          tone: 'pure',
-        }
-      : {
-          id: 'decoder',
-          icon: 'decoder',
-          label: 'Core Audio Engine',
-          subtitle: 'foobar2000 v2 · 64-bit Float PCM',
-          badge: '64-bit',
-          tone: 'pure',
-        },
-  );
+  if (isNativeDsdTransport) {
+    stages.push({
+      id: 'decoder',
+      icon: 'decoder',
+      label: 'DSD Stream Engine',
+      subtitle: 'Direct 1-bit DSD · No PCM conversion',
+      badge: '1-bit DSD',
+      tone: 'pure',
+    });
+  } else if (isDsd) {
+    const dsdConvertReason = !isExclusive
+      ? 'Windows Shared Mixer converts DSD to PCM'
+      : hasActiveDsps
+        ? 'DSD decoded to 64-bit PCM for DSP chain'
+        : 'SACD decoder outputting PCM stream';
+    if (isExclusive && !hasActiveDsps) {
+      reasonsEnhanced.push('DSD→PCM conversion');
+    }
+    stages.push({
+      id: 'decoder',
+      icon: 'decoder',
+      label: 'DSD → PCM Engine',
+      subtitle: dsdConvertReason,
+      badge: 'DSD→PCM',
+      tone: isExclusive ? 'enhanced' : 'warn',
+    });
+  } else {
+    stages.push({
+      id: 'decoder',
+      icon: 'decoder',
+      label: 'Core Audio Engine',
+      subtitle: 'foobar2000 v2 · 64-bit Float PCM',
+      badge: '64-bit',
+      tone: 'pure',
+    });
+  }
 
   // 3. ReplayGain stage
   const isShuffled = playback.order.startsWith('shuffle') || playback.order === 'random';
@@ -409,7 +553,7 @@ export async function inspectSignalPath(
     reasonsEnhanced.push('Dither');
   }
 
-  if (isDsd) {
+  if (isNativeDsdTransport) {
     stages.push({
       id: 'dither',
       icon: 'dither',
@@ -423,26 +567,26 @@ export async function inspectSignalPath(
       id: 'dither',
       icon: 'dither',
       label: 'Bit-Depth & Dither',
-      subtitle: `${bitDepth}→${outputBitDepth}-bit truncated · ${useDither ? 'Dither on' : 'Dither off'}`,
-      badge: `${bitDepth}→${outputBitDepth}-bit`,
+      subtitle: `${pcmBitDepth}→${outputBitDepth}-bit truncated · ${useDither ? 'Dither on' : 'Dither off'}`,
+      badge: `${pcmBitDepth}→${outputBitDepth}-bit`,
       tone: 'warn',
     });
-  } else if (bitDepth && outputBitDepth > bitDepth) {
+  } else if (pcmBitDepth && outputBitDepth > pcmBitDepth) {
     stages.push({
       id: 'dither',
       icon: 'dither',
       label: 'Bit-Depth & Dither',
-      subtitle: `${bitDepth}→${outputBitDepth}-bit zero-padded · ${useDither ? 'Dither on (alters LSB)' : 'Dither off'}`,
-      badge: `${bitDepth}→${outputBitDepth}-bit`,
+      subtitle: `${pcmBitDepth}→${outputBitDepth}-bit zero-padded · ${useDither ? 'Dither on (alters LSB)' : 'Dither off'}`,
+      badge: `${pcmBitDepth}→${outputBitDepth}-bit`,
       tone: useDither ? 'enhanced' : 'pure',
     });
-  } else if (bitDepth && outputBitDepth === bitDepth) {
+  } else if (pcmBitDepth && outputBitDepth === pcmBitDepth) {
     stages.push({
       id: 'dither',
       icon: 'dither',
       label: 'Bit-Depth & Dither',
-      subtitle: `${bitDepth}-bit exact match · ${useDither ? 'Dither on (alters LSB)' : 'Dither off'}`,
-      badge: `${bitDepth}-bit`,
+      subtitle: `${pcmBitDepth}-bit exact match · ${useDither ? 'Dither on (alters LSB)' : 'Dither off'}`,
+      badge: `${pcmBitDepth}-bit`,
       tone: useDither ? 'enhanced' : 'pure',
     });
   } else {
@@ -526,7 +670,7 @@ export async function inspectSignalPath(
   } else {
     verdict = 'bit-perfect';
     verdictTitle = 'Bit-Perfect';
-    verdictSubtitle = isDsd
+    verdictSubtitle = isNativeDsdTransport
       ? 'Direct 1-bit DSD stream to hardware'
       : 'Unaltered lossless PCM direct to hardware';
   }
@@ -538,4 +682,15 @@ export async function inspectSignalPath(
     telemetryChips,
     stages,
   };
+}
+
+export async function inspectSignalPath(
+  playback: PlaybackSnapshot,
+  outputState: OutputDeviceState,
+): Promise<SignalPathReport> {
+  if (!playback.track) {
+    return buildSignalPathReport(playback, outputState, EMPTY_SIGNAL_HOST_DATA);
+  }
+  const { hostData } = await fetchAudioConsoleSnapshot(playback.track, outputState, false);
+  return buildSignalPathReport(playback, outputState, hostData);
 }

@@ -11,20 +11,16 @@ import type {
 } from '@/types/models';
 import { AppActionsProvider } from '@/contexts/AppContext';
 import { useLibrary } from '@/hooks/useLibrary';
+import { useLibraryDerived } from '@/hooks/useLibraryDerived';
 import { usePlayback } from '@/hooks/usePlayback';
 import { useArtwork } from '@/hooks/useArtwork';
 import { useGlobalShortcuts } from '@/hooks/useGlobalShortcuts';
 import { useFileDrop } from '@/hooks/useFileDrop';
-import { getAlbumKey, getArtistKey, sortAlbums, trackKey } from '@/utils/format';
-import {
-  applySidebarFilter,
-  buildTrackSearchIndex,
-  orderRecentAlbums,
-  searchAlbums,
-  searchTracks,
-} from '@/utils/libraryQueries';
+import { getAlbumKey, trackKey } from '@/utils/format';
 import { usePersistedState } from '@/utils/storage';
 import { clamp } from '@/utils/math';
+import { useAmbientThumbUrl } from '@/utils/ambientThumb';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Titlebar } from '@/components/Titlebar';
 import { Sidebar } from '@/components/Sidebar';
 import { AudioConsole, type AudioConsoleTab } from '@/components/AudioConsole';
@@ -50,7 +46,6 @@ const MetadataModal = lazy(() =>
   import('@/components/MetadataModal').then((m) => ({ default: m.MetadataModal })),
 );
 
-const TRACK_MATCH_LIMIT = 80;
 const SIDEBAR_MODES: readonly SidebarMode[] = ['artists', 'albums', 'genres', 'audio'];
 const SORT_MODES: readonly AlbumSortMode[] = ['album-asc', 'artist-asc', 'year-desc', 'year-asc'];
 
@@ -152,64 +147,27 @@ export const App: React.FC = () => {
 
   const { isDraggingFiles, dragHandlers } = useFileDrop(showToast);
 
-  // O(1) track -> exact album/edition ID lookup so multi-master albums highlight accurately
-  const trackToAlbumId = useMemo(() => {
-    const map = new Map<string, string>();
-    for (let i = 0; i < library.albums.length; i++) {
-      const alb = library.albums[i];
-      for (let j = 0; j < alb.tracks.length; j++) {
-        map.set(trackKey(alb.tracks[j]), alb.id);
-      }
-    }
-    return map;
-  }, [library.albums]);
-
-  const albumById = useMemo(() => {
-    const map = new Map<string, AlbumGroup>();
-    for (let i = 0; i < library.albums.length; i++) {
-      map.set(library.albums[i].id, library.albums[i]);
-    }
-    return map;
-  }, [library.albums]);
-
-  const sortedAllAlbums = useMemo(
-    () => sortAlbums(library.albums, sortMode),
-    [library.albums, sortMode],
-  );
-
-  const allRecentAlbums = useMemo(
-    () => orderRecentAlbums(library.recentTrackKeys, trackToAlbumId, albumById),
-    [library.recentTrackKeys, trackToAlbumId, albumById],
-  );
-  const recentAlbums = useMemo(() => allRecentAlbums.slice(0, 16), [allRecentAlbums]);
-
-  const filteredAlbums = useMemo(
-    () => searchAlbums(applySidebarFilter(sortedAllAlbums, activeFilter, allRecentAlbums), debouncedQuery),
-    [sortedAllAlbums, activeFilter, allRecentAlbums, debouncedQuery],
-  );
-
-  const trackSearchIndex = useMemo(() => buildTrackSearchIndex(library.tracks), [library.tracks]);
-
-  const matchingTracks = useMemo(
-    () => searchTracks(library.tracks, trackSearchIndex, debouncedQuery, TRACK_MATCH_LIMIT),
-    [library.tracks, trackSearchIndex, debouncedQuery],
-  );
-
-  const selectedAlbum = useMemo<AlbumGroup | null>(() => {
-    if (!selectedAlbumId) return null;
-    return albumById.get(selectedAlbumId) ?? null;
-  }, [albumById, selectedAlbumId]);
-
-  const playingAlbumKey = useMemo(() => {
-    const t = player.playback.track;
-    if (!t) return null;
-    return trackToAlbumId.get(trackKey(t)) ?? getAlbumKey(t);
-  }, [player.playback.track, trackToAlbumId]);
-
-  const playingArtistKey = useMemo(() => {
-    const t = player.playback.track;
-    return t ? getArtistKey(t) : null;
-  }, [player.playback.track]);
+  const {
+    trackToAlbumId,
+    albumById,
+    sortedAllAlbums,
+    recentAlbums,
+    filteredAlbums,
+    matchingTracks,
+    selectedAlbum,
+    playingAlbumKey,
+    playingArtistKey,
+    matchBadge,
+  } = useLibraryDerived({
+    albums: library.albums,
+    tracks: library.tracks,
+    recentTrackKeys: library.recentTrackKeys,
+    sortMode,
+    activeFilter,
+    debouncedQuery,
+    selectedAlbumId,
+    currentTrack: player.playback.track,
+  });
 
   const handleSelectAll = useCallback(() => {
     setActiveTab('library');
@@ -244,6 +202,12 @@ export const App: React.FC = () => {
   const handleToggleAudioConsole = useCallback(() => setAudioConsoleOpen((v) => !v), []);
   const handleCloseAudioConsole = useCallback(() => setAudioConsoleOpen(false), []);
   const handleRequestOutputPopover = useCallback(() => setOutputPopoverSignal((n) => n + 1), []);
+  const handleConsoleOpenOutputDevice = useCallback(() => {
+    if (activeTab === 'now-playing') {
+      setAudioConsoleOpen(false);
+    }
+    handleRequestOutputPopover();
+  }, [activeTab, handleRequestOutputPopover]);
 
   const handleNavigateToArtist = useCallback((artistName: string) => {
     const clean = artistName.trim();
@@ -275,9 +239,10 @@ export const App: React.FC = () => {
     [trackToAlbumId, albumById],
   );
 
+  const { reloadLibrary } = library;
   const handleReloadLibrary = useCallback(() => {
-    void library.reloadLibrary();
-  }, [library.reloadLibrary]);
+    void reloadLibrary();
+  }, [reloadLibrary]);
 
   const appActionsValue = useMemo(
     () => ({
@@ -302,10 +267,6 @@ export const App: React.FC = () => {
     ],
   );
 
-  const matchBadge = debouncedQuery.trim()
-    ? `${filteredAlbums.length} alb · ${matchingTracks.length}${matchingTracks.length >= TRACK_MATCH_LIMIT ? '+' : ''} trk`
-    : undefined;
-
   const hasAlbumTheme = activeTab === 'library' && selectedAlbum !== null && albumTheme !== null;
   const selectedAlbumCoverUrl = useArtwork(
     activeTab === 'library' ? selectedAlbum?.coverTrackPath : undefined,
@@ -313,6 +274,9 @@ export const App: React.FC = () => {
   );
   const shellAmbientUrl =
     hasAlbumTheme && selectedAlbumCoverUrl ? selectedAlbumCoverUrl : player.coverUrl;
+  const shellAmbientThumbUrl = useAmbientThumbUrl(
+    activeTab !== 'now-playing' ? shellAmbientUrl : null,
+  );
   const activePalette = hasAlbumTheme ? albumTheme : player.palette;
   const shellStyle = {
     '--ambient-top': activePalette.canvasTop,
@@ -336,16 +300,16 @@ export const App: React.FC = () => {
         style={shellStyle}
         {...dragHandlers}
       >
-        {/* Unified Living Atmospheric Canvas (Shared DNA with Now Playing across Sidebar + Content) */}
+        {/* Unified Living Atmospheric Canvas (Shared 96px GPU Texture across Sidebar + Content) */}
         {activeTab !== 'now-playing' && (
           <div
-            className={`app-ambient-backdrop ${hasAlbumTheme ? 'is-album-rich' : ''} ${shellAmbientUrl ? 'has-art' : ''}`}
+            className={`app-ambient-backdrop ${hasAlbumTheme ? 'is-album-rich' : ''} ${shellAmbientThumbUrl ? 'has-art' : ''}`}
             aria-hidden="true"
           >
-            {shellAmbientUrl && (
+            {shellAmbientThumbUrl && (
               <img
-                key={shellAmbientUrl}
-                src={shellAmbientUrl}
+                key={shellAmbientThumbUrl}
+                src={shellAmbientThumbUrl}
                 alt=""
                 className="app-ambient-art"
                 decoding="async"
@@ -433,24 +397,31 @@ export const App: React.FC = () => {
 
               {activeTab === 'playlists' && (
                 <div className="stage-pane stage-pane-overlay is-visible">
-                  <Suspense fallback={null}>
-                    <PlaylistsView
-                      currentTrack={player.playback.track}
-                      isPlaying={player.playback.state === 'playing'}
-                      cacheVersion={library.cacheVersion}
-                      searchQuery={debouncedQuery}
-                      onToast={showToast}
-                    />
-                  </Suspense>
+                  <ErrorBoundary label="Playlists" resetKey={activeTab}>
+                    <Suspense fallback={null}>
+                      <PlaylistsView
+                        currentTrack={player.playback.track}
+                        isPlaying={player.playback.state === 'playing'}
+                        cacheVersion={library.cacheVersion}
+                        searchQuery={debouncedQuery}
+                        onToast={showToast}
+                      />
+                    </Suspense>
+                  </ErrorBoundary>
                 </div>
               )}
             </main>
           </div>
 
-          {activeTab !== 'now-playing' && (
+          <ErrorBoundary
+            label="Audio Console"
+            compact
+            resetKey={audioConsoleTab}
+            onDismiss={handleCloseAudioConsole}
+          >
             <AudioConsole
               isOpen={audioConsoleOpen}
-              variant="docked"
+              variant={activeTab === 'now-playing' ? 'now-playing' : 'docked'}
               activeTab={audioConsoleTab}
               onTabChange={setAudioConsoleTab}
               playback={player.playback}
@@ -462,46 +433,28 @@ export const App: React.FC = () => {
               onSetOutputBufferMs={player.setOutputBufferMs}
               onOpenStudioAnalyzer={handleOpenStudioAnalyzer}
               onOpenMetadata={handleOpenMetadata}
-              onOpenOutputDevice={handleRequestOutputPopover}
+              onOpenOutputDevice={handleConsoleOpenOutputDevice}
               onToast={showToast}
             />
-          )}
+          </ErrorBoundary>
         </div>
 
         {activeTab === 'now-playing' && (
           <div className="now-playing-overlay">
-            <Suspense fallback={null}>
-              <NowPlayingView
-                player={player}
-                cacheVersion={library.cacheVersion}
-                audioConsoleOpen={audioConsoleOpen}
-                onToggleAudioConsole={handleToggleAudioConsole}
-                outputPopoverSignal={outputPopoverSignal}
-                onNavigateToArtist={handleNavigateToArtist}
-                onNavigateToTrackAlbum={handleNavigateToTrackAlbum}
-                onToast={showToast}
-              />
-            </Suspense>
-            <AudioConsole
-              isOpen={audioConsoleOpen}
-              variant="now-playing"
-              activeTab={audioConsoleTab}
-              onTabChange={setAudioConsoleTab}
-              playback={player.playback}
-              outputState={player.outputState}
-              onClose={handleCloseAudioConsole}
-              onLockBitPerfectVolume={player.setBitPerfectVolume}
-              onSetPlaybackOrder={player.setPlaybackOrder}
-              onToggleStopAfterCurrent={player.toggleStopAfterCurrent}
-              onSetOutputBufferMs={player.setOutputBufferMs}
-              onOpenStudioAnalyzer={handleOpenStudioAnalyzer}
-              onOpenMetadata={handleOpenMetadata}
-              onOpenOutputDevice={() => {
-                setAudioConsoleOpen(false);
-                handleRequestOutputPopover();
-              }}
-              onToast={showToast}
-            />
+            <ErrorBoundary label="Now Playing" resetKey={player.playback.track?.path}>
+              <Suspense fallback={null}>
+                <NowPlayingView
+                  player={player}
+                  cacheVersion={library.cacheVersion}
+                  audioConsoleOpen={audioConsoleOpen}
+                  onToggleAudioConsole={handleToggleAudioConsole}
+                  outputPopoverSignal={outputPopoverSignal}
+                  onNavigateToArtist={handleNavigateToArtist}
+                  onNavigateToTrackAlbum={handleNavigateToTrackAlbum}
+                  onToast={showToast}
+                />
+              </Suspense>
+            </ErrorBoundary>
           </div>
         )}
 
@@ -519,38 +472,52 @@ export const App: React.FC = () => {
         )}
 
         {studioOpen && (
-          <Suspense fallback={null}>
-            <StudioAnalyzerModal
-              isOpen={studioOpen}
-              playback={player.playback}
-              coverUrl={player.coverUrl}
-              onClose={handleCloseStudioAnalyzer}
-            />
-          </Suspense>
+          <ErrorBoundary
+            label="Spectral Audit"
+            resetKey={player.playback.track?.path}
+            onDismiss={handleCloseStudioAnalyzer}
+          >
+            <Suspense fallback={null}>
+              <StudioAnalyzerModal
+                isOpen={studioOpen}
+                playback={player.playback}
+                coverUrl={player.coverUrl}
+                onClose={handleCloseStudioAnalyzer}
+              />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {settingsOpen && (
-          <Suspense fallback={null}>
-            <SettingsModal
-              isOpen={settingsOpen}
-              hasActiveTrack={Boolean(player.playback.track)}
-              onClose={handleCloseSettings}
-              onOpenMetadata={handleOpenMetadata}
-              onToast={showToast}
-            />
-          </Suspense>
+          <ErrorBoundary label="Settings" onDismiss={handleCloseSettings}>
+            <Suspense fallback={null}>
+              <SettingsModal
+                isOpen={settingsOpen}
+                hasActiveTrack={Boolean(player.playback.track)}
+                onClose={handleCloseSettings}
+                onOpenMetadata={handleOpenMetadata}
+                onToast={showToast}
+              />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {metadataOpen && (
-          <Suspense fallback={null}>
-            <MetadataModal
-              isOpen={metadataOpen}
-              track={player.playback.track}
-              coverUrl={player.coverUrl}
-              onClose={handleCloseMetadata}
-              onToast={showToast}
-            />
-          </Suspense>
+          <ErrorBoundary
+            label="Metadata Editor"
+            resetKey={player.playback.track?.path}
+            onDismiss={handleCloseMetadata}
+          >
+            <Suspense fallback={null}>
+              <MetadataModal
+                isOpen={metadataOpen}
+                track={player.playback.track}
+                coverUrl={player.coverUrl}
+                onClose={handleCloseMetadata}
+                onToast={showToast}
+              />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {isDraggingFiles && (

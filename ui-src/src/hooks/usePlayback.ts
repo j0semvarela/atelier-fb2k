@@ -81,6 +81,12 @@ const PLAYBACK_ORDERS: PlaybackOrder[] = [
   'shuffle-folders',
 ];
 
+function percentToApproxDb(percent: number): number {
+  if (percent <= 0) return -100;
+  if (percent >= 100) return 0;
+  return clamp(Math.round(50 * Math.log10(percent / 100) * 10) / 10, -100, 0);
+}
+
 function albumContinuityKey(track: Track): string {
   const canon = artworkCache.resolveCanonicalKey(track.path);
   const album = (track.album || '').trim().toLowerCase();
@@ -438,45 +444,72 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
 
   const togglePlayPause = useCallback(async () => {
     if (!fb.isAvailable()) return;
-    await fb.player.toggle();
+    try {
+      await fb.player.toggle();
+    } catch {
+      // Non-fatal IPC disconnect
+    }
   }, []);
 
   const nextTrack = useCallback(async () => {
     if (!fb.isAvailable()) return;
-    await fb.player.next();
+    try {
+      await fb.player.next();
+    } catch {
+      // Non-fatal
+    }
   }, []);
 
   const prevTrack = useCallback(async () => {
     if (!fb.isAvailable()) return;
-    await fb.player.prev();
+    try {
+      await fb.player.prev();
+    } catch {
+      // Non-fatal
+    }
   }, []);
 
   const stopPlayback = useCallback(async () => {
     if (!fb.isAvailable()) return;
-    await fb.player.stop();
+    try {
+      await fb.player.stop();
+    } catch {
+      // Non-fatal
+    }
   }, []);
 
   const seekTo = useCallback(async (seconds: number) => {
     playbackClock.sync({ position: seconds });
     if (!fb.isAvailable()) return;
-    await fb.player.seek(seconds);
+    try {
+      await fb.player.seek(seconds);
+    } catch {
+      // Non-fatal
+    }
   }, []);
 
   // Coalesce rapid volume slider drags so we never flood C++ IPC on every pointermove pixel
   const setVolume = useCallback(async (percent: number) => {
     const clamped = clamp(Math.round(percent), 0, 100);
-    setPlayback((prev) => ({ ...prev, volume: clamped, isMuted: clamped === 0 }));
+    setPlayback((prev) => ({
+      ...prev,
+      volume: clamped,
+      volumeDb: percentToApproxDb(clamped),
+      isMuted: clamped === 0,
+    }));
     if (!fb.isAvailable()) return;
 
     pendingVolumeRef.current = clamped;
     if (volumeSendTimerRef.current !== null) return;
 
-    volumeSendTimerRef.current = window.setTimeout(async () => {
+    volumeSendTimerRef.current = window.setTimeout(() => {
       volumeSendTimerRef.current = null;
       const target = pendingVolumeRef.current;
       pendingVolumeRef.current = null;
       if (target === null) return;
-      await fb.player.setVolume(target);
+      void fb.player.setVolume(target).catch(() => {
+        // Non-fatal IPC failure; next volumeChanged event reconciles state
+      });
     }, 45);
   }, []);
 
@@ -488,8 +521,12 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
     pendingVolumeRef.current = null;
     setPlayback((prev) => ({ ...prev, volume: 100, volumeDb: 0, isMuted: false }));
     if (!fb.isAvailable()) return;
-    await fb.player.mute(false);
-    await fb.player.setVolume(100);
+    try {
+      await fb.player.mute(false);
+      await fb.player.setVolume(100);
+    } catch {
+      // Non-fatal
+    }
   }, []);
 
   const toggleMute = useCallback(async () => {
@@ -499,7 +536,11 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
     }
     pendingVolumeRef.current = null;
     if (!fb.isAvailable()) return;
-    await fb.player.toggleMute();
+    try {
+      await fb.player.toggleMute();
+    } catch {
+      // Non-fatal
+    }
   }, []);
 
   const toggleShuffle = useCallback(async () => {

@@ -12,6 +12,8 @@ node_modules/
 ui-src/node_modules/
 dist/
 ui-src/dist/
+coverage/
+ui-src/coverage/
 *.tsbuildinfo
 
 # Logs & local environment

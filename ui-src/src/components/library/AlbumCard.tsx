@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Play } from 'lucide-react';
 import type { AlbumGroup } from '@/types/models';
 import { CoverArt } from '@/components/CoverArt';
 import { useArtwork } from '@/hooks/useArtwork';
+import { useAmbientThumbUrl } from '@/utils/ambientThumb';
 import { playAlbumTracks, showNativeContextMenu } from '@/services/fbActions';
 
 export interface AlbumCardProps {
@@ -12,12 +13,9 @@ export interface AlbumCardProps {
   isSelected: boolean;
   isCurrAlbum: boolean;
   isPlaying: boolean;
-  isHovered: boolean;
-  isDimmed: boolean;
   pureArt: boolean;
   onSelect: (album: AlbumGroup) => void;
   onHoverStart: (album: AlbumGroup) => void;
-  onHoverEnd: (albumId: string) => void;
 }
 
 export const AlbumCard: React.FC<AlbumCardProps> = React.memo(
@@ -28,23 +26,27 @@ export const AlbumCard: React.FC<AlbumCardProps> = React.memo(
     isSelected,
     isCurrAlbum,
     isPlaying,
-    isHovered,
-    isDimmed,
     pureArt,
     onSelect,
     onHoverStart,
-    onHoverEnd,
   }) => {
-    // Only fetch cached cover URL for under-glow on the single hovered sleeve (zero overhead on idle cards)
-    const glowUrl = useArtwork(isHovered ? album.coverTrackPath : undefined, cacheVersion);
+    const [hovered, setHovered] = useState(false);
+    // Only fetch cached cover URL for under-glow on this single hovered sleeve (0 re-renders on siblings)
+    const rawGlowUrl = useArtwork(hovered ? album.coverTrackPath : undefined, cacheVersion);
+    const glowUrl = useAmbientThumbUrl(rawGlowUrl) ?? rawGlowUrl;
 
     return (
       <article
-        className={`album-card ${isSelected ? 'is-selected' : ''} ${isCurrAlbum ? 'is-playing' : ''} ${isHovered ? 'is-spotlight' : ''} ${isDimmed ? 'is-dimmed' : ''} ${pureArt ? 'is-pure-art' : ''}`}
+        className={`album-card ${isSelected ? 'is-selected' : ''} ${isCurrAlbum ? 'is-playing' : ''} ${hovered ? 'is-spotlight' : ''} ${pureArt ? 'is-pure-art' : ''}`}
         onClick={() => onSelect(album)}
         onDoubleClick={() => void playAlbumTracks(album.tracks, 0)}
-        onMouseEnter={() => onHoverStart(album)}
-        onMouseLeave={() => onHoverEnd(album.id)}
+        onMouseEnter={() => {
+          setHovered(true);
+          onHoverStart(album);
+        }}
+        onMouseLeave={() => {
+          setHovered(false);
+        }}
         onContextMenu={(e) => {
           e.preventDefault();
           void showNativeContextMenu(album.tracks);
@@ -62,7 +64,7 @@ export const AlbumCard: React.FC<AlbumCardProps> = React.memo(
             iconSize={Math.round(cardWidth * 0.24)}
           />
           {pureArt && (
-            <div className="album-card-pure-overlay" aria-hidden={!isHovered}>
+            <div className="album-card-pure-overlay" aria-hidden={!hovered}>
               <div className="album-card-pure-title">{album.title}</div>
               <div className="album-card-pure-artist">{album.artist}</div>
             </div>

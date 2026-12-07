@@ -133,7 +133,7 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
       if (buttons.length === 0) return;
       e.preventDefault();
       const idx = buttons.indexOf(document.activeElement as HTMLButtonElement);
-      let nextIdx = 0;
+      let nextIdx: number;
       if (e.key === 'Home') {
         nextIdx = 0;
       } else if (e.key === 'End') {

@@ -28,6 +28,7 @@ export function buildAuditExportFilename(
     .filter((s): s is string => Boolean(s && s.trim()))
     .join(' - ');
   const clean = (raw || 'track')
+    // eslint-disable-next-line no-control-regex -- Strip ASCII control characters for Windows-safe filenames
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
@@ -236,7 +237,9 @@ export async function exportAuditReportPng(params: AuditExportParams): Promise<v
     { label: 'Nyquist Limit', value: `${(report.nyquist / 1000).toFixed(1)} kHz` },
     {
       label: 'Dynamic Range',
-      value: `DR${report.estimatedDr} · ${describeDrShort(report.estimatedDr)}`,
+      value: report.drIsEstimated
+        ? `~DR${report.estimatedDr} · Est. (${describeDrShort(report.estimatedDr)})`
+        : `DR${report.estimatedDr} · ${describeDrShort(report.estimatedDr)}`,
     },
     {
       label: '4× True Peak',

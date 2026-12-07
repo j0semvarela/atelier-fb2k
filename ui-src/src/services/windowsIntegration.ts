@@ -130,26 +130,31 @@ export function useWindowsIntegration(
     };
   }, []);
 
+  const hasTrack = Boolean(playback.track);
+  const trackTitle = playback.track?.title;
+  const trackArtist = playback.track?.artist;
+  const trackPath = playback.track?.path;
+  const trackDuration = playback.track?.duration;
+
   // 2) Dynamic native window title
   useEffect(() => {
     if (!fb.isAvailable()) return;
-    const track = playback.track;
     const nextTitle =
-      track && playback.state !== 'stopped'
-        ? `${track.title || 'Untitled'} — ${track.artist || 'Unknown Artist'} · foobar2000`
+      hasTrack && playback.state !== 'stopped'
+        ? `${trackTitle || 'Untitled'} — ${trackArtist || 'Unknown Artist'} · foobar2000`
         : 'Atelier — foobar2000';
     if (nextTitle === lastTitleRef.current) return;
     lastTitleRef.current = nextTitle;
     void fb.ui.setTitle(nextTitle).catch(() => {
       // Non-fatal
     });
-  }, [playback.track?.title, playback.track?.artist, playback.state]);
+  }, [hasTrack, trackTitle, trackArtist, playback.state]);
 
   // 3) Throttled Windows Taskbar progress indicator (works even while window is minimized/hidden)
   useEffect(() => {
     if (!fb.isAvailable()) return;
 
-    if (!taskbarProgressEnabled || playback.state === 'stopped' || !playback.track) {
+    if (!taskbarProgressEnabled || playback.state === 'stopped' || !trackPath) {
       void fb.taskbar.setProgress({ state: 'none', value: 0 }).catch(() => {});
       return;
     }
@@ -175,7 +180,7 @@ export function useWindowsIntegration(
       }
       lastTaskbarPushRef.current = now;
       const snap = playbackClock.getSnapshot();
-      const dur = snap.duration || playback.duration || playback.track?.duration || 0;
+      const dur = snap.duration || playback.duration || trackDuration || 0;
       const frac = dur > 0 ? clamp01(snap.position / dur) : 0;
       void fb.taskbar
         .setProgress({
@@ -199,5 +204,5 @@ export function useWindowsIntegration(
       if (trailingTimer !== null) window.clearTimeout(trailingTimer);
       void fb.taskbar.setProgress({ state: 'none', value: 0 }).catch(() => {});
     };
-  }, [playback.state, playback.track?.path, playback.duration, taskbarProgressEnabled]);
+  }, [playback.state, trackPath, playback.duration, trackDuration, taskbarProgressEnabled]);
 }

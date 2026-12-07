@@ -1,24 +1,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import {
-  AlertTriangle,
-  Check,
-  CheckCircle2,
-  Download,
-  RefreshCw,
-  X,
-} from 'lucide-react';
+import { RefreshCw, X } from 'lucide-react';
 import type { PlaybackSnapshot } from '@/types/models';
-import { CoverArt } from '@/components/CoverArt';
+import { useAppActions } from '@/contexts/AppContext';
 import { getModalPortalTarget } from '@/components/ModalShell';
-import { formatSampleRate, formatSignedDb } from '@/utils/format';
+import { StudioAuditDossier } from '@/components/studio/StudioAuditDossier';
+import { formatSampleRate, trackKey } from '@/utils/format';
 import {
   getCachedHiResAudit,
   runHiResAudit,
   type AuditMode,
   type AuditProgress,
   type HiResAuditReport,
-  type TonalBand,
 } from '@/utils/hiresAudit';
 import {
   AUDIT_RESPONSE_PAD,
@@ -29,7 +22,7 @@ import {
   type AuditSpecPalette,
 } from '@/utils/analyzerDraw';
 import { exportAuditReportPng } from '@/utils/auditExport';
-import { clamp, clamp01 } from '@/utils/math';
+import { readStorage, writeStorage } from '@/utils/storage';
 
 interface StudioAnalyzerModalProps {
   isOpen: boolean;
@@ -40,84 +33,21 @@ interface StudioAnalyzerModalProps {
 
 type AuditVizMode = 'response' | 'spectrogram';
 
-function describeDynamicCharacter(dr: number): string {
-  if (dr >= 12) return 'Wide';
-  if (dr >= 8) return 'Balanced';
-  if (dr >= 6) return 'Punchy';
-  return 'Compressed';
-}
-
-interface SpectralGaugeModel {
-  label: string;
-  valueText: string;
-  fillPct: number;
-  cdTickPct: number | null;
-}
-
-/**
- * Computes an honest spectral coverage gauge:
- * - Standard 44.1 / 48 kHz lossless: linear coverage of the audible Nyquist band (0..nyquist).
- * - Hi-Res (> 48 kHz): dual-zone scale where 0..22.05 kHz occupies 0..60% (exact CD Limit tick at 60%)
- *   and genuine ultrasonic extension (22.05..min(nyquist, 48 kHz)) occupies 60..100%.
- */
-function buildSpectralGauge(report: HiResAuditReport): SpectralGaugeModel {
-  const isHiRes = report.nyquist > 24500;
-  if (!isHiRes) {
-    const pct = clamp(Math.round((report.ceilingHz / Math.max(1, report.nyquist)) * 100), 0, 100);
-    return {
-      label: 'Audible Bandwidth',
-      valueText: `${pct}%`,
-      fillPct: pct,
-      cdTickPct: null,
-    };
-  }
-
-  const cdHz = 22050;
-  const cdSplitPct = 60;
-  const ultraCapHz = Math.min(report.nyquist, 48000);
-  const fillPct =
-    report.ceilingHz <= cdHz
-      ? clamp01(report.ceilingHz / cdHz) * cdSplitPct
-      : cdSplitPct +
-        clamp01((report.ceilingHz - cdHz) / Math.max(1000, ultraCapHz - cdHz)) * (100 - cdSplitPct);
-
-  const overCdKhz = (report.ceilingHz - cdHz) / 1000;
-  const valueText =
-    overCdKhz >= 0.5
-      ? `+${overCdKhz.toFixed(1)} kHz > CD`
-      : `${(report.ceilingHz / 1000).toFixed(1)} kHz`;
-
-  return {
-    label: 'Spectral Extension',
-    valueText,
-    fillPct: clamp(Math.round(fillPct), 0, 100),
-    cdTickPct: cdSplitPct,
-  };
-}
-
 const STORAGE_FREQ_SCALE = 'atelier:audit:freqScale';
 const STORAGE_SPEC_PALETTE = 'atelier:audit:specPalette';
 
 function readStoredFreqScale(): AuditFreqScale {
-  try {
-    return window.localStorage.getItem(STORAGE_FREQ_SCALE) === 'log' ? 'log' : 'linear';
-  } catch {
-    return 'linear';
-  }
+  return readStorage(STORAGE_FREQ_SCALE) === 'log' ? 'log' : 'linear';
 }
 
 function readStoredSpecPalette(): AuditSpecPalette {
-  try {
-    return window.localStorage.getItem(STORAGE_SPEC_PALETTE) === 'thermal'
-      ? 'thermal'
-      : 'silver-gold';
-  } catch {
-    return 'silver-gold';
-  }
+  return readStorage(STORAGE_SPEC_PALETTE) === 'thermal' ? 'thermal' : 'silver-gold';
 }
 
 export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.memo(
   ({ isOpen, playback, coverUrl, onClose }) => {
+    const { showToast } = useAppActions();
+
     const [auditVizMode, setAuditVizMode] = useState<AuditVizMode>('response');
     const [freqScale, setFreqScale] = useState<AuditFreqScale>(readStoredFreqScale);
     const [specPalette, setSpecPalette] = useState<AuditSpecPalette>(readStoredSpecPalette);
@@ -129,18 +59,19 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
     const [auditReport, setAuditReport] = useState<HiResAuditReport | null>(null);
     const [auditedPathKey, setAuditedPathKey] = useState<string>('');
     const [canvasResizeTick, setCanvasResizeTick] = useState(0);
-    const [hoveredBand, setHoveredBand] = useState<TonalBand | null>(null);
     const [exportState, setExportState] = useState<'idle' | 'saving' | 'saved'>('idle');
 
     const canvasWrapRef = useRef<HTMLDivElement>(null);
     const auditCanvasRef = useRef<HTMLCanvasElement>(null);
+    const canvasRectRef = useRef<DOMRect | null>(null);
     const hoverPointRef = useRef<AuditHoverPoint | null>(null);
+    const hoverRafRef = useRef<number | null>(null);
     const abortRef = useRef<AbortController | null>(null);
     const exportTimerRef = useRef<number | null>(null);
 
     const track = playback.track;
     const tech = playback.tech;
-    const trackKeyStr = track ? `${track.path}|${track.subsong ?? 0}` : '';
+    const trackKeyStr = track ? trackKey(track) : '';
 
     // Clear stale audit if playing track changed; restore LRU cache hit immediately when present
     useEffect(() => {
@@ -148,7 +79,6 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
         abortRef.current?.abort();
         abortRef.current = null;
         hoverPointRef.current = null;
-        setHoveredBand(null);
         setAuditProgress(null);
         setAuditMode('quick');
 
@@ -193,37 +123,36 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
       };
     }, [isOpen, onClose]);
 
+    const hasAuditReport = auditReport !== null;
+
     // Observe actual canvas container size changes (window resize, DPI, layout shifts)
     useEffect(() => {
       if (!isOpen) return;
       const wrap = canvasWrapRef.current;
       if (!wrap || typeof ResizeObserver === 'undefined') return;
       const observer = new ResizeObserver(() => {
+        canvasRectRef.current = auditCanvasRef.current?.getBoundingClientRect() ?? null;
         setCanvasResizeTick((n) => n + 1);
       });
       observer.observe(wrap);
       return () => observer.disconnect();
-    }, [isOpen, auditReport !== null]);
+    }, [isOpen, hasAuditReport]);
 
     useEffect(() => {
-      try {
-        window.localStorage.setItem(STORAGE_FREQ_SCALE, freqScale);
-      } catch {
-        // Ignore storage quota / privacy errors
-      }
+      writeStorage(STORAGE_FREQ_SCALE, freqScale);
     }, [freqScale]);
 
     useEffect(() => {
-      try {
-        window.localStorage.setItem(STORAGE_SPEC_PALETTE, specPalette);
-      } catch {
-        // Ignore storage quota / privacy errors
-      }
+      writeStorage(STORAGE_SPEC_PALETTE, specPalette);
     }, [specPalette]);
 
     useEffect(() => {
       return () => {
         abortRef.current?.abort();
+        if (hoverRafRef.current !== null) {
+          window.cancelAnimationFrame(hoverRafRef.current);
+          hoverRafRef.current = null;
+        }
         if (exportTimerRef.current !== null) {
           window.clearTimeout(exportTimerRef.current);
         }
@@ -250,6 +179,8 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
             {
               mode: targetMode,
               bitDepth: tech?.bitDepth ?? undefined,
+              sampleRate: tech?.sampleRate || track.sampleRate || undefined,
+              channels: tech?.channels || track.channels || undefined,
               signal: ctrl.signal,
               bypassCache,
               onProgress: (prog) => {
@@ -276,7 +207,15 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
           }
         }
       },
-      [playback.duration, tech?.bitDepth, tech?.codec, track, trackKeyStr],
+      [
+        playback.duration,
+        tech?.bitDepth,
+        tech?.channels,
+        tech?.codec,
+        tech?.sampleRate,
+        track,
+        trackKeyStr,
+      ],
     );
 
     const handleSwitchAuditMode = useCallback(
@@ -311,6 +250,10 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
       }
     }, [auditReport]);
 
+    const handleRetryOrReaudit = useCallback(() => {
+      void triggerAudit(auditMode, true);
+    }, [auditMode, triggerAudit]);
+
     // Auto-run Spectral Audit immediately upon opening the modal if not cached
     useEffect(() => {
       if (
@@ -338,21 +281,33 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
       if (!isOpen || !auditReport) return;
       const canvas = auditCanvasRef.current;
       if (!canvas) return;
+      const rect = canvasRectRef.current;
       drawAuditCanvas(canvas, auditReport, auditVizMode, {
         freqScale,
         specPalette,
         hover: hoverPointRef.current,
+        cssWidth: rect ? Math.floor(rect.width) : undefined,
+        cssHeight: rect ? Math.floor(rect.height) : undefined,
       });
     }, [isOpen, auditReport, auditVizMode, freqScale, specPalette]);
 
     useEffect(() => {
+      canvasRectRef.current = auditCanvasRef.current?.getBoundingClientRect() ?? null;
       paintAuditCanvas();
     }, [paintAuditCanvas, canvasResizeTick]);
+
+    const handleAuditMouseEnter = () => {
+      const canvas = auditCanvasRef.current;
+      if (canvas) {
+        canvasRectRef.current = canvas.getBoundingClientRect();
+      }
+    };
 
     const handleAuditMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
       const canvas = auditCanvasRef.current;
       if (!canvas) return;
-      const rect = canvas.getBoundingClientRect();
+      const rect = canvasRectRef.current ?? canvas.getBoundingClientRect();
+      canvasRectRef.current = rect;
       const pad = auditVizMode === 'response' ? AUDIT_RESPONSE_PAD : AUDIT_SPEC_PAD;
       const plotW = rect.width - pad.left - pad.right;
       const plotH = rect.height - pad.top - pad.bottom;
@@ -368,10 +323,20 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
       } else {
         hoverPointRef.current = null;
       }
-      paintAuditCanvas();
+
+      if (hoverRafRef.current === null) {
+        hoverRafRef.current = window.requestAnimationFrame(() => {
+          hoverRafRef.current = null;
+          paintAuditCanvas();
+        });
+      }
     };
 
     const handleAuditMouseLeave = () => {
+      if (hoverRafRef.current !== null) {
+        window.cancelAnimationFrame(hoverRafRef.current);
+        hoverRafRef.current = null;
+      }
       if (hoverPointRef.current !== null) {
         hoverPointRef.current = null;
         paintAuditCanvas();
@@ -406,8 +371,10 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
           setExportState('idle');
           exportTimerRef.current = null;
         }, 1800);
-      } catch {
+      } catch (err) {
+        console.warn('[Atelier] Failed to export PNG forensic report:', err);
         setExportState('idle');
+        showToast('Failed to export PNG report');
       }
     }, [
       auditReport,
@@ -415,6 +382,7 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
       coverUrl,
       exportState,
       freqScale,
+      showToast,
       specPalette,
       specSummary,
       track?.album,
@@ -426,34 +394,6 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
 
     const portalTarget = getModalPortalTarget();
     if (!portalTarget) return null;
-
-    const gauge = auditReport ? buildSpectralGauge(auditReport) : null;
-    const isPositiveVerdict =
-      auditReport?.verdict === 'authentic-hires' ||
-      auditReport?.verdict === 'dsd-noise-shaped' ||
-      auditReport?.verdict === 'clean-lossless';
-
-    const progressPct = auditProgress ? clamp(Math.round(auditProgress.fraction * 100), 4, 100) : 12;
-
-    const dossierAnchor = (
-      <div className="dossier-anchor">
-        <CoverArt
-          src={coverUrl}
-          alt={track?.album || 'Current Track'}
-          className="dossier-cover"
-          iconSize={26}
-        />
-        <div className="dossier-track-meta">
-          <h2 className="dossier-track-title" title={track?.title}>
-            {track?.title || 'No Active Track'}
-          </h2>
-          <div className="dossier-track-artist" title={track?.artist}>
-            {track?.artist || 'Idle'}
-          </div>
-          {specSummary && <div className="dossier-track-spec">{specSummary}</div>}
-        </div>
-      </div>
-    );
 
     return createPortal(
       <div
@@ -525,283 +465,23 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
 
           <div className="studio-stage-body">
             <div className="studio-master-grid">
-              {/* Left Editorial Mastering Certificate Dossier */}
-              <aside className="studio-dossier">
-                {dossierAnchor}
+              <StudioAuditDossier
+                track={track}
+                coverUrl={coverUrl}
+                specSummary={specSummary}
+                auditMode={auditMode}
+                auditing={auditing}
+                auditProgress={auditProgress}
+                auditError={auditError}
+                auditReport={auditReport}
+                exportState={exportState}
+                onRetryAudit={handleRetryOrReaudit}
+                onSwitchAuditMode={handleSwitchAuditMode}
+                onCancelAudit={handleCancelAudit}
+                onReaudit={handleRetryOrReaudit}
+                onExportPng={() => void handleExportPng()}
+              />
 
-                {!track ? (
-                  <div className="dossier-status-msg">
-                    Play a track to generate its spectral authenticity dossier.
-                  </div>
-                ) : auditing && !auditReport ? (
-                  <div className="dossier-progress-block">
-                    <div className="dossier-status-msg is-loading">
-                      <RefreshCw size={15} strokeWidth={1.7} className="spin-icon" />
-                      <span>{auditProgress?.stageLabel || 'Decoding stereo 32-bit float PCM…'}</span>
-                    </div>
-                    <div className="dossier-progress-track">
-                      <div
-                        className="dossier-progress-fill"
-                        style={{ width: `${progressPct}%` }}
-                      />
-                    </div>
-                  </div>
-                ) : auditError && !auditReport ? (
-                  <div className="dossier-status-msg is-error">
-                    <AlertTriangle size={16} strokeWidth={1.7} />
-                    <span>{auditError}</span>
-                    <button
-                      type="button"
-                      className="studio-ghost-action"
-                      onClick={() => void triggerAudit(auditMode, true)}
-                    >
-                      <RefreshCw size={12} />
-                      <span>Retry</span>
-                    </button>
-                  </div>
-                ) : auditReport && gauge ? (
-                  <>
-                    <div className={`dossier-verdict is-${auditReport.verdict}`}>
-                      <div className="dossier-verdict-kicker">
-                        {isPositiveVerdict ? (
-                          <CheckCircle2 size={14} strokeWidth={2} />
-                        ) : (
-                          <AlertTriangle size={14} strokeWidth={2} />
-                        )}
-                        <span>Master Authenticity</span>
-                      </div>
-                      <h3 className="dossier-verdict-title">{auditReport.verdictTitle}</h3>
-                      <p className="dossier-verdict-detail">{auditReport.verdictDetail}</p>
-                    </div>
-
-                    {/* Calibrated Spectral Extension / Bandwidth Gauge */}
-                    <div className="dossier-gauge">
-                      <div className="dossier-gauge-head">
-                        <span>{gauge.label}</span>
-                        <strong>{gauge.valueText}</strong>
-                      </div>
-                      <div className="dossier-gauge-track">
-                        <div
-                          className={`dossier-gauge-fill is-${auditReport.verdict}`}
-                          style={{ width: `${gauge.fillPct}%` }}
-                        />
-                        {gauge.cdTickPct !== null && (
-                          <span
-                            className="dossier-gauge-tick"
-                            style={{ left: `${gauge.cdTickPct}%` }}
-                            title="22.05 kHz CD Limit"
-                          />
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Swiss Precision Spec Ledger */}
-                    <dl className="dossier-ledger">
-                      <div className="dossier-ledger-row">
-                        <dt>Effective Ceiling</dt>
-                        <dd>{(auditReport.ceilingHz / 1000).toFixed(1)} kHz</dd>
-                      </div>
-                      <div className="dossier-ledger-row">
-                        <dt>Nyquist Limit</dt>
-                        <dd>{(auditReport.nyquist / 1000).toFixed(1)} kHz</dd>
-                      </div>
-                      <div
-                        className="dossier-ledger-row"
-                        title={`TT-DR (AES17): ${auditReport.drExact.toFixed(1)} dB`}
-                      >
-                        <dt>Dynamic Range</dt>
-                        <dd>
-                          DR{auditReport.estimatedDr}
-                          <span className="dossier-dd-tag">
-                            {describeDynamicCharacter(auditReport.estimatedDr)}
-                          </span>
-                        </dd>
-                      </div>
-                      <div
-                        className={`dossier-ledger-row ${auditReport.truePeakDb > 0.05 ? 'is-warn' : ''}`}
-                      >
-                        <dt>4× True Peak</dt>
-                        <dd>
-                          {auditReport.truePeakDb >= 0.005 ? '+' : ''}
-                          {auditReport.truePeakDb.toFixed(2)} dBTP
-                        </dd>
-                      </div>
-                      {auditReport.effectiveBitDepth !== null && (
-                        <div
-                          className={`dossier-ledger-row ${auditReport.isZeroPaddedBitDepth ? 'is-amber' : ''}`}
-                        >
-                          <dt>Effective Bit Depth</dt>
-                          <dd>
-                            {auditReport.effectiveBitDepth}-bit
-                            <span className="dossier-dd-tag">
-                              {auditReport.isZeroPaddedBitDepth ? 'Zero-padded' : 'Active'}
-                            </span>
-                          </dd>
-                        </div>
-                      )}
-                      {auditReport.nyquist > 24500 && (
-                        <div className="dossier-ledger-row">
-                          <dt>Ultrasonic (22–30k)</dt>
-                          <dd>
-                            {auditReport.ultrasonicDb > -115
-                              ? `${auditReport.ultrasonicDb.toFixed(1)} dB`
-                              : 'Noise floor'}
-                          </dd>
-                        </div>
-                      )}
-                      {auditReport.brickwallCutoffHz !== null && (
-                        <div className="dossier-ledger-row is-amber">
-                          <dt>Brickwall Cutoff</dt>
-                          <dd>{(auditReport.brickwallCutoffHz / 1000).toFixed(1)} kHz</dd>
-                        </div>
-                      )}
-                      {auditReport.spuriousToneHz !== null && (
-                        <div className="dossier-ledger-row">
-                          <dt>Hardware Tone</dt>
-                          <dd>
-                            {(auditReport.spuriousToneHz / 1000).toFixed(1)} kHz
-                            <span className="dossier-dd-tag">Ignored</span>
-                          </dd>
-                        </div>
-                      )}
-                    </dl>
-
-                    {/* Pink-Calibrated 5-Band Tonal Balance Signature */}
-                    <div className="dossier-tonal">
-                      <div className="dossier-tonal-head">
-                        <span className="dossier-section-label">Tonal Balance</span>
-                        {hoveredBand ? (
-                          <span className="dossier-tonal-readout">
-                            {hoveredBand.range} · {formatSignedDb(hoveredBand.tiltDb, 1)}
-                          </span>
-                        ) : (
-                          <span className="dossier-tonal-ref">vs. Studio Ref</span>
-                        )}
-                      </div>
-                      <div className="dossier-tonal-bars">
-                        {auditReport.tonalBands.map((b) => (
-                          <div
-                            key={b.label}
-                            className={`dossier-tonal-col ${hoveredBand?.label === b.label ? 'is-hovered' : ''}`}
-                            title={`${b.label} (${b.range}): ${formatSignedDb(b.tiltDb, 1)} vs. studio ref (${b.db.toFixed(1)} dBFS)`}
-                            onMouseEnter={() => setHoveredBand(b)}
-                            onMouseLeave={() => setHoveredBand(null)}
-                          >
-                            <div className="dossier-tonal-track">
-                              <div
-                                className="dossier-tonal-fill"
-                                style={{ height: `${Math.round(b.norm * 100)}%` }}
-                              />
-                            </div>
-                            <span>{b.label}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Scan Depth & Utility Footer */}
-                    <div className="dossier-footer">
-                      {auditing ? (
-                        <div className="dossier-progress-block">
-                          <div className="dossier-progress-head">
-                            <span className="dossier-progress-label">
-                              <RefreshCw size={11} strokeWidth={1.8} className="spin-icon" />
-                              {auditProgress?.stageLabel || 'Scanning track…'}
-                            </span>
-                            <button
-                              type="button"
-                              className="studio-inline-cancel"
-                              onMouseDown={(e) => e.preventDefault()}
-                              onClick={handleCancelAudit}
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                          <div className="dossier-progress-track">
-                            <div
-                              className="dossier-progress-fill"
-                              style={{ width: `${progressPct}%` }}
-                            />
-                          </div>
-                        </div>
-                      ) : (
-                        <>
-                          <div className="dossier-mode-row">
-                            <span className="dossier-mode-label">Scan Depth</span>
-                            <div
-                              className="studio-inline-toggle"
-                              role="radiogroup"
-                              aria-label="Audit scan depth"
-                            >
-                              <button
-                                type="button"
-                                role="radio"
-                                aria-checked={auditMode === 'quick'}
-                                className={`studio-inline-opt ${auditMode === 'quick' ? 'is-active' : ''}`}
-                                onMouseDown={(e) => e.preventDefault()}
-                                onClick={() => handleSwitchAuditMode('quick')}
-                                title="Fast 5-passage stereo audit (~16 s)"
-                              >
-                                Quick
-                              </button>
-                              <span className="studio-inline-sep" aria-hidden="true">
-                                /
-                              </span>
-                              <button
-                                type="button"
-                                role="radio"
-                                aria-checked={auditMode === 'full'}
-                                className={`studio-inline-opt ${auditMode === 'full' ? 'is-active' : ''}`}
-                                onMouseDown={(e) => e.preventDefault()}
-                                onClick={() => handleSwitchAuditMode('full')}
-                                title="Full-track stereo scan (exact TT-DR, True Peak & continuous spectrogram)"
-                              >
-                                Full Track
-                              </button>
-                            </div>
-                          </div>
-
-                          <div className="dossier-footer-actions">
-                            <button
-                              type="button"
-                              className="studio-ghost-action"
-                              onMouseDown={(e) => e.preventDefault()}
-                              onClick={() => void triggerAudit(auditMode, true)}
-                              title="Re-run offline spectral audit (bypass cache)"
-                            >
-                              <RefreshCw size={12} />
-                              <span>Re-audit</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              className={`studio-ghost-action ${exportState === 'saved' ? 'is-saved' : ''}`}
-                              onMouseDown={(e) => e.preventDefault()}
-                              onClick={() => void handleExportPng()}
-                              disabled={exportState === 'saving'}
-                              title="Export 1600×900 PNG forensic report"
-                            >
-                              {exportState === 'saved' ? (
-                                <>
-                                  <Check size={12} />
-                                  <span>Saved PNG</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Download size={12} />
-                                  <span>{exportState === 'saving' ? 'Exporting…' : 'Export PNG'}</span>
-                                </>
-                              )}
-                            </button>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  </>
-                ) : null}
-              </aside>
-
-              {/* Right Acoustic Visualization Stage */}
               <section className="studio-viz-stage">
                 {auditReport ? (
                   <>
@@ -902,6 +582,7 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
                       <canvas
                         ref={auditCanvasRef}
                         className="spectrogram-canvas"
+                        onMouseEnter={handleAuditMouseEnter}
                         onMouseMove={handleAuditMouseMove}
                         onMouseLeave={handleAuditMouseLeave}
                       />

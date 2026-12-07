@@ -84,5 +84,8 @@ describe('outputDevices utils', () => {
         bufferLength: 0.25,
       }),
     ).toBe('Windows Shared Mixer · 250 ms');
+
+    expect(parseOutputDevice(makeDev('Speakers (Exclusive Audio DAC)')).isExclusive).toBe(false);
+    expect(parseOutputDevice(makeDev('KS : Chord Mojo')).backend).toBe('ks');
   });
 });

@@ -3,6 +3,7 @@ import {
   AUDIT_FFT_MAG_SCALE,
   AUDIT_FFT_SIZE,
   AUDIT_HALF_FFT,
+  DrBlockStream,
   STUDIO_TONAL_TARGET_DB,
   accumulateBitDepthStats,
   blackmanHarrisWindow,
@@ -10,11 +11,13 @@ import {
   computeDynamicRange,
   computeTonalBalance,
   createBitDepthStats,
+  createTruePeakState,
   extractDrBlocks,
   fftInPlace,
   integrateBandPower,
   linearToDbTp,
   measureChannelTruePeak,
+  measureChannelTruePeakStreaming,
 } from '@/utils/audioDsp';
 
 describe('audioDsp — pure spectral & mastering primitives', () => {
@@ -22,8 +25,8 @@ describe('audioDsp — pure spectral & mastering primitives', () => {
     const sampleRate = 48000;
     const binHz = sampleRate / AUDIT_FFT_SIZE;
     const targetBin = 128; // 1500 Hz exact bin center
-    const re = new Float32Array(AUDIT_FFT_SIZE);
-    const im = new Float32Array(AUDIT_FFT_SIZE);
+    const re = new Float64Array(AUDIT_FFT_SIZE);
+    const im = new Float64Array(AUDIT_FFT_SIZE);
 
     for (let i = 0; i < AUDIT_FFT_SIZE; i++) {
       const sample = Math.sin((2 * Math.PI * targetBin * i) / AUDIT_FFT_SIZE);
@@ -41,9 +44,9 @@ describe('audioDsp — pure spectral & mastering primitives', () => {
     const peakDb = 10 * Math.log10(meanMagSq[targetBin]);
     expect(peakDb).toBeCloseTo(0, 1);
 
-    // 4-term Blackman-Harris sidelobes well away from main lobe must be below -85 dB
+    // Periodic 4-term Blackman-Harris + Float64 FFT sidelobes well away from main lobe must be < -90 dB
     const farBinDb = 10 * Math.log10(Math.max(1e-15, meanMagSq[targetBin + 40]));
-    expect(farBinDb).toBeLessThan(-85);
+    expect(farBinDb).toBeLessThan(-90);
 
     // Parseval integrated band power around the sine must match A^2 / 2 = -3.0103 dBFS
     const bandPwr = integrateBandPower(meanMagSq, binHz, 1000, 2000);
@@ -153,8 +156,60 @@ describe('audioDsp — pure spectral & mastering primitives', () => {
     expect(r24.effectiveBits).toBe(24);
     expect(r24.isZeroPadded).toBe(false);
 
-    // Standard 16-bit container reports null (not applicable)
+    // Standard 16-bit and 32-bit float containers report null (not 24-bit integer PCM)
     expect(classifyEffectiveBitDepth(s16, 16).effectiveBits).toBeNull();
+    expect(classifyEffectiveBitDepth(s24, 32).effectiveBits).toBeNull();
+  });
+
+  it('matches continuous True Peak across chunk seams via overlap-save streaming', () => {
+    const len = 512;
+    const signal = new Float32Array(len);
+    // Quiet bed everywhere except a [+1, +1, -1, -1] inter-sample overshoot straddling sample 256
+    for (let i = 0; i < len; i++) signal[i] = 0.05 * Math.sin(i * 0.2);
+    signal[254] = 1.0;
+    signal[255] = 1.0;
+    signal[256] = -1.0;
+    signal[257] = -1.0;
+
+    const fullPeak = measureChannelTruePeak(signal, 4);
+
+    // Split right in the middle of the overshoot (index 256)
+    const state = createTruePeakState();
+    const p1 = measureChannelTruePeakStreaming(signal.subarray(0, 256), 4, state);
+    const p2 = measureChannelTruePeakStreaming(signal.subarray(256), 4, state);
+    const streamPeak = Math.max(p1, p2);
+
+    expect(streamPeak).toBeCloseTo(fullPeak, 6);
+    expect(linearToDbTp(streamPeak)).toBeGreaterThan(2.0);
+  });
+
+  it('matches continuous TT-DR blocks exactly when fed non-3s chunks via DrBlockStream', () => {
+    const sr = 4000;
+    const totalSec = 22; // 7 full 3s blocks + 1s trailing fragment (>= 30% of 3s)
+    const signal = new Float32Array(sr * totalSec);
+    for (let i = 0; i < signal.length; i++) {
+      const env = 0.1 + 0.4 * ((Math.floor(i / (sr * 3)) % 3) / 2);
+      signal[i] = env * Math.sin((2 * Math.PI * 330 * i) / sr);
+    }
+
+    const continuousBlocks = extractDrBlocks(signal, sr, 3);
+    const stream = new DrBlockStream(sr, 3);
+    // Feed in awkward 7-second chunks (not divisible by 3s)
+    const chunkLen = sr * 7;
+    for (let offset = 0; offset < signal.length; offset += chunkLen) {
+      stream.push(signal.subarray(offset, Math.min(signal.length, offset + chunkLen)));
+    }
+    const streamedBlocks = stream.finish();
+
+    expect(streamedBlocks).toHaveLength(continuousBlocks.length);
+    for (let i = 0; i < continuousBlocks.length; i++) {
+      expect(streamedBlocks[i].rmsSq).toBeCloseTo(continuousBlocks[i].rmsSq, 10);
+      expect(streamedBlocks[i].peak).toBeCloseTo(continuousBlocks[i].peak, 10);
+    }
+    expect(computeDynamicRange([streamedBlocks]).drExact).toBeCloseTo(
+      computeDynamicRange([continuousBlocks]).drExact,
+      10,
+    );
   });
 
   it('produces flat studio-calibrated tonal balance on reference spectra even at 192 kHz', () => {

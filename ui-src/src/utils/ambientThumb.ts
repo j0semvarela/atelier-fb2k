@@ -1,0 +1,154 @@
+import { useEffect, useState } from 'react';
+
+export interface AmbientThumbInfo {
+  dataUrl: string;
+  luminance: number; // 0 (pitch black) .. 1 (pure white)
+  saturation: number; // 0 (monochrome) .. 1 (vivid)
+}
+
+const AMBIENT_THUMB_SIZE = 96;
+const MAX_AMBIENT_CACHE = 60;
+
+const ambientThumbCache = new Map<string, AmbientThumbInfo>();
+const inFlightThumbs = new Map<string, Promise<AmbientThumbInfo | null>>();
+
+export function getCachedAmbientThumb(src: string | null | undefined): AmbientThumbInfo | null {
+  if (!src) return null;
+  const hit = ambientThumbCache.get(src);
+  if (!hit) return null;
+  // Refresh LRU recency
+  ambientThumbCache.delete(src);
+  ambientThumbCache.set(src, hit);
+  return hit;
+}
+
+export function clearAmbientThumbCache(): void {
+  ambientThumbCache.clear();
+  inFlightThumbs.clear();
+}
+
+function storeThumb(src: string, info: AmbientThumbInfo): void {
+  if (ambientThumbCache.has(src)) ambientThumbCache.delete(src);
+  ambientThumbCache.set(src, info);
+  if (ambientThumbCache.size > MAX_AMBIENT_CACHE) {
+    const oldest = ambientThumbCache.keys().next().value;
+    if (oldest !== undefined) ambientThumbCache.delete(oldest);
+  }
+}
+
+/**
+ * Downscales full-resolution artwork (720–1400 px) to a cached 96×96 JPEG data URL (~3 KB)
+ * and extracts luminance/saturation metrics. Feeding 96×96 instead of 1400×1400 into full-screen
+ * CSS `blur(78px–96px)` cuts GPU pixel bandwidth by 55×–210× with identical visual softness.
+ */
+export function buildAmbientThumb(src: string): Promise<AmbientThumbInfo | null> {
+  if (!src) return Promise.resolve(null);
+  const cached = getCachedAmbientThumb(src);
+  if (cached) return Promise.resolve(cached);
+
+  const existing = inFlightThumbs.get(src);
+  if (existing) return existing;
+
+  const fallbackInfo = (): AmbientThumbInfo => ({
+    dataUrl: src,
+    luminance: 0.42,
+    saturation: 0.35,
+  });
+
+  if (typeof Image === 'undefined' || typeof document === 'undefined') {
+    const fb = fallbackInfo();
+    storeThumb(src, fb);
+    return Promise.resolve(fb);
+  }
+
+  const promise = new Promise<AmbientThumbInfo | null>((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.decoding = 'async';
+
+    const finishWithFallback = () => {
+      resolve(fallbackInfo());
+    };
+
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = AMBIENT_THUMB_SIZE;
+        canvas.height = AMBIENT_THUMB_SIZE;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) {
+          finishWithFallback();
+          return;
+        }
+        ctx.drawImage(img, 0, 0, AMBIENT_THUMB_SIZE, AMBIENT_THUMB_SIZE);
+
+        // Fast luminance & saturation sampling (~0.05 ms) for dark-cinema backdrop calibration
+        let lumSum = 0;
+        let satSum = 0;
+        let count = 0;
+        const { data } = ctx.getImageData(0, 0, AMBIENT_THUMB_SIZE, AMBIENT_THUMB_SIZE);
+        for (let i = 0; i < data.length; i += 16) {
+          const r = data[i] / 255;
+          const g = data[i + 1] / 255;
+          const b = data[i + 2] / 255;
+          const max = Math.max(r, g, b);
+          const min = Math.min(r, g, b);
+          lumSum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          satSum += max > 0 ? (max - min) / max : 0;
+          count++;
+        }
+
+        const info: AmbientThumbInfo = {
+          dataUrl: canvas.toDataURL('image/jpeg', 0.84),
+          luminance: count > 0 ? lumSum / count : 0.35,
+          saturation: count > 0 ? satSum / count : 0.3,
+        };
+
+        storeThumb(src, info);
+        resolve(info);
+      } catch {
+        finishWithFallback();
+      }
+    };
+    img.onerror = () => finishWithFallback();
+    img.src = src;
+  }).finally(() => {
+    inFlightThumbs.delete(src);
+  });
+
+  inFlightThumbs.set(src, promise);
+  return promise;
+}
+
+/**
+ * React hook returning the cached 96×96 ambient texture data URL for any cover URL.
+ * Returns synchronously on cache hit, and resolves asynchronously without blocking UI frames.
+ */
+export function useAmbientThumbUrl(src: string | null | undefined): string | null {
+  const [thumbUrl, setThumbUrl] = useState<string | null>(
+    () => getCachedAmbientThumb(src)?.dataUrl ?? null,
+  );
+
+  useEffect(() => {
+    if (!src) {
+      setThumbUrl(null);
+      return;
+    }
+    const instant = getCachedAmbientThumb(src);
+    if (instant) {
+      setThumbUrl(instant.dataUrl);
+      return;
+    }
+    let active = true;
+    void buildAmbientThumb(src).then((info) => {
+      if (active && info) {
+        setThumbUrl(info.dataUrl);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [src]);
+
+  return thumbUrl;
+}

@@ -6,8 +6,11 @@ import { CoverArt } from '@/components/CoverArt';
 import { AlbumShowcaseCarousel } from '@/components/AlbumShowcaseCarousel';
 import { AlbumCard } from '@/components/library/AlbumCard';
 import { LibraryHeroStage } from '@/components/library/LibraryHeroStage';
+import {
+  LibrarySpotlightWash,
+  type LibrarySpotlightHandle,
+} from '@/components/library/LibrarySpotlightWash';
 import { LibrarySubbar, type LibraryDisplayMode } from '@/components/library/LibrarySubbar';
-import { useArtwork } from '@/hooks/useArtwork';
 import { formatDuration, trackKey } from '@/utils/format';
 import { shuffleCopy } from '@/utils/math';
 import { usePersistedState } from '@/utils/storage';
@@ -46,6 +49,17 @@ interface LibraryViewProps {
 const GRID_GAP = 28;
 const GRID_PADDING = 40;
 
+const FILTER_TYPE_LABELS: Record<SidebarFilter['type'], string> = {
+  artist: 'Artist',
+  genre: 'Genre',
+  quality: 'Audio',
+  samplerate: 'Sample Rate',
+  codec: 'Codec',
+  editions: 'Editions',
+  recent: 'Library',
+  favorites: 'Rated',
+};
+
 export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   albums,
   recentAlbums = [],
@@ -72,21 +86,14 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const gridCanvasRef = useRef<HTMLDivElement>(null);
+  const spotlightRef = useRef<LibrarySpotlightHandle>(null);
   const jumpTimerRef = useRef<number | null>(null);
-  const spotlightTimerRef = useRef<number | null>(null);
-  const hoverClearTimerRef = useRef<number | null>(null);
   const sessionSeedRef = useRef<number>(Math.random());
 
   const [containerWidth, setContainerWidth] = useState(960);
   const [gridOffsetTop, setGridOffsetTop] = useState(0);
   const [jumpIndicator, setJumpIndicator] = useState<string | null>(null);
   const [manualHeroId, setManualHeroId] = useState<string | null>(null);
-  const [hoveredCardId, setHoveredCardId] = useState<string | null>(null);
-  const [spotlightAlbum, setSpotlightAlbum] = useState<AlbumGroup | null>(null);
-  const [spotlightLayer, setSpotlightLayer] = useState<{ prev: string | null; curr: string | null }>({
-    prev: null,
-    curr: null,
-  });
 
   const [displayMode, setDisplayMode] = usePersistedState<LibraryDisplayMode>(
     LIB_VIEW_MODE_KEY,
@@ -132,8 +139,6 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
       ro.disconnect();
       window.removeEventListener('resize', update);
       if (jumpTimerRef.current !== null) window.clearTimeout(jumpTimerRef.current);
-      if (spotlightTimerRef.current !== null) window.clearTimeout(spotlightTimerRef.current);
-      if (hoverClearTimerRef.current !== null) window.clearTimeout(hoverClearTimerRef.current);
     };
   }, []);
 
@@ -159,16 +164,6 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   }, [showEditorialHero, albums, manualHeroId, playingAlbumKey]);
 
   const isHeroPlaying = Boolean(heroAlbum && playingAlbumKey === heroAlbum.id);
-  const spotlightCoverUrl = useArtwork(spotlightAlbum?.coverTrackPath, cacheVersion);
-
-  // Dual-layer Spotlight crossfade: keep previous cover visible underneath while the next melts in seamlessly
-  useEffect(() => {
-    if (!spotlightCoverUrl) return;
-    setSpotlightLayer((s) => {
-      if (s.curr === spotlightCoverUrl) return s;
-      return { prev: s.curr, curr: spotlightCoverUrl };
-    });
-  }, [spotlightCoverUrl]);
 
   const handleShuffleHeroPick = useCallback(() => {
     if (albums.length < 2) return;
@@ -180,37 +175,11 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   }, [albums, heroAlbum?.id]);
 
   const handleCardHoverStart = useCallback((album: AlbumGroup) => {
-    if (hoverClearTimerRef.current !== null) {
-      window.clearTimeout(hoverClearTimerRef.current);
-      hoverClearTimerRef.current = null;
-    }
-    setHoveredCardId(album.id);
-    if (spotlightTimerRef.current !== null) window.clearTimeout(spotlightTimerRef.current);
-    spotlightTimerRef.current = window.setTimeout(() => {
-      spotlightTimerRef.current = null;
-      setSpotlightAlbum(album);
-    }, 55);
-  }, []);
-
-  const handleCardHoverEnd = useCallback((albumId: string) => {
-    if (hoverClearTimerRef.current !== null) window.clearTimeout(hoverClearTimerRef.current);
-    hoverClearTimerRef.current = window.setTimeout(() => {
-      hoverClearTimerRef.current = null;
-      setHoveredCardId((prev) => (prev === albumId ? null : prev));
-    }, 60);
+    spotlightRef.current?.setCoverPath(album.coverTrackPath);
   }, []);
 
   const handleGridMouseLeave = useCallback(() => {
-    if (hoverClearTimerRef.current !== null) {
-      window.clearTimeout(hoverClearTimerRef.current);
-      hoverClearTimerRef.current = null;
-    }
-    setHoveredCardId(null);
-    if (spotlightTimerRef.current !== null) {
-      window.clearTimeout(spotlightTimerRef.current);
-      spotlightTimerRef.current = null;
-    }
-    setSpotlightAlbum(null);
+    spotlightRef.current?.setCoverPath(null);
   }, []);
 
   const showAlphaBar =
@@ -268,6 +237,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
   }, [activeFilter, albums, trimmedSearch]);
 
   const showRecentShelf = showEditorialHero && recentAlbums.length >= 4;
+  const hasArtistHero = Boolean(artistHeroInfo);
 
   // Measure vertical offset of the virtualized grid canvas inside .library-scroll
   useLayoutEffect(() => {
@@ -277,7 +247,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
     containerWidth,
     showEditorialHero,
     showRecentShelf,
-    Boolean(artistHeroInfo),
+    hasArtistHero,
     matchingTracks.length,
     pureArt,
     isShowcaseActive,
@@ -315,79 +285,64 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
         ? 'All Albums'
         : 'Albums';
 
-  const filterTypeLabel = activeFilter
-    ? activeFilter.type === 'artist'
-      ? 'Artist'
-      : activeFilter.type === 'genre'
-        ? 'Genre'
-        : activeFilter.type === 'samplerate'
-          ? 'Sample Rate'
-          : activeFilter.type === 'codec'
-            ? 'Codec'
-            : activeFilter.type === 'editions'
-              ? 'Editions'
-              : activeFilter.type === 'recent'
-                ? 'Library'
-                : activeFilter.type === 'favorites'
-                  ? 'Rated'
-                  : 'Audio'
-    : '';
+  const filterTypeLabel = activeFilter ? (FILTER_TYPE_LABELS[activeFilter.type] ?? 'Audio') : '';
 
   const handleShuffleArtist = async () => {
     if (!artistHeroInfo) return;
     await playAlbumTracks(shuffleCopy(artistHeroInfo.allTracks), 0);
   };
 
-  const subbarSharedProps = {
-    title: subbarTitle,
-    albumCount: albums.length,
-    totalTracks,
-    trimmedSearch,
-    activeFilter,
-    filterTypeLabel,
-    onClearFilter,
-    sortMode,
-    onSortModeChange,
-    displayMode,
-    isShowcaseActive,
-    onDisplayModeChange: setDisplayMode,
-    coverSize,
-    onCoverSizeChange,
-    pureArt,
-    onTogglePureArt: handleTogglePureArt,
-    isReloading,
-    onReloadLibrary,
-  };
+  const subbarSharedProps = useMemo(
+    () => ({
+      title: subbarTitle,
+      albumCount: albums.length,
+      totalTracks,
+      trimmedSearch,
+      activeFilter,
+      filterTypeLabel,
+      onClearFilter,
+      sortMode,
+      onSortModeChange,
+      displayMode,
+      isShowcaseActive,
+      onDisplayModeChange: setDisplayMode,
+      coverSize,
+      onCoverSizeChange,
+      pureArt,
+      onTogglePureArt: handleTogglePureArt,
+      isReloading,
+      onReloadLibrary,
+    }),
+    [
+      subbarTitle,
+      albums.length,
+      totalTracks,
+      trimmedSearch,
+      activeFilter,
+      filterTypeLabel,
+      onClearFilter,
+      sortMode,
+      onSortModeChange,
+      displayMode,
+      isShowcaseActive,
+      setDisplayMode,
+      coverSize,
+      onCoverSizeChange,
+      pureArt,
+      handleTogglePureArt,
+      isReloading,
+      onReloadLibrary,
+    ],
+  );
 
   return (
     <div
       ref={containerRef}
       className={`library-container ${isShowcaseActive ? 'is-showcase-mode' : ''} ${showEditorialHero ? 'has-editorial-hero' : ''}`}
     >
-      {/* Live Dual-Layer Interactive Spotlight Atmosphere */}
+      {/* Live Dual-Layer Interactive Spotlight Atmosphere (Isolated from LibraryView re-renders) */}
       {!isShowcaseActive && (
-        <div
-          className={`library-spotlight-wash ${Boolean(spotlightAlbum && spotlightLayer.curr) ? 'is-active' : ''}`}
-          aria-hidden="true"
-        >
-          {spotlightLayer.prev && (
-            <img
-              src={spotlightLayer.prev}
-              alt=""
-              className="library-spotlight-img is-prev"
-              decoding="async"
-            />
-          )}
-          {spotlightLayer.curr && (
-            <img
-              key={spotlightLayer.curr}
-              src={spotlightLayer.curr}
-              alt=""
-              className="library-spotlight-img is-curr"
-              decoding="async"
-            />
-          )}
-        </div>
+        <LibrarySpotlightWash ref={spotlightRef} cacheVersion={cacheVersion} />
       )}
 
       {/* Top subbar only when Hero is NOT shown (Search / Filter / Showcase / Empty) */}
@@ -444,12 +399,10 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                 selectedAlbumId={selectedAlbumId}
                 playingAlbumKey={playingAlbumKey}
                 isPlaying={isPlaying}
-                hoveredCardId={hoveredCardId}
                 pureArt={pureArt}
                 onSelectAlbum={onSelectAlbum}
                 onShuffleHeroPick={handleShuffleHeroPick}
                 onCardHoverStart={handleCardHoverStart}
-                onCardHoverEnd={handleCardHoverEnd}
                 onRailMouseLeave={handleGridMouseLeave}
               />
             )}
@@ -549,7 +502,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
             ) : (
               <div
                 ref={gridCanvasRef}
-                className={`album-grid-canvas ${hoveredCardId ? 'has-spotlight' : ''}`}
+                className="album-grid-canvas"
                 onMouseLeave={handleGridMouseLeave}
                 style={{
                   height: `${rowVirtualizer.getTotalSize() + 18}px`,
@@ -583,12 +536,9 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(({
                           isSelected={selectedAlbumId === album.id}
                           isCurrAlbum={playingAlbumKey === album.id}
                           isPlaying={isPlaying}
-                          isHovered={hoveredCardId === album.id}
-                          isDimmed={hoveredCardId !== null && hoveredCardId !== album.id}
                           pureArt={pureArt}
                           onSelect={onSelectAlbum}
                           onHoverStart={handleCardHoverStart}
-                          onHoverEnd={handleCardHoverEnd}
                         />
                       ))}
                     </div>

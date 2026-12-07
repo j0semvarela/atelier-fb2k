@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   auditFreqToNorm,
   auditNormToFreq,
+  clearAuditDrawCaches,
   dbToNorm,
+  drawAuditCanvas,
   formatDbfs,
   formatFreq,
   layoutNonOverlappingAnnotations,
@@ -148,5 +150,116 @@ describe('analyzerDraw & math utilities', () => {
 
     playbackClock.sync({ position: -10, duration: 180, playing: false });
     expect(playbackClock.getSnapshot()).toEqual({ position: 0, duration: 180 });
+  });
+
+  it('caches the static Frequency Response layer offscreen and reuses it across hover frames', () => {
+    clearAuditDrawCaches();
+
+    const makeMockCtx = () => {
+      const grad = { addColorStop: vi.fn() };
+      return {
+        save: vi.fn(),
+        restore: vi.fn(),
+        scale: vi.fn(),
+        clearRect: vi.fn(),
+        fillRect: vi.fn(),
+        rect: vi.fn(),
+        clip: vi.fn(),
+        beginPath: vi.fn(),
+        closePath: vi.fn(),
+        moveTo: vi.fn(),
+        lineTo: vi.fn(),
+        bezierCurveTo: vi.fn(),
+        arc: vi.fn(),
+        roundRect: vi.fn(),
+        stroke: vi.fn(),
+        fill: vi.fn(),
+        setLineDash: vi.fn(),
+        fillText: vi.fn(),
+        measureText: vi.fn((text: string) => ({ width: text.length * 6 })),
+        createLinearGradient: vi.fn(() => grad),
+        drawImage: vi.fn(),
+        fillStyle: '',
+        strokeStyle: '',
+        lineWidth: 1,
+        font: '',
+        textAlign: 'left',
+        textBaseline: 'alphabetic',
+        shadowColor: '',
+        shadowBlur: 0,
+      };
+    };
+
+    const mainCtx = makeMockCtx();
+    const offscreenCtxs: ReturnType<typeof makeMockCtx>[] = [];
+
+    const origWindow = globalThis.window;
+    const origDocument = globalThis.document;
+    vi.stubGlobal('window', { devicePixelRatio: 1 });
+    vi.stubGlobal('document', {
+      createElement: vi.fn(() => {
+        const ctx = makeMockCtx();
+        offscreenCtxs.push(ctx);
+        return { width: 0, height: 0, getContext: () => ctx };
+      }),
+    });
+
+    try {
+      const mainCanvas = {
+        width: 0,
+        height: 0,
+        getBoundingClientRect: vi.fn(() => ({ width: 800, height: 400 })),
+        getContext: () => mainCtx,
+      } as unknown as HTMLCanvasElement;
+
+      const report = {
+        nyquist: 48000,
+        ceilingHz: 32000,
+        spuriousToneHz: null,
+        fullPeakBinsDb: new Float32Array(2048).fill(-40),
+        fullAvgBinsDb: new Float32Array(2048).fill(-55),
+        peakEnvelopeDb: new Float32Array(256).fill(-40),
+        avgEnvelopeDb: new Float32Array(256).fill(-55),
+      } as unknown as HiResAuditReport;
+
+      // First render builds the offscreen base once and blits it
+      drawAuditCanvas(mainCanvas, report, 'response', {
+        freqScale: 'linear',
+        hover: { normX: 0.25 },
+        cssWidth: 800,
+        cssHeight: 400,
+      });
+      // Second & third hover frames reuse the exact same offscreen base canvas
+      drawAuditCanvas(mainCanvas, report, 'response', {
+        freqScale: 'linear',
+        hover: { normX: 0.5 },
+        cssWidth: 800,
+        cssHeight: 400,
+      });
+      drawAuditCanvas(mainCanvas, report, 'response', {
+        freqScale: 'linear',
+        hover: { normX: 0.75 },
+        cssWidth: 800,
+        cssHeight: 400,
+      });
+
+      expect(offscreenCtxs).toHaveLength(1);
+      expect(mainCtx.drawImage).toHaveBeenCalledTimes(3);
+      // Zero forced layout reads because cssWidth/cssHeight were supplied
+      expect(mainCanvas.getBoundingClientRect).not.toHaveBeenCalled();
+
+      // Changing freqScale invalidates cache and rebuilds once
+      drawAuditCanvas(mainCanvas, report, 'response', {
+        freqScale: 'log',
+        hover: { normX: 0.5 },
+        cssWidth: 800,
+        cssHeight: 400,
+      });
+      expect(offscreenCtxs).toHaveLength(2);
+    } finally {
+      clearAuditDrawCaches();
+      vi.stubGlobal('window', origWindow);
+      vi.stubGlobal('document', origDocument);
+    }
   });
 });

@@ -179,7 +179,7 @@ function extractFolderEditionHint(track: Pick<Track, 'absolutePath' | 'path'>): 
     folderName = prevSlash >= 0 ? dir.slice(prevSlash + 1) : dir;
   }
   // Look for explicit edition/master tags inside [brackets] or (parentheses)
-  const bracketMatches = Array.from(folderName.matchAll(/[\[(]([^\]()]{2,36})[\])]/g))
+  const bracketMatches = Array.from(folderName.matchAll(/[[(]([^\]()]{2,36})[\])]/g))
     .map((m) => m[1].trim())
     .filter((tag) => !/^\d{4}$/.test(tag) && !/^explicit$/i.test(tag));
   if (bracketMatches.length > 0) {

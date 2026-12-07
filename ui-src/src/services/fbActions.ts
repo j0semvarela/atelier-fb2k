@@ -548,7 +548,9 @@ export async function fetchAlbumExtraMeta(albumId: string, tracks: Track[]): Pro
   return promise;
 }
 
-export async function fetchTrackExplicit(track: Track): Promise<boolean> {
+export async function fetchTrackExplicit(
+  track: Pick<Track, 'path' | 'subsong'>,
+): Promise<boolean> {
   if (!fb.isAvailable() || !track.path) return false;
   const key = trackKey(track);
   const cached = trackExplicitCache.get(key);

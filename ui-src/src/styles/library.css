@@ -897,7 +897,9 @@
   transition: opacity 0.24s ease, filter 0.24s ease;
 }
 
-.album-card.is-dimmed {
+.album-card.is-dimmed,
+.album-grid-canvas:has(.album-card:hover) .album-card:not(:hover),
+.lib-recent-rail:has(.album-card:hover) .album-card:not(:hover) {
   opacity: 0.58;
   filter: saturate(0.84);
 }

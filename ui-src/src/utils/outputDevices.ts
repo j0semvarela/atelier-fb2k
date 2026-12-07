@@ -36,7 +36,7 @@ const DAC_PRO_RE =
   /\bdac\b|\basio\b|\bks\b|kernel\s*streaming|\busb\s+audio|\btopping\b|\bsmsl\b|\bifi\b|\bfiio\b|\bchord\b|\bschiit\b|\bfocusrite\b|\bmotu\b|\brme\b|\bs\/pdif\b|\bspdif\b|\boptical\b|\bcoax\b/i;
 
 const LEADING_BACKEND_PREFIX_RE =
-  /^(?:ASIO|KS|Kernel\s*Streaming|WASAPI(?:\s*\([^)]*\))?|DS|DirectSound)\s*[:\-]\s*/i;
+  /^(?:ASIO|KS|Kernel\s*Streaming|WASAPI(?:\s*\([^)]*\))?|DS|DirectSound)\s*[:-]\s*/i;
 const TRAILING_MODE_TAG_RE =
   /\s*(?:\[\s*(?:exclusive|shared|event|push)\s*\]|\(\s*exclusive\s*\))\s*$/i;
 const PAREN_SPLIT_RE = /^([^(]+?)\s*\((.+)\)$/;

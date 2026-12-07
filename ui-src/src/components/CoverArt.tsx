@@ -59,7 +59,7 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(
             alt={alt}
             crossOrigin="anonymous"
             loading={alreadyDecoded || isBlobLike || src !== undefined ? 'eager' : 'lazy'}
-            decoding={alreadyDecoded || isBlobLike ? 'sync' : 'async'}
+            decoding={alreadyDecoded ? 'sync' : 'async'}
             draggable={false}
             onLoad={() => {
               artworkCache.markDecoded(url);

@@ -1,4 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
+
+vi.mock('foo-webview-sdk', async () => {
+  const { mockFbSdk } = await import('@/__tests__/helpers/mockFbSdk');
+  return { default: mockFbSdk };
+});
+
 import type { PlaybackSnapshot, Track } from '@/types/models';
 import type { OutputDeviceState } from '@/hooks/usePlayback';
 import {
@@ -98,14 +105,25 @@ describe('classifyOutputBackend', () => {
     expect(formatBackendShortBadge('ks')).toBe('KS');
   });
 
-  it('classifies Windows Shared Mixer accurately', () => {
+  it('classifies Windows Shared Mixer accurately and resists misleading hardware brand names', () => {
     const kind = classifyOutputBackend('Default', 'Speakers (Realtek Audio)');
     expect(kind).toBe('shared');
     expect(isExclusiveBackend(kind)).toBe(false);
+
+    // Hardware names containing "Exclusive" or "KS" must NOT trigger false Bit-Perfect verdicts
+    expect(classifyOutputBackend('Default', 'Exclusive Audio DAC')).toBe('shared');
+    expect(classifyOutputBackend('Default', 'KS Studio Monitor')).toBe('shared');
+    expect(classifyOutputBackend('WASAPI (shared)', 'Speakers (DAC) [exclusive]')).toBe('shared');
+    expect(classifyOutputBackend(undefined, 'Exclusive Audio DAC')).toBe('shared');
+    expect(classifyOutputBackend(undefined, 'KS Studio Monitor')).toBe('shared');
   });
 });
 
 describe('inspectSignalPath', () => {
+  beforeEach(() => {
+    resetMockFbSdk(fbMock);
+  });
+
   it('returns idle when no track is loaded', async () => {
     const report = await inspectSignalPath(makePlayback({ track: null, tech: null }), makeOutput());
     expect(report.verdict).toBe('idle');
@@ -203,6 +221,96 @@ describe('inspectSignalPath', () => {
     expect(report.telemetryChips.some((c) => c.label === '2.82 MHz (DSD64)')).toBe(true);
   });
 
+  it('reports DSD→PCM conversion honestly on Windows Shared Mixer instead of claiming native 1-bit DSD', async () => {
+    const dsdTrack = makeTrack({ codec: 'DSD', sampleRate: 2_822_400, bitrate: 5644 });
+    const report = await inspectSignalPath(
+      makePlayback({
+        track: dsdTrack,
+        tech: {
+          codec: 'DSD',
+          bitDepth: 1,
+          sampleRate: 2_822_400,
+          bitrate: 5644,
+          channels: 2,
+          encoding: 'lossless',
+          profile: '',
+        },
+      }),
+      makeOutput({
+        currentOutputModule: 'Default',
+        currentDeviceName: 'Speakers (Realtek Audio)',
+        bitDepth: 24,
+      }),
+    );
+
+    expect(report.verdict).toBe('os-mixer');
+    expect(report.telemetryChips.some((c) => c.label === 'DSD→PCM' && c.warn)).toBe(true);
+    const decoder = report.stages.find((s) => s.id === 'decoder');
+    expect(decoder?.badge).toBe('DSD→PCM');
+    expect(decoder?.subtitle).toContain('Windows Shared Mixer converts DSD to PCM');
+    expect(report.stages.find((s) => s.id === 'dither')?.badge).toBe('24-bit');
+  });
+
+  it('reports DSD→PCM conversion when DSP chain is active or SACD outputs PCM rate on ASIO', async () => {
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.config.getOutputConfig.mockResolvedValue({
+      success: true,
+      outputName: 'ASIO',
+      deviceName: 'Topping DAC',
+      bitDepth: 32,
+      bufferLength: 250,
+      useDither: false,
+      useFades: false,
+    });
+    fbMock.dsp.getChain.mockResolvedValue({
+      success: true,
+      activePreset: '',
+      dsps: [{ index: 0, guid: '{eq}', name: 'Equalizer' }],
+    });
+
+    const dsdTrack = makeTrack({ codec: 'DSD', sampleRate: 2_822_400, bitrate: 5644 });
+    const withDsp = await inspectSignalPath(
+      makePlayback({
+        track: dsdTrack,
+        tech: {
+          codec: 'DSD',
+          bitDepth: 1,
+          sampleRate: 2_822_400,
+          bitrate: 5644,
+          channels: 2,
+          encoding: 'lossless',
+          profile: '',
+        },
+      }),
+      makeOutput({ currentOutputModule: 'ASIO', currentDeviceName: 'Topping DAC', bitDepth: 32 }),
+    );
+    expect(withDsp.verdict).toBe('enhanced');
+    expect(withDsp.stages.find((s) => s.id === 'decoder')?.badge).toBe('DSD→PCM');
+    expect(withDsp.stages.find((s) => s.id === 'decoder')?.subtitle).toContain('DSP chain');
+
+    // No DSP, but SACD decoder outputting 176.4 kHz PCM
+    fbMock.dsp.getChain.mockResolvedValue({ success: true, activePreset: '', dsps: [] });
+    const pcmOut = await inspectSignalPath(
+      makePlayback({
+        track: makeTrack({ codec: 'DSD', sampleRate: 176400, bitrate: 5644 }),
+        tech: {
+          codec: 'DSD',
+          bitDepth: 1,
+          sampleRate: 176400,
+          bitrate: 5644,
+          channels: 2,
+          encoding: 'lossless',
+          profile: '',
+        },
+      }),
+      makeOutput({ currentOutputModule: 'ASIO', currentDeviceName: 'Topping DAC', bitDepth: 32 }),
+    );
+    expect(pcmOut.verdict).toBe('enhanced');
+    expect(pcmOut.stages.find((s) => s.id === 'decoder')?.subtitle).toContain(
+      'SACD decoder outputting PCM',
+    );
+  });
+
   it('classifies MP3 as Lossy Source', async () => {
     const mp3 = makeTrack({ codec: 'MP3', sampleRate: 44100, bitrate: 320 });
     const report = await inspectSignalPath(
@@ -221,5 +329,176 @@ describe('inspectSignalPath', () => {
       makeOutput(),
     );
     expect(report.verdict).toBe('lossy');
+  });
+});
+
+describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfig)', () => {
+  beforeEach(() => {
+    resetMockFbSdk(fbMock);
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.config.getOutputConfig.mockResolvedValue({
+      success: true,
+      outputName: 'WASAPI (exclusive)',
+      deviceName: 'Topping E30 II',
+      bitDepth: 24,
+      bufferLength: 250,
+      useDither: false,
+      useFades: false,
+    });
+  });
+
+  it('selects Track ReplayGain in auto mode during shuffle and Album gain during linear playback', async () => {
+    fbMock.replaygain.getSettings.mockResolvedValue({
+      success: true,
+      sourceMode: 'auto',
+      processingMode: 'gain_and_peak',
+      preampWithRg: 1.5,
+      preampWithoutRg: 0,
+    });
+    fbMock.replaygain.get.mockResolvedValue({
+      success: true,
+      results: [
+        {
+          success: true,
+          hasReplayGain: true,
+          trackGainRaw: -7.5,
+          albumGainRaw: -4.5,
+          trackPeakRaw: 0.98,
+          albumPeakRaw: 0.99,
+          trackPeak: '0.980000',
+          albumGain: '-4.50 dB',
+        },
+      ],
+    });
+
+    const shuffled = await inspectSignalPath(
+      makePlayback({ order: 'shuffle-tracks' }),
+      makeOutput(),
+    );
+    const rgShuffle = shuffled.stages.find((s) => s.id === 'replaygain');
+    expect(shuffled.verdict).toBe('enhanced');
+    expect(rgShuffle?.tone).toBe('enhanced');
+    expect(rgShuffle?.badge).toBe('-6.00 dB');
+    expect(rgShuffle?.subtitle).toContain('Track mode active');
+    expect(rgShuffle?.subtitle).toContain('Peak 0.980');
+
+    const linear = await inspectSignalPath(makePlayback({ order: 'default' }), makeOutput());
+    const rgLinear = linear.stages.find((s) => s.id === 'replaygain');
+    expect(rgLinear?.badge).toBe('-3.00 dB');
+    expect(rgLinear?.subtitle).toContain('Album mode active');
+  });
+
+  it('activates peak-limiter stage when processingMode is peak and rawPeak exceeds 1.0', async () => {
+    fbMock.replaygain.getSettings.mockResolvedValue({
+      success: true,
+      sourceMode: 'track',
+      processingMode: 'peak',
+      preampWithRg: 0,
+      preampWithoutRg: 0,
+    });
+    fbMock.replaygain.get.mockResolvedValue({
+      success: true,
+      results: [
+        {
+          success: true,
+          hasReplayGain: true,
+          trackGainRaw: 0,
+          trackPeakRaw: 1.08,
+        },
+      ],
+    });
+
+    const report = await inspectSignalPath(makePlayback(), makeOutput());
+    const rgStage = report.stages.find((s) => s.id === 'replaygain');
+    expect(report.verdict).toBe('enhanced');
+    expect(rgStage?.badge).toBe('Limiter');
+    expect(rgStage?.subtitle).toContain('Clip prevention active');
+  });
+
+  it('handles untagged tracks with unity gain and shows bypassed RG info when disabled', async () => {
+    fbMock.replaygain.getSettings.mockResolvedValueOnce({
+      success: true,
+      sourceMode: 'album',
+      processingMode: 'gain',
+      preampWithRg: 0,
+      preampWithoutRg: 0,
+    });
+    fbMock.replaygain.get.mockResolvedValueOnce({ success: true, results: [] });
+
+    const untagged = await inspectSignalPath(makePlayback(), makeOutput());
+    const rgUntagged = untagged.stages.find((s) => s.id === 'replaygain');
+    expect(untagged.verdict).toBe('bit-perfect');
+    expect(rgUntagged?.badge).toBe('0.00 dB');
+    expect(rgUntagged?.subtitle).toContain('Track untagged');
+
+    // Disabled RG on tagged track displays bypassed summary
+    fbMock.replaygain.getSettings.mockResolvedValueOnce({
+      success: true,
+      sourceMode: 'none',
+      processingMode: 'none',
+      preampWithRg: 0,
+      preampWithoutRg: 0,
+    });
+    fbMock.replaygain.get.mockResolvedValueOnce({
+      success: true,
+      results: [
+        {
+          success: true,
+          hasReplayGain: true,
+          albumGain: '-5.20 dB',
+          trackPeak: '0.942000',
+        },
+      ],
+    });
+
+    const bypassed = await inspectSignalPath(makePlayback(), makeOutput());
+    const rgBypassed = bypassed.stages.find((s) => s.id === 'replaygain');
+    expect(rgBypassed?.tone).toBe('muted');
+    expect(rgBypassed?.subtitle).toContain('Bypassed (Album -5.20 dB · Peak 0.942)');
+  });
+
+  it('expands multi-DSP chains, detects resamplers, and parses DR titleformat chips', async () => {
+    fbMock.dsp.getChain.mockResolvedValue({
+      success: true,
+      activePreset: 'Headphone Studio',
+      dsps: [
+        { index: 0, guid: '{eq}', name: 'Parametric EQ' },
+        { index: 1, guid: '{sox}', name: 'Resampler (SoX)' },
+      ],
+    });
+    fbMock.titleformat.eval.mockResolvedValue({ success: true, result: '13' });
+
+    const report = await inspectSignalPath(makePlayback(), makeOutput());
+    expect(report.verdict).toBe('enhanced');
+    expect(report.telemetryChips.some((c) => c.label === 'DR13')).toBe(true);
+    expect(report.telemetryChips.some((c) => c.label === 'Resampled' && c.warn)).toBe(true);
+
+    const dspStages = report.stages.filter((s) => s.icon === 'dsp');
+    expect(dspStages).toHaveLength(2);
+    expect(dspStages[0].label).toBe('DSP 01 · Parametric EQ');
+    expect(dspStages[0].subtitle).toBe('Preset · Headphone Studio');
+    expect(dspStages[1].label).toBe('DSP 02 · Resampler (SoX)');
+    expect(dspStages[1].badge).toBe('Resampling');
+  });
+
+  it('applies live getOutputConfig overrides and stays resilient when one IPC query rejects', async () => {
+    fbMock.config.getOutputConfig.mockResolvedValue({
+      success: true,
+      outputName: 'WASAPI (exclusive)',
+      deviceName: 'Topping E30 II',
+      bitDepth: 16,
+      bufferLength: 500,
+      useDither: true,
+      useFades: false,
+    });
+    fbMock.dsp.getChain.mockRejectedValue(new Error('IPC timeout'));
+    fbMock.titleformat.eval.mockResolvedValue({ success: true, result: '?' });
+
+    const report = await inspectSignalPath(makePlayback(), makeOutput({ bitDepth: 24 }));
+    expect(report.verdict).toBe('os-mixer');
+    expect(report.verdictTitle).toBe('Bit-Depth Truncated');
+    expect(report.telemetryChips.some((c) => c.label === '24→16-bit' && c.warn)).toBe(true);
+    expect(report.telemetryChips.some((c) => c.label.startsWith('DR'))).toBe(false);
+    expect(report.stages.find((s) => s.id === 'dsp')?.badge).toBe('Bypassed');
   });
 });

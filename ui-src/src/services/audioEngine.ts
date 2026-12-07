@@ -278,6 +278,10 @@ const AUDIOPHILE_COMPONENT_SPECS: Array<{
 
 let cachedComponents: AudiophileComponentStatus[] | null = null;
 
+export function clearAudiophileComponentsCache(): void {
+  cachedComponents = null;
+}
+
 export async function fetchAudiophileComponents(): Promise<AudiophileComponentStatus[]> {
   if (cachedComponents) return cachedComponents;
   if (!fb.isAvailable()) {
