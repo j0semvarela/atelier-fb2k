@@ -1,6 +1,6 @@
 {
   "name": "atelier-ui",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Atelier — A dark-cinema matte WebView2 UI for foobar2000",
   "license": "MIT",
   "private": true,
