@@ -2,7 +2,7 @@
 
 foobar2000 v2.x (64-bit) ships with native **WASAPI Exclusive** output and **EBU R128 / True Peak ReplayGain**, but pairing it with the official **x64** components below unlocks full mastering-grade playback (native DSD, ASIO, FIR room/headphone convolution, high-precision resampling, and play statistics).
 
-**Atelier** automatically detects which of these components are installed under `Signal Path → Engine → Audiophile Components`.
+**Atelier** automatically detects which of these components are installed under `Audio Console → Engine → Audiophile Components`.
 
 ---
 
@@ -38,5 +38,5 @@ foobar2000 v2.x (64-bit) ships with native **WASAPI Exclusive** output and **EBU
 2. **Output Data Format**: set to `24-bit` or `32-bit` (never lower than your highest-resolution FLAC files to avoid bit truncation).
 3. **Dither**: set to `Off` for pure Bit-Perfect output.
 4. **Fading**: set to `Off` to prevent gain ramps during track transitions and seeks.
-5. **foobar2000 Volume**: lock at **`0.00 dB` (100%)** using the `0.00 dB` button or `Pure Bit-Perfect` in **Signal Path → Engine**, and control listening volume on your DAC/amplifier.
-6. **Output Buffer**: `150 ms`–`350 ms` for local USB DACs (adjustable on the fly in **Signal Path → Engine → Output Buffer**).
+5. **foobar2000 Volume**: lock at **`0.00 dB` (100%)** using **`Lock 0 dB`** or **`Restore Bit-Perfect`** in **Audio Console → Engine**, and control listening volume on your DAC/amplifier.
+6. **Output Buffer**: `150 ms`–`350 ms` for local USB DACs (adjustable on the fly in **Audio Console → Engine → Output Buffer**).

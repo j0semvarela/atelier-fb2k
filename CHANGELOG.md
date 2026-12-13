@@ -4,30 +4,32 @@ All notable changes to **Atelier for foobar2000** are documented in this file.
 
 ---
 
-## [Unreleased] — Adaptive DSP, EBU R128 Loudness, State Hardening & Testing Library Suite
+## [1.4.0] — Architectural Consolidation, DSP & UI Hardening, Atomic Installer & Strict QA
 
 ### Added
-- **Adaptive High-Resolution DSP & EBU R128 Loudness (`audioDsp.ts`, `hiresAuditCore.ts`, `hiresAudit.ts`):**
-  - Adaptive `4096 / 8192 / 16384-pt` `Float64Array` FFT plans keeping ~10–12 Hz/bin spectral resolution from 44.1 kHz through 192/384 kHz, paired with a single-pass Hermitian `L + jR` real stereo FFT (halving stereo FFT CPU cost to machine precision).
-  - Streaming ITU-R BS.1770-4 / EBU R128 Integrated Loudness (`LUFS`) and EBU Tech 3342 Loudness Range (`LRA`) with analytical K-weighting biquads, `-70 LUFS` absolute / `-10 LU` & `-20 LU` relative gating, 5.1/7.1 LFE exclusion, and segment contiguity resets for Quick passages.
+- **Dedicated Volume Store & SDK Boundary (`volumeStore.ts`, `fbActions.ts`, `windowsIntegration.ts`, `audioEngine.ts`):**
+  - Isolated volume/mute state into an external `useSyncExternalStore` (`volumeStore.ts`), eliminating root `App` re-render cascades during volume adjustments, and encapsulated all runtime `foo-webview-sdk` calls outside `src/components/**` (enforced via ESLint `no-restricted-imports`).
+- **Adaptive High-Resolution DSP & EBU R128 Loudness (`audioDsp.ts`, `audioMeters.ts`, `hiresAuditCore.ts`, `hiresAudit.ts`):**
+  - Adaptive `4096 / 8192 / 16384-pt` `Float64Array` FFT plans keeping ~10–12 Hz/bin spectral resolution from 44.1 kHz through 192/384 kHz, paired with a single-pass Hermitian `L + jR` real stereo FFT and full multichannel (`1..N` planes) DSP & bit-depth processing.
+  - Streaming ITU-R BS.1770-4 / EBU R128 Integrated Loudness (`LUFS`), EBU Tech 3342 Loudness Range (`LRA`), 3 s PSR crest factor, and `Float64Array` Kaiser-sinc True Peak (`2×` at `>= 176.4 kHz`, `4×` below) down to `8 kHz` sample rates.
   - Double-buffered C++ host PCM decode + Web Worker execution pipeline (`decodeWindow(i + 1)` overlapped with Worker DSP on window `i`).
 - **Session Diagnostic Ring Buffer & Settings Export (`diagLog.ts`, `SettingsModal.tsx`):**
   - Added bounded in-memory diagnostic log capturing IPC/runtime errors across Playback, Library, Audio Console, Artwork, and Spectral Audit, with 1-click *Copy Diagnostic Log* in Settings.
-- **Standardized React Testing Library Suite & V8 Coverage Gates:**
-  - Adopted `@testing-library/react`, `@testing-library/dom`, `@testing-library/jest-dom`, and `@testing-library/user-event` (`setupTests.ts`), retiring the custom `reactTestHarness.tsx`.
-  - Added `playbackConsoleIntegration.test.tsx` (real `usePlayback` ↔ `AudioConsole` integration), `coverArt.test.tsx`, `studioAnalyzerModal.test.tsx`, `viewsState.test.tsx`, `diagLog.test.ts`, shared `asyncTestUtils.ts` / `testFixtures.ts`, real event-bus `mockFbSdk.ts`, and expanded per-file V8 coverage thresholds in `vitest.config.ts` (`usePlayback`, `useLibrary`, `AudioConsole`, `CoverArt`, `StudioAnalyzerModal`).
+- **Standardized React Testing Library Suite, Worker Tests & V8 Branch Gates:**
+  - Adopted `@testing-library/react`, `@testing-library/dom`, `@testing-library/jest-dom`, and `@testing-library/user-event` (`setupTests.ts`), adding `hiresAuditWorker.test.ts` (`>= 90%` coverage), deterministic `createDeferred` utilities (`0` `flushMicrotasks`), full `foo-webview-sdk`-typed `mockFbSdk.ts`, ESLint `--max-warnings 0` (with `no-explicit-any` enabled across tests), and V8 branch/line/function thresholds in `vitest.config.ts`.
+- **Self-Contained Release Guide (`docs/RELEASE_INSTALL.md`):**
+  - Packaged as `INSTALL.md` inside `atelier-ui.zip` with automated CI verification for zero broken relative links and release tag parity (`v1.4.0`).
 
 ### Changed
-- **Signal Path Precision (`signalPath.ts`):**
-  - Added dedicated `'bit-truncated'` verdict (separating 24→16-bit truncation from OS Mixer / Enhanced paths), honest `DSD DoP` vs. `1-bit DSD` vs. `DSD→PCM` reporting across WASAPI Exclusive, ReplayGain, volume attenuation, and output fades, plus `PGGB-RT` resampler recognition.
-- **State Machine & Lifecycle Hardening (`usePlayback.ts`, `useLibrary.ts`, `AudioConsole.tsx`, `CoverArt.tsx`, `StudioAnalyzerModal.tsx`):**
-  - Replaced ambiguous boolean/void IPC contracts with discriminated `ToggleStopAfterResult` (`{ ok: true; enabled } | { ok: false }`) and boolean `setBitPerfectVolume()` with host reconciliation — eliminating false success toasts in `AudioConsole`.
-  - Added sequence-guarded anti-bounce protection in `usePlayback` so delayed `playback:volumeChanged` host echoes never revert active slider drags while still adopting exact host `volumeDb` and reconciling IPC failures without clobbering newer drags.
-  - Retained active `coverUrl` in `artworkCache` via `artworkCache.retain()` inside `usePlayback` (preventing LRU/`clear()` blob revocation while mounted) and upgraded `artworkCache.retain()` to return an idempotent canonical-key disposer.
-  - Made `CoverArt` error handling deterministic (`failedUrl` state): `onError` clears stale `.cover-art-prev` immediately (zero ghost covers) and resets cleanly on navigation or `cacheVersion` bumps.
-  - Serialized `useLibrary.syncIncrementalChanges` via token mutex (`activeSyncIdRef`) + `libraryEpochRef`, allowed `reloadLibrary()` / `loadAllTracks(true)` to supersede in-flight paginated loads cleanly, added per-page pagination retry + `isHydratingPages`, and deferred `probedBitDepthKeysRef` marking until a probe row succeeds.
-  - Fixed `StudioAnalyzerModal` initial mount effect so LRU cache hits render immediately without triggering a redundant `triggerAudit('quick', false)` call.
-  - Hardened view state (`outputPopoverRequest`, `searchOpenRequest`, Now Playing Zen Idle suspension, `LibraryView` pre-grid `ResizeObserver`) and gated `DEMO_TRACKS` strictly to `DEV` builds.
+- **Signal Path, Live Meters & Audio Console (`signalPath.ts`, `audioEngine.ts`, `AudioConsole.tsx`, `SpectrumAnalyzer.tsx`, `SignalOutputMeter.tsx`, `StudioAnalyzerModal.tsx`, `ErrorBoundary.tsx`):**
+  - Enforced `>= 24-bit` output check for WASAPI Exclusive `DSD DoP`, propagated `failedDomains` so IPC failures never falsify `Bit-Perfect`, purged stale `hostData` immediately on track change, paused `rAF` loops when idle or `document.hidden`, removed `shadowBlur` in live canvas draws, and fixed `ErrorBoundary` dismiss reset.
+- **IndexedDB, Artwork/Waveform/Palette/Ambient Caches & Core Hooks (`artworkDb.ts`, `waveformCache.ts`, `artworkCache.ts`, `colorExtract.ts`, `ambientThumb.ts`, `uiPrefs.ts`, `useLibrary.ts`, `usePlayback.ts`, `useQueueData.ts`, `useFileDrop.ts`):**
+  - Hardened IndexedDB lifecycle recovery and `|subsong:N` waveform invalidation, added `inFlight` request deduplication, pure LRU reads with deferred blob revocation, chunk-committed bit-depth probing, pre-pagination change cursors, 720→1400 px artwork upgrade unblocking, and serialized `[WebView Queue]` staging.
+- **Views, Modales, GPU Compositor & Accessibility:**
+  - Selected playlists by `guid` with honest IPC error banners and `ResizeObserver` scroll margins, guarded `MetadataModal` writes during `loading`, eliminated `ArtworkLightbox` blob eviction races, added reusable cyclic `useModalFocusTrap`, unified global `--z-*` scale (`--z-toast: 500`), fixed compact `MiniPlayer` (`240×112 px`) and `NowPlaying` side-panel layouts, pre-blurred `96×96` ambient backdrops across all views, migrated `PlaybackScrubber` to GPU `transform`, paused animations on hidden panes, and added full keyboard/ARIA/`:focus-visible` (`>= 3:1`) and `prefers-reduced-motion: reduce` support.
+- **Hardened Installer, Build & CI Supply Chain (`Install.ps1`, `Build_UI.ps1`, `vite.config.ts`, `ci.yml`):**
+  - Added strict `-ThemeName` (including Windows reserved names) and `-TargetDir`/`-OutDir` validation (`GetUnresolvedProviderPathFromPSPath`, virgin portable `portable_mode_enabled`, standard-install rejection, self-destruction guard), sibling staging + atomic swap with rollback, guarded `emptyOutDir` in `vite.config.ts`, workflow `concurrency`, and 40-char commit SHA pinning for all GitHub Actions.
+- **Documentation Alignment:** Clarified manual on-demand LRCLIB lyrics lookup in `README.md` and `SECURITY.md`, updated `AUDIOPHILE_COMPONENTS.md` to `Audio Console → Engine` (`Lock 0 dB` / `Restore Bit-Perfect`), and aligned `CONTRIBUTING.md`, PR/Issue templates, and `SECURITY.md` (`1.4.x`).
 
 ---
 

@@ -22,41 +22,152 @@ $RootDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $UiSrcDir = Join-Path $RootDir 'ui-src'
 $PortableProfile = Join-Path $RootDir 'foobar2000-portable\profile'
 
+function Assert-ValidThemeName {
+    param([string]$Name)
+
+    if (
+        [string]::IsNullOrWhiteSpace($Name) -or
+        $Name -notmatch '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$' -or
+        $Name -match '\.\.' -or
+        $Name.EndsWith('.')
+    ) {
+        throw "Invalid -ThemeName '$Name'. Use 1-64 alphanumeric, dot, dash, or underscore characters (no path separators, '..', or trailing '.')."
+    }
+
+    $baseName = ($Name -split '\.')[0]
+    if ($baseName -match '^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$') {
+        throw "Invalid -ThemeName '$Name'. Reserved Windows device names are not allowed."
+    }
+}
+
+Assert-ValidThemeName -Name $ThemeName
+
+$ResolvedRootDir = [System.IO.Path]::GetFullPath($RootDir).TrimEnd('\', '/')
+$ResolvedUiSrcDir = [System.IO.Path]::GetFullPath($UiSrcDir).TrimEnd('\', '/')
+
 if ($DistOnly) {
-    $ResolvedOutDir = Join-Path $UiSrcDir 'dist'
+    $ResolvedOutDir = [System.IO.Path]::GetFullPath((Join-Path $UiSrcDir 'dist'))
 } elseif ($OutDir) {
-    $ResolvedOutDir = $OutDir
-} elseif (Test-Path $PortableProfile) {
-    $ResolvedOutDir = Join-Path $PortableProfile "webview-ui\$ThemeName"
+    $psOutDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
+    $ResolvedOutDir = [System.IO.Path]::GetFullPath($psOutDir)
+
+    $pathRoot = [System.IO.Path]::GetPathRoot($ResolvedOutDir)
+    $trimmedOut = $ResolvedOutDir.TrimEnd('\', '/')
+    if (
+        [string]::IsNullOrWhiteSpace($pathRoot) -or
+        $trimmedOut.Equals($pathRoot.TrimEnd('\', '/'), [System.StringComparison]::OrdinalIgnoreCase)
+    ) {
+        throw "Refusing to use filesystem root as -OutDir: $ResolvedOutDir"
+    }
+    if (
+        $trimmedOut.Equals($ResolvedRootDir, [System.StringComparison]::OrdinalIgnoreCase) -or
+        $trimmedOut.Equals($ResolvedUiSrcDir, [System.StringComparison]::OrdinalIgnoreCase)
+    ) {
+        throw "Refusing to use repository root or ui-src directory as -OutDir: $ResolvedOutDir"
+    }
+} elseif (Test-Path -LiteralPath $PortableProfile -PathType Container) {
+    $WebViewRoot = [System.IO.Path]::GetFullPath((Join-Path $PortableProfile 'webview-ui'))
+    $ResolvedOutDir = [System.IO.Path]::GetFullPath((Join-Path $WebViewRoot $ThemeName))
+    $WebViewPrefix = $WebViewRoot.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+    if (
+        -not $ResolvedOutDir.StartsWith($WebViewPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or
+        $ResolvedOutDir.Equals($WebViewRoot, [System.StringComparison]::OrdinalIgnoreCase)
+    ) {
+        throw "Refusing to build outside webview-ui directory: $ResolvedOutDir"
+    }
 } else {
-    $ResolvedOutDir = Join-Path $UiSrcDir 'dist'
+    $ResolvedOutDir = [System.IO.Path]::GetFullPath((Join-Path $UiSrcDir 'dist'))
 }
 
 Write-Host '=== Atelier UI Build ===' -ForegroundColor Cyan
 
-if ($Install -or -not (Test-Path (Join-Path $UiSrcDir 'node_modules'))) {
+if ($Install -or -not (Test-Path -LiteralPath (Join-Path $UiSrcDir 'node_modules') -PathType Container)) {
     Write-Host '[1/2] Installing dependencies in ui-src...' -ForegroundColor Yellow
-    npm --prefix $UiSrcDir install
-    if ($LASTEXITCODE -ne 0) { throw 'npm install failed.' }
-}
-
-Write-Host '[2/2] Running TypeScript check and Vite production build...' -ForegroundColor Yellow
-$prevOutDir = $env:ATELIER_OUT_DIR
-$env:ATELIER_OUT_DIR = $ResolvedOutDir
-try {
-    npm --prefix $UiSrcDir run build
-    if ($LASTEXITCODE -ne 0) { throw 'UI build failed.' }
-} finally {
-    if ($null -eq $prevOutDir) {
-        Remove-Item Env:ATELIER_OUT_DIR -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath (Join-Path $UiSrcDir 'package-lock.json') -PathType Leaf) {
+        npm --prefix $UiSrcDir ci
+        if ($LASTEXITCODE -ne 0) { throw "npm ci failed with exit code $LASTEXITCODE." }
     } else {
-        $env:ATELIER_OUT_DIR = $prevOutDir
+        npm --prefix $UiSrcDir install
+        if ($LASTEXITCODE -ne 0) { throw "npm install failed with exit code $LASTEXITCODE." }
     }
 }
 
-$IndexHtml = Join-Path $ResolvedOutDir 'index.html'
-if (-not (Test-Path $IndexHtml)) {
-    throw "Built index.html not found at: $IndexHtml"
+Write-Host '[2/2] Running TypeScript check and Vite production build...' -ForegroundColor Yellow
+
+$ParentDir = Split-Path -Parent $ResolvedOutDir
+$LeafName = Split-Path -Leaf $ResolvedOutDir
+New-Item -ItemType Directory -Force -Path $ParentDir | Out-Null
+
+$RunId = [System.Guid]::NewGuid().ToString('N').Substring(0, 8)
+$StagingDir = Join-Path $ParentDir ".$LeafName.staging-$RunId"
+$BackupDir = Join-Path $ParentDir ".$LeafName.backup-$RunId"
+New-Item -ItemType Directory -Force -Path $StagingDir | Out-Null
+
+$prevOutDir = $env:ATELIER_OUT_DIR
+$prevStagingDir = $env:ATELIER_STAGING_DIR
+$env:ATELIER_OUT_DIR = $StagingDir
+$env:ATELIER_STAGING_DIR = '1'
+try {
+    try {
+        npm --prefix $UiSrcDir run build
+        if ($LASTEXITCODE -ne 0) { throw "UI build failed with exit code $LASTEXITCODE." }
+    } finally {
+        if ($null -eq $prevOutDir) {
+            Remove-Item Env:ATELIER_OUT_DIR -ErrorAction SilentlyContinue
+        } else {
+            $env:ATELIER_OUT_DIR = $prevOutDir
+        }
+        if ($null -eq $prevStagingDir) {
+            Remove-Item Env:ATELIER_STAGING_DIR -ErrorAction SilentlyContinue
+        } else {
+            $env:ATELIER_STAGING_DIR = $prevStagingDir
+        }
+    }
+
+    $IndexHtml = Join-Path $StagingDir 'index.html'
+    $AssetsDir = Join-Path $StagingDir 'assets'
+    $FirstAsset = Get-ChildItem -LiteralPath $AssetsDir -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (
+        -not (Test-Path -LiteralPath $IndexHtml -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $AssetsDir -PathType Container) -or
+        -not $FirstAsset
+    ) {
+        throw "Built output validation failed in staging directory: $StagingDir (expected index.html and non-empty assets/)."
+    }
+
+    $HadExisting = Test-Path -LiteralPath $ResolvedOutDir
+    $MovedToBackup = $false
+    $MovedStagingIn = $false
+    try {
+        if ($HadExisting) {
+            Move-Item -LiteralPath $ResolvedOutDir -Destination $BackupDir -Force
+            $MovedToBackup = $true
+        }
+        Move-Item -LiteralPath $StagingDir -Destination $ResolvedOutDir -Force
+        $MovedStagingIn = $true
+    } catch {
+        if (
+            -not $MovedStagingIn -and
+            $MovedToBackup -and
+            (Test-Path -LiteralPath $BackupDir) -and
+            -not (Test-Path -LiteralPath $ResolvedOutDir)
+        ) {
+            try {
+                Move-Item -LiteralPath $BackupDir -Destination $ResolvedOutDir -Force
+            } catch {
+                Write-Warning "Rollback failed; previous build preserved at: $BackupDir"
+            }
+        }
+        throw
+    }
+
+    if ($MovedToBackup -and (Test-Path -LiteralPath $BackupDir)) {
+        Remove-Item -LiteralPath $BackupDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+} finally {
+    if (Test-Path -LiteralPath $StagingDir) {
+        Remove-Item -LiteralPath $StagingDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 Write-Host ''

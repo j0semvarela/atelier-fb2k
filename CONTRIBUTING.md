@@ -7,10 +7,11 @@ Contributions, bug reports, DSP refinements, and UI polish are welcome.
 1. Install **Node.js 20.19+ / 22 LTS** (matching CI and `ui-src/package.json` `engines`).
 2. Install frontend dependencies:
    ```powershell
-   npm --prefix ui-src install
+   npm --prefix ui-src ci
    ```
 3. Run the full verification gate before opening a Pull Request:
    ```powershell
+   npm --prefix ui-src run format:check
    npm --prefix ui-src run lint
    npm --prefix ui-src run typecheck
    npm --prefix ui-src run test:coverage

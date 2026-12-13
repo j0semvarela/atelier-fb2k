@@ -103,7 +103,7 @@ combining editorial typography, artwork-calibrated dark atmosphere, and off-main
 ## Highlights
 
 - **Editorial Library & 3D Showcase** — Full-bleed *Rediscover / Now Playing* hero, *Recently Added* cinema shelf, virtualized album grid scaling smoothly across thousands of albums, CSS-driven *Pure Art* hover spotlight, 3-tier zero-flicker HiDPI artwork pipeline with cached `96×96` GPU ambient textures, and a 3D perspective *Showcase* view with drag scrubbing and A–Z jumping.
-- **Dark-Cinema Now Playing** — Luminance-calibrated blurred artwork backdrop with micro-grain, frameless synced `.lrc` lyrics (embedded tags, sidecar files, and optional [LRCLIB](https://lrclib.net) lookup), virtualized *Playing Next* queue, Zen idle mode, and full-resolution artwork/booklet lightbox.
+- **Dark-Cinema Now Playing** — Luminance-calibrated blurred artwork backdrop with micro-grain, frameless synced `.lrc` lyrics (embedded tags, sidecar files, and optional on-demand [LRCLIB](https://lrclib.net) lookup), virtualized *Playing Next* queue, Zen idle mode, and full-resolution artwork/booklet lightbox.
 - **Docked Audio Console (Signal Path, Engine & Spectrum)** — Persistent side console across all views backed by deduplicated host snapshot polling (zero IPC storms during volume drags or playback-order switches), 8-stage signal chain telemetry (*Source → Core/DSD → ReplayGain → DSP → Volume → Bit-Depth → Transport → Output Endpoint*), live 60 fps stereo `L/R` meter, 1-click *Restore Bit-Perfect* lock, live ReplayGain/DSP/buffer/output switching, and Bezier FFT spectrum with EBU R128 LUFS, True Peak, and Crest Factor.
 - **Forensic Spectral Audit Lab** — Double-buffered host-decode + off-main-thread **Web Worker** PCM auditor (adaptive `4096 / 8192 / 16384-pt` `Float64Array` periodic 4-term Blackman-Harris FFT with `< -90 dB` sidelobes and single-pass `L + jR` Hermitian stereo FFT, overlap-save ITU-R BS.1770-4 4× polyphase FIR True Peak, ITU-R BS.1770-4 / EBU R128 Integrated LUFS & EBU Tech 3342 Loudness Range (LRA), continuous AES17 TT-DR blocks, Effective Bit Depth detection distinguishing active 24-bit PCM from 16/20-bit zero-padded containers, brickwall/upsampling/DSD noise-shaping & hardware-tone classification, studio-calibrated 5-band Tonal Balance, `Quick (5 Passages)` with honest `~DR / ~LUFS · Est.` vs. exact `Full Track` scan modes, `Lin / Log` scales, `Silver / Thermal` spectrograms, and 1-click `1600×900` PNG dossier export).
 - **Dual-Mode Floating Mini-Player** — DPI-aware *Cinema Pill* and square *Album Jewel* popup modes (`Ctrl+Shift+M`).
@@ -171,7 +171,7 @@ powershell -ExecutionPolicy Bypass -File .\Install.ps1
 
 ```powershell
 # Install dependencies & run strict QA gates
-npm --prefix ui-src install
+npm --prefix ui-src ci
 npm --prefix ui-src run format:check
 npm --prefix ui-src run lint
 npm --prefix ui-src run typecheck
@@ -222,5 +222,5 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for architecture rules, coding standard
 - **Security**: See [SECURITY.md](./SECURITY.md) for supported versions and responsible vulnerability reporting.
 - **Independence**: Atelier is an independent open-source interface. It is **not affiliated with, endorsed by, or sponsored by** foobar2000 / Peter Pawłowski or any third-party audio hardware or software vendor.
 - **No Proprietary Redistribution**: This repository contains **source code only** and does **not** redistribute foobar2000 binaries, third-party encoders, or proprietary DLLs.
-- **Privacy & Network**: Atelier runs **100% locally and offline** by default, communicating only with your local foobar2000 process via `foo_ui_webview2`. The sole optional external request is synced lyrics lookup against [LRCLIB](https://lrclib.net) when online lyrics are enabled in Settings (sends track title, artist, album, and duration only).
+- **Privacy & Network**: Atelier runs **100% locally and offline** by default, communicating only with your local foobar2000 process via `foo_ui_webview2`. The sole optional external request is synced lyrics lookup against [LRCLIB](https://lrclib.net), triggered strictly on demand when you manually click the online lookup button inside the Lyrics panel (`SyncedLyricsPanel`; sends track title, artist, album, and duration only).
 - **Powered by**: [`foo_ui_webview2` / `foo-webview-sdk`](https://github.com/NereaFantasia/foo_ui_webview2) (MIT), React (MIT), TanStack Virtual (MIT), Lucide Icons (ISC), and optional lyrics lookup via [LRCLIB](https://lrclib.net).
