@@ -2070,6 +2070,32 @@ describe('Bloque 7 GPU compositor, scrubber transforms, A11y & reduced-motion re
     expect(nowPlayingCss).not.toMatch(/\.np-art-backdrop\s*\{[^}]*transition:\s*filter/s);
     expect(libraryCss).not.toContain('filter: saturate(0.84)');
 
+    // Micro-Fix 8.2-A: 128x128 1:1 fine grain tile, low opacity (0.012-0.016), hidden when no artwork is active
+    const grainTileMatch = baseCss.match(/--grain-tile:\s*url\('data:image\/png;base64,([^']+)'\)/);
+    expect(grainTileMatch).not.toBeNull();
+    const grainPng = Buffer.from(grainTileMatch![1], 'base64');
+    expect(grainPng.readUInt32BE(16)).toBe(128);
+    expect(grainPng.readUInt32BE(20)).toBe(128);
+
+    const grainRules = [
+      baseCss.match(/\.app-ambient-grain\s*\{([^}]*)\}/),
+      nowPlayingCss.match(/\.np-ambient-grain\s*\{([^}]*)\}/),
+      showcaseCss.match(/\.showcase-bg-grain\s*\{([^}]*)\}/),
+    ];
+    for (const rule of grainRules) {
+      expect(rule).not.toBeNull();
+      expect(rule![1]).toContain('background-size: 128px 128px;');
+      expect(rule![1]).toContain('mix-blend-mode: normal;');
+      const opacityMatch = rule![1].match(/opacity:\s*([0-9.]+);/);
+      expect(opacityMatch).not.toBeNull();
+      const grainOpacity = Number(opacityMatch![1]);
+      expect(grainOpacity).toBeGreaterThanOrEqual(0.012);
+      expect(grainOpacity).toBeLessThanOrEqual(0.016);
+    }
+    expect(baseCss).toMatch(
+      /\.app-ambient-backdrop:not\(\.has-art\)\s+\.app-ambient-grain\s*\{[^}]*opacity:\s*0;/s,
+    );
+
     for (const css of [
       baseCss,
       libraryCss,

@@ -84,10 +84,10 @@
   inset: 0;
   z-index: 4;
   pointer-events: none;
-  opacity: 0.028;
+  opacity: 0.014;
   mix-blend-mode: normal;
   background-image: var(--grain-tile);
-  background-size: 64px 64px;
+  background-size: 128px 128px;
 }
 
 /* 3D Perspective Cover Flow Deck */

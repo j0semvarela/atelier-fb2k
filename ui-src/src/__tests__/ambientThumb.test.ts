@@ -100,7 +100,7 @@ describe('ambientThumb — shared 96px GPU texture cache', () => {
           width: 0,
           height: 0,
           getContext: () => fakeCtx,
-          toDataURL: () => 'data:image/jpeg;base64,thumb',
+          toDataURL: () => 'data:image/png;base64,thumb',
         } as unknown as HTMLCanvasElement;
       }
       return origCreateElement(tagName);
@@ -146,7 +146,9 @@ describe('ambientThumb — shared 96px GPU texture cache', () => {
         const idx = createdCanvases.length;
         const drawCalls: unknown[][] = [];
         const filters: string[] = [];
-        const toDataURL = vi.fn(() => `data:image/jpeg;base64,canvas-${idx}`);
+        const toDataURL = vi.fn(
+          (type?: string) => `data:${type ?? 'image/png'};base64,canvas-${idx}`,
+        );
         let currentFilter = 'none';
         const ctx = {
           imageSmoothingEnabled: false,
@@ -204,10 +206,11 @@ describe('ambientThumb — shared 96px GPU texture cache', () => {
     expect(createdCanvases[0].width).toBe(96);
     expect(createdCanvases[1].width).toBe(24);
     expect(createdCanvases[2].width).toBe(96);
-    // Overscan draw (-12, -12, 120, 120) avoids dark edge vignettes
-    expect(createdCanvases[2].drawCalls[0].slice(1)).toEqual([-12, -12, 120, 120]);
-    expect(createdCanvases[2].filters).toContain('blur(4px)');
-    expect(info?.dataUrl).toBe('data:image/jpeg;base64,canvas-2');
+    // Overscan draw (-18, -18, 132, 132) avoids dark edge vignettes with blur(6px)
+    expect(createdCanvases[2].drawCalls[0].slice(1)).toEqual([-18, -18, 132, 132]);
+    expect(createdCanvases[2].filters).toContain('blur(6px)');
+    expect(createdCanvases[2].toDataURL).toHaveBeenCalledWith('image/png');
+    expect(info?.dataUrl).toBe('data:image/png;base64,canvas-2');
     // Luminance/saturation come from the sharp 96x96 pixels (200, 100, 50)
     expect(info?.luminance).toBeCloseTo(
       0.2126 * (200 / 255) + 0.7152 * (100 / 255) + 0.0722 * (50 / 255),

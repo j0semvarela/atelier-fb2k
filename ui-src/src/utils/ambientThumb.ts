@@ -8,7 +8,7 @@ export interface AmbientThumbInfo {
 
 const AMBIENT_THUMB_SIZE = 96;
 const AMBIENT_DOWNSAMPLE_SIZE = 24;
-const AMBIENT_OVERSCAN = 12;
+const AMBIENT_OVERSCAN = 18;
 const MAX_AMBIENT_CACHE = 60;
 
 const ambientThumbCache = new Map<string, AmbientThumbInfo>();
@@ -63,9 +63,9 @@ function storeThumb(src: string, info: AmbientThumbInfo): void {
 }
 
 /**
- * Downscales full-resolution artwork (720–1400 px) to a cached 96×96 JPEG data URL (~3 KB)
+ * Downscales full-resolution artwork (720–1400 px) to a cached 96×96 lossless PNG data URL
  * and extracts luminance/saturation metrics. Feeding 96×96 instead of 1400×1400 into full-screen
- * CSS `blur(78px–96px)` cuts GPU pixel bandwidth by 55×–210× with identical visual softness.
+ * CSS `blur(18px–24px)` cuts GPU pixel bandwidth without JPEG 8×8 DCT blocking or 4:2:0 chroma banding.
  */
 export function buildAmbientThumb(src: string): Promise<AmbientThumbInfo | null> {
   if (!src) return Promise.resolve(null);
@@ -133,8 +133,8 @@ export function buildAmbientThumb(src: string): Promise<AmbientThumbInfo | null>
           }
 
           // Pre-blur pass AFTER luminance/saturation sampling: bicubic downsample + overscan
-          // draw (-12, -12, 120, 120) prevents dark edge vignettes while allowing CSS background
-          // blur radii to drop to 18px–24px (~16× lower Skia GPU cost).
+          // draw (-18, -18, 132, 132) prevents dark edge vignettes while allowing CSS background
+          // blur radii to stay at 18px–24px (~16× lower Skia GPU cost).
           let outputCanvas = canvas;
           const smallCanvas = document.createElement('canvas');
           smallCanvas.width = AMBIENT_DOWNSAMPLE_SIZE;
@@ -153,7 +153,7 @@ export function buildAmbientThumb(src: string): Promise<AmbientThumbInfo | null>
             blurCtx.imageSmoothingEnabled = true;
             blurCtx.imageSmoothingQuality = 'high';
             try {
-              blurCtx.filter = 'blur(4px)';
+              blurCtx.filter = 'blur(6px)';
             } catch {
               // Ignore environments without CanvasRenderingContext2D.filter
             }
@@ -174,7 +174,7 @@ export function buildAmbientThumb(src: string): Promise<AmbientThumbInfo | null>
           }
 
           const info: AmbientThumbInfo = {
-            dataUrl: outputCanvas.toDataURL('image/jpeg', 0.84),
+            dataUrl: outputCanvas.toDataURL('image/png'),
             luminance: count > 0 ? lumSum / count : 0.35,
             saturation: count > 0 ? satSum / count : 0.3,
           };

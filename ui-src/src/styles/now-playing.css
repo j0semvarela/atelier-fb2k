@@ -97,10 +97,10 @@
   inset: 0;
   z-index: 4;
   pointer-events: none;
-  opacity: 0.032;
+  opacity: 0.016;
   mix-blend-mode: normal;
   background-image: var(--grain-tile);
-  background-size: 64px 64px;
+  background-size: 128px 128px;
 }
 
 /* Fallback orbs when no cover artwork is loaded */
