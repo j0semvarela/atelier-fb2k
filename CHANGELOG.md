@@ -4,7 +4,7 @@ All notable changes to **Atelier for foobar2000** are documented in this file.
 
 ---
 
-## [1.4.0] — Architectural Consolidation, DSP & UI Hardening, Atomic Installer & Strict QA
+## [1.4.0] — Architectural Consolidation, DSP & UI Hardening, Dark WPF Installer & Strict QA
 
 ### Added
 - **Dedicated Volume Store & SDK Boundary (`volumeStore.ts`, `fbActions.ts`, `windowsIntegration.ts`, `audioEngine.ts`):**
@@ -17,6 +17,9 @@ All notable changes to **Atelier for foobar2000** are documented in this file.
   - Added bounded in-memory diagnostic log capturing IPC/runtime errors across Playback, Library, Audio Console, Artwork, and Spectral Audit, with 1-click *Copy Diagnostic Log* in Settings.
 - **Standardized React Testing Library Suite, Worker Tests & V8 Branch Gates:**
   - Adopted `@testing-library/react`, `@testing-library/dom`, `@testing-library/jest-dom`, and `@testing-library/user-event` (`setupTests.ts`), adding `hiresAuditWorker.test.ts` (`>= 90%` coverage), deterministic `createDeferred` utilities (`0` `flushMicrotasks`), full `foo-webview-sdk`-typed `mockFbSdk.ts`, ESLint `--max-warnings 0` (with `no-explicit-any` enabled across tests), and V8 branch/line/function thresholds in `vitest.config.ts`.
+- **Native Dark WPF Installer, Automatic `foo_ui_webview2` Extraction & Pure Theme Archive (`Install.cmd`, `scripts/InstallGui.ps1`, `Install.ps1`, `Build_UI.ps1`):**
+  - Added double-click `Install.cmd` launching a HiDPI-clean dark WPF GUI (`scripts/InstallGui.ps1`) with live Standard/Portable/x64 detection, smart `default` vs `atelier` theme-slot selection (preserving pre-existing `default` themes), and automatic atomic download/extraction of `foo_ui_webview2` x64 (`-InstallWebView2` or offline `-ComponentPath`, rejecting 32-bit `foobar2000.exe`).
+  - Added `Build_UI.ps1 -PackageZip` and CI release packaging for **`atelier-v1.4.0-theme.zip`** (pure `index.html` + `assets/` at archive root for zero-script manual installs) alongside **`atelier-ui.zip`**.
 - **Self-Contained Release Guide (`docs/RELEASE_INSTALL.md`):**
   - Packaged as `INSTALL.md` inside `atelier-ui.zip` with automated CI verification for zero broken relative links and release tag parity (`v1.4.0`).
 
@@ -25,10 +28,12 @@ All notable changes to **Atelier for foobar2000** are documented in this file.
   - Enforced `>= 24-bit` output check for WASAPI Exclusive `DSD DoP`, propagated `failedDomains` so IPC failures never falsify `Bit-Perfect`, purged stale `hostData` immediately on track change, paused `rAF` loops when idle or `document.hidden`, removed `shadowBlur` in live canvas draws, and fixed `ErrorBoundary` dismiss reset.
 - **IndexedDB, Artwork/Waveform/Palette/Ambient Caches & Core Hooks (`artworkDb.ts`, `waveformCache.ts`, `artworkCache.ts`, `colorExtract.ts`, `ambientThumb.ts`, `uiPrefs.ts`, `useLibrary.ts`, `usePlayback.ts`, `useQueueData.ts`, `useFileDrop.ts`):**
   - Hardened IndexedDB lifecycle recovery and `|subsong:N` waveform invalidation, added `inFlight` request deduplication, pure LRU reads with deferred blob revocation, chunk-committed bit-depth probing, pre-pagination change cursors, 720→1400 px artwork upgrade unblocking, and serialized `[WebView Queue]` staging.
-- **Views, Modales, GPU Compositor & Accessibility:**
-  - Selected playlists by `guid` with honest IPC error banners and `ResizeObserver` scroll margins, guarded `MetadataModal` writes during `loading`, eliminated `ArtworkLightbox` blob eviction races, added reusable cyclic `useModalFocusTrap`, unified global `--z-*` scale (`--z-toast: 500`), fixed compact `MiniPlayer` (`240×112 px`) and `NowPlaying` side-panel layouts, pre-blurred `96×96` ambient backdrops across all views, migrated `PlaybackScrubber` to GPU `transform`, paused animations on hidden panes, and added full keyboard/ARIA/`:focus-visible` (`>= 3:1`) and `prefers-reduced-motion: reduce` support.
+  - Waited for genuine library initialization on cold start (`useLibrary.ts`) instead of flashing empty states prematurely, and cleared stale `albumMetaInFlight` entries during invalidation (`fbActions.ts`).
+- **Views, Modals, GPU Compositor & Accessibility:**
+  - Selected playlists by `guid` with honest IPC error banners, `ResizeObserver` scroll margins, and clarified filtered playlist track/duration counters (`PlaylistsView.tsx`, `PlaylistHero.tsx`); guarded `MetadataModal` writes during `loading`, eliminated `ArtworkLightbox` blob eviction races, added reusable cyclic `useModalFocusTrap`, unified global `--z-*` scale (`--z-toast: 500`), fixed compact `MiniPlayer` (`240×112 px`), clamped *Recently Added* card sizing, fixed *Now Playing* panel height and lyrics divider border, and added an inline `favicon.ico` in `index.html`.
+  - Upgraded ambient backdrops to lossless PNG `96×96` thumbnails (`ambientThumb.ts`) paired with a crisp 1:1 fine grain tile (`base.css`, `now-playing.css`, `showcase.css`), migrated `PlaybackScrubber` to GPU `transform`, paused animations on hidden panes, and closed final keyboard/ARIA/`:focus-visible` (`>= 3:1`) and `prefers-reduced-motion: reduce` gaps across `AlbumShowcaseCarousel`, `LibraryHeroStage`, `AlbumDetailPanel`, and `modals.css`.
 - **Hardened Installer, Build & CI Supply Chain (`Install.ps1`, `Build_UI.ps1`, `vite.config.ts`, `ci.yml`):**
-  - Added strict `-ThemeName` (including Windows reserved names) and `-TargetDir`/`-OutDir` validation (`GetUnresolvedProviderPathFromPSPath`, virgin portable `portable_mode_enabled`, standard-install rejection, self-destruction guard), sibling staging + atomic swap with rollback, guarded `emptyOutDir` in `vite.config.ts`, workflow `concurrency`, and 40-char commit SHA pinning for all GitHub Actions.
+  - Added strict `-ThemeName` (including Windows reserved names) and `-TargetDir`/`-OutDir` validation (`GetUnresolvedProviderPathFromPSPath`, virgin portable `portable_mode_enabled`, standard-install rejection, self-destruction guard), sibling staging + atomic swap with rollback, guarded `emptyOutDir` in `vite.config.ts`, workflow `concurrency`, 12-case PowerShell 5.1 CI smoke tests, and 40-char commit SHA pinning for all GitHub Actions.
 - **Documentation Alignment:** Clarified manual on-demand LRCLIB lyrics lookup in `README.md` and `SECURITY.md`, updated `AUDIOPHILE_COMPONENTS.md` to `Audio Console → Engine` (`Lock 0 dB` / `Restore Bit-Perfect`), and aligned `CONTRIBUTING.md`, PR/Issue templates, and `SECURITY.md` (`1.4.x`).
 
 ---
