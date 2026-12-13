@@ -66,6 +66,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path release-pkg | Out-Null
           Copy-Item -Force ui-src/dist/index.html release-pkg/index.html
           Copy-Item -Recurse -Force ui-src/dist/assets release-pkg/assets
+          Copy-Item -Force Install.cmd release-pkg/Install.cmd
           Copy-Item -Force Install.ps1 release-pkg/Install.ps1
           Copy-Item -Force LICENSE release-pkg/LICENSE
           Copy-Item -Force docs/RELEASE_INSTALL.md release-pkg/INSTALL.md
@@ -113,35 +114,60 @@ jobs:
           $buildScript = (Resolve-Path 'Build_UI.ps1').Path
           New-Item -ItemType Directory -Force -Path $smokeRoot | Out-Null
           try {
-            # 1. Virgin portable install (foobar2000.exe + portable_mode_enabled, no profile/ yet)
+            # 1. Virgin portable install without -ThemeName -> auto-selects default
             $virginPortable = Join-Path $smokeRoot 'virgin-portable'
             New-Item -ItemType Directory -Force -Path $virginPortable | Out-Null
             Set-Content -LiteralPath (Join-Path $virginPortable 'foobar2000.exe') -Value ''
             Set-Content -LiteralPath (Join-Path $virginPortable 'portable_mode_enabled') -Value ''
             powershell -NoProfile -ExecutionPolicy Bypass -File $pkgInstall -TargetDir $virginPortable -UsePrebuilt
             if ($LASTEXITCODE -ne 0) { throw "Case 1 failed: virgin portable Install.ps1 exited $LASTEXITCODE" }
-            if (-not (Test-Path -LiteralPath (Join-Path $virginPortable 'profile\webview-ui\atelier\index.html') -PathType Leaf)) {
-              throw 'Case 1 failed: index.html missing in virgin portable profile'
+            if (-not (Test-Path -LiteralPath (Join-Path $virginPortable 'profile\webview-ui\default\index.html') -PathType Leaf)) {
+              throw 'Case 1 failed: index.html missing in virgin portable webview-ui\default'
             }
-            if (-not (Get-ChildItem -LiteralPath (Join-Path $virginPortable 'profile\webview-ui\atelier\assets') -File -Recurse | Select-Object -First 1)) {
-              throw 'Case 1 failed: assets/ empty in virgin portable profile'
+            if (-not (Get-ChildItem -LiteralPath (Join-Path $virginPortable 'profile\webview-ui\default\assets') -File -Recurse | Select-Object -First 1)) {
+              throw 'Case 1 failed: assets/ empty in virgin portable webview-ui\default'
             }
 
-            # 2. Relative path resolution after Push-Location
+            # 2. Pre-existing webview-ui\default\index.html without -ThemeName -> preserves default, installs into atelier
+            $existingDefaultDir = Join-Path $virginPortable 'profile\webview-ui\default'
+            $existingDefaultIndex = Join-Path $existingDefaultDir 'index.html'
+            $sentinelDefaultContent = '<!-- existing-user-default-theme -->'
+            Set-Content -LiteralPath $existingDefaultIndex -Value $sentinelDefaultContent -NoNewline
+            powershell -NoProfile -ExecutionPolicy Bypass -File $pkgInstall -TargetDir $virginPortable -UsePrebuilt
+            if ($LASTEXITCODE -ne 0) { throw "Case 2 failed: existing-default Install.ps1 exited $LASTEXITCODE" }
+            $actualDefaultContent = Get-Content -LiteralPath $existingDefaultIndex -Raw
+            if ($actualDefaultContent -ne $sentinelDefaultContent) {
+              throw 'Case 2 failed: existing webview-ui\default\index.html was overwritten'
+            }
+            if (-not (Test-Path -LiteralPath (Join-Path $virginPortable 'profile\webview-ui\atelier\index.html') -PathType Leaf)) {
+              throw 'Case 2 failed: index.html missing in webview-ui\atelier when default already exists'
+            }
+            if (-not (Get-ChildItem -LiteralPath (Join-Path $virginPortable 'profile\webview-ui\atelier\assets') -File -Recurse | Select-Object -First 1)) {
+              throw 'Case 2 failed: assets/ empty in webview-ui\atelier'
+            }
+
+            # 3. Explicit -ThemeName is always respected
+            powershell -NoProfile -ExecutionPolicy Bypass -File $pkgInstall -TargetDir $virginPortable -ThemeName 'custom-atelier' -UsePrebuilt
+            if ($LASTEXITCODE -ne 0) { throw "Case 3 failed: explicit -ThemeName Install.ps1 exited $LASTEXITCODE" }
+            if (-not (Test-Path -LiteralPath (Join-Path $virginPortable 'profile\webview-ui\custom-atelier\index.html') -PathType Leaf)) {
+              throw 'Case 3 failed: index.html missing in webview-ui\custom-atelier'
+            }
+
+            # 4. Relative path resolution after Push-Location (virgin profile -> default)
             $relPortable = Join-Path $smokeRoot 'rel-portable'
             New-Item -ItemType Directory -Force -Path (Join-Path $relPortable 'profile') | Out-Null
             Push-Location $smokeRoot
             try {
               powershell -NoProfile -ExecutionPolicy Bypass -File $pkgInstall -TargetDir '.\rel-portable' -UsePrebuilt
-              if ($LASTEXITCODE -ne 0) { throw "Case 2 failed: relative -TargetDir Install.ps1 exited $LASTEXITCODE" }
+              if ($LASTEXITCODE -ne 0) { throw "Case 4 failed: relative -TargetDir Install.ps1 exited $LASTEXITCODE" }
             } finally {
               Pop-Location
             }
-            if (-not (Test-Path -LiteralPath (Join-Path $relPortable 'profile\webview-ui\atelier\index.html') -PathType Leaf)) {
-              throw 'Case 2 failed: index.html missing after relative path install'
+            if (-not (Test-Path -LiteralPath (Join-Path $relPortable 'profile\webview-ui\default\index.html') -PathType Leaf)) {
+              throw 'Case 4 failed: index.html missing in webview-ui\default after relative path install'
             }
 
-            # 3. Atomic upgrade preservation on failure (broken prebuilt source leaves v1 intact)
+            # 5. Atomic upgrade preservation on failure (broken prebuilt source leaves v1 intact)
             $destAtelier = Join-Path $virginPortable 'profile\webview-ui\atelier'
             Set-Content -LiteralPath (Join-Path $destAtelier 'v1-sentinel.txt') -Value 'keep-me'
             $brokenPkg = Join-Path $smokeRoot 'broken-pkg'
@@ -149,49 +175,86 @@ jobs:
             Copy-Item -LiteralPath $pkgInstall -Destination (Join-Path $brokenPkg 'Install.ps1') -Force
             Set-Content -LiteralPath (Join-Path $brokenPkg 'index.html') -Value '<html>broken</html>'
             powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $brokenPkg 'Install.ps1') -TargetDir $virginPortable -UsePrebuilt
-            if ($LASTEXITCODE -eq 0) { throw 'Case 3 failed: broken prebuilt bundle unexpectedly succeeded' }
+            if ($LASTEXITCODE -eq 0) { throw 'Case 5 failed: broken prebuilt bundle unexpectedly succeeded' }
             if (-not (Test-Path -LiteralPath (Join-Path $destAtelier 'v1-sentinel.txt') -PathType Leaf)) {
-              throw 'Case 3 failed: existing installation was not preserved after failed upgrade'
+              throw 'Case 5 failed: existing installation was not preserved after failed upgrade'
             }
             $leftover = Get-ChildItem -LiteralPath (Join-Path $virginPortable 'profile\webview-ui') -Force | Where-Object { $_.Name -like '.atelier.*' }
-            if ($leftover) { throw 'Case 3 failed: staging/backup directories leaked after failed upgrade' }
+            if ($leftover) { throw 'Case 5 failed: staging/backup directories leaked after failed upgrade' }
             # Verify valid atomic upgrade replaces v1 cleanly without leftover staging/backup dirs
             powershell -NoProfile -ExecutionPolicy Bypass -File $pkgInstall -TargetDir $virginPortable -UsePrebuilt
-            if ($LASTEXITCODE -ne 0) { throw "Case 3b failed: valid upgrade Install.ps1 exited $LASTEXITCODE" }
+            if ($LASTEXITCODE -ne 0) { throw "Case 5b failed: valid upgrade Install.ps1 exited $LASTEXITCODE" }
             if (Test-Path -LiteralPath (Join-Path $destAtelier 'v1-sentinel.txt')) {
-              throw 'Case 3b failed: stale v1 file remained after valid atomic upgrade'
+              throw 'Case 5b failed: stale v1 file remained after valid atomic upgrade'
             }
             $leftoverAfter = Get-ChildItem -LiteralPath (Join-Path $virginPortable 'profile\webview-ui') -Force | Where-Object { $_.Name -like '.atelier.*' }
-            if ($leftoverAfter) { throw 'Case 3b failed: staging/backup directories leaked after valid upgrade' }
+            if ($leftoverAfter) { throw 'Case 5b failed: staging/backup directories leaked after valid upgrade' }
 
-            # 4. Self-destruction blocked ($PrebuiltDir inside or equal to $ResolvedDestDir)
+            # 6. Self-destruction blocked ($PrebuiltDir inside or equal to $ResolvedDestDir)
             Copy-Item -LiteralPath $pkgInstall -Destination (Join-Path $destAtelier 'Install.ps1') -Force
             powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $destAtelier 'Install.ps1') -TargetDir $virginPortable -UsePrebuilt
-            if ($LASTEXITCODE -eq 0) { throw 'Case 4 failed: self-destruction install was not blocked' }
+            if ($LASTEXITCODE -eq 0) { throw 'Case 6 failed: self-destruction install was not blocked' }
             if (-not (Test-Path -LiteralPath (Join-Path $destAtelier 'index.html') -PathType Leaf)) {
-              throw 'Case 4 failed: destination index.html destroyed on self-install attempt'
+              throw 'Case 6 failed: destination index.html destroyed on self-install attempt'
             }
 
-            # 5. Standard install directory (foobar2000.exe without portable_mode_enabled or profile/) rejected
+            # 7. Standard install directory (foobar2000.exe without portable_mode_enabled or profile/) rejected
             $stdDir = Join-Path $smokeRoot 'standard-fb2k'
             New-Item -ItemType Directory -Force -Path $stdDir | Out-Null
             Set-Content -LiteralPath (Join-Path $stdDir 'foobar2000.exe') -Value ''
             powershell -NoProfile -ExecutionPolicy Bypass -File $pkgInstall -TargetDir $stdDir -UsePrebuilt
-            if ($LASTEXITCODE -eq 0) { throw 'Case 5 failed: standard foobar2000 program directory was not rejected' }
+            if ($LASTEXITCODE -eq 0) { throw 'Case 7 failed: standard foobar2000 program directory was not rejected' }
 
-            # 6. Unrelated / invalid directory rejected
+            # 8. Unrelated / invalid directory rejected
             $randomDir = Join-Path $smokeRoot 'unrelated-dir'
             New-Item -ItemType Directory -Force -Path $randomDir | Out-Null
             powershell -NoProfile -ExecutionPolicy Bypass -File $pkgInstall -TargetDir $randomDir -UsePrebuilt
-            if ($LASTEXITCODE -eq 0) { throw 'Case 6 failed: unrelated directory was not rejected' }
+            if ($LASTEXITCODE -eq 0) { throw 'Case 8 failed: unrelated directory was not rejected' }
 
-            # 7. Unsafe -ThemeName rejected on Install.ps1 and Build_UI.ps1
+            # 9. Unsafe -ThemeName rejected on Install.ps1 and Build_UI.ps1
             powershell -NoProfile -ExecutionPolicy Bypass -File $pkgInstall -TargetDir $virginPortable -ThemeName '../escape' -UsePrebuilt
-            if ($LASTEXITCODE -eq 0) { throw 'Case 7a failed: Install.ps1 accepted unsafe -ThemeName ../escape' }
+            if ($LASTEXITCODE -eq 0) { throw 'Case 9a failed: Install.ps1 accepted unsafe -ThemeName ../escape' }
             powershell -NoProfile -ExecutionPolicy Bypass -File $buildScript -ThemeName '../escape'
-            if ($LASTEXITCODE -eq 0) { throw 'Case 7b failed: Build_UI.ps1 accepted unsafe -ThemeName ../escape' }
+            if ($LASTEXITCODE -eq 0) { throw 'Case 9b failed: Build_UI.ps1 accepted unsafe -ThemeName ../escape' }
             powershell -NoProfile -ExecutionPolicy Bypass -File $buildScript -ThemeName 'CON'
-            if ($LASTEXITCODE -eq 0) { throw 'Case 7c failed: Build_UI.ps1 accepted reserved -ThemeName CON' }
+            if ($LASTEXITCODE -eq 0) { throw 'Case 9c failed: Build_UI.ps1 accepted reserved -ThemeName CON' }
+
+            # 10. Non-interactive guard: -Interactive combined with -TargetDir or -NonInteractive never blocks (and Install.cmd passes through)
+            powershell -NoProfile -ExecutionPolicy Bypass -File $pkgInstall -Interactive -NonInteractive -TargetDir $virginPortable -UsePrebuilt
+            if ($LASTEXITCODE -ne 0) { throw "Case 10a failed: -Interactive -NonInteractive -TargetDir exited $LASTEXITCODE" }
+            $pkgCmd = (Resolve-Path 'release-pkg/Install.cmd').Path
+            & $pkgCmd -TargetDir $virginPortable -ThemeName 'cmd-smoke' -UsePrebuilt
+            if ($LASTEXITCODE -ne 0) { throw "Case 10b failed: Install.cmd unattended pass-through exited $LASTEXITCODE" }
+            if (-not (Test-Path -LiteralPath (Join-Path $virginPortable 'profile\webview-ui\cmd-smoke\index.html') -PathType Leaf)) {
+              throw 'Case 10b failed: index.html missing after Install.cmd run'
+            }
+
+            # 11. Build_UI.ps1 -PackageZip generates dist-release/atelier-v<version>-theme.zip with index.html and assets/ at root
+            $pkgVersion = (Get-Content -Raw 'ui-src/package.json' | ConvertFrom-Json).version
+            $expectedZip = Join-Path (Resolve-Path '.').Path ("dist-release\atelier-v$pkgVersion-theme.zip")
+            powershell -NoProfile -ExecutionPolicy Bypass -File $buildScript -PackageZip
+            if ($LASTEXITCODE -ne 0) { throw "Case 11 failed: Build_UI.ps1 -PackageZip exited $LASTEXITCODE" }
+            if (-not (Test-Path -LiteralPath $expectedZip -PathType Leaf)) {
+              throw "Case 11 failed: expected pure theme zip not found at $expectedZip"
+            }
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            $zipArchive = [System.IO.Compression.ZipFile]::OpenRead($expectedZip)
+            try {
+              $entryNames = @($zipArchive.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
+            } finally {
+              $zipArchive.Dispose()
+            }
+            if ($entryNames -notcontains 'index.html') {
+              throw 'Case 11 failed: index.html missing at root of pure theme zip'
+            }
+            $assetEntries = @($entryNames | Where-Object { $_ -like 'assets/*' -and (-not $_.EndsWith('/')) })
+            if ($assetEntries.Count -eq 0) {
+              throw 'Case 11 failed: no files found under assets/ in pure theme zip'
+            }
+            $unexpectedEntries = @($entryNames | Where-Object { $_ -ne 'index.html' -and $_ -notlike 'assets/*' })
+            if ($unexpectedEntries.Count -gt 0) {
+              throw ("Case 11 failed: unexpected root entries in pure theme zip: " + ($unexpectedEntries -join ', '))
+            }
 
             Write-Host 'All PowerShell smoke tests passed!'
           } finally {
@@ -204,7 +267,9 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: atelier-ui
-          path: atelier-ui.zip
+          path: |
+            atelier-ui.zip
+            dist-release/atelier-v*-theme.zip
 
   release:
     needs: build-and-test
@@ -222,5 +287,7 @@ jobs:
       - name: Create GitHub Release on tag
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
-          files: atelier-ui.zip
+          files: |
+            atelier-ui.zip
+            dist-release/atelier-v*-theme.zip
           generate_release_notes: true

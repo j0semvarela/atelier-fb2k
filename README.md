@@ -124,28 +124,37 @@ See [CHANGELOG.md](./CHANGELOG.md) for the complete version history.
 
 ## Installation
 
-### Option A — Prebuilt Release (No Node.js required)
+### Option A — Double-Click Installer (Recommended, No Node.js required)
 
-1. Download the latest `atelier-ui.zip` from [**GitHub Releases**](https://github.com/j0semvarela/atelier-fb2k/releases/latest) and extract it.
-2. Run the included installer in PowerShell (auto-detects standard `%APPDATA%\foobar2000-v2` installs):
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\Install.ps1
-   ```
-   For a **portable** foobar2000 install, pass its folder:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\Install.ps1 -TargetDir "D:\Portable\foobar2000"
-   ```
-3. In foobar2000:
-   - Open **Preferences → Display → User Interface Module** and select **WebView2 UI**.
-   - Open **Preferences → Display → WebView2 UI** and choose **`atelier`**.
-   - Restart foobar2000.
+1. Download the latest **`atelier-ui.zip`** from [**GitHub Releases**](https://github.com/j0semvarela/atelier-fb2k/releases/latest) and extract it to a temporary folder.
+2. Double-click **`Install.cmd`** (no PowerShell commands or `ExecutionPolicy` prompts required):
+   - Automatically detects a standard `%APPDATA%\foobar2000-v2` install, or opens a Windows folder picker so you can select your **portable** foobar2000 folder with the mouse.
+   - If `foo_ui_webview2` is not yet installed, shows the download link and optionally lets you pick your downloaded `.fb2k-component` file so foobar2000 installs it directly.
+   - **Smart theme slot detection:** installs into `default` on fresh setups so foobar2000 launches straight into Atelier once *WebView2 UI* is enabled. If you already have another theme in `default`, your existing `default` folder is left untouched and Atelier installs into `atelier`.
+3. Activate Atelier in foobar2000:
+   - Open **Preferences (`Ctrl + P`) → Display → User Interface Module** and select **WebView2 UI**, then restart foobar2000.
+   - If you already had another theme in `default` (so Atelier installed into `atelier`), press **`Ctrl + P` → Display → WebView2 UI** and select **`atelier`**, then press `F5` (or restart).
 
-### Option B — Build & Install From Source (Node.js 20.19+ / 22 LTS)
+### Option B — Pure Theme `.zip` (Manual / Drag-and-Drop, No Scripts)
+
+If you prefer not to run any installer script:
+
+1. Download **`atelier-v<version>-theme.zip`** from [**GitHub Releases**](https://github.com/j0semvarela/atelier-fb2k/releases/latest) (contains only `index.html` and `assets/` at the archive root).
+2. Extract its contents into `<profile>\webview-ui\default\` (or `<profile>\webview-ui\atelier\` to keep an existing `default` theme).
+3. In foobar2000, enable **WebView2 UI** under **Preferences (`Ctrl + P`) → Display → User Interface Module**. If you extracted to `atelier`, press **`Ctrl + P` → Display → WebView2 UI** and select **`atelier`**.
+
+### Option C — CLI / Build From Source (Node.js 20.19+ / 22 LTS)
 
 ```powershell
 git clone https://github.com/j0semvarela/atelier-fb2k.git
 cd atelier-fb2k
-powershell -ExecutionPolicy Bypass -File .\Install.ps1
+
+# Interactive double-click launcher (also works from terminal)
+.\Install.cmd
+
+# Or unattended CLI install (portable or explicit theme folder)
+powershell -ExecutionPolicy Bypass -File .\Install.ps1 -TargetDir "D:\Portable\foobar2000"
+powershell -ExecutionPolicy Bypass -File .\Install.ps1 -TargetDir "$env:APPDATA\foobar2000-v2" -ThemeName "atelier"
 ```
 
 ---
@@ -185,6 +194,9 @@ powershell -ExecutionPolicy Bypass -File .\Build_UI.ps1
 
 # Build directly into a custom foobar2000 profile folder
 powershell -ExecutionPolicy Bypass -File .\Build_UI.ps1 -OutDir "$env:APPDATA\foobar2000-v2\webview-ui\atelier"
+
+# Package a pure theme .zip (dist-release/atelier-v<version>-theme.zip)
+powershell -ExecutionPolicy Bypass -File .\Build_UI.ps1 -PackageZip
 ```
 
 ### Project Layout
@@ -199,8 +211,9 @@ ui-src/
     styles/           # Feature-scoped stylesheets bundled via app.css (base, sidebar, library, now-playing, modals)
     utils/            # Pure DSP primitives, forensic audit core & Web Worker, GPU ambient thumb cache, Canvas 2D & PNG export
     __tests__/        # Vitest + Testing Library (RTL, jest-dom, user-event) suites covering pure DSP, hooks, Hook↔UI integration & critical components with per-file V8 coverage thresholds
-Build_UI.ps1          # Local dev / CI build helper
-Install.ps1           # Hardened 1-command installer for standard & portable foobar2000
+Build_UI.ps1          # Local dev, CI build & pure theme .zip packager
+Install.cmd           # Double-click Windows installer launcher (invokes Install.ps1 -Interactive)
+Install.ps1           # Hardened atomic installer for standard & portable foobar2000 (PS 5.1 & PS 7)
 ```
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for architecture rules, coding standards, and PR guidelines.
@@ -210,7 +223,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for architecture rules, coding standard
 ## Troubleshooting
 
 - **Blank window or WebView2 prompt on launch:** Ensure **Microsoft Edge WebView2 Runtime** (Evergreen x64) is installed and that you are running **foobar2000 v2.x 64-bit** with **`foo_ui_webview2` v2.2.0+** installed under `Preferences → Components`.
-- **Theme not listed in WebView2 UI preferences:** Verify `atelier/index.html` and `atelier/assets/` exist inside `<profile>\webview-ui\atelier\` (or re-run `Install.ps1 -TargetDir "<your-foobar-folder>"`).
+- **Theme not listed in WebView2 UI preferences:** Verify `index.html` and `assets/` exist inside `<profile>\webview-ui\default\` or `<profile>\webview-ui\atelier\` (or re-run `Install.cmd` / `Install.ps1 -TargetDir "<your-foobar-folder>"`). If you already had another theme in `default`, press **`Ctrl + P` → Display → WebView2 UI** and select **`atelier`**.
 - **WASAPI Exclusive / ASIO reports device in use:** Exclusive output drivers lock the hardware DAC exclusively to foobar2000; close other exclusive audio apps or switch output endpoints from the Audio Console / Output Device popover.
 - **Reloading or inspecting the UI:** Press `F5` inside foobar2000 to reload Atelier after rebuilding, or open WebView2 DevTools (`F12` when enabled in `foo_ui_webview2` preferences) to inspect console logs.
 

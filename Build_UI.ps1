@@ -7,12 +7,14 @@
   .\Build_UI.ps1
   .\Build_UI.ps1 -Install
   .\Build_UI.ps1 -DistOnly
+  .\Build_UI.ps1 -PackageZip
   .\Build_UI.ps1 -OutDir "$env:APPDATA\foobar2000-v2\webview-ui\atelier"
 #>
 [CmdletBinding()]
 param(
     [switch]$Install,
     [switch]$DistOnly,
+    [switch]$PackageZip,
     [string]$OutDir = '',
     [string]$ThemeName = 'atelier'
 )
@@ -65,6 +67,8 @@ if ($DistOnly) {
     ) {
         throw "Refusing to use repository root or ui-src directory as -OutDir: $ResolvedOutDir"
     }
+} elseif ($PackageZip) {
+    $ResolvedOutDir = [System.IO.Path]::GetFullPath((Join-Path $UiSrcDir 'dist'))
 } elseif (Test-Path -LiteralPath $PortableProfile -PathType Container) {
     $WebViewRoot = [System.IO.Path]::GetFullPath((Join-Path $PortableProfile 'webview-ui'))
     $ResolvedOutDir = [System.IO.Path]::GetFullPath((Join-Path $WebViewRoot $ThemeName))
@@ -170,11 +174,61 @@ try {
     }
 }
 
+$PackagedZipPath = $null
+if ($PackageZip) {
+    $PackageJsonPath = Join-Path $UiSrcDir 'package.json'
+    if (-not (Test-Path -LiteralPath $PackageJsonPath -PathType Leaf)) {
+        throw "Cannot package theme zip: missing $PackageJsonPath"
+    }
+    $PackageMeta = Get-Content -LiteralPath $PackageJsonPath -Raw | ConvertFrom-Json
+    $Version = [string]$PackageMeta.version
+    if ([string]::IsNullOrWhiteSpace($Version) -or $Version -notmatch '^[0-9A-Za-z._-]+$') {
+        throw "Invalid version '$Version' in $PackageJsonPath"
+    }
+
+    $ReleaseDir = Join-Path $RootDir 'dist-release'
+    New-Item -ItemType Directory -Force -Path $ReleaseDir | Out-Null
+
+    $PackagedZipPath = Join-Path $ReleaseDir ("atelier-v$Version-theme.zip")
+    $ZipStageDir = Join-Path $ReleaseDir (".zip-stage-$RunId")
+    New-Item -ItemType Directory -Force -Path $ZipStageDir | Out-Null
+    try {
+        Copy-Item -LiteralPath (Join-Path $ResolvedOutDir 'index.html') -Destination (Join-Path $ZipStageDir 'index.html') -Force
+        Copy-Item -LiteralPath (Join-Path $ResolvedOutDir 'assets') -Destination (Join-Path $ZipStageDir 'assets') -Recurse -Force
+
+        if (Test-Path -LiteralPath $PackagedZipPath) {
+            Remove-Item -LiteralPath $PackagedZipPath -Force
+        }
+        $prevProgress = $ProgressPreference
+        $ProgressPreference = 'SilentlyContinue'
+        try {
+            Compress-Archive -Path @(
+                (Join-Path $ZipStageDir 'index.html'),
+                (Join-Path $ZipStageDir 'assets')
+            ) -DestinationPath $PackagedZipPath -CompressionLevel Optimal -Force
+        } finally {
+            $ProgressPreference = $prevProgress
+        }
+    } finally {
+        if (Test-Path -LiteralPath $ZipStageDir) {
+            Remove-Item -LiteralPath $ZipStageDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    if (-not (Test-Path -LiteralPath $PackagedZipPath -PathType Leaf)) {
+        throw "Failed to create theme zip archive at: $PackagedZipPath"
+    }
+}
+
 Write-Host ''
 Write-Host 'Atelier UI built successfully:' -ForegroundColor Green
 Write-Host "  $ResolvedOutDir"
+if ($PackagedZipPath) {
+    Write-Host 'Pure theme zip packaged at:' -ForegroundColor Green
+    Write-Host "  $PackagedZipPath"
+}
 if ($ResolvedOutDir -like '*webview-ui*') {
     Write-Host 'Tip: If foobar2000 is already running, press F5 to reload.' -ForegroundColor DarkGray
 } else {
-    Write-Host 'Tip: Run .\Install.ps1 to install Atelier into your foobar2000 profile.' -ForegroundColor DarkGray
+    Write-Host 'Tip: Run .\Install.cmd or .\Install.ps1 to install Atelier into your foobar2000 profile.' -ForegroundColor DarkGray
 }

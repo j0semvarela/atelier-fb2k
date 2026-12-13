@@ -1,22 +1,33 @@
 ﻿<#
 .SYNOPSIS
-  Installs Atelier UI into your foobar2000 WebView2 themes directory in one command.
+  Installs Atelier UI into your foobar2000 WebView2 themes directory in one step.
   Auto-detects standard (%APPDATA%\foobar2000-v2) and portable foobar2000 installations.
   Works from either a GitHub clone (builds via Node.js) or a prebuilt Release archive (no Node.js required).
 .EXAMPLE
   .\Install.ps1
+  .\Install.ps1 -Interactive
   .\Install.ps1 -TargetDir "D:\Portable\foobar2000"
-  .\Install.ps1 -TargetDir "$env:APPDATA\foobar2000-v2"
+  .\Install.ps1 -TargetDir "$env:APPDATA\foobar2000-v2" -ThemeName "atelier"
 #>
 [CmdletBinding()]
 param(
     [string]$TargetDir = '',
-    [string]$ThemeName = 'atelier',
-    [switch]$UsePrebuilt
+    [string]$ThemeName = '',
+    [switch]$UsePrebuilt,
+    [switch]$Interactive,
+    [switch]$NonInteractive
 )
 
 $ErrorActionPreference = 'Stop'
 $RootDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+
+$IsInteractiveMode = (
+    $Interactive.IsPresent -and
+    (-not $NonInteractive.IsPresent) -and
+    ([string]::IsNullOrWhiteSpace($TargetDir)) -and
+    ($env:CI -ne 'true') -and
+    ([Environment]::UserInteractive)
+)
 
 function Assert-ValidThemeName {
     param([string]$Name)
@@ -168,20 +179,229 @@ function Assert-ValidBuiltBundle {
     }
 }
 
-Assert-ValidThemeName -Name $ThemeName
+function Select-FolderInteractive {
+    param(
+        [string]$Description = 'Select your foobar2000 portable folder (or profile folder)',
+        [string]$InitialDirectory = ''
+    )
+
+    $selectedPath = $null
+    $usedGui = $false
+
+    try {
+        if ([System.Threading.Thread]::CurrentThread.ApartmentState -eq [System.Threading.ApartmentState]::STA) {
+            Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+            [System.Windows.Forms.Application]::EnableVisualStyles()
+
+            $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+            try {
+                $dialog.Description = $Description
+                $dialog.ShowNewFolderButton = $false
+                if ($InitialDirectory -and (Test-Path -LiteralPath $InitialDirectory -PathType Container)) {
+                    $dialog.SelectedPath = $InitialDirectory
+                }
+
+                $owner = New-Object System.Windows.Forms.Form
+                try {
+                    $owner.TopMost = $true
+                    $owner.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+                    $owner.Width = 0
+                    $owner.Height = 0
+                    $owner.ShowInTaskbar = $false
+                    $result = $dialog.ShowDialog($owner)
+                } finally {
+                    $owner.Dispose()
+                }
+
+                $usedGui = $true
+                if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
+                    $selectedPath = $dialog.SelectedPath
+                } else {
+                    return $null
+                }
+            } finally {
+                $dialog.Dispose()
+            }
+        }
+    } catch {
+        $usedGui = $false
+    }
+
+    if (-not $usedGui) {
+        Write-Host 'Visual folder picker is unavailable in this environment.' -ForegroundColor Yellow
+        $typed = Read-Host 'Enter the path to your foobar2000 folder (portable root or profile folder)'
+        if (-not [string]::IsNullOrWhiteSpace($typed)) {
+            $selectedPath = $typed.Trim().Trim('"')
+        }
+    }
+
+    return $selectedPath
+}
+
+function Resolve-InteractiveTargetDir {
+    $standardProfile = $null
+    if ($env:APPDATA) {
+        $v2Profile = Join-Path $env:APPDATA 'foobar2000-v2'
+        $v1Profile = Join-Path $env:APPDATA 'foobar2000'
+        if (Test-Path -LiteralPath $v2Profile -PathType Container) {
+            $standardProfile = $v2Profile
+        } elseif (Test-Path -LiteralPath $v1Profile -PathType Container) {
+            $standardProfile = $v1Profile
+        }
+    }
+
+    if ($standardProfile) {
+        Write-Host ''
+        Write-Host 'Detected standard foobar2000 profile:' -ForegroundColor Cyan
+        Write-Host "  $standardProfile"
+        Write-Host ''
+        Write-Host '  [1] Install into the detected standard profile (Recommended)'
+        Write-Host '  [2] Choose another folder (e.g. portable foobar2000)'
+        $choice = Read-Host 'Select an option [1/2] (press Enter for 1)'
+        if ([string]::IsNullOrWhiteSpace($choice) -or $choice.Trim() -eq '1') {
+            return $standardProfile
+        }
+        if ($choice.Trim() -ne '2') {
+            throw "Invalid selection '$choice'. Please enter 1 or 2."
+        }
+    } else {
+        Write-Host ''
+        Write-Host 'No standard foobar2000 profile was detected in %APPDATA%.' -ForegroundColor Yellow
+        Write-Host 'Please select your portable foobar2000 folder (or profile folder)...' -ForegroundColor Cyan
+    }
+
+    $picked = Select-FolderInteractive -Description 'Select your foobar2000 portable folder (containing foobar2000.exe) or profile folder'
+    if ([string]::IsNullOrWhiteSpace($picked)) {
+        throw 'Installation cancelled: no foobar2000 folder was selected.'
+    }
+
+    return $picked
+}
+
+function Find-FoobarExecutable {
+    param([string]$ProfileRoot)
+
+    $candidates = @()
+    if ($ProfileRoot) {
+        $parentDir = Split-Path -Parent $ProfileRoot
+        if ($parentDir) {
+            $candidates += (Join-Path $parentDir 'foobar2000.exe')
+        }
+    }
+    if ($env:ProgramFiles) {
+        $candidates += (Join-Path $env:ProgramFiles 'foobar2000\foobar2000.exe')
+    }
+    if (${env:ProgramFiles(x86)}) {
+        $candidates += (Join-Path ${env:ProgramFiles(x86)} 'foobar2000\foobar2000.exe')
+    }
+
+    foreach ($exe in $candidates) {
+        if ($exe -and (Test-Path -LiteralPath $exe -PathType Leaf)) {
+            return $exe
+        }
+    }
+
+    $cmd = Get-Command 'foobar2000.exe' -ErrorAction SilentlyContinue
+    if ($cmd -and $cmd.Source -and (Test-Path -LiteralPath $cmd.Source -PathType Leaf)) {
+        return $cmd.Source
+    }
+
+    return $null
+}
+
+function Select-ComponentFileInteractive {
+    $selectedFile = $null
+    $usedGui = $false
+
+    try {
+        if ([System.Threading.Thread]::CurrentThread.ApartmentState -eq [System.Threading.ApartmentState]::STA) {
+            Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+            [System.Windows.Forms.Application]::EnableVisualStyles()
+
+            $dialog = New-Object System.Windows.Forms.OpenFileDialog
+            try {
+                $dialog.Title = 'Select downloaded foo_ui_webview2 (.fb2k-component)'
+                $dialog.Filter = 'foobar2000 Component (*.fb2k-component)|*.fb2k-component|All Files (*.*)|*.*'
+                $dialog.CheckFileExists = $true
+                $dialog.Multiselect = $false
+                if ($env:USERPROFILE) {
+                    $downloadsDir = Join-Path $env:USERPROFILE 'Downloads'
+                    if (Test-Path -LiteralPath $downloadsDir -PathType Container) {
+                        $dialog.InitialDirectory = $downloadsDir
+                    }
+                }
+
+                $owner = New-Object System.Windows.Forms.Form
+                try {
+                    $owner.TopMost = $true
+                    $owner.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+                    $owner.Width = 0
+                    $owner.Height = 0
+                    $owner.ShowInTaskbar = $false
+                    $result = $dialog.ShowDialog($owner)
+                } finally {
+                    $owner.Dispose()
+                }
+
+                $usedGui = $true
+                if ($result -eq [System.Windows.Forms.DialogResult]::OK) {
+                    $selectedFile = $dialog.FileName
+                } else {
+                    return $null
+                }
+            } finally {
+                $dialog.Dispose()
+            }
+        }
+    } catch {
+        $usedGui = $false
+    }
+
+    if (-not $usedGui) {
+        Write-Host 'Visual file picker is unavailable in this environment.' -ForegroundColor Yellow
+        $typed = Read-Host 'Enter full path to the downloaded .fb2k-component file (or press Enter to skip)'
+        if (-not [string]::IsNullOrWhiteSpace($typed)) {
+            $selectedFile = $typed.Trim().Trim('"')
+        }
+    }
+
+    return $selectedFile
+}
+
+$ExplicitTheme = $PSBoundParameters.ContainsKey('ThemeName')
+if ($ExplicitTheme) {
+    Assert-ValidThemeName -Name $ThemeName
+}
 
 Write-Host '=== Atelier for foobar2000 — Installer ===' -ForegroundColor Cyan
+
+if ($IsInteractiveMode) {
+    $TargetDir = Resolve-InteractiveTargetDir
+}
 
 $ProfileDir = Resolve-FoobarProfileDir -InputPath $TargetDir
 if ((Split-Path -Leaf $ProfileDir) -ieq 'webview-ui') {
     $WebViewRoot = $ProfileDir
-    $DestDir = Join-Path $WebViewRoot $ThemeName
     $ProfileRoot = Split-Path -Parent $ProfileDir
 } else {
     $WebViewRoot = Join-Path $ProfileDir 'webview-ui'
-    $DestDir = Join-Path $WebViewRoot $ThemeName
     $ProfileRoot = $ProfileDir
 }
+
+$ThemeSelectionMode = 'explicit'
+if (-not $ExplicitTheme) {
+    $DefaultIndexPath = Join-Path (Join-Path $WebViewRoot 'default') 'index.html'
+    if (-not (Test-Path -LiteralPath $DefaultIndexPath -PathType Leaf)) {
+        $ThemeName = 'default'
+        $ThemeSelectionMode = 'auto-default'
+    } else {
+        $ThemeName = 'atelier'
+        $ThemeSelectionMode = 'auto-atelier'
+    }
+    Assert-ValidThemeName -Name $ThemeName
+}
+
+$DestDir = Join-Path $WebViewRoot $ThemeName
 
 $ResolvedWebViewRoot = [System.IO.Path]::GetFullPath($WebViewRoot)
 $ResolvedDestDir = [System.IO.Path]::GetFullPath($DestDir)
@@ -316,9 +536,51 @@ if (-not $WebViewInstalled) {
     Write-Host 'Download the latest release from: https://github.com/NereaFantasia/foo_ui_webview2/releases' -ForegroundColor Yellow
     Write-Host 'Install it via foobar2000 -> Preferences -> Components -> Install...' -ForegroundColor Yellow
     Write-Host ''
+
+    if ($IsInteractiveMode) {
+        $installComp = Read-Host 'Already downloaded a foo_ui_webview2 .fb2k-component file to install now? [y/N]'
+        if ($installComp -match '^(y|yes)$') {
+            $componentPath = Select-ComponentFileInteractive
+            if (-not [string]::IsNullOrWhiteSpace($componentPath)) {
+                if (
+                    (Test-Path -LiteralPath $componentPath -PathType Leaf) -and
+                    $componentPath.EndsWith('.fb2k-component', [System.StringComparison]::OrdinalIgnoreCase)
+                ) {
+                    $foobarExe = Find-FoobarExecutable -ProfileRoot $ProfileRoot
+                    if ($foobarExe) {
+                        Write-Host "Launching foobar2000 to install component: $componentPath" -ForegroundColor Cyan
+                        Start-Process -FilePath $foobarExe -ArgumentList ('"' + $componentPath + '"')
+                        Write-Host 'Confirm the component installation dialog inside foobar2000 and restart it when prompted.' -ForegroundColor Green
+                    } else {
+                        Write-Host 'Could not locate foobar2000.exe automatically.' -ForegroundColor Yellow
+                        Write-Host "Please double-click '$componentPath' or install it via Preferences -> Components -> Install..." -ForegroundColor Yellow
+                    }
+                } else {
+                    Write-Host "Skipped: '$componentPath' is not an existing .fb2k-component file." -ForegroundColor Yellow
+                }
+            }
+            Write-Host ''
+        }
+    }
 }
 
 Write-Host 'Next steps in foobar2000:' -ForegroundColor Cyan
-Write-Host '  1. Open Preferences -> Display -> User Interface Module -> WebView2 UI'
-Write-Host "  2. In Preferences -> Display -> WebView2 UI, select theme folder: $ThemeName"
-Write-Host '  3. Restart foobar2000 (or press F5 if already active).'
+if ($ThemeSelectionMode -eq 'auto-default') {
+    Write-Host '  Atelier was installed as the default WebView2 UI theme (no prior default theme detected).' -ForegroundColor Gray
+    Write-Host '  1. Open Preferences (Ctrl + P) → Display → User Interface Module → WebView2 UI'
+    Write-Host '  2. Restart foobar2000 — Atelier will open automatically (or press F5 if already active).'
+} elseif ($ThemeSelectionMode -eq 'auto-atelier') {
+    Write-Host '  An existing "default" theme was detected and left untouched.' -ForegroundColor Yellow
+    Write-Host '  1. Open Preferences (Ctrl + P) → Display → User Interface Module → WebView2 UI'
+    Write-Host '  2. Press Ctrl + P → Display → WebView2 UI → select "atelier"' -ForegroundColor Green
+    Write-Host '  3. Restart foobar2000 (or press F5 if already active).'
+} else {
+    Write-Host '  1. Open Preferences (Ctrl + P) → Display → User Interface Module → WebView2 UI'
+    Write-Host "  2. Press Ctrl + P → Display → WebView2 UI → select `"$ThemeName`""
+    Write-Host '  3. Restart foobar2000 (or press F5 if already active).'
+}
+
+if ($IsInteractiveMode) {
+    Write-Host ''
+    Read-Host 'Press Enter to close...' | Out-Null
+}
