@@ -86,7 +86,9 @@
   text-align: left;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .sidebar-nav-row:hover {
@@ -165,7 +167,9 @@
   font-weight: 600;
   letter-spacing: -0.01em;
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .sidebar-cat-trigger:hover,
@@ -195,7 +199,9 @@
 .sidebar-cat-chevron {
   flex-shrink: 0;
   color: rgba(255, 255, 255, 0.42);
-  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), color 0.14s ease;
+  transition:
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    color 0.14s ease;
 }
 
 .sidebar-cat-trigger.is-open .sidebar-cat-chevron {
@@ -236,7 +242,9 @@
   font-weight: 500;
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .sidebar-cat-option:hover {
@@ -298,7 +306,9 @@
   font-weight: 500;
   color: rgba(255, 255, 255, 0.52);
   cursor: pointer;
-  transition: color 0.14s ease, background-color 0.14s ease;
+  transition:
+    color 0.14s ease,
+    background-color 0.14s ease;
 }
 
 .sidebar-reset-link:hover {
@@ -317,7 +327,9 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.38);
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .sidebar-search-toggle:hover,
@@ -345,6 +357,11 @@
 
 .sidebar-search:focus-within {
   background: rgba(255, 255, 255, 0.1);
+}
+
+.sidebar-search:has(input:focus-visible) {
+  outline: 2px solid rgba(255, 255, 255, 0.72);
+  outline-offset: -2px;
 }
 
 .sidebar-search-icon {
@@ -424,7 +441,9 @@
   border-radius: 7px;
   cursor: pointer;
   contain: layout style paint;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .sidebar-item.is-artist-row {
@@ -437,6 +456,10 @@
 
 .sidebar-item:hover {
   background: rgba(255, 255, 255, 0.042);
+}
+
+.sidebar-item:focus-visible {
+  outline-offset: -2px;
 }
 
 .sidebar-item.is-selected {
@@ -479,7 +502,9 @@
   background: rgba(255, 255, 255, 0.22);
   flex-shrink: 0;
   margin-left: 3px;
-  transition: background-color 0.14s ease, box-shadow 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    box-shadow 0.14s ease;
 }
 
 .sidebar-item:hover .sidebar-genre-dot {

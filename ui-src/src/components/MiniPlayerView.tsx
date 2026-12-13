@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import fb from 'foo-webview-sdk';
 import {
   Maximize2,
   Pause,
@@ -12,8 +11,19 @@ import {
 } from 'lucide-react';
 import { usePlayback } from '@/hooks/usePlayback';
 import { usePlaybackTime } from '@/services/playbackClock';
+import { isHostAvailable } from '@/services/fbActions';
+import {
+  closeWindow,
+  focusWindow,
+  setWindowCornerPreference,
+  setWindowDarkMode,
+  setWindowMinSize,
+  setWindowSize,
+  startWindowDrag,
+} from '@/services/windowsIntegration';
 import { CoverArt } from '@/components/CoverArt';
-import { stepVolume, VolumeIcon } from '@/components/VolumeControls';
+import { VolumeIcon } from '@/components/VolumeControls';
+import { stepVolume, useVolumeState } from '@/services/volumeStore';
 import {
   getStoredMiniMode,
   MINI_MIN_SIZE,
@@ -24,40 +34,39 @@ import {
 } from '@/services/miniPlayerLayout';
 import { formatDuration } from '@/utils/format';
 import { clamp, clamp01 } from '@/utils/math';
+import { useAmbientThumbUrl } from '@/utils/ambientThumb';
 
 export const MiniPlayerView: React.FC = () => {
   const player = usePlayback(0);
   const { position, duration } = usePlaybackTime();
   const { playback, coverUrl } = player;
+  const volumeState = useVolumeState();
 
   const [mode, setMode] = useState<MiniMode>(getStoredMiniMode);
+  const bgThumbUrl = useAmbientThumbUrl(mode === 'horizontal' ? coverUrl : null);
   const [volToast, setVolToast] = useState<string | null>(null);
   const volTimerRef = useRef<number | null>(null);
   const resizeSeqRef = useRef(0);
 
   const applyWindowSizeForMode = useCallback(async (targetMode: MiniMode) => {
-    if (!fb.isAvailable()) return;
+    if (!isHostAvailable()) return;
     const seq = ++resizeSeqRef.current;
     const scale = await resolveHostDpiScale();
     if (seq !== resizeSeqRef.current) return;
 
     const { w, h } = MINI_MODE_DIMS[targetMode];
-    try {
-      await fb.ui.setMinSize(
-        Math.round(MINI_MIN_SIZE.w * scale),
-        Math.round(MINI_MIN_SIZE.h * scale),
-      );
-      if (seq !== resizeSeqRef.current) return;
-      await fb.ui.setSize(Math.round(w * scale), Math.round(h * scale));
-    } catch {
-      // Non-fatal
-    }
+    await setWindowMinSize(
+      Math.round(MINI_MIN_SIZE.w * scale),
+      Math.round(MINI_MIN_SIZE.h * scale),
+    );
+    if (seq !== resizeSeqRef.current) return;
+    await setWindowSize(Math.round(w * scale), Math.round(h * scale));
   }, []);
 
   useEffect(() => {
-    if (!fb.isAvailable()) return;
-    void fb.ui.setDarkMode(true).catch(() => {});
-    void fb.ui.setCornerPreference('round').catch(() => {});
+    if (!isHostAvailable()) return;
+    void setWindowDarkMode(true);
+    void setWindowCornerPreference('round');
     void applyWindowSizeForMode(mode);
   }, [applyWindowSizeForMode, mode]);
 
@@ -80,11 +89,11 @@ export const MiniPlayerView: React.FC = () => {
     if (e.button !== 0) return;
     const target = e.target as HTMLElement;
     if (target.closest('button') || target.closest('[data-no-drag="true"]')) return;
-    if (fb.isAvailable()) void fb.ui.startDrag();
+    void startWindowDrag();
   };
 
   const handleWheelVolume = (e: React.WheelEvent<HTMLDivElement>) => {
-    const next = stepVolume(playback, player.setVolume, e.deltaY < 0 ? 2 : -2);
+    const next = stepVolume(volumeState, player.setVolume, e.deltaY < 0 ? 2 : -2);
 
     setVolToast(next === 0 ? 'Muted' : next >= 100 ? '0.00 dB' : `${next}%`);
     if (volTimerRef.current !== null) window.clearTimeout(volTimerRef.current);
@@ -125,7 +134,11 @@ export const MiniPlayerView: React.FC = () => {
         className="mini-icon-btn"
         onMouseDown={(e) => e.preventDefault()}
         onClick={toggleMode}
-        title={mode === 'horizontal' ? 'Switch to Square Cover Mode' : 'Switch to Compact Horizontal Mode'}
+        title={
+          mode === 'horizontal'
+            ? 'Switch to Square Cover Mode'
+            : 'Switch to Compact Horizontal Mode'
+        }
         aria-label="Toggle Mini Player layout"
       >
         {mode === 'horizontal' ? (
@@ -138,7 +151,7 @@ export const MiniPlayerView: React.FC = () => {
         type="button"
         className="mini-icon-btn"
         onMouseDown={(e) => e.preventDefault()}
-        onClick={() => fb.isAvailable() && void fb.ui.focus('main')}
+        onClick={() => void focusWindow('main')}
         title="Return to main window"
         aria-label="Open main window"
       >
@@ -148,7 +161,7 @@ export const MiniPlayerView: React.FC = () => {
         type="button"
         className="mini-icon-btn is-close"
         onMouseDown={(e) => e.preventDefault()}
-        onClick={() => fb.isAvailable() && void fb.ui.close()}
+        onClick={() => void closeWindow()}
         title="Close Mini Player"
         aria-label="Close Mini Player"
       >
@@ -161,7 +174,7 @@ export const MiniPlayerView: React.FC = () => {
     <div aria-live="polite">
       {volToast && (
         <div className="mini-vol-toast">
-          <VolumeIcon isMuted={playback.isMuted} volume={playback.volume} size={12} />
+          <VolumeIcon isMuted={volumeState.isMuted} volume={volumeState.volume} size={12} />
           <span>{volToast}</span>
         </div>
       )}
@@ -270,14 +283,9 @@ export const MiniPlayerView: React.FC = () => {
       onMouseDown={handleDragMouseDown}
       onWheel={handleWheelVolume}
     >
-      {/* Real blurred album artwork backdrop matching Now Playing */}
-      {coverUrl && (
-        <img
-          src={coverUrl}
-          alt=""
-          aria-hidden="true"
-          className="mini-bg-art"
-        />
+      {/* Pre-blurred 96x96 ambient artwork backdrop matching Now Playing */}
+      {bgThumbUrl && (
+        <img src={bgThumbUrl} alt="" aria-hidden="true" className="mini-bg-art" decoding="async" />
       )}
       <div className="mini-bg-scrim" aria-hidden="true" />
 
@@ -287,8 +295,9 @@ export const MiniPlayerView: React.FC = () => {
           className="mini-cover-btn"
           data-no-drag="true"
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => fb.isAvailable() && void fb.ui.focus('main')}
+          onClick={() => void focusWindow('main')}
           title="Open main window"
+          aria-label="Open main window"
         >
           <CoverArt
             src={coverUrl}

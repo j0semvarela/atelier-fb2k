@@ -203,7 +203,11 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
 
           {engine.rgSourceMode !== 'none' && (
             <div className="engine-rg-details">
-              <div className="engine-inline-choices" role="radiogroup" aria-label="ReplayGain processing">
+              <div
+                className="engine-inline-choices"
+                role="radiogroup"
+                aria-label="ReplayGain processing"
+              >
                 {RG_PROC_OPTIONS.map((opt) => (
                   <button
                     key={opt.value}
@@ -292,7 +296,8 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
 
               {isTrackRgUntagged && (
                 <div className="engine-empty-note">
-                  This track has no ReplayGain tags (0.00 dB pass-through) — click Scan above or adjust Preamp without RG.
+                  This track has no ReplayGain tags (0.00 dB pass-through) — click Scan above or
+                  adjust Preamp without RG.
                 </div>
               )}
             </div>
@@ -349,7 +354,9 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
 
           {engine.dsps.length === 0 ? (
             <div className="engine-empty-note">
-              Bypassed — signal passes directly without DSP processing
+              {engine.failedDomains.includes('dsp')
+                ? 'Unable to read active DSP chain from foobar2000'
+                : 'Bypassed — signal passes directly without DSP processing'}
             </div>
           ) : (
             <div className="engine-dsp-rack">
@@ -424,7 +431,11 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
               )}
               <div className="engine-add-list">
                 {engine.availableDsps.length === 0 ? (
-                  <div className="engine-empty-note">Loading installed DSP processors…</div>
+                  <div className="engine-empty-note">
+                    {engine.failedDomains.includes('dsp-available')
+                      ? 'Unable to load installed DSP processors'
+                      : 'Loading installed DSP processors…'}
+                  </div>
                 ) : filteredAvailableDsps.length === 0 ? (
                   <div className="engine-empty-note">No DSP matching “{dspQuery}”</div>
                 ) : (
@@ -460,9 +471,7 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => onApplyPreset(p.index, p.name)}
                   >
-                    <span className="engine-preset-check">
-                      {p.active && <Check size={13} />}
-                    </span>
+                    <span className="engine-preset-check">{p.active && <Check size={13} />}</span>
                     <span className="engine-preset-name">{p.name}</span>
                   </button>
                 ))}

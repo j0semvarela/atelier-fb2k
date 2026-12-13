@@ -12,12 +12,15 @@ import {
 } from 'lucide-react';
 import { CoverArt } from '@/components/CoverArt';
 import { useDismissable } from '@/hooks/useDismissable';
+import { useAmbientThumbUrl } from '@/utils/ambientThumb';
 import { formatTotalDuration } from '@/utils/format';
 
 interface PlaylistHeroProps {
   playlist: PlaylistInfo;
   isLibAuto: boolean;
   trackCount: number;
+  totalTrackCount?: number;
+  activeSearchQuery?: string;
   totalSec: number;
   collagePaths: string[];
   leadCoverUrl: string | null;
@@ -28,6 +31,7 @@ interface PlaylistHeroProps {
   onDuplicate: (pl: PlaylistInfo) => Promise<void>;
   onDelete: (pl: PlaylistInfo) => Promise<void>;
   onLayoutChange?: () => void;
+  heroRef?: React.RefObject<HTMLElement | null>;
 }
 
 export const PlaylistHero: React.FC<PlaylistHeroProps> = React.memo(
@@ -35,6 +39,8 @@ export const PlaylistHero: React.FC<PlaylistHeroProps> = React.memo(
     playlist,
     isLibAuto,
     trackCount,
+    totalTrackCount,
+    activeSearchQuery = '',
     totalSec,
     collagePaths,
     leadCoverUrl,
@@ -45,11 +51,14 @@ export const PlaylistHero: React.FC<PlaylistHeroProps> = React.memo(
     onDuplicate,
     onDelete,
     onLayoutChange,
+    heroRef,
   }) => {
     const [isRenaming, setIsRenaming] = useState(false);
     const [renameValue, setRenameValue] = useState('');
     const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
     const actionsMenuRef = useRef<HTMLDivElement>(null);
+    const resolvedTotalTrackCount = totalTrackCount ?? trackCount;
+    const trimmedSearchQuery = activeSearchQuery.trim();
 
     useDismissable(actionsMenuOpen, actionsMenuRef, () => setActionsMenuOpen(false));
 
@@ -60,7 +69,7 @@ export const PlaylistHero: React.FC<PlaylistHeroProps> = React.memo(
 
     useEffect(() => {
       onLayoutChange?.();
-    }, [isRenaming, onLayoutChange]);
+    }, [isRenaming, trimmedSearchQuery, trackCount, resolvedTotalTrackCount, onLayoutChange]);
 
     const handleCommitRename = async () => {
       const trimmed = renameValue.trim();
@@ -70,13 +79,20 @@ export const PlaylistHero: React.FC<PlaylistHeroProps> = React.memo(
       }
     };
 
+    const glowThumbUrl = useAmbientThumbUrl(leadCoverUrl);
     const isMosaic = collagePaths.length >= 4;
 
     return (
-      <header className="pl-hero">
+      <header ref={heroRef} className="pl-hero">
         <div className="pl-hero-art-wrap">
-          {leadCoverUrl && (
-            <img src={leadCoverUrl} alt="" className="pl-hero-art-glow" aria-hidden="true" />
+          {glowThumbUrl && (
+            <img
+              src={glowThumbUrl}
+              alt=""
+              className="pl-hero-art-glow"
+              aria-hidden="true"
+              decoding="async"
+            />
           )}
           {isMosaic ? (
             <div className="pl-mosaic-frame" aria-label={playlist.name}>
@@ -126,6 +142,7 @@ export const PlaylistHero: React.FC<PlaylistHeroProps> = React.memo(
             <input
               type="text"
               className="pl-hero-rename-input"
+              aria-label="Rename playlist"
               value={renameValue}
               autoFocus
               onChange={(e) => setRenameValue(e.target.value)}
@@ -141,9 +158,19 @@ export const PlaylistHero: React.FC<PlaylistHeroProps> = React.memo(
           )}
 
           <div className="pl-hero-stats">
-            <span>
-              {trackCount.toLocaleString()} {trackCount === 1 ? 'track' : 'tracks'}
-            </span>
+            {trimmedSearchQuery ? (
+              <>
+                <span>
+                  {trackCount.toLocaleString()} of {resolvedTotalTrackCount.toLocaleString()} tracks
+                </span>
+                <span className="pl-hero-dot">·</span>
+                <span>Filtered by &quot;{trimmedSearchQuery}&quot;</span>
+              </>
+            ) : (
+              <span>
+                {trackCount.toLocaleString()} {trackCount === 1 ? 'track' : 'tracks'}
+              </span>
+            )}
             {totalSec > 0 && (
               <>
                 <span className="pl-hero-dot">·</span>
@@ -187,6 +214,8 @@ export const PlaylistHero: React.FC<PlaylistHeroProps> = React.memo(
                   onClick={() => setActionsMenuOpen((v) => !v)}
                   title="Playlist options"
                   aria-label="Playlist options"
+                  aria-haspopup="menu"
+                  aria-expanded={actionsMenuOpen}
                 >
                   <MoreHorizontal size={16} />
                 </button>

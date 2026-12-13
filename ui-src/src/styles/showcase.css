@@ -35,7 +35,7 @@
   width: 136%;
   height: 136%;
   object-fit: cover;
-  filter: blur(84px) saturate(1.65) brightness(0.42);
+  filter: blur(22px) saturate(1.65) brightness(0.42);
   pointer-events: none;
 }
 
@@ -84,10 +84,10 @@
   inset: 0;
   z-index: 4;
   pointer-events: none;
-  opacity: 0.028;
-  mix-blend-mode: overlay;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  background-size: 160px 160px;
+  opacity: 0.014;
+  mix-blend-mode: normal;
+  background-image: var(--grain-tile);
+  background-size: 128px 128px;
 }
 
 /* 3D Perspective Cover Flow Deck */
@@ -115,12 +115,18 @@
 
 .showcase-sleeve {
   position: absolute;
+  border-radius: 14px;
   cursor: pointer;
   transform-style: preserve-3d;
   transition:
     transform 0.44s cubic-bezier(0.22, 1, 0.36, 1),
     opacity 0.36s ease;
   will-change: transform, opacity;
+}
+
+.showcase-sleeve:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.72);
+  outline-offset: 4px;
 }
 
 .showcase-stage.is-scrubbing .showcase-sleeve {
@@ -136,7 +142,7 @@
   height: 100%;
   object-fit: cover;
   border-radius: 22px;
-  filter: blur(44px) saturate(1.75) brightness(0.7);
+  filter: blur(20px) saturate(1.75) brightness(0.7);
   opacity: 0.34;
   animation: showcaseGlowIn 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
   pointer-events: none;
@@ -162,7 +168,9 @@
   box-shadow:
     0 24px 62px rgba(0, 0, 0, 0.58),
     0 6px 18px rgba(0, 0, 0, 0.34);
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease;
+  transition:
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.24s ease;
 }
 
 .showcase-sleeve.is-center .showcase-sleeve-frame {
@@ -220,7 +228,9 @@
     transform 0.14s ease;
 }
 
-.showcase-stage:hover .showcase-nav-arrow:not(:disabled) {
+.showcase-stage:hover .showcase-nav-arrow:not(:disabled),
+.showcase-stage:focus-within .showcase-nav-arrow:not(:disabled),
+.showcase-nav-arrow:focus-visible:not(:disabled) {
   opacity: 1;
 }
 
@@ -273,16 +283,36 @@
   padding-bottom: 0.09em;
   margin-bottom: -0.09em;
   color: rgba(255, 255, 255, 0.96);
+  max-width: 100%;
+  min-width: 0;
+}
+
+.showcase-plaque-title-btn {
+  display: block;
+  max-width: 100%;
+  min-width: 0;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  text-align: inherit;
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 100%;
+  border-radius: 6px;
   transition: color 0.15s ease;
 }
 
-.showcase-plaque-title:hover {
+.showcase-plaque-title-btn:hover {
   color: #ffffff;
+}
+
+.showcase-plaque-title-btn:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.72);
+  outline-offset: 2px;
 }
 
 .showcase-plaque-artist {
@@ -361,7 +391,9 @@
   font-weight: 700;
   cursor: pointer;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
-  transition: opacity 0.14s ease, transform 0.12s ease;
+  transition:
+    opacity 0.14s ease,
+    transform 0.12s ease;
 }
 
 .showcase-play-btn:hover {
@@ -383,7 +415,10 @@
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .showcase-ghost-btn:hover {
@@ -403,7 +438,10 @@
   background: rgba(255, 255, 255, 0.08);
   color: rgba(255, 255, 255, 0.8);
   cursor: pointer;
-  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .showcase-icon-action:hover {
@@ -446,6 +484,7 @@
   height: 18px;
   display: flex;
   align-items: center;
+  border-radius: 6px;
   cursor: pointer;
   touch-action: none;
 }
@@ -458,7 +497,9 @@
   height: 3px;
   border-radius: 99px;
   background: rgba(255, 255, 255, 0.14);
-  transition: height 0.14s ease, background-color 0.14s ease;
+  transition:
+    height 0.14s ease,
+    background-color 0.14s ease;
 }
 
 .showcase-scrub-fill {
@@ -467,7 +508,9 @@
   height: 3px;
   border-radius: 99px;
   background: rgba(255, 255, 255, 0.82);
-  transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1), height 0.14s ease;
+  transition:
+    width 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.14s ease;
 }
 
 .showcase-scrub-track.is-dragging .showcase-scrub-fill {
@@ -485,19 +528,24 @@
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.48);
   transform: translateY(-50%) scale(0.4);
   opacity: 0;
-  transition: opacity 0.14s ease, transform 0.14s ease;
+  transition:
+    opacity 0.14s ease,
+    transform 0.14s ease;
   pointer-events: none;
 }
 
 .showcase-scrub-track:hover::before,
 .showcase-scrub-track.is-dragging::before,
+.showcase-scrub-track:focus-visible::before,
 .showcase-scrub-track:hover .showcase-scrub-fill,
-.showcase-scrub-track.is-dragging .showcase-scrub-fill {
+.showcase-scrub-track.is-dragging .showcase-scrub-fill,
+.showcase-scrub-track:focus-visible .showcase-scrub-fill {
   height: 5px;
 }
 
 .showcase-scrub-track:hover .showcase-scrub-thumb,
-.showcase-scrub-track.is-dragging .showcase-scrub-thumb {
+.showcase-scrub-track.is-dragging .showcase-scrub-thumb,
+.showcase-scrub-track:focus-visible .showcase-scrub-thumb {
   opacity: 1;
   transform: translateY(-50%) scale(1);
 }
@@ -524,7 +572,9 @@
   font-size: 10.5px;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .showcase-alpha-btn:hover:not(:disabled) {

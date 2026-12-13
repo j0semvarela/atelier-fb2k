@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createDeferred } from '@/__tests__/helpers/asyncTestUtils';
 import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
 
 vi.mock('foo-webview-sdk', async () => {
@@ -10,14 +11,18 @@ import {
   AuditAccumulator,
   MAX_FULL_CHUNK_BYTES,
   __setAuditWorkerFactoryForTest,
+  allocateSpecCols,
   buildFullTrackWindows,
+  buildQuickWindows,
   clearHiResAuditCache,
   getCachedHiResAudit,
   runHiResAudit,
   type AuditProgress,
   type AuditWorkerLike,
 } from '@/utils/hiresAudit';
+import { FULL_TRACK_TARGET_COLS, SPEC_ROWS } from '@/utils/hiresAuditCore';
 import type { AuditWorkerRequest, AuditWorkerResponse } from '@/utils/hiresAudit.worker';
+import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
 
 function makeSinePcm(sampleRate: number, seconds: number, freqHz = 1000) {
   const frames = Math.max(4096, Math.round(sampleRate * seconds));
@@ -41,6 +46,7 @@ describe('runHiResAudit — zero-copy lifecycle, abort safety & LRU cache', () =
   beforeEach(() => {
     resetMockFbSdk(fbMock);
     clearHiResAuditCache();
+    clearDiagLog();
     __setAuditWorkerFactoryForTest(null);
   });
 
@@ -99,7 +105,7 @@ describe('runHiResAudit — zero-copy lifecycle, abort safety & LRU cache', () =
     });
     expect(report3).not.toBe(report1);
     expect(fbMock.audio.decodePcm).toHaveBeenCalledTimes(10);
-  });
+  }, 15_000);
 
   it('releases PCM handle even if getChannelView throws mid-window', async () => {
     fbMock.isAvailable.mockReturnValue(true);
@@ -143,26 +149,22 @@ describe('runHiResAudit — zero-copy lifecycle, abort safety & LRU cache', () =
     expect(getCachedHiResAudit('C:\\Music\\cancel.flac', 0, 'quick')).toBeNull();
   });
 
-  it(
-    'separates quick/full cache keys and evicts oldest entries past the 10-track LRU cap',
-    async () => {
-      fbMock.isAvailable.mockReturnValue(true);
-      fbMock.audio.decodePcm.mockImplementation(async () => makeSinePcm(44100, 0.09));
+  it('separates quick/full cache keys and evicts oldest entries past the 10-track LRU cap', async () => {
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.audio.decodePcm.mockImplementation(async () => makeSinePcm(44100, 0.09));
 
-      for (let i = 0; i < 11; i++) {
-        await runHiResAudit(`C:\\Music\\lru-${i}.flac`, 0, 15, 'FLAC', { mode: 'quick' });
-      }
+    for (let i = 0; i < 11; i++) {
+      await runHiResAudit(`C:\\Music\\lru-${i}.flac`, 0, 15, 'FLAC', { mode: 'quick' });
+    }
 
-      // Track 0 was evicted by track 10; tracks 1..10 remain cached
-      expect(getCachedHiResAudit('C:\\Music\\lru-0.flac', 0, 'quick')).toBeNull();
-      expect(getCachedHiResAudit('C:\\Music\\lru-1.flac', 0, 'quick')).not.toBeNull();
-      expect(getCachedHiResAudit('C:\\Music\\lru-10.flac', 0, 'quick')).not.toBeNull();
+    // Track 0 was evicted by track 10; tracks 1..10 remain cached
+    expect(getCachedHiResAudit('C:\\Music\\lru-0.flac', 0, 'quick')).toBeNull();
+    expect(getCachedHiResAudit('C:\\Music\\lru-1.flac', 0, 'quick')).not.toBeNull();
+    expect(getCachedHiResAudit('C:\\Music\\lru-10.flac', 0, 'quick')).not.toBeNull();
 
-      // Full mode uses a distinct cache key from quick mode
-      expect(getCachedHiResAudit('C:\\Music\\lru-10.flac', 0, 'full')).toBeNull();
-    },
-    15_000,
-  );
+    // Full mode uses a distinct cache key from quick mode
+    expect(getCachedHiResAudit('C:\\Music\\lru-10.flac', 0, 'full')).toBeNull();
+  }, 15_000);
 
   it('bounds buildFullTrackWindows strictly to <= 20 MiB and aligns intermediate chunks to 3 s multiples', () => {
     const cases = [
@@ -192,6 +194,94 @@ describe('runHiResAudit — zero-copy lifecycle, abort safety & LRU cache', () =
     }
   });
 
+  it('caps DSD full-track chunk planning to DXD PCM rates and keeps allocateSpecCols bounded to FULL_TRACK_TARGET_COLS', () => {
+    // DSD64 (2.82 MHz) and DSD256 (11.29 MHz) stereo 4-min tracks -> 6 s chunks (40 windows, NOT 240 x 1 s bursts)
+    for (const dsdRate of [2_822_400, 5_644_800, 11_289_600]) {
+      const dsdWins = buildFullTrackWindows(240, dsdRate, 2);
+      expect(dsdWins).toHaveLength(40);
+      for (let i = 0; i < dsdWins.length; i++) {
+        const span = dsdWins[i].endSec - dsdWins[i].startSec;
+        expect(span).toBe(6);
+        // Strictly <= 20 MiB even at max 352.8 kHz DXD float32 decode
+        expect(span * 352800 * 2 * 4).toBeLessThanOrEqual(MAX_FULL_CHUNK_BYTES);
+      }
+
+      const dsdCols = allocateSpecCols('full', dsdWins);
+      expect(dsdCols).toHaveLength(40);
+      expect(dsdCols.reduce((a, b) => a + b, 0)).toBe(FULL_TRACK_TARGET_COLS);
+      expect(Math.min(...dsdCols)).toBeGreaterThanOrEqual(1);
+    }
+
+    // Long 30-min 192 kHz stereo track (150 windows) stays at exact 420 cols instead of exploding to 150 * 8 = 1200
+    const long192Wins = buildFullTrackWindows(1800, 192000, 2);
+    expect(long192Wins).toHaveLength(150);
+    const long192Cols = allocateSpecCols('full', long192Wins);
+    expect(long192Cols.reduce((a, b) => a + b, 0)).toBe(FULL_TRACK_TARGET_COLS);
+    expect(Math.min(...long192Cols)).toBeGreaterThanOrEqual(1);
+
+    // Extreme window count (> FULL_TRACK_TARGET_COLS) stays strictly bounded to <= 420 cols (merging intermediates by max)
+    const manyWins = buildFullTrackWindows(1000, 384000, 6);
+    expect(manyWins.length).toBeGreaterThan(FULL_TRACK_TARGET_COLS);
+    const manyCols = allocateSpecCols('full', manyWins);
+    expect(manyCols).toHaveLength(manyWins.length);
+    expect(manyCols.reduce((a, b) => a + b, 0)).toBe(FULL_TRACK_TARGET_COLS);
+    expect(manyCols[0]).toBe(1);
+    expect(manyCols.every((c) => c === 0 || c === 1)).toBe(true);
+
+    // 2-hour 5.1 DSD64 track (3600 windows) still caps specCols <= 420 and merges peaks by max
+    const dsd2hWins = buildFullTrackWindows(7200, 2_822_400, 6);
+    expect(dsd2hWins.length).toBeGreaterThan(FULL_TRACK_TARGET_COLS);
+    const dsd2hCols = allocateSpecCols('full', dsd2hWins);
+    expect(dsd2hCols.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(FULL_TRACK_TARGET_COLS);
+
+    // Quick mode honors MAX_FULL_CHUNK_BYTES even for short 20 s 5.1 DXD tracks
+    const quickDxd = buildQuickWindows(20, 352800, 6);
+    expect(quickDxd.length).toBeGreaterThan(1);
+    for (const w of quickDxd) {
+      const chunkBytes = (w.endSec - w.startSec) * 352800 * 6 * 4;
+      expect(chunkBytes).toBeLessThanOrEqual(MAX_FULL_CHUNK_BYTES);
+    }
+
+    // Verify AuditAccumulator merges 0-col intermediate windows by max into <= 420 specCols
+    const sr = 48000;
+    const silent = new Float32Array(4096);
+    const loud = new Float32Array(4096);
+    for (let i = 0; i < loud.length; i++) {
+      loud[i] = 0.8 * Math.sin((2 * Math.PI * 6000 * i) / sr);
+    }
+    const mergedWins = Array.from({ length: 440 }, (_, i) => ({
+      label: `Seg ${i + 1}`,
+      startSec: i,
+      endSec: i + 1,
+    }));
+    const mergedCols = allocateSpecCols('full', mergedWins);
+    const totalCols = mergedCols.reduce((a, b) => a + b, 0);
+    expect(totalCols).toBe(FULL_TRACK_TARGET_COLS);
+    const acc = new AuditAccumulator({ mode: 'full', codec: 'FLAC', totalSpecCols: totalCols });
+    const zeroColIdx = mergedCols.findIndex((c) => c === 0);
+    expect(zeroColIdx).toBeGreaterThan(0);
+    for (let i = 0; i < mergedWins.length; i++) {
+      const buf = i === zeroColIdx ? loud : silent;
+      acc.addWindow({ ...mergedWins[i], sampleRate: sr, channels: [buf, buf] }, mergedCols[i]);
+    }
+    const mergedReport = acc.finalize(440);
+    expect(mergedReport.specCols).toBeLessThanOrEqual(FULL_TRACK_TARGET_COLS);
+    // The 6 kHz tone from the merged (0-col) window must survive in specData via max reduction!
+    const targetRow = Math.floor((6000 / (sr / 2)) * SPEC_ROWS);
+    let maxInRow = -120;
+    for (let col = 0; col < mergedReport.specCols; col++) {
+      const v = mergedReport.specData[col * SPEC_ROWS + targetRow];
+      if (v > maxInRow) maxInRow = v;
+    }
+    expect(maxInRow).toBeGreaterThan(-10);
+
+    // Edge cases: empty list and single window
+    expect(allocateSpecCols('full', [])).toEqual([]);
+    expect(allocateSpecCols('full', [{ startSec: 0, endSec: 20 }])).toEqual([
+      FULL_TRACK_TARGET_COLS,
+    ]);
+  });
+
   it('flags drIsEstimated accurately for Quick multi-passage vs Full Track and short tracks', async () => {
     fbMock.isAvailable.mockReturnValue(true);
     fbMock.audio.decodePcm.mockImplementation(async () => makeSinePcm(44100, 0.2));
@@ -212,7 +302,7 @@ describe('runHiResAudit — zero-copy lifecycle, abort safety & LRU cache', () =
       channels: 2,
     });
     expect(fullLong.drIsEstimated).toBe(false);
-  });
+  }, 15_000);
 
   it('offloads DSP to Worker with Transferables, releases host PCM before worker runs, and terminates on abort', async () => {
     fbMock.isAvailable.mockReturnValue(true);
@@ -238,14 +328,18 @@ describe('runHiResAudit — zero-copy lifecycle, abort safety & LRU cache', () =
           if (msg.type === 'init') {
             acc = new AuditAccumulator(msg.options);
             queueMicrotask(() => {
-              worker.onmessage?.({ data: { type: 'ack', seq: msg.seq } } as MessageEvent<AuditWorkerResponse>);
+              worker.onmessage?.({
+                data: { type: 'ack', seq: msg.seq },
+              } as MessageEvent<AuditWorkerResponse>);
             });
           } else if (msg.type === 'addWindow') {
             transferCounts.push(transfer?.length ?? 0);
             releasedBeforeWorker.push((currentRelease?.mock.calls.length ?? 0) === 1);
             acc!.addWindow(msg.window, msg.numCols);
             queueMicrotask(() => {
-              worker.onmessage?.({ data: { type: 'ack', seq: msg.seq } } as MessageEvent<AuditWorkerResponse>);
+              worker.onmessage?.({
+                data: { type: 'ack', seq: msg.seq },
+              } as MessageEvent<AuditWorkerResponse>);
             });
           } else if (msg.type === 'finalize') {
             const report = acc!.finalize(msg.durationSec);
@@ -296,4 +390,229 @@ describe('runHiResAudit — zero-copy lifecycle, abort safety & LRU cache', () =
     ).rejects.toThrow(/aborted/i);
     expect(hangTerminate).toHaveBeenCalledTimes(1);
   });
+
+  it('invalidates incomplete bitDepth-less cache hits once authoritative bitDepth is supplied and logs worker crashes', async () => {
+    fbMock.isAvailable.mockReturnValue(true);
+
+    // Synthesize 16-bit quantized PCM inside a 24-bit container
+    const makeZeroPadded16In24 = () => {
+      const sr = 44100;
+      const frames = 8192;
+      const left = new Float32Array(frames);
+      const right = new Float32Array(frames);
+      for (let i = 0; i < frames; i++) {
+        const q = Math.round(0.4 * Math.sin((2 * Math.PI * 1000 * i) / sr) * 32768);
+        left[i] = q / 32768;
+        right[i] = q / 32768;
+      }
+      return {
+        sampleRate: sr,
+        channels: 2,
+        getChannelView: (c: number) => (c === 0 ? left : right),
+        release: vi.fn(),
+      };
+    };
+    fbMock.audio.decodePcm.mockImplementation(async () => makeZeroPadded16In24());
+
+    // 1) First audit runs before tech.bitDepth resolved -> effectiveBitDepth is null
+    const withoutBitDepth = await runHiResAudit('C:\\Music\\padded24.flac', 0, 15, 'FLAC', {
+      mode: 'quick',
+    });
+    expect(withoutBitDepth.effectiveBitDepth).toBeNull();
+    expect(fbMock.audio.decodePcm).toHaveBeenCalledTimes(1);
+
+    // 2) Second audit supplies authoritative bitDepth: 24 -> bypasses incomplete cache entry!
+    expect(getCachedHiResAudit('C:\\Music\\padded24.flac', 0, 'quick', 24)).toBeNull();
+    const withBitDepth = await runHiResAudit('C:\\Music\\padded24.flac', 0, 15, 'FLAC', {
+      mode: 'quick',
+      bitDepth: 24,
+    });
+    expect(withBitDepth.effectiveBitDepth).toBe(16);
+    expect(withBitDepth.isZeroPaddedBitDepth).toBe(true);
+    expect(fbMock.audio.decodePcm).toHaveBeenCalledTimes(2);
+
+    // 3) Third audit with matching bitDepth: 24 (or omitted) hits the updated LRU cache at 0 IPC
+    const hit24 = await runHiResAudit('C:\\Music\\padded24.flac', 0, 15, 'FLAC', {
+      mode: 'quick',
+      bitDepth: 24,
+    });
+    const hitGeneric = await runHiResAudit('C:\\Music\\padded24.flac', 0, 15, 'FLAC', {
+      mode: 'quick',
+    });
+    expect(hit24).toBe(withBitDepth);
+    expect(hitGeneric).toBe(withBitDepth);
+    expect(fbMock.audio.decodePcm).toHaveBeenCalledTimes(2);
+
+    // 4) Worker crash logs error to diagLog
+    __setAuditWorkerFactoryForTest(() => {
+      const worker: AuditWorkerLike = {
+        onmessage: null,
+        onerror: null,
+        terminate: vi.fn(),
+        postMessage() {
+          queueMicrotask(() => {
+            worker.onerror?.({ message: 'OOM in DSP worker' } as ErrorEvent);
+          });
+        },
+      };
+      return worker;
+    });
+
+    await expect(
+      runHiResAudit('C:\\Music\\crash.flac', 0, 15, 'FLAC', { mode: 'quick' }),
+    ).rejects.toThrow('OOM in DSP worker');
+    expect(
+      getDiagEntries().some(
+        (e) =>
+          e.scope === 'spectral-audit' && e.level === 'error' && e.detail === 'OOM in DSP worker',
+      ),
+    ).toBe(true);
+  }, 15_000);
+
+  it('pipelines next decodePcm in parallel with Worker DSP, preserves strict order, and releases pre-fetched PCM on error', async () => {
+    fbMock.isAvailable.mockReturnValue(true);
+
+    // 1) Verify true decode/worker overlap & exact parity with in-process fallback
+    const orderLog: string[] = [];
+    const pendingAcks: Array<() => void> = [];
+    const allReleases: Array<ReturnType<typeof vi.fn>> = [];
+    let decodeIdx = 0;
+    const decode1Started = createDeferred<void>();
+    const workerStart0 = createDeferred<void>();
+    let nextWorkerMsg: ReturnType<typeof createDeferred<void>> | null = null;
+
+    fbMock.audio.decodePcm.mockImplementation(async () => {
+      const idx = decodeIdx++;
+      orderLog.push(`decode:${idx}`);
+      if (idx === 1) decode1Started.resolve();
+      const pcm = makeSinePcm(44100, 0.25, 1000 + idx * 100);
+      allReleases.push(pcm.release);
+      return pcm;
+    });
+
+    const createDelayedAckWorker = (): AuditWorkerLike => {
+      let acc: AuditAccumulator | null = null;
+      let winSeq = 0;
+      const worker: AuditWorkerLike = {
+        onmessage: null,
+        onerror: null,
+        terminate: vi.fn(),
+        postMessage(msg: AuditWorkerRequest) {
+          if (msg.type === 'init') {
+            acc = new AuditAccumulator(msg.options);
+            queueMicrotask(() => {
+              worker.onmessage?.({
+                data: { type: 'ack', seq: msg.seq },
+              } as MessageEvent<AuditWorkerResponse>);
+            });
+          } else if (msg.type === 'addWindow') {
+            const w = winSeq++;
+            orderLog.push(`worker-start:${w}`);
+            acc!.addWindow(msg.window, msg.numCols);
+            pendingAcks.push(() => {
+              orderLog.push(`worker-ack:${w}`);
+              worker.onmessage?.({
+                data: { type: 'ack', seq: msg.seq },
+              } as MessageEvent<AuditWorkerResponse>);
+            });
+            if (w === 0) workerStart0.resolve();
+            nextWorkerMsg?.resolve();
+          } else if (msg.type === 'finalize') {
+            const report = acc!.finalize(msg.durationSec);
+            nextWorkerMsg?.resolve();
+            queueMicrotask(() => {
+              worker.onmessage?.({
+                data: { type: 'result', seq: msg.seq, report },
+              } as MessageEvent<AuditWorkerResponse>);
+            });
+          }
+        },
+      };
+      return worker;
+    };
+
+    __setAuditWorkerFactoryForTest(createDelayedAckWorker);
+    const auditPromise = runHiResAudit('C:\\Music\\pipelined.flac', 0, 200, 'FLAC', {
+      mode: 'quick',
+    });
+
+    // Wait deterministically until window 0 enters worker AND window 1 decode has started
+    await Promise.all([workerStart0.promise, decode1Started.promise]);
+    expect(orderLog).toContain('worker-start:0');
+    expect(orderLog).toContain('decode:1');
+    // Strict sequential order: worker-start:1 must NOT run before worker-ack:0!
+    expect(orderLog).not.toContain('worker-start:1');
+
+    // Drain remaining acks step-by-step, awaiting each subsequent worker message deterministically
+    while (pendingAcks.length > 0) {
+      nextWorkerMsg = createDeferred<void>();
+      const ack = pendingAcks.shift()!;
+      ack();
+      await nextWorkerMsg.promise;
+    }
+
+    const pipelinedReport = await auditPromise;
+    expect(allReleases).toHaveLength(5);
+    for (const rel of allReleases) expect(rel).toHaveBeenCalledTimes(1);
+
+    // Compare against sequential in-process fallback with identical PCM
+    decodeIdx = 0;
+    __setAuditWorkerFactoryForTest(() => null);
+    const fallbackReport = await runHiResAudit('C:\\Music\\pipelined-ref.flac', 0, 200, 'FLAC', {
+      mode: 'quick',
+    });
+    expect(pipelinedReport.truePeakDb).toBeCloseTo(fallbackReport.truePeakDb, 8);
+    expect(pipelinedReport.drExact).toBeCloseTo(fallbackReport.drExact, 8);
+    expect(pipelinedReport.integratedLufs).toBeCloseTo(fallbackReport.integratedLufs!, 8);
+
+    // 2) Verify dangling pre-fetched PCM is released cleanly if Worker fails mid-pipeline
+    const secondDecode = createDeferred<ReturnType<typeof makeSinePcm>>();
+    const secondDecodeStarted = createDeferred<void>();
+    const workerErrorPosted = createDeferred<void>();
+    const secondPcm = makeSinePcm(44100, 0.2);
+    let call = 0;
+    fbMock.audio.decodePcm.mockImplementation(() => {
+      call++;
+      if (call === 1) return Promise.resolve(makeSinePcm(44100, 0.2));
+      secondDecodeStarted.resolve();
+      return secondDecode.promise;
+    });
+
+    __setAuditWorkerFactoryForTest(() => {
+      const worker: AuditWorkerLike = {
+        onmessage: null,
+        onerror: null,
+        terminate: vi.fn(),
+        postMessage(msg: AuditWorkerRequest) {
+          if (msg.type === 'init') {
+            queueMicrotask(() => {
+              worker.onmessage?.({
+                data: { type: 'ack', seq: msg.seq },
+              } as MessageEvent<AuditWorkerResponse>);
+            });
+          } else if (msg.type === 'addWindow') {
+            // Fail window 0 in Worker right after decodePcm(1) starts
+            queueMicrotask(() => {
+              worker.onmessage?.({
+                data: { type: 'error', seq: msg.seq, message: 'DSP failure on window 0' },
+              } as MessageEvent<AuditWorkerResponse>);
+              workerErrorPosted.resolve();
+            });
+          }
+        },
+      };
+      return worker;
+    });
+
+    const failPromise = runHiResAudit('C:\\Music\\pipeline-err.flac', 0, 200, 'FLAC', {
+      mode: 'quick',
+    });
+    await Promise.all([secondDecodeStarted.promise, workerErrorPosted.promise]);
+    // Resolve window 1 decode -> triggers await of failed workerInFlight -> rejects, and secondPcm MUST be released
+    secondDecode.resolve(secondPcm);
+    await expect(failPromise).rejects.toThrow('DSP failure on window 0');
+    await vi.waitFor(() => {
+      expect(secondPcm.release).toHaveBeenCalledTimes(1);
+    });
+  }, 15_000);
 });

@@ -5,6 +5,13 @@
   pointer-events: none;
 }
 
+.library-stage.is-album-open .library-container *,
+.library-stage.is-album-open .library-container *::before,
+.library-stage.is-album-open .library-container *::after {
+  animation-play-state: paused !important;
+  will-change: auto !important;
+}
+
 .album-page {
   position: absolute;
   inset: 0;
@@ -28,7 +35,9 @@
   padding: 0 32px;
   flex-shrink: 0;
   border-bottom: 1px solid transparent;
-  transition: background-color 0.22s ease, border-color 0.22s ease;
+  transition:
+    background-color 0.22s ease,
+    border-color 0.22s ease;
 }
 
 .album-page-bar.is-scrolled {
@@ -54,14 +63,37 @@
   opacity: 0;
   transform: translateY(4px);
   pointer-events: none;
-  cursor: pointer;
-  transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    opacity 0.2s ease,
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .album-sticky-meta.is-visible {
   opacity: 1;
   transform: translateY(0);
   pointer-events: auto;
+}
+
+.album-sticky-top-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  min-width: 0;
+  flex: 1 1 auto;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: inherit;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.album-sticky-top-btn:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.72);
+  outline-offset: 2px;
 }
 
 .album-sticky-thumb {
@@ -75,6 +107,7 @@
 .album-sticky-text {
   display: flex;
   flex-direction: column;
+  max-width: 100%;
   min-width: 0;
 }
 
@@ -110,7 +143,9 @@
   font-weight: 700;
   cursor: pointer;
   flex-shrink: 0;
-  transition: opacity 0.14s ease, transform 0.12s ease;
+  transition:
+    opacity 0.14s ease,
+    transform 0.12s ease;
 }
 
 .album-sticky-play:hover {
@@ -132,7 +167,10 @@
   color: rgba(255, 255, 255, 0.64);
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 0.15s ease, color 0.15s ease, transform 0.14s ease;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease,
+    transform 0.14s ease;
 }
 
 .liquid-circle-btn.sm {
@@ -172,7 +210,9 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.62);
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .liquid-pill-icon:hover {
@@ -223,7 +263,7 @@
   height: 100%;
   object-fit: cover;
   border-radius: 18px;
-  filter: blur(42px) saturate(1.75) brightness(0.72);
+  filter: blur(20px) saturate(1.75) brightness(0.72);
   opacity: 0.36;
   pointer-events: none;
   z-index: 0;
@@ -358,7 +398,9 @@
   font-weight: 700;
   cursor: pointer;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.32);
-  transition: transform 0.13s ease, opacity 0.14s ease;
+  transition:
+    transform 0.13s ease,
+    opacity 0.14s ease;
 }
 
 .apple-white-play-pill:hover {
@@ -382,7 +424,10 @@
   box-shadow: none;
   color: rgba(255, 255, 255, 0.86);
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease, transform 0.13s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    transform 0.13s ease;
 }
 
 .liquid-circle-action:hover {
@@ -428,6 +473,10 @@
   background: rgba(255, 255, 255, 0.065);
 }
 
+.apple-track-row:focus-visible {
+  outline-offset: -2px;
+}
+
 .apple-track-row.is-current {
   background: rgba(255, 255, 255, 0.105);
 }
@@ -444,8 +493,15 @@
   font-variant-numeric: tabular-nums;
 }
 
+.apple-track-idx {
+  transition: opacity 0.12s ease;
+}
+
 .apple-track-play-btn {
-  display: none;
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 28px;
@@ -455,7 +511,11 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.92);
   cursor: pointer;
-  transition: transform 0.12s ease, color 0.12s ease;
+  opacity: 0;
+  transition:
+    opacity 0.12s ease,
+    transform 0.12s ease,
+    color 0.12s ease;
 }
 
 .apple-track-play-btn:hover {
@@ -463,12 +523,15 @@
   transform: scale(1.12);
 }
 
-.apple-track-row:hover .apple-track-idx {
-  display: none;
+.apple-track-row:hover .apple-track-idx,
+.apple-track-row:focus-within .apple-track-idx {
+  opacity: 0;
 }
 
-.apple-track-row:hover .apple-track-play-btn {
-  display: inline-flex;
+.apple-track-row:hover .apple-track-play-btn,
+.apple-track-row:focus-within .apple-track-play-btn,
+.apple-track-play-btn:focus-visible {
+  opacity: 1;
 }
 
 .apple-track-main {
@@ -574,11 +637,16 @@
   color: rgba(255, 255, 255, 0.64);
   cursor: pointer;
   opacity: 0;
-  transition: opacity 0.14s ease, background-color 0.12s ease, color 0.12s ease;
+  transition:
+    opacity 0.14s ease,
+    background-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .apple-track-row:hover .apple-track-more,
-.apple-track-row.is-current .apple-track-more {
+.apple-track-row.is-current .apple-track-more,
+.apple-track-row:focus-within .apple-track-more,
+.apple-track-more:focus-visible {
   opacity: 1;
 }
 

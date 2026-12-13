@@ -1,24 +1,10 @@
 import React from 'react';
 import { Volume1, Volume2, VolumeX } from 'lucide-react';
 import type { PlaybackHookResult } from '@/hooks/usePlayback';
-import type { PlaybackSnapshot } from '@/types/models';
 import { ThinSlider } from '@/components/ThinSlider';
-import { clamp } from '@/utils/math';
+import { isUnityVolume, stepVolume, useVolumeState } from '@/services/volumeStore';
 
-export function isUnityVolume(playback: Pick<PlaybackSnapshot, 'isMuted' | 'volume' | 'volumeDb'>): boolean {
-  return !playback.isMuted && (playback.volume >= 100 || Math.abs(playback.volumeDb) < 0.05);
-}
-
-export function stepVolume(
-  playback: Pick<PlaybackSnapshot, 'isMuted' | 'volume'>,
-  setVolume: (percent: number) => Promise<void>,
-  delta: number,
-): number {
-  const base = playback.isMuted ? 0 : Math.round(playback.volume);
-  const next = clamp(base + delta, 0, 100);
-  void setVolume(next);
-  return next;
-}
+export { isUnityVolume, stepVolume };
 
 interface VolumeIconProps {
   isMuted: boolean;
@@ -46,15 +32,9 @@ interface VolumePopoverContentProps {
 }
 
 export const VolumePopoverContent: React.FC<VolumePopoverContentProps> = React.memo(
-  ({
-    player,
-    popoverClassName,
-    muteBtnClassName,
-    sliderClassName,
-    pillAttenuatedClass = '',
-  }) => {
-    const { playback } = player;
-    const isBitPerfect = isUnityVolume(playback);
+  ({ player, popoverClassName, muteBtnClassName, sliderClassName, pillAttenuatedClass = '' }) => {
+    const volumeState = useVolumeState();
+    const isBitPerfect = isUnityVolume(volumeState);
 
     return (
       <div className={popoverClassName} role="dialog" aria-label="Volume control">
@@ -63,17 +43,17 @@ export const VolumePopoverContent: React.FC<VolumePopoverContentProps> = React.m
           className={muteBtnClassName}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => void player.toggleMute()}
-          title={playback.isMuted ? 'Unmute' : 'Mute'}
-          aria-label={playback.isMuted ? 'Unmute' : 'Mute'}
+          title={volumeState.isMuted ? 'Unmute' : 'Mute'}
+          aria-label={volumeState.isMuted ? 'Unmute' : 'Mute'}
         >
-          <VolumeIcon isMuted={playback.isMuted} volume={playback.volume} size={15} />
+          <VolumeIcon isMuted={volumeState.isMuted} volume={volumeState.volume} size={15} />
         </button>
 
         <ThinSlider
           min={0}
           max={100}
           step={1}
-          value={playback.isMuted ? 0 : Math.round(playback.volume)}
+          value={volumeState.isMuted ? 0 : Math.round(volumeState.volume)}
           onChange={(val) => void player.setVolume(val)}
           ariaLabel="Volume"
           variant="default"
@@ -88,18 +68,18 @@ export const VolumePopoverContent: React.FC<VolumePopoverContentProps> = React.m
           title={
             isBitPerfect
               ? 'Volume is at 100% (0.00 dB) — Bit-Perfect Unity Gain'
-              : playback.isMuted
+              : volumeState.isMuted
                 ? 'Muted — Click to restore 0.00 dB (Bit-Perfect)'
-                : `Current volume: ${playback.volumeDb.toFixed(2)} dB — Click to lock at 0.00 dB (Bit-Perfect)`
+                : `Current volume: ${volumeState.volumeDb.toFixed(2)} dB — Click to lock at 0.00 dB (Bit-Perfect)`
           }
         >
           {isBitPerfect && <span className="bitperfect-dot" aria-hidden="true" />}
           <span>
             {isBitPerfect
               ? '0.00 dB'
-              : playback.isMuted
+              : volumeState.isMuted
                 ? 'Muted'
-                : `${playback.volumeDb.toFixed(1)} dB`}
+                : `${volumeState.volumeDb.toFixed(1)} dB`}
           </span>
         </button>
       </div>

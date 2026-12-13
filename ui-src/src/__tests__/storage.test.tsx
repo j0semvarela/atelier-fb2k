@@ -1,16 +1,8 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  readJson,
-  readStorage,
-  usePersistedState,
-  writeJson,
-  writeStorage,
-} from '@/utils/storage';
-
-(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+import { readJson, readStorage, usePersistedState, writeJson, writeStorage } from '@/utils/storage';
 
 describe('storage utilities & usePersistedState', () => {
   beforeEach(() => {
@@ -48,11 +40,9 @@ describe('storage utilities & usePersistedState', () => {
     expect(() => writeJson('k', { x: 1 })).not.toThrow();
   });
 
-  it('hydrates with sanitize() and persists updates in usePersistedState', () => {
+  it('hydrates with sanitize() and persists updates in usePersistedState', async () => {
+    const user = userEvent.setup();
     writeJson('atelier:mode', 'invalid-mode');
-    const container = document.createElement('div');
-    document.body.appendChild(container);
-    const root: Root = createRoot(container);
 
     const sanitize = (v: unknown): 'grid' | 'showcase' => (v === 'showcase' ? 'showcase' : 'grid');
 
@@ -69,20 +59,12 @@ describe('storage utilities & usePersistedState', () => {
       );
     }
 
-    act(() => {
-      root.render(<Probe />);
-    });
-    expect(container.textContent).toBe('grid');
+    render(<Probe />);
+    const btn = screen.getByRole('button', { name: 'grid' });
+    expect(btn).toHaveTextContent('grid');
 
-    act(() => {
-      container.querySelector('button')!.click();
-    });
-    expect(container.textContent).toBe('showcase');
+    await user.click(btn);
+    expect(btn).toHaveTextContent('showcase');
     expect(readJson('atelier:mode', 'grid')).toBe('showcase');
-
-    act(() => {
-      root.unmount();
-    });
-    container.remove();
   });
 });

@@ -88,7 +88,7 @@ combining editorial typography, artwork-calibrated dark atmosphere, and off-main
     <td width="50%" align="center">
       <img src="./docs/screenshots/audit-frequency-response.png" alt="Atelier — Forensic Spectral Audit (Frequency Response)" />
       <br/>
-      <sub><strong>Frequency Response &amp; Mastering Dossier</strong> — 4096-pt Blackman-Harris FFT, True Peak, TT-DR &amp; Effective Bit Depth</sub>
+      <sub><strong>Frequency Response &amp; Mastering Dossier</strong> — Adaptive 4096/8192/16384-pt Blackman-Harris FFT, ITU-R BS.1770-4 LUFS/LRA, True Peak, TT-DR &amp; Effective Bit Depth</sub>
     </td>
     <td width="50%" align="center">
       <img src="./docs/screenshots/audit-thermal-spectrogram.png" alt="Atelier — Forensic Spectral Audit (Thermal Spectrogram)" />
@@ -103,9 +103,9 @@ combining editorial typography, artwork-calibrated dark atmosphere, and off-main
 ## Highlights
 
 - **Editorial Library & 3D Showcase** — Full-bleed *Rediscover / Now Playing* hero, *Recently Added* cinema shelf, virtualized album grid scaling smoothly across thousands of albums, CSS-driven *Pure Art* hover spotlight, 3-tier zero-flicker HiDPI artwork pipeline with cached `96×96` GPU ambient textures, and a 3D perspective *Showcase* view with drag scrubbing and A–Z jumping.
-- **Dark-Cinema Now Playing** — Luminance-calibrated blurred artwork backdrop with micro-grain, frameless synced `.lrc` lyrics (embedded tags, sidecar files, and optional [LRCLIB](https://lrclib.net) lookup), virtualized *Playing Next* queue, Zen idle mode, and full-resolution artwork/booklet lightbox.
+- **Dark-Cinema Now Playing** — Luminance-calibrated blurred artwork backdrop with micro-grain, frameless synced `.lrc` lyrics (embedded tags, sidecar files, and optional on-demand [LRCLIB](https://lrclib.net) lookup), virtualized *Playing Next* queue, Zen idle mode, and full-resolution artwork/booklet lightbox.
 - **Docked Audio Console (Signal Path, Engine & Spectrum)** — Persistent side console across all views backed by deduplicated host snapshot polling (zero IPC storms during volume drags or playback-order switches), 8-stage signal chain telemetry (*Source → Core/DSD → ReplayGain → DSP → Volume → Bit-Depth → Transport → Output Endpoint*), live 60 fps stereo `L/R` meter, 1-click *Restore Bit-Perfect* lock, live ReplayGain/DSP/buffer/output switching, and Bezier FFT spectrum with EBU R128 LUFS, True Peak, and Crest Factor.
-- **Forensic Spectral Audit Lab** — Off-main-thread **Web Worker** PCM auditor (`Float64Array` 4096-pt periodic 4-term Blackman-Harris FFT with `< -90 dB` sidelobes, overlap-save ITU-R BS.1770-4 4× polyphase FIR True Peak, continuous AES17 TT-DR blocks, Effective Bit Depth detection distinguishing active 24-bit PCM from 16/20-bit zero-padded containers, brickwall/upsampling/DSD noise-shaping & hardware-tone classification, studio-calibrated 5-band Tonal Balance, `Quick (5 Passages)` with honest `~DR · Est.` vs. exact `Full Track` scan modes, `Lin / Log` scales, `Silver / Thermal` spectrograms, and 1-click `1600×900` PNG dossier export).
+- **Forensic Spectral Audit Lab** — Double-buffered host-decode + off-main-thread **Web Worker** PCM auditor (adaptive `4096 / 8192 / 16384-pt` `Float64Array` periodic 4-term Blackman-Harris FFT with `< -90 dB` sidelobes and single-pass `L + jR` Hermitian stereo FFT, overlap-save ITU-R BS.1770-4 4× polyphase FIR True Peak, ITU-R BS.1770-4 / EBU R128 Integrated LUFS & EBU Tech 3342 Loudness Range (LRA), continuous AES17 TT-DR blocks, Effective Bit Depth detection distinguishing active 24-bit PCM from 16/20-bit zero-padded containers, brickwall/upsampling/DSD noise-shaping & hardware-tone classification, studio-calibrated 5-band Tonal Balance, `Quick (5 Passages)` with honest `~DR / ~LUFS · Est.` vs. exact `Full Track` scan modes, `Lin / Log` scales, `Silver / Thermal` spectrograms, and 1-click `1600×900` PNG dossier export).
 - **Dual-Mode Floating Mini-Player** — DPI-aware *Cinema Pill* and square *Album Jewel* popup modes (`Ctrl+Shift+M`).
 - **Unified Playlists & Album Detail** — 2×2 mosaic covers, smart autoplaylists, track reordering, inline metadata/tag editor, recoverable view Error Boundaries, and native foobar2000 context menus (Convert, Properties, File Operations).
 
@@ -124,28 +124,40 @@ See [CHANGELOG.md](./CHANGELOG.md) for the complete version history.
 
 ## Installation
 
-### Option A — Prebuilt Release (No Node.js required)
+### Option A — Double-Click Graphical Installer (Recommended, No Node.js required)
 
-1. Download the latest `atelier-ui.zip` from [**GitHub Releases**](https://github.com/j0semvarela/atelier-fb2k/releases/latest) and extract it.
-2. Run the included installer in PowerShell (auto-detects standard `%APPDATA%\foobar2000-v2` installs):
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\Install.ps1
-   ```
-   For a **portable** foobar2000 install, pass its folder:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\Install.ps1 -TargetDir "D:\Portable\foobar2000"
-   ```
-3. In foobar2000:
-   - Open **Preferences → Display → User Interface Module** and select **WebView2 UI**.
-   - Open **Preferences → Display → WebView2 UI** and choose **`atelier`**.
-   - Restart foobar2000.
+1. Download the latest **`atelier-ui.zip`** from [**GitHub Releases**](https://github.com/j0semvarela/atelier-fb2k/releases/latest) and extract it to a temporary folder.
+2. Double-click **`Install.cmd`** — opens the native dark **Atelier Installer** window directly (no black console window or `ExecutionPolicy` prompts):
+   - **Auto-detection & native picker:** automatically pre-fills a standard `%APPDATA%\foobar2000-v2` installation, or click **Browse...** to locate `foobar2000.exe` (for portable installs) or **Folder...** to choose a profile directory directly.
+   - **Live status preview:** immediately displays whether the target is Portable or Standard (and verifies 64-bit x64), whether `foo_ui_webview2` is already installed, and which theme slot will be used.
+   - **Automatic `foo_ui_webview2` installation:** if `foo_ui_webview2` is missing, the installer can automatically download and extract the latest official `.fb2k-component` from GitHub Releases directly into `<profile>\user-components-x64\foo_ui_webview2\` (or click **Use local .fb2k-component...** to extract an offline copy).
+   - **Smart theme slot detection:** installs into `default` on fresh setups so foobar2000 launches straight into Atelier once *WebView2 UI* is enabled. If you already have another theme in `default`, your existing `default` folder is left untouched and Atelier installs into `atelier`.
+3. Click **Launch foobar2000** (when available) and activate Atelier:
+   - Choose **WebView2 UI** when foobar2000 prompts (or open **Preferences (`Ctrl + P`) → Display → User Interface Module → WebView2 UI**).
+   - If you already had another theme in `default` (so Atelier installed into `atelier`), press **`Ctrl + P` → Display → WebView2 UI** and select **`atelier`**.
 
-### Option B — Build & Install From Source (Node.js 20.19+ / 22 LTS)
+### Option B — Pure Theme `.zip` (Manual / Drag-and-Drop, No Scripts)
+
+If you prefer not to run any installer script:
+
+1. Download **`atelier-v<version>-theme.zip`** from [**GitHub Releases**](https://github.com/j0semvarela/atelier-fb2k/releases/latest) (contains only `index.html` and `assets/` at the archive root).
+2. Extract its contents into `<profile>\webview-ui\default\` (or `<profile>\webview-ui\atelier\` to keep an existing `default` theme).
+3. In foobar2000, enable **WebView2 UI** under **Preferences (`Ctrl + P`) → Display → User Interface Module**. If you extracted to `atelier`, press **`Ctrl + P` → Display → WebView2 UI** and select **`atelier`**.
+
+### Option C — CLI / Build From Source (Node.js 20.19+ / 22 LTS)
 
 ```powershell
 git clone https://github.com/j0semvarela/atelier-fb2k.git
 cd atelier-fb2k
-powershell -ExecutionPolicy Bypass -File .\Install.ps1
+
+# Launch native dark WPF installer (double-click or run with no arguments)
+.\Install.cmd
+
+# Or unattended CLI install (portable, explicit theme, or automated foo_ui_webview2 install)
+powershell -ExecutionPolicy Bypass -File .\Install.ps1 -TargetDir "D:\Portable\foobar2000"
+powershell -ExecutionPolicy Bypass -File .\Install.ps1 -TargetDir "D:\Portable\foobar2000" -InstallWebView2
+powershell -ExecutionPolicy Bypass -File .\Install.ps1 -TargetDir "D:\Portable\foobar2000" -ComponentPath "C:\Downloads\foo_ui_webview2.fb2k-component"
+powershell -ExecutionPolicy Bypass -File .\Install.ps1 -TargetDir "$env:APPDATA\foobar2000-v2" -ThemeName "atelier"
 ```
 
 ---
@@ -171,16 +183,23 @@ powershell -ExecutionPolicy Bypass -File .\Install.ps1
 
 ```powershell
 # Install dependencies & run strict QA gates
-npm --prefix ui-src install
+npm --prefix ui-src ci
+npm --prefix ui-src run format:check
 npm --prefix ui-src run lint
 npm --prefix ui-src run typecheck
 npm --prefix ui-src run test:coverage
+
+# Launch local Vite dev server (loads built-in DEMO_TRACKS offline — no foobar2000 required)
+npm --prefix ui-src run dev
 
 # Build to ./ui-src/dist (or auto-deploy if ./foobar2000-portable/profile exists)
 powershell -ExecutionPolicy Bypass -File .\Build_UI.ps1
 
 # Build directly into a custom foobar2000 profile folder
 powershell -ExecutionPolicy Bypass -File .\Build_UI.ps1 -OutDir "$env:APPDATA\foobar2000-v2\webview-ui\atelier"
+
+# Package a pure theme .zip (dist-release/atelier-v<version>-theme.zip)
+powershell -ExecutionPolicy Bypass -File .\Build_UI.ps1 -PackageZip
 ```
 
 ### Project Layout
@@ -194,9 +213,12 @@ ui-src/
     services/         # SDK actions, audio engine, signal path snapshot, playback clock, preferences, IndexedDB cache
     styles/           # Feature-scoped stylesheets bundled via app.css (base, sidebar, library, now-playing, modals)
     utils/            # Pure DSP primitives, forensic audit core & Web Worker, GPU ambient thumb cache, Canvas 2D & PNG export
-    __tests__/        # Vitest unit & mocked-SDK integration suites with per-file coverage thresholds
-Build_UI.ps1          # Local dev / CI build helper
-Install.ps1           # Hardened 1-command installer for standard & portable foobar2000
+    __tests__/        # Vitest + Testing Library (RTL, jest-dom, user-event) suites covering pure DSP, hooks, Hook↔UI integration & critical components with per-file V8 coverage thresholds
+Build_UI.ps1          # Local dev, CI build & pure theme .zip packager
+Install.cmd           # Double-click Windows launcher (opens dark WPF GUI with no console window; passes CLI args through)
+Install.ps1           # Hardened atomic installer & real foo_ui_webview2 x64 extractor (PS 5.1 & PS 7)
+scripts/
+  InstallGui.ps1      # Native dark WPF installer UI (HiDPI-clean, non-blocking background runspace)
 ```
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for architecture rules, coding standards, and PR guidelines.
@@ -206,7 +228,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for architecture rules, coding standard
 ## Troubleshooting
 
 - **Blank window or WebView2 prompt on launch:** Ensure **Microsoft Edge WebView2 Runtime** (Evergreen x64) is installed and that you are running **foobar2000 v2.x 64-bit** with **`foo_ui_webview2` v2.2.0+** installed under `Preferences → Components`.
-- **Theme not listed in WebView2 UI preferences:** Verify `atelier/index.html` and `atelier/assets/` exist inside `<profile>\webview-ui\atelier\` (or re-run `Install.ps1 -TargetDir "<your-foobar-folder>"`).
+- **Theme not listed in WebView2 UI preferences:** Verify `index.html` and `assets/` exist inside `<profile>\webview-ui\default\` or `<profile>\webview-ui\atelier\` (or re-run `Install.cmd` / `Install.ps1 -TargetDir "<your-foobar-folder>"`). If you already had another theme in `default`, press **`Ctrl + P` → Display → WebView2 UI** and select **`atelier`**.
 - **WASAPI Exclusive / ASIO reports device in use:** Exclusive output drivers lock the hardware DAC exclusively to foobar2000; close other exclusive audio apps or switch output endpoints from the Audio Console / Output Device popover.
 - **Reloading or inspecting the UI:** Press `F5` inside foobar2000 to reload Atelier after rebuilding, or open WebView2 DevTools (`F12` when enabled in `foo_ui_webview2` preferences) to inspect console logs.
 
@@ -218,5 +240,5 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for architecture rules, coding standard
 - **Security**: See [SECURITY.md](./SECURITY.md) for supported versions and responsible vulnerability reporting.
 - **Independence**: Atelier is an independent open-source interface. It is **not affiliated with, endorsed by, or sponsored by** foobar2000 / Peter Pawłowski or any third-party audio hardware or software vendor.
 - **No Proprietary Redistribution**: This repository contains **source code only** and does **not** redistribute foobar2000 binaries, third-party encoders, or proprietary DLLs.
-- **Privacy & Network**: Atelier runs **100% locally and offline** by default, communicating only with your local foobar2000 process via `foo_ui_webview2`. The sole optional external request is synced lyrics lookup against [LRCLIB](https://lrclib.net) when online lyrics are enabled in Settings (sends track title, artist, album, and duration only).
+- **Privacy & Network**: Atelier runs **100% locally and offline** by default, communicating only with your local foobar2000 process via `foo_ui_webview2`. Optional external requests occur strictly under explicit user action: downloading `foo_ui_webview2` from official GitHub Releases during installation (opt-in via the installer checkbox or `-InstallWebView2`), and on-demand synced lyrics lookup against [LRCLIB](https://lrclib.net) when you manually click the online lookup button inside the Lyrics panel (`SyncedLyricsPanel`; sends track title, artist, album, and duration only).
 - **Powered by**: [`foo_ui_webview2` / `foo-webview-sdk`](https://github.com/NereaFantasia/foo_ui_webview2) (MIT), React (MIT), TanStack Virtual (MIT), Lucide Icons (ISC), and optional lyrics lookup via [LRCLIB](https://lrclib.net).

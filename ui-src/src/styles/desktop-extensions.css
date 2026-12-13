@@ -106,7 +106,9 @@
   color: rgba(255, 255, 255, 0.34);
   cursor: pointer;
   padding: 0;
-  transition: color 0.12s ease, transform 0.12s ease;
+  transition:
+    color 0.12s ease,
+    transform 0.12s ease;
 }
 
 .np-star-btn:hover {
@@ -130,7 +132,9 @@
   color: rgba(255, 255, 255, 0.65);
   cursor: pointer;
   flex-shrink: 0;
-  transition: color 0.14s ease, background-color 0.14s ease;
+  transition:
+    color 0.14s ease,
+    background-color 0.14s ease;
 }
 
 .np-vol-icon:hover {
@@ -168,7 +172,9 @@
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.14s ease, transform 0.12s ease;
+  transition:
+    background-color 0.14s ease,
+    transform 0.12s ease;
 }
 
 .lyrics-action-btn:hover:not(:disabled) {
@@ -192,7 +198,9 @@
   opacity: 0;
   transform: translateY(4px);
   pointer-events: none;
-  transition: opacity 0.22s ease, transform 0.22s ease;
+  transition:
+    opacity 0.22s ease,
+    transform 0.22s ease;
 }
 
 .lyrics-stage:hover .lyrics-floating-tools,
@@ -278,7 +286,10 @@
 }
 
 .lrc-word {
-  transition: color 0.12s ease, opacity 0.12s ease, text-shadow 0.15s ease;
+  transition:
+    color 0.12s ease,
+    opacity 0.12s ease,
+    text-shadow 0.15s ease;
 }
 
 .lrc-word.is-sung-past {
@@ -338,7 +349,7 @@
   border: 1px solid var(--border-floating);
   box-shadow: var(--shadow-popover);
   overflow: hidden;
-  z-index: 40;
+  z-index: var(--z-popover);
   animation: fadeInFast 0.14s ease;
 }
 
@@ -362,7 +373,9 @@
   font-weight: 500;
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .album-pl-row:hover {
@@ -413,13 +426,19 @@
   background: var(--surface-control-track);
   color: #ffffff;
   font-size: 12px;
-  outline: none;
-  transition: border-color 0.14s ease, background-color 0.14s ease;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease;
 }
 
 .album-pl-create input:focus {
   border-color: rgba(255, 255, 255, 0.28);
   background: #1b1b21;
+}
+
+.album-pl-create input:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.72);
+  outline-offset: -2px;
 }
 
 .album-pl-create input::placeholder {
@@ -438,7 +457,9 @@
   color: #101014;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 0.14s ease, opacity 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    opacity 0.14s ease;
 }
 
 .album-pl-create-btn:hover:not(:disabled) {
@@ -454,10 +475,6 @@
   grid-template-columns: 38px minmax(0, 1fr) auto auto 52px 34px;
 }
 
-.pl-track-row.is-editable {
-  grid-template-columns: 36px 36px minmax(0, 1.5fr) minmax(0, 1fr) 110px 52px 68px;
-}
-
 .apple-track-stars {
   display: inline-flex;
   align-items: center;
@@ -467,7 +484,9 @@
 }
 
 .apple-track-stars.has-rating,
-.apple-track-row:hover .apple-track-stars {
+.apple-track-row:hover .apple-track-stars,
+.apple-track-row:focus-within .apple-track-stars,
+.apple-track-stars:focus-within {
   opacity: 1;
 }
 
@@ -491,43 +510,6 @@
 .row-star-btn.is-filled {
   color: rgba(255, 255, 255, 0.92);
 }
-
-.pl-row-controls {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  opacity: 0;
-  margin-left: 6px;
-  transition: opacity 0.12s ease;
-}
-
-.pl-track-row:hover .pl-row-controls {
-  opacity: 1;
-}
-
-.pl-row-controls button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.pl-row-controls button:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.12);
-  color: #ffffff;
-}
-
-.pl-row-controls button:disabled {
-  opacity: 0.25;
-  cursor: default;
-}
-
 
 /* ==================== Phase 4: NowPlaying Volume HUD/Popover, Themes, Mini-Player, Settings & Metadata ==================== */
 
@@ -579,7 +561,10 @@ html.theme-mica .titlebar {
   color: #ffffff;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.2s ease, transform 0.22s ease, background-color 0.45s ease;
+  transition:
+    opacity 0.2s ease,
+    transform 0.22s ease,
+    background-color 0.45s ease;
 }
 
 .np-volume-hud.is-visible {
@@ -638,7 +623,7 @@ html.theme-mica .titlebar {
   background: var(--surface-popover);
   border: 1px solid var(--border-floating);
   box-shadow: var(--shadow-popover);
-  z-index: 50;
+  z-index: var(--z-popover);
   transition: background-color 0.45s ease;
   animation: fadeInFast 0.14s ease;
 }

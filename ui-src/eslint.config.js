@@ -39,9 +39,22 @@ export default tseslint.config(
     },
   },
   {
-    files: ['src/__tests__/**/*.ts'],
+    files: ['src/components/**/*.{ts,tsx}'],
     rules: {
-      '@typescript-eslint/no-explicit-any': 'off',
+      'no-restricted-imports': 'off',
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'foo-webview-sdk',
+              message:
+                'Components must not import runtime values from foo-webview-sdk; use service wrappers and import types only.',
+              allowTypeImports: true,
+            },
+          ],
+        },
+      ],
     },
   },
 );

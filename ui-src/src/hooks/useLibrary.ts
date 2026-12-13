@@ -3,12 +3,12 @@ import fb from 'foo-webview-sdk';
 import type { LibraryTrackPartial, Track } from 'foo-webview-sdk';
 import type { AlbumGroup } from '@/types/models';
 import { applyBitDepthsToAlbums, buildAlbumGroups, trackKey } from '@/utils/format';
+import { DEMO_TRACKS } from '@/data/demoTracks';
 import { artworkCache } from '@/services/artworkCache';
+import { clearAmbientThumbCache } from '@/utils/ambientThumb';
+import { logDiag } from '@/services/diagLog';
 import { clearPaletteCache, invalidatePalettePaths } from '@/utils/colorExtract';
-import {
-  clearAlbumExtraMetaCache,
-  invalidateAlbumExtraMetaPaths,
-} from '@/services/fbActions';
+import { clearAlbumExtraMetaCache, invalidateAlbumExtraMetaPaths } from '@/services/fbActions';
 import { clearWaveformCache, invalidateWaveformPaths } from '@/services/waveformCache';
 
 export interface LibraryHookResult {
@@ -22,11 +22,13 @@ export interface LibraryHookResult {
   hostAvailable: boolean;
   error: string | null;
   reloadLibrary: () => Promise<void>;
+  clearCaches: () => void;
 }
 
 const FAST_SINGLE_FETCH_LIMIT = 4000;
 const LIBRARY_PAGE_SIZE = 2500;
 const GET_TRACKS_CHUNK_SIZE = 2500;
+const INIT_WAIT_TIMEOUT_MS = 5000;
 
 interface SyncCursor {
   epoch: string;
@@ -72,82 +74,11 @@ function handleId(t: Pick<Track, 'handle' | 'path' | 'subsong'>): string {
   return t.handle || trackKey(t);
 }
 
-const DEMO_TRACKS: Track[] = [
-  {
-    handle: 'demo-1',
-    path: 'C:\\Music\\Demo\\Random Access Memories\\01 Give Life Back to Music.flac',
-    absolutePath: 'C:\\Music\\Demo\\Random Access Memories\\01 Give Life Back to Music.flac',
-    subsong: 0,
-    title: 'Give Life Back to Music',
-    artist: 'Daft Punk',
-    artists: ['Daft Punk'],
-    album: 'Random Access Memories',
-    albumArtist: 'Daft Punk',
-    albumArtists: ['Daft Punk'],
-    genre: 'Electronic',
-    date: '2013',
-    trackNumber: 1,
-    discNumber: 1,
-    duration: 274,
-    fileSize: 94210000,
-    bitrate: 2742,
-    sampleRate: 88200,
-    channels: 2,
-    codec: 'FLAC',
-    rating: 5,
-  },
-  {
-    handle: 'demo-2',
-    path: 'C:\\Music\\Demo\\Random Access Memories\\08 Get Lucky.flac',
-    absolutePath: 'C:\\Music\\Demo\\Random Access Memories\\08 Get Lucky.flac',
-    subsong: 0,
-    title: 'Get Lucky (feat. Pharrell Williams)',
-    artist: 'Daft Punk',
-    artists: ['Daft Punk'],
-    album: 'Random Access Memories',
-    albumArtist: 'Daft Punk',
-    albumArtists: ['Daft Punk'],
-    genre: 'Electronic',
-    date: '2013',
-    trackNumber: 8,
-    discNumber: 1,
-    duration: 369,
-    fileSize: 121000000,
-    bitrate: 2688,
-    sampleRate: 88200,
-    channels: 2,
-    codec: 'FLAC',
-    rating: 5,
-  },
-  {
-    handle: 'demo-3',
-    path: 'C:\\Music\\Demo\\In Rainbows\\01 15 Step.flac',
-    absolutePath: 'C:\\Music\\Demo\\In Rainbows\\01 15 Step.flac',
-    subsong: 0,
-    title: '15 Step',
-    artist: 'Radiohead',
-    artists: ['Radiohead'],
-    album: 'In Rainbows',
-    albumArtist: 'Radiohead',
-    albumArtists: ['Radiohead'],
-    genre: 'Alternative Rock',
-    date: '2007',
-    trackNumber: 1,
-    discNumber: 1,
-    duration: 237,
-    fileSize: 28100000,
-    bitrate: 948,
-    sampleRate: 44100,
-    channels: 2,
-    codec: 'FLAC',
-    rating: 5,
-  },
-];
-
 export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
   const [tracks, setTracks] = useState<Track[]>([]);
   const [recentTrackKeys, setRecentTrackKeys] = useState<string[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [isHydratingPages, setIsHydratingPages] = useState(false);
   const [isReloading, setIsReloading] = useState(false);
   const [libraryEnabled, setLibraryEnabled] = useState(true);
   const [cacheVersion, setCacheVersion] = useState(0);
@@ -155,56 +86,160 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
   const [error, setError] = useState<string | null>(null);
   const [bitDepthMap, setBitDepthMap] = useState<Map<string, number>>(() => new Map());
   const hostAvailable = fb.isAvailable();
+  const mountedRef = useRef(true);
   const tracksRef = useRef<Track[]>([]);
-  const loadingRef = useRef(false);
+  const libraryEpochRef = useRef(0);
+  const activeLoadEpochRef = useRef<number | null>(null);
+  const syncSeqRef = useRef(0);
+  const activeSyncIdRef = useRef<number | null>(null);
   const reloadingRef = useRef(false);
   const refreshTimerRef = useRef<number | null>(null);
+  const reloadTimerRef = useRef<number | null>(null);
+  const initWaitTimerRef = useRef<number | null>(null);
   const syncCursorRef = useRef<SyncCursor | null>(null);
   const pendingModifiedFlagRef = useRef(false);
+  const pendingSyncRef = useRef(false);
+  const loadAllTracksRef = useRef<((forceFresh: boolean) => Promise<void>) | null>(null);
+  const syncIncrementalRef = useRef<((hadModified: boolean) => Promise<void>) | null>(null);
+  const onToastRef = useRef(onToast);
+  onToastRef.current = onToast;
   const probedBitDepthKeysRef = useRef<Set<string>>(new Set());
+  const bitDepthGenRef = useRef(0);
 
   tracksRef.current = tracks;
 
-  const captureSyncCursor = useCallback(async () => {
-    if (!fb.isAvailable()) return;
-    try {
-      const ch = await fb.library.getChanges();
-      if (ch.success) {
-        syncCursorRef.current = { epoch: ch.epoch, revision: ch.revision };
-      }
-    } catch {
-      // Non-fatal
+  const clearInitWaitTimer = useCallback(() => {
+    if (initWaitTimerRef.current !== null) {
+      window.clearTimeout(initWaitTimerRef.current);
+      initWaitTimerRef.current = null;
     }
   }, []);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (reloadTimerRef.current !== null) {
+        window.clearTimeout(reloadTimerRef.current);
+        reloadTimerRef.current = null;
+      }
+      clearInitWaitTimer();
+    };
+  }, [clearInitWaitTimer]);
+
+  const fetchSyncCursor = useCallback(async (expectedEpoch: number): Promise<SyncCursor | null> => {
+    if (!fb.isAvailable()) return null;
+    try {
+      const ch = await fb.library.getChanges();
+      if (mountedRef.current && expectedEpoch === libraryEpochRef.current && ch.success) {
+        return { epoch: ch.epoch, revision: ch.revision };
+      }
+    } catch (err) {
+      logDiag('library', 'Failed to capture library sync cursor', err);
+    }
+    return null;
+  }, []);
+
+  const captureSyncCursor = useCallback(
+    async (expectedEpoch: number) => {
+      const cursor = await fetchSyncCursor(expectedEpoch);
+      if (cursor && mountedRef.current && expectedEpoch === libraryEpochRef.current) {
+        syncCursorRef.current = cursor;
+      }
+    },
+    [fetchSyncCursor],
+  );
+
   const loadAllTracks = useCallback(
     async (forceFresh: boolean) => {
-      if (loadingRef.current) return;
-      loadingRef.current = true;
+      if (activeLoadEpochRef.current !== null && !forceFresh) return;
+      clearInitWaitTimer();
+      const runEpoch = ++libraryEpochRef.current;
+      activeLoadEpochRef.current = runEpoch;
+      const isStale = () => !mountedRef.current || runEpoch !== libraryEpochRef.current;
+      let waitingForInit = false;
       setError(null);
 
-      if (!fb.isAvailable()) {
-        setTracks(DEMO_TRACKS);
-        setLibraryRevision((r) => r + 1);
-        setLibraryEnabled(true);
-        setIsLoading(false);
-        loadingRef.current = false;
-        return;
-      }
-
       try {
+        if (!fb.isAvailable()) {
+          if (import.meta.env.DEV) {
+            if (!isStale()) {
+              setTracks(DEMO_TRACKS);
+              setLibraryRevision((r) => r + 1);
+              setLibraryEnabled(true);
+              setIsLoading(false);
+            }
+          } else if (!isStale()) {
+            setTracks([]);
+            setLibraryRevision((r) => r + 1);
+            setLibraryEnabled(false);
+            setIsLoading(false);
+          }
+          return;
+        }
+
         const status = await fb.library.getStatus();
+        if (isStale()) return;
         if (status.success) {
           setLibraryEnabled(status.enabled);
           const total = status.count ?? status.itemCount ?? 0;
+          if (status.enabled && status.initialized === false && total === 0) {
+            waitingForInit = true;
+            initWaitTimerRef.current = window.setTimeout(() => {
+              initWaitTimerRef.current = null;
+              if (!mountedRef.current || runEpoch !== libraryEpochRef.current) return;
+              void (async () => {
+                try {
+                  const retryStatus = await fb.library.getStatus();
+                  if (!mountedRef.current || runEpoch !== libraryEpochRef.current) return;
+                  if (retryStatus.success) {
+                    setLibraryEnabled(retryStatus.enabled);
+                    const retryTotal = retryStatus.count ?? retryStatus.itemCount ?? 0;
+                    if (retryStatus.enabled && retryTotal > 0) {
+                      await loadAllTracksRef.current?.(true);
+                      return;
+                    }
+                    setTracks([]);
+                    setLibraryRevision((r) => r + 1);
+                    setIsLoading(false);
+                    void captureSyncCursor(runEpoch);
+                    return;
+                  }
+                  const msg = retryStatus.error || 'Unable to query media library';
+                  logDiag(
+                    'library',
+                    'Library status re-query after init wait failed',
+                    msg,
+                    'error',
+                  );
+                  setError(msg);
+                  setIsLoading(false);
+                } catch (retryErr) {
+                  if (!mountedRef.current || runEpoch !== libraryEpochRef.current) return;
+                  logDiag(
+                    'library',
+                    'Library status re-query after init wait threw',
+                    retryErr,
+                    'error',
+                  );
+                  setError(retryErr instanceof Error ? retryErr.message : 'Failed to load library');
+                  setIsLoading(false);
+                }
+              })();
+            }, INIT_WAIT_TIMEOUT_MS);
+            return;
+          }
           if (!status.enabled || total === 0) {
             setTracks([]);
             setLibraryRevision((r) => r + 1);
             setIsLoading(false);
-            loadingRef.current = false;
-            void captureSyncCursor();
+            void captureSyncCursor(runEpoch);
             return;
           }
+
+          // Capture sync cursor BEFORE downloading pages so mutations occurring mid-fetch are never skipped
+          const preFetchCursor = await fetchSyncCursor(runEpoch);
+          if (isStale()) return;
 
           if (total <= FAST_SINGLE_FETCH_LIMIT) {
             // Fast path for libraries up to 4,000 tracks: single cached/async IPC call
@@ -213,54 +248,137 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
               asyncResult: true,
               timeout: 30000,
             });
+            if (isStale()) return;
 
             if (res.success && Array.isArray(res.tracks)) {
               setTracks(res.tracks);
             } else {
               const collected: Track[] = [];
               for await (const page of fb.library.enumerateTracks({ pageSize: 1500 })) {
+                if (isStale()) return;
                 collected.push(...page.tracks);
               }
+              if (isStale()) return;
               setTracks(collected);
             }
           } else {
             // Scalable paginated path for massive audiophile libraries (10k-100k+ tracks):
-            // avoids giant single JSON IPC payloads and updates progressively
+            // shows first batch immediately while deferring background probes until pagination finishes
+            setIsHydratingPages(true);
             const collected: Track[] = [];
+            let paginationError: string | null = null;
+
             for (let start = 0; start < total; start += LIBRARY_PAGE_SIZE) {
-              const pageRes = await fb.library.getAll(start, LIBRARY_PAGE_SIZE, {
-                useCache: !forceFresh,
-                asyncResult: true,
-                timeout: 30000,
-              });
-              if (pageRes.success && Array.isArray(pageRes.tracks) && pageRes.tracks.length > 0) {
-                collected.push(...pageRes.tracks);
-                if (start === 0) {
-                  // Show first batch quickly so large libraries feel responsive immediately
-                  setTracks(collected.slice());
-                  setIsLoading(false);
+              let pageTracks: Track[] | null = null;
+              for (let attempt = 0; attempt < 2; attempt++) {
+                try {
+                  const pageRes = await fb.library.getAll(start, LIBRARY_PAGE_SIZE, {
+                    useCache: !forceFresh && attempt === 0,
+                    asyncResult: true,
+                    timeout: 30000,
+                  });
+                  if (isStale()) return;
+                  if (pageRes.success && Array.isArray(pageRes.tracks)) {
+                    pageTracks = pageRes.tracks;
+                    break;
+                  }
+                  if (attempt === 1) {
+                    paginationError =
+                      (!pageRes.success && pageRes.error) ||
+                      `Failed to load library page at offset ${start}`;
+                    logDiag(
+                      'library',
+                      `Paginated library fetch failed at offset ${start}`,
+                      paginationError,
+                      'error',
+                    );
+                  }
+                } catch (pageErr) {
+                  if (isStale()) return;
+                  if (attempt === 1) {
+                    paginationError =
+                      pageErr instanceof Error
+                        ? pageErr.message
+                        : `Failed to load library page at offset ${start}`;
+                    logDiag(
+                      'library',
+                      `Paginated library fetch threw at offset ${start}`,
+                      pageErr,
+                      'error',
+                    );
+                  }
                 }
-              } else {
+              }
+
+              if (!pageTracks) {
                 break;
               }
+              if (pageTracks.length === 0) {
+                break;
+              }
+
+              collected.push(...pageTracks);
+              if (start === 0) {
+                setTracks(collected.slice());
+                setIsLoading(false);
+              }
             }
+            if (isStale()) return;
             setTracks(collected);
+
+            if (paginationError) {
+              setError(paginationError);
+              onToastRef.current?.('Library load incomplete — some tracks could not be fetched');
+              return;
+            }
           }
 
+          if (isStale()) return;
           setLibraryRevision((r) => r + 1);
-          void captureSyncCursor();
+          if (preFetchCursor) {
+            syncCursorRef.current = preFetchCursor;
+          } else {
+            await captureSyncCursor(runEpoch);
+          }
         } else {
-          setError(status.error || 'Unable to query media library');
+          const msg = status.error || 'Unable to query media library';
+          logDiag('library', 'Library status query failed', msg, 'error');
+          setError(msg);
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load library');
+        if (!isStale()) {
+          logDiag('library', 'Failed to load media library', err, 'error');
+          setError(err instanceof Error ? err.message : 'Failed to load library');
+        }
       } finally {
-        setIsLoading(false);
-        loadingRef.current = false;
+        if (runEpoch === libraryEpochRef.current) {
+          if (activeLoadEpochRef.current === runEpoch) {
+            activeLoadEpochRef.current = null;
+          }
+          if (mountedRef.current) {
+            setIsHydratingPages(false);
+            if (!waitingForInit) {
+              setIsLoading(false);
+            }
+          }
+          if (
+            !waitingForInit &&
+            mountedRef.current &&
+            pendingSyncRef.current &&
+            activeSyncIdRef.current === null &&
+            !reloadingRef.current
+          ) {
+            pendingSyncRef.current = false;
+            const hadMod = pendingModifiedFlagRef.current;
+            pendingModifiedFlagRef.current = false;
+            void syncIncrementalRef.current?.(hadMod);
+          }
+        }
       }
     },
-    [captureSyncCursor],
+    [captureSyncCursor, clearInitWaitTimer, fetchSyncCursor],
   );
+  loadAllTracksRef.current = loadAllTracks;
 
   /**
    * Incremental sync via `library.getChanges()` + `library.getTracks()` so editing tags
@@ -268,55 +386,87 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
    */
   const syncIncrementalChanges = useCallback(
     async (hadModifiedEvent: boolean) => {
-      if (!fb.isAvailable() || loadingRef.current) return;
+      if (
+        !fb.isAvailable() ||
+        activeLoadEpochRef.current !== null ||
+        activeSyncIdRef.current !== null
+      ) {
+        return;
+      }
       const cursor = syncCursorRef.current;
       if (!cursor) {
         await loadAllTracks(true);
         return;
       }
 
+      const runEpoch = libraryEpochRef.current;
+      const syncId = ++syncSeqRef.current;
+      activeSyncIdRef.current = syncId;
+      const isStale = () => !mountedRef.current || runEpoch !== libraryEpochRef.current;
+      let delegatedToFullLoad = false;
+
       try {
         const diff = await fb.library.getChanges({
           epoch: cursor.epoch,
           since: cursor.revision,
         });
+        if (isStale()) return;
 
         if (!diff.success || diff.resync) {
+          bitDepthGenRef.current++;
+          probedBitDepthKeysRef.current.clear();
+          setBitDepthMap(new Map());
           if (hadModifiedEvent) {
             artworkCache.clear(true, false);
+            clearAmbientThumbCache();
             clearPaletteCache();
             clearAlbumExtraMetaCache();
-            probedBitDepthKeysRef.current.clear();
-            setBitDepthMap(new Map());
             setCacheVersion((v) => v + 1);
           }
+          delegatedToFullLoad = true;
+          if (activeSyncIdRef.current === syncId) activeSyncIdRef.current = null;
           await loadAllTracks(true);
           return;
         }
 
-        syncCursorRef.current = { epoch: diff.epoch, revision: diff.revision };
         const changedHandles = diff.changed ?? [];
         const removedHandles = diff.removed ?? [];
-        if (changedHandles.length === 0 && removedHandles.length === 0) return;
+        if (changedHandles.length === 0 && removedHandles.length === 0) {
+          syncCursorRef.current = { epoch: diff.epoch, revision: diff.revision };
+          return;
+        }
 
         // Fetch ONLY changed/added tracks in bounded chunks
         const updatedTracks: Track[] = [];
         for (let i = 0; i < changedHandles.length; i += GET_TRACKS_CHUNK_SIZE) {
           const slice = changedHandles.slice(i, i + GET_TRACKS_CHUNK_SIZE);
           const trRes = await fb.library.getTracks(slice);
-          if (trRes.success && Array.isArray(trRes.tracks)) {
-            for (let j = 0; j < trRes.tracks.length; j++) {
-              const norm = normalizePartialTrack(trRes.tracks[j]);
-              if (norm) updatedTracks.push(norm);
-            }
+          if (isStale()) return;
+          if (!trRes.success || !Array.isArray(trRes.tracks)) {
+            logDiag(
+              'library',
+              'Incremental getTracks chunk returned unsuccessful response; falling back to full reload',
+              !trRes.success && 'error' in trRes ? trRes.error : undefined,
+              'error',
+            );
+            delegatedToFullLoad = true;
+            if (activeSyncIdRef.current === syncId) activeSyncIdRef.current = null;
+            await loadAllTracks(true);
+            return;
+          }
+          for (let j = 0; j < trRes.tracks.length; j++) {
+            const norm = normalizePartialTrack(trRes.tracks[j]);
+            if (norm) updatedTracks.push(norm);
           }
         }
+        if (isStale()) return;
+
+        // Advance cursor only after all changed chunks succeeded so no tracks can be silently skipped
+        syncCursorRef.current = { epoch: diff.epoch, revision: diff.revision };
 
         const removedSet = new Set(removedHandles);
         const removedTracks =
-          removedSet.size > 0
-            ? tracksRef.current.filter((tr) => removedSet.has(handleId(tr)))
-            : [];
+          removedSet.size > 0 ? tracksRef.current.filter((tr) => removedSet.has(handleId(tr))) : [];
         const updatedByHandle = new Map<string, Track>();
         for (let i = 0; i < updatedTracks.length; i++) {
           updatedByHandle.set(handleId(updatedTracks[i]), updatedTracks[i]);
@@ -373,22 +523,64 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
             setCacheVersion((v) => v + 1);
           }
         }
-      } catch {
+      } catch (err) {
+        if (isStale()) return;
+        logDiag('library', 'Incremental library sync failed; falling back to full reload', err);
+        delegatedToFullLoad = true;
+        if (activeSyncIdRef.current === syncId) activeSyncIdRef.current = null;
         await loadAllTracks(true);
+      } finally {
+        if (activeSyncIdRef.current === syncId) {
+          activeSyncIdRef.current = null;
+        }
+        if (
+          !delegatedToFullLoad &&
+          mountedRef.current &&
+          pendingSyncRef.current &&
+          activeLoadEpochRef.current === null &&
+          activeSyncIdRef.current === null &&
+          !reloadingRef.current &&
+          runEpoch === libraryEpochRef.current
+        ) {
+          pendingSyncRef.current = false;
+          const hadMod = pendingModifiedFlagRef.current;
+          pendingModifiedFlagRef.current = false;
+          void syncIncrementalRef.current?.(hadMod);
+        }
       }
     },
     [loadAllTracks],
   );
+  syncIncrementalRef.current = syncIncrementalChanges;
+
+  const clearCaches = useCallback(() => {
+    artworkCache.clear(true, true);
+    clearAmbientThumbCache();
+    clearPaletteCache();
+    clearWaveformCache();
+    clearAlbumExtraMetaCache();
+    setCacheVersion((v) => v + 1);
+  }, []);
 
   const reloadLibrary = useCallback(async () => {
     if (reloadingRef.current) return;
     reloadingRef.current = true;
     setIsReloading(true);
     try {
+      // Invalidate any in-flight initial load or incremental sync immediately
+      clearInitWaitTimer();
+      libraryEpochRef.current++;
+      activeLoadEpochRef.current = null;
+      activeSyncIdRef.current = null;
+      pendingSyncRef.current = false;
+      pendingModifiedFlagRef.current = false;
+
       artworkCache.clear(true, true);
+      clearAmbientThumbCache();
       clearPaletteCache();
       clearWaveformCache();
       clearAlbumExtraMetaCache();
+      bitDepthGenRef.current++;
       probedBitDepthKeysRef.current.clear();
       setBitDepthMap(new Map());
       syncCursorRef.current = null;
@@ -396,31 +588,52 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
       if (fb.isAvailable()) {
         try {
           await fb.library.invalidateCache();
-        } catch {
-          // Non-fatal
+        } catch (err) {
+          logDiag('library', 'Failed to invalidate host library cache', err);
         }
         try {
           await fb.library.rescan();
-        } catch {
-          // Fallback to refresh
+        } catch (err) {
+          logDiag('library', 'Host library rescan failed; falling back to refresh', err);
         }
         try {
           await fb.library.refresh();
-        } catch {
-          // Non-fatal
+        } catch (err) {
+          logDiag('library', 'Host library refresh failed', err);
         }
         // Give foobar2000 a brief moment to register newly discovered files
-        await new Promise((r) => window.setTimeout(r, 350));
+        await new Promise<void>((resolve) => {
+          reloadTimerRef.current = window.setTimeout(() => {
+            reloadTimerRef.current = null;
+            resolve();
+          }, 350);
+        });
+        if (!mountedRef.current) return;
       }
 
       await loadAllTracks(true);
-      setCacheVersion((v) => v + 1);
-      onToast?.('Library rescanned & cache refreshed');
+      if (mountedRef.current) {
+        setCacheVersion((v) => v + 1);
+        onToastRef.current?.('Library rescanned & cache refreshed');
+      }
     } finally {
       reloadingRef.current = false;
-      setIsReloading(false);
+      if (mountedRef.current) {
+        setIsReloading(false);
+      }
+      if (
+        mountedRef.current &&
+        pendingSyncRef.current &&
+        activeLoadEpochRef.current === null &&
+        activeSyncIdRef.current === null
+      ) {
+        pendingSyncRef.current = false;
+        const hadMod = pendingModifiedFlagRef.current;
+        pendingModifiedFlagRef.current = false;
+        void syncIncrementalRef.current?.(hadMod);
+      }
     }
-  }, [loadAllTracks, onToast]);
+  }, [clearInitWaitTimer, loadAllTracks]);
 
   useEffect(() => {
     void loadAllTracks(false);
@@ -432,11 +645,25 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
 
     const scheduleIncrementalSync = (isModified: boolean) => {
       if (isModified) pendingModifiedFlagRef.current = true;
+      if (reloadingRef.current) {
+        pendingSyncRef.current = true;
+        return;
+      }
       if (refreshTimerRef.current !== null) {
         window.clearTimeout(refreshTimerRef.current);
       }
       refreshTimerRef.current = window.setTimeout(() => {
         refreshTimerRef.current = null;
+        if (!mountedRef.current) return;
+        if (reloadingRef.current) {
+          pendingSyncRef.current = true;
+          return;
+        }
+        if (activeLoadEpochRef.current !== null || activeSyncIdRef.current !== null) {
+          // Defer cleanly until active load or incremental sync finishes — zero recursive timer polling
+          pendingSyncRef.current = true;
+          return;
+        }
         const hadMod = pendingModifiedFlagRef.current;
         pendingModifiedFlagRef.current = false;
         void syncIncrementalChanges(hadMod);
@@ -445,6 +672,11 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
 
     const unsubs = [
       fb.on('library:initialized', () => {
+        clearInitWaitTimer();
+        if (reloadingRef.current) return;
+        libraryEpochRef.current++;
+        activeLoadEpochRef.current = null;
+        activeSyncIdRef.current = null;
         syncCursorRef.current = null;
         void loadAllTracks(true);
       }),
@@ -457,13 +689,13 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
       if (refreshTimerRef.current !== null) window.clearTimeout(refreshTimerRef.current);
       for (const u of unsubs) u();
     };
-  }, [loadAllTracks, syncIncrementalChanges]);
+  }, [clearInitWaitTimer, loadAllTracks, syncIncrementalChanges]);
 
   const baseAlbums = useMemo(() => buildAlbumGroups(tracks), [tracks]);
 
   // Fast background read of real $info(bitspersample) for any albums not yet probed
   useEffect(() => {
-    if (isLoading || baseAlbums.length === 0 || !fb.isAvailable()) return;
+    if (isLoading || isHydratingPages || baseAlbums.length === 0 || !fb.isAvailable()) return;
     let active = true;
     const missingKeys: string[] = [];
     for (let i = 0; i < baseAlbums.length; i++) {
@@ -475,46 +707,51 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
     }
     if (missingKeys.length === 0) return;
 
+    const probeGen = bitDepthGenRef.current;
     void (async () => {
-      const fetched = new Map<string, number>();
       const CHUNK = 250;
       for (let i = 0; i < missingKeys.length; i += CHUNK) {
-        if (!active) return;
+        if (!active || !mountedRef.current || probeGen !== bitDepthGenRef.current) return;
         const slice = missingKeys.slice(i, i + CHUNK);
         try {
           const res = await fb.titleformat.evalFieldsBatch(slice, { bps: '$info(bitspersample)' });
-          if (!active) return;
+          if (!active || !mountedRef.current || probeGen !== bitDepthGenRef.current) return;
           if (res.success && Array.isArray(res.results)) {
+            const chunkFetched = new Map<string, number>();
+            const chunkProbed: string[] = [];
             for (let j = 0; j < res.results.length; j++) {
               const row = res.results[j];
               const key = slice[j] || row.path;
-              probedBitDepthKeysRef.current.add(key);
               if (!row.success) continue;
+              chunkProbed.push(key);
               const bps = parseInt(row.bps || '', 10);
               if (Number.isFinite(bps) && bps > 0) {
-                fetched.set(key, bps);
+                chunkFetched.set(key, bps);
               }
             }
+            for (let k = 0; k < chunkProbed.length; k++) {
+              probedBitDepthKeysRef.current.add(chunkProbed[k]);
+            }
+            if (chunkFetched.size > 0) {
+              setBitDepthMap((prev) => {
+                const merged = new Map(prev);
+                for (const [k, v] of chunkFetched.entries()) {
+                  merged.set(k, v);
+                }
+                return merged;
+              });
+            }
           }
-        } catch {
-          // Non-fatal
+        } catch (err) {
+          logDiag('library', 'Bit-depth metadata probe batch failed', err);
         }
-      }
-      if (active && fetched.size > 0) {
-        setBitDepthMap((prev) => {
-          const merged = new Map(prev);
-          for (const [k, v] of fetched.entries()) {
-            merged.set(k, v);
-          }
-          return merged;
-        });
       }
     })();
 
     return () => {
       active = false;
     };
-  }, [baseAlbums, isLoading, cacheVersion]);
+  }, [baseAlbums, isLoading, isHydratingPages, cacheVersion]);
 
   const albums = useMemo(
     () => applyBitDepthsToAlbums(baseAlbums, bitDepthMap),
@@ -523,15 +760,15 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
 
   // Map every album track to its canonical cover key and gently prewarm uncached covers in IDB
   useEffect(() => {
-    if (isLoading || baseAlbums.length === 0) return;
+    if (isLoading || isHydratingPages || baseAlbums.length === 0) return;
     artworkCache.registerAlbumAliases(baseAlbums);
     artworkCache.scheduleBackgroundPrewarm(baseAlbums.map((a) => a.coverTrackPath));
-  }, [baseAlbums, isLoading, cacheVersion]);
+  }, [baseAlbums, isLoading, isHydratingPages, cacheVersion]);
 
   // Fetch Recently Added track keys whenever library content changes (even if net track count is unchanged)
   const hasTracks = tracks.length > 0;
   useEffect(() => {
-    if (isLoading || !hasTracks || !fb.isAvailable()) return;
+    if (isLoading || isHydratingPages || !hasTracks || !fb.isAvailable()) return;
     let active = true;
     void fb.library
       .getRecentlyAdded(240, 'added')
@@ -546,13 +783,13 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
         }
         setRecentTrackKeys(keys);
       })
-      .catch(() => {
-        // Non-fatal
+      .catch((err) => {
+        logDiag('library', 'Recently Added library query failed', err);
       });
     return () => {
       active = false;
     };
-  }, [isLoading, hasTracks, libraryRevision, cacheVersion]);
+  }, [isLoading, isHydratingPages, hasTracks, libraryRevision, cacheVersion]);
 
   return {
     tracks,
@@ -565,5 +802,6 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
     hostAvailable,
     error,
     reloadLibrary,
+    clearCaches,
   };
 }

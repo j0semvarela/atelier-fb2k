@@ -241,7 +241,11 @@ export const LibrarySubbar: React.FC<LibrarySubbarProps> = React.memo(
                   }}
                   disabled={isReloading}
                 >
-                  <RefreshCw size={13} strokeWidth={1.75} className={isReloading ? 'spin-icon' : ''} />
+                  <RefreshCw
+                    size={13}
+                    strokeWidth={1.75}
+                    className={isReloading ? 'spin-icon' : ''}
+                  />
                   <span>{isReloading ? 'Reloading library…' : 'Reload Library'}</span>
                 </button>
               </div>

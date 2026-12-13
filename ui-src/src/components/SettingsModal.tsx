@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import fb from 'foo-webview-sdk';
 import {
   Check,
   ChevronRight,
+  FileText,
   Keyboard,
   Palette,
   PictureInPicture2,
@@ -25,9 +25,10 @@ import {
   type ThemeMode,
 } from '@/services/uiPrefs';
 import { setScrubberMode, useScrubberMode } from '@/services/scrubberPrefs';
-import { openPreferences } from '@/services/fbActions';
+import { isHostAvailable, openPreferences } from '@/services/fbActions';
 import { openMiniPlayerPopup } from '@/services/windowsIntegration';
 import { artworkCache } from '@/services/artworkCache';
+import { formatDiagReport, logDiag, useDiagEntries } from '@/services/diagLog';
 import { clearPaletteCache } from '@/utils/colorExtract';
 import { clearWaveformCache } from '@/services/waveformCache';
 
@@ -36,6 +37,7 @@ interface SettingsModalProps {
   hasActiveTrack: boolean;
   onClose: () => void;
   onOpenMetadata: () => void;
+  onClearCaches?: () => void;
   onToast?: (msg: string) => void;
 }
 
@@ -111,25 +113,57 @@ const SHORTCUT_GROUPS: Array<{
 ];
 
 export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
-  ({ isOpen, hasActiveTrack, onClose, onOpenMetadata, onToast }) => {
+  ({ isOpen, hasActiveTrack, onClose, onOpenMetadata, onClearCaches, onToast }) => {
     const prefs = useUiPrefs();
     const scrubberMode = useScrubberMode();
+    const diagEntries = useDiagEntries();
     const [tab, setTab] = useState<SettingsTab>('interface');
     const [cacheCleared, setCacheCleared] = useState(false);
+    const [diagCopied, setDiagCopied] = useState(false);
 
     useEffect(() => {
-      if (!isOpen) setCacheCleared(false);
+      if (!isOpen) {
+        setCacheCleared(false);
+        setDiagCopied(false);
+      }
     }, [isOpen]);
 
     const handleClearCache = () => {
-      artworkCache.clear(true, true);
-      clearPaletteCache();
-      clearWaveformCache();
+      if (onClearCaches) {
+        onClearCaches();
+      } else {
+        artworkCache.clear(true, true);
+        clearPaletteCache();
+        clearWaveformCache();
+      }
       setCacheCleared(true);
       onToast?.('Artwork, palette & waveform caches cleared');
     };
 
-    const hostConnected = fb.isAvailable();
+    const hostConnected = isHostAvailable();
+
+    const handleCopyDiagLog = async () => {
+      const report = formatDiagReport({
+        hostConnected,
+        userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : undefined,
+      });
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(report);
+        } else {
+          throw new Error('Clipboard API unavailable');
+        }
+        setDiagCopied(true);
+        onToast?.(
+          diagEntries.length > 0
+            ? `Diagnostic log copied (${diagEntries.length} ${diagEntries.length === 1 ? 'event' : 'events'})`
+            : 'Diagnostic report copied (0 warnings)',
+        );
+      } catch (err) {
+        logDiag('settings', 'Failed to copy diagnostic log to clipboard', err);
+        onToast?.('Unable to access clipboard');
+      }
+    };
 
     const tabBar = (
       <nav className="modal-tabs" role="tablist" aria-label="Preference sections">
@@ -210,7 +244,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                           <span className="theme-card-caption">{opt.caption}</span>
                         </span>
                         {selected && (
-                          <Check size={13} strokeWidth={2.2} className="theme-card-check" aria-hidden="true" />
+                          <Check
+                            size={13}
+                            strokeWidth={2.2}
+                            className="theme-card-check"
+                            aria-hidden="true"
+                          />
                         )}
                       </button>
                     );
@@ -237,7 +276,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                   <div className="settings-row">
                     <div>
                       <div className="settings-row-title">Seekbar Style</div>
-                      <div className="settings-row-sub">Thin hairline bar or 600-pt RMS waveform</div>
+                      <div className="settings-row-sub">
+                        Thin hairline bar or 600-pt RMS waveform
+                      </div>
                     </div>
                     <SegmentedControl
                       options={SCRUBBER_OPTIONS}
@@ -250,7 +291,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                   <div className="settings-row">
                     <div>
                       <div className="settings-row-title">Track Star Ratings</div>
-                      <div className="settings-row-sub">Opt-in 1–5★ controls &amp; Favorites filter</div>
+                      <div className="settings-row-sub">
+                        Opt-in 1–5★ controls &amp; Favorites filter
+                      </div>
                     </div>
                     <ToggleSwitch
                       checked={prefs.showRatings}
@@ -262,7 +305,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                   <div className="settings-row">
                     <div>
                       <div className="settings-row-title">Windows Taskbar Progress</div>
-                      <div className="settings-row-sub">Show live playback progress on taskbar icon</div>
+                      <div className="settings-row-sub">
+                        Show live playback progress on taskbar icon
+                      </div>
                     </div>
                     <ToggleSwitch
                       checked={prefs.taskbarProgress}
@@ -340,6 +385,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                     <span className="settings-tool-done">
                       <Check size={13} strokeWidth={2.2} />
                       <span>Cleared</span>
+                    </span>
+                  ) : (
+                    <ChevronRight size={14} className="settings-tool-chevron" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  className="settings-tool-row"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => void handleCopyDiagLog()}
+                >
+                  <span className="settings-tool-icon" aria-hidden="true">
+                    <FileText size={15} strokeWidth={1.75} />
+                  </span>
+                  <span className="settings-tool-copy">
+                    <span className="settings-row-title">Copy Diagnostic Log</span>
+                    <span className="settings-row-sub">
+                      {diagEntries.length === 0
+                        ? 'No warnings or IPC errors recorded this session'
+                        : `${diagEntries.length} ${diagEntries.length === 1 ? 'event' : 'events'} recorded — copy report for troubleshooting`}
+                    </span>
+                  </span>
+                  {diagCopied ? (
+                    <span className="settings-tool-done">
+                      <Check size={13} strokeWidth={2.2} />
+                      <span>Copied</span>
                     </span>
                   ) : (
                     <ChevronRight size={14} className="settings-tool-chevron" />

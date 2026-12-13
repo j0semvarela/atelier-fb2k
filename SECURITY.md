@@ -6,13 +6,13 @@ Security fixes are applied to the latest minor release line of Atelier for fooba
 
 | Version | Supported |
 | :--- | :--- |
-| `1.3.x` | Yes |
-| `< 1.3.0` | No |
+| `1.4.x` | Yes |
+| `< 1.4.0` | No |
 
 ## Security Architecture
 
-- **100% Local-First Execution:** Atelier runs locally inside foobar2000's `foo_ui_webview2` host with no telemetry, no analytics, and no remote code loading. The only optional outbound network request is synced lyrics lookup via [LRCLIB](https://lrclib.net) when explicitly enabled in Settings.
-- **Hardened Installer (`Install.ps1`):** Installation requires no administrator elevation and validates `-ThemeName` and destination containment inside `webview-ui\` before writing or replacing theme files.
+- **100% Local-First Execution:** Atelier runs locally inside foobar2000's `foo_ui_webview2` host with no telemetry, no analytics, and no remote code loading. The only optional outbound network request is synced lyrics lookup via [LRCLIB](https://lrclib.net), triggered strictly on demand when you manually click the online lookup button in the Lyrics panel (`SyncedLyricsPanel`).
+- **Hardened Installer (`Install.ps1`):** Installation requires no administrator elevation, validates `-ThemeName` (including Windows reserved names), profile directory markers, and destination containment inside `webview-ui\`, blocks self-destructive installs, and deploys via sibling staging + atomic swap with rollback.
 - **No Binary Redistribution:** This repository publishes source code and prebuilt static HTML/CSS/JS bundles only — never foobar2000 executables, native DLLs, or third-party encoders.
 
 ## Reporting a Vulnerability

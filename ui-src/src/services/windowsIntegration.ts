@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
 import fb from 'foo-webview-sdk';
+import type { WindowRegion } from 'foo-webview-sdk';
 import type { PlaybackSnapshot } from '@/types/models';
+import { logDiag } from '@/services/diagLog';
 import { playbackClock } from '@/services/playbackClock';
 import {
   getStoredMiniMode,
@@ -13,6 +15,197 @@ import { clamp01 } from '@/utils/math';
 let miniPopupWindowId: string | null = null;
 let miniPopupOpenInFlight: Promise<boolean> | null = null;
 
+export async function setReservedKeys(keys: string[]): Promise<boolean> {
+  if (!fb.isAvailable()) return false;
+  try {
+    const res = await fb.keyboard.setReservedKeys(keys);
+    return Boolean(res.success);
+  } catch (err) {
+    logDiag('settings', 'Failed to register reserved host shortcuts', err);
+    return false;
+  }
+}
+
+export async function toggleFullscreen(): Promise<boolean> {
+  if (!fb.isAvailable()) return false;
+  try {
+    const res = await fb.ui.toggleFullscreen();
+    return Boolean(res.success);
+  } catch (err) {
+    logDiag('settings', 'Failed to toggle fullscreen', err);
+    return false;
+  }
+}
+
+export async function startWindowDrag(): Promise<boolean> {
+  if (!fb.isAvailable()) return false;
+  try {
+    const res = await fb.ui.startDrag();
+    return Boolean(res.success);
+  } catch (err) {
+    logDiag('settings', 'Failed to start native window drag', err);
+    return false;
+  }
+}
+
+export async function minimizeWindow(): Promise<boolean> {
+  if (!fb.isAvailable()) return false;
+  try {
+    const res = await fb.ui.minimize();
+    return Boolean(res.success);
+  } catch (err) {
+    logDiag('settings', 'Failed to minimize window', err);
+    return false;
+  }
+}
+
+export async function toggleMaximizeWindow(): Promise<boolean> {
+  if (!fb.isAvailable()) return false;
+  try {
+    const res = await fb.ui.toggleMaximize();
+    return Boolean(res.success);
+  } catch (err) {
+    logDiag('settings', 'Failed to toggle maximize window', err);
+    return false;
+  }
+}
+
+export async function closeWindow(): Promise<boolean> {
+  if (!fb.isAvailable()) return false;
+  try {
+    const res = await fb.ui.close();
+    return Boolean(res.success);
+  } catch (err) {
+    logDiag('settings', 'Failed to close window', err);
+    return false;
+  }
+}
+
+export async function focusWindow(windowId: string): Promise<boolean> {
+  if (!fb.isAvailable()) return false;
+  try {
+    const res = await fb.ui.focus(windowId);
+    return Boolean(res.success);
+  } catch (err) {
+    logDiag('settings', 'Failed to focus window', err);
+    return false;
+  }
+}
+
+export async function setWindowDarkMode(dark: boolean): Promise<boolean> {
+  if (!fb.isAvailable()) return false;
+  try {
+    const res = await fb.ui.setDarkMode(dark);
+    return Boolean(res.success);
+  } catch (err) {
+    logDiag('settings', 'Failed to set window dark mode', err);
+    return false;
+  }
+}
+
+export async function setWindowCornerPreference(mode: string): Promise<boolean> {
+  if (!fb.isAvailable()) return false;
+  try {
+    const res = await fb.ui.setCornerPreference(mode);
+    return Boolean(res.success);
+  } catch (err) {
+    logDiag('settings', 'Failed to set window corner preference', err);
+    return false;
+  }
+}
+
+export async function setWindowSize(width: number, height: number): Promise<boolean> {
+  if (!fb.isAvailable()) return false;
+  try {
+    const res = await fb.ui.setSize(width, height);
+    return Boolean(res.success);
+  } catch (err) {
+    logDiag('settings', 'Failed to resize window', err);
+    return false;
+  }
+}
+
+export async function setWindowMinSize(width: number, height: number): Promise<boolean> {
+  if (!fb.isAvailable()) return false;
+  try {
+    const res = await fb.ui.setMinSize(width, height);
+    return Boolean(res.success);
+  } catch (err) {
+    logDiag('settings', 'Failed to set window min size', err);
+    return false;
+  }
+}
+
+export async function getWindowMaximized(): Promise<boolean | null> {
+  if (!fb.isAvailable()) return null;
+  try {
+    const res = await fb.ui.isMaximized();
+    return res.success ? Boolean(res.isMaximized) : null;
+  } catch (err) {
+    logDiag('settings', 'Failed to query window maximized state', err);
+    return null;
+  }
+}
+
+export async function syncNativeTitlebarRegions(opts: {
+  titlebarHeight: number;
+  dragRegions: WindowRegion[];
+  noDragRegions: WindowRegion[];
+  maximizeButtonRegion?: WindowRegion | null;
+}): Promise<void> {
+  if (!fb.isAvailable()) return;
+  try {
+    const tasks: Array<Promise<unknown>> = [
+      fb.ui.setTitlebarHeight(opts.titlebarHeight),
+      fb.ui.setDragRegions(opts.dragRegions),
+      fb.ui.setNoDragRegions(opts.noDragRegions),
+    ];
+    if (opts.maximizeButtonRegion) {
+      tasks.push(fb.ui.setMaximizeButtonRegion(opts.maximizeButtonRegion));
+    }
+    await Promise.all(tasks);
+  } catch (err) {
+    logDiag('settings', 'Failed to sync native titlebar regions', err);
+  }
+}
+
+export async function clearNativeTitlebarRegions(): Promise<void> {
+  if (!fb.isAvailable()) return;
+  try {
+    await Promise.all([
+      fb.ui.clearDragRegions(),
+      fb.ui.clearNoDragRegions(),
+      fb.ui.setTitlebarHeight(0),
+    ]);
+  } catch (err) {
+    logDiag('settings', 'Failed to clear native titlebar regions', err);
+  }
+}
+
+export function subscribeWindowChromeEvents(handlers: {
+  onStateChanged?: (isMaximized: boolean) => void;
+  onDpiChanged?: () => void;
+}): () => void {
+  if (!fb.isAvailable()) return () => {};
+  const unsubs: Array<() => void> = [];
+  if (handlers.onStateChanged) {
+    const cb = handlers.onStateChanged;
+    unsubs.push(
+      fb.on('window:stateChanged', (data) => {
+        if (typeof data?.isMaximized === 'boolean') {
+          cb(data.isMaximized);
+        }
+      }),
+    );
+  }
+  if (handlers.onDpiChanged) {
+    unsubs.push(fb.on('window:dpiChanged', handlers.onDpiChanged));
+  }
+  return () => {
+    for (const u of unsubs) u();
+  };
+}
+
 /**
  * Opens or focuses the frameless always-on-top floating Mini-Player popup.
  * Uses DPI-aware logical sizing so layout never clips at 125%–200% Windows scaling.
@@ -23,7 +216,10 @@ export async function openMiniPlayerPopup(): Promise<boolean> {
 
   miniPopupOpenInFlight = (async () => {
     try {
-      const list = await fb.ui.getAllWindows().catch(() => null);
+      const list = await fb.ui.getAllWindows().catch((err) => {
+        logDiag('settings', 'Failed to enumerate existing windows', err);
+        return null;
+      });
       if (list?.success) {
         const existing =
           (miniPopupWindowId && list.items.find((w) => w.windowId === miniPopupWindowId)) ||
@@ -56,7 +252,8 @@ export async function openMiniPlayerPopup(): Promise<boolean> {
         return true;
       }
       return false;
-    } catch {
+    } catch (err) {
+      logDiag('settings', 'Failed to open Mini-Player popup', err);
       return false;
     } finally {
       miniPopupOpenInFlight = null;
@@ -108,8 +305,8 @@ export function useWindowsIntegration(
           closeAnimationMs: 120,
         },
       )
-      .catch(() => {
-        // Non-fatal if tray icon isn't enabled
+      .catch((err) => {
+        logDiag('settings', 'Tray context menu setup skipped or failed', err);
       });
 
     const unsubTray = fb.on('tray:menuItemClicked', (data) => {
@@ -145,8 +342,8 @@ export function useWindowsIntegration(
         : 'Atelier — foobar2000';
     if (nextTitle === lastTitleRef.current) return;
     lastTitleRef.current = nextTitle;
-    void fb.ui.setTitle(nextTitle).catch(() => {
-      // Non-fatal
+    void fb.ui.setTitle(nextTitle).catch((err) => {
+      logDiag('settings', 'Failed to update native window title', err);
     });
   }, [hasTrack, trackTitle, trackArtist, playback.state]);
 
@@ -155,7 +352,9 @@ export function useWindowsIntegration(
     if (!fb.isAvailable()) return;
 
     if (!taskbarProgressEnabled || playback.state === 'stopped' || !trackPath) {
-      void fb.taskbar.setProgress({ state: 'none', value: 0 }).catch(() => {});
+      void fb.taskbar.setProgress({ state: 'none', value: 0 }).catch((err) => {
+        logDiag('settings', 'Failed to clear taskbar progress', err);
+      });
       return;
     }
 
@@ -187,22 +386,24 @@ export function useWindowsIntegration(
           state: taskState,
           value: frac,
         })
-        .catch(() => {});
+        .catch((err) => {
+          logDiag('settings', 'Failed to push taskbar progress', err);
+        });
     };
 
     pushProgress(true);
     const unsubSeeked = fb.on('playback:seeked', () => pushProgress(true));
     // Maintain a gentle 1.2s timer while playing so taskbar progress still advances when minimized
     const bgTimer =
-      playback.state === 'playing'
-        ? window.setInterval(() => pushProgress(false), 1200)
-        : null;
+      playback.state === 'playing' ? window.setInterval(() => pushProgress(false), 1200) : null;
 
     return () => {
       unsubSeeked();
       if (bgTimer !== null) window.clearInterval(bgTimer);
       if (trailingTimer !== null) window.clearTimeout(trailingTimer);
-      void fb.taskbar.setProgress({ state: 'none', value: 0 }).catch(() => {});
+      void fb.taskbar.setProgress({ state: 'none', value: 0 }).catch((err) => {
+        logDiag('settings', 'Failed to reset taskbar progress on cleanup', err);
+      });
     };
   }, [playback.state, trackPath, playback.duration, trackDuration, taskbarProgressEnabled]);
 }

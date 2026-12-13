@@ -74,7 +74,12 @@ export const TransportControls: React.FC<TransportControlsProps> = React.memo(
           {isPlaying ? (
             <Pause size={playSize} fill="currentColor" strokeWidth={1.5} />
           ) : (
-            <Play size={playSize} fill="currentColor" strokeWidth={1.5} style={{ marginLeft: playOffset }} />
+            <Play
+              size={playSize}
+              fill="currentColor"
+              strokeWidth={1.5}
+              style={{ marginLeft: playOffset }}
+            />
           )}
         </button>
 

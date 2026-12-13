@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import fb from 'foo-webview-sdk';
 import { ArrowUpRight, RotateCcw } from 'lucide-react';
+import { subscribeAudioSpectrum, subscribeAudioStream } from '@/services/audioEngine';
 import { StudioAudioMeters } from '@/utils/audioMeters';
 import {
   drawLiveSpectrumCanvas,
@@ -40,8 +40,13 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
     const liveNyquistRef = useRef<number>(Math.max(22050, (sampleRate || 44100) / 2));
     const ceilingHzRef = useRef<number>(0);
     const hoverNormXRef = useRef<number | null>(null);
+    const canvasSizeRef = useRef<{ width: number; height: number } | null>(null);
+    const sampleRateRef = useRef<number>(sampleRate);
+    sampleRateRef.current = sampleRate;
     const isPlayingRef = useRef<boolean>(isPlaying);
     isPlayingRef.current = isPlaying;
+    const startLoopRef = useRef<(() => void) | null>(null);
+    const drawNowRef = useRef<(() => void) | null>(null);
 
     const studioMetersRef = useRef<StudioAudioMeters>(new StudioAudioMeters(sampleRate || 48000));
     const pcmAvailableRef = useRef<boolean>(false);
@@ -72,6 +77,7 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
       peakColsRef.current.fill(MIN_DB);
       ceilingHzRef.current = 0;
       studioMetersRef.current.resetPeaks();
+      drawNowRef.current?.();
       setStats((prev) => ({
         ...prev,
         ceilingHz: 0,
@@ -81,13 +87,14 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
       }));
     }, []);
 
-      // Reset all DSP meter state whenever the playing track changes
+    // Reset all DSP meter state whenever the playing track changes
     useEffect(() => {
       liveNyquistRef.current = Math.max(22050, (sampleRate || 44100) / 2);
       peakColsRef.current.fill(MIN_DB);
       ceilingHzRef.current = 0;
       hoverNormXRef.current = null;
       studioMetersRef.current.resetAll(sampleRate || 48000);
+      drawNowRef.current?.();
       setStats((prev) => ({
         ...prev,
         nyquist: Math.max(22050, (sampleRate || 44100) / 2),
@@ -101,22 +108,82 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
       }));
     }, [trackPath, sampleRate]);
 
-    // Subscribe to live 8192-pt FFT bins + shared-memory PCM stream ONLY while mounted
+    // Cache canvas CSS dimensions via ResizeObserver so rAF never triggers synchronous layout reads
     useEffect(() => {
-      if (!fb.isAvailable()) return;
+      if (!stats.specReady) {
+        canvasSizeRef.current = null;
+        return;
+      }
+      const canvas = specCanvasRef.current;
+      if (!canvas) return;
 
+      const syncCanvasSize = () => {
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          canvasSizeRef.current = { width: rect.width, height: rect.height };
+        }
+      };
+
+      syncCanvasSize();
+      drawNowRef.current?.();
+
+      if (typeof ResizeObserver === 'undefined') return;
+      const ro = new ResizeObserver(() => {
+        syncCanvasSize();
+        drawNowRef.current?.();
+      });
+      ro.observe(canvas);
+      return () => ro.disconnect();
+    }, [stats.specReady]);
+
+    // Subscribe to live 8192-pt FFT bins + shared-memory PCM stream ONCE while mounted
+    useEffect(() => {
       let alive = true;
       let rafId: number | null = null;
       let lastStatsSync = 0;
 
+      const drawSpectrum = () => {
+        const canvas = specCanvasRef.current;
+        if (!canvas) return;
+        const size = canvasSizeRef.current;
+        drawLiveSpectrumCanvas({
+          canvas,
+          smooth: smoothColsRef.current,
+          peak: peakColsRef.current,
+          nyquist: liveNyquistRef.current,
+          hoverNormX: hoverNormXRef.current,
+          cssWidth: size?.width,
+          cssHeight: size?.height,
+        });
+      };
+      drawNowRef.current = drawSpectrum;
+
+      const isSmoothSettled = () => {
+        const smooth = smoothColsRef.current;
+        for (let i = 0; i < smooth.length; i++) {
+          if (smooth[i] > MIN_DB + 0.25) return false;
+        }
+        return true;
+      };
+
+      const isSettledIdle = () => {
+        if (isPlayingRef.current) return false;
+        if (!isSmoothSettled()) return false;
+        const m = studioMetersRef.current.getSnapshot();
+        return m.lPeakDb <= -99.5 && m.rPeakDb <= -99.5 && m.lHoldDb <= -99.5 && m.rHoldDb <= -99.5;
+      };
+
       // 1) Subscribe to 8192-pt FFT bins for clean sub-bass resolution + full Nyquist range
-      const stopSpectrum = fb.audio.subscribeSpectrum(
+      const stopSpectrum = subscribeAudioSpectrum(
         (frame) => {
           if (!alive || frame.output !== 'bins') return;
           const bins = frame.channels === 'stereo' ? frame.left : frame.spectrum;
           if (!Array.isArray(bins) || bins.length === 0) return;
 
-          const sr = frame.sampleRate && frame.sampleRate > 0 ? frame.sampleRate : sampleRate || 44100;
+          const sr =
+            frame.sampleRate && frame.sampleRate > 0
+              ? frame.sampleRate
+              : sampleRateRef.current || 44100;
           const fftSize = frame.fftSize && frame.fftSize > 0 ? frame.fftSize : 8192;
           const firstBin = frame.firstBin ?? 0;
           const nyquist = Math.max(22050, sr / 2);
@@ -182,6 +249,10 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
               ceilingHzRef.current = Math.min(nyquist, hz);
             }
           }
+
+          if (!document.hidden && (frame.state === 'playing' || !isSettledIdle())) {
+            startLoop();
+          }
         },
         {
           output: 'bins',
@@ -193,89 +264,139 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
         },
       );
 
-      void stopSpectrum.ready.then((outcome) => {
-        if (!alive) return;
-        if (!outcome.ok || outcome.output !== 'bins') {
-          setStats((prev) => ({ ...prev, specReady: false }));
-        }
-      });
-
       // 2) Subscribe to real 32-bit float PCM stream for True Peak & EBU R128 LUFS
-      const pcmStream = fb.audio.subscribeStream({ bufferSeconds: 0.3, interval: 0.032 });
-      void pcmStream.ready.then((outcome) => {
-        if (!alive) return;
-        pcmAvailableRef.current = outcome.ok;
-      });
+      const pcmStream = subscribeAudioStream({ bufferSeconds: 0.3, interval: 0.032 });
 
-      const drawSpectrum = () => {
-        const canvas = specCanvasRef.current;
-        if (!canvas) return;
-        drawLiveSpectrumCanvas({
-          canvas,
-          smooth: smoothColsRef.current,
-          peak: peakColsRef.current,
-          nyquist: liveNyquistRef.current,
-          hoverNormX: hoverNormXRef.current,
+      if (!stopSpectrum && !pcmStream) {
+        drawSpectrum();
+        return () => {
+          alive = false;
+          drawNowRef.current = null;
+        };
+      }
+
+      if (stopSpectrum) {
+        void stopSpectrum.ready.then((outcome) => {
+          if (!alive) return;
+          if (!outcome.ok || outcome.output !== 'bins') {
+            setStats((prev) => ({ ...prev, specReady: false }));
+          }
         });
-      };
+      }
+
+      if (pcmStream) {
+        void pcmStream.ready.then((outcome) => {
+          if (!alive) return;
+          pcmAvailableRef.current = outcome.ok;
+        });
+      }
 
       const updateMeters = (now: number) => {
         const meters = studioMetersRef.current;
 
-        if (pcmAvailableRef.current && !pcmStream.ended) {
+        if (pcmStream && pcmAvailableRef.current && !pcmStream.ended) {
           const chunk = pcmStream.read();
           if (chunk && chunk.planes.length > 0 && chunk.planes[0].length > 0) {
-            const left = chunk.planes[0];
-            const right = chunk.planes.length > 1 ? chunk.planes[1] : left;
-            meters.processBlock(
-              left,
-              right,
-              pcmStream.format?.sampleRate || sampleRate || 48000,
+            meters.processPlanes(
+              chunk.planes,
+              pcmStream.format?.sampleRate || sampleRateRef.current || 48000,
               now,
             );
-          } else {
-            meters.decayIdle(now, isPlayingRef.current);
+            return;
           }
-        } else {
-          meters.decayIdle(now, isPlayingRef.current);
         }
+        meters.decayIdle(now, isPlayingRef.current);
+      };
+
+      const syncStatsState = () => {
+        const m = studioMetersRef.current.getSnapshot();
+        const nextNyq = liveNyquistRef.current;
+        const nextCeil = ceilingHzRef.current;
+        setStats((prev) => ({
+          ...prev,
+          nyquist: nextNyq,
+          ceilingHz: nextCeil,
+          clipped: m.clipped,
+          interSampleClip: m.interSampleClip,
+          momentaryLufs: m.momentaryLufs,
+          shortTermLufs: m.shortTermLufs,
+          maxTruePeakDb: m.maxTruePeakDb,
+          crestDb: m.crestDb,
+        }));
       };
 
       const loop = (now: number) => {
-        if (!alive) return;
+        if (!alive || document.hidden) {
+          rafId = null;
+          return;
+        }
+
+        if (!isPlayingRef.current) {
+          const smooth = smoothColsRef.current;
+          for (let i = 0; i < smooth.length; i++) {
+            if (smooth[i] > MIN_DB) {
+              smooth[i] = Math.max(MIN_DB, smooth[i] - 2.4);
+            }
+          }
+        }
+
         drawSpectrum();
         updateMeters(now);
 
         if (now - lastStatsSync > 260) {
           lastStatsSync = now;
-          const m = studioMetersRef.current.getSnapshot();
-          const nextNyq = liveNyquistRef.current;
-          const nextCeil = ceilingHzRef.current;
-          setStats((prev) => ({
-            ...prev,
-            nyquist: nextNyq,
-            ceilingHz: nextCeil,
-            clipped: m.clipped,
-            interSampleClip: m.interSampleClip,
-            momentaryLufs: m.momentaryLufs,
-            shortTermLufs: m.shortTermLufs,
-            maxTruePeakDb: m.maxTruePeakDb,
-            crestDb: m.crestDb,
-          }));
+          syncStatsState();
+        }
+
+        if (isSettledIdle()) {
+          rafId = null;
+          syncStatsState();
+          return;
         }
 
         rafId = window.requestAnimationFrame(loop);
       };
 
-      rafId = window.requestAnimationFrame(loop);
+      const startLoop = () => {
+        if (!alive || rafId !== null || document.hidden) return;
+        rafId = window.requestAnimationFrame(loop);
+      };
+      startLoopRef.current = startLoop;
+
+      const onVisibilityChange = () => {
+        if (document.hidden) {
+          if (rafId !== null) {
+            window.cancelAnimationFrame(rafId);
+            rafId = null;
+          }
+        } else if (isPlayingRef.current || !isSettledIdle()) {
+          startLoop();
+        }
+      };
+      document.addEventListener('visibilitychange', onVisibilityChange);
+
+      drawSpectrum();
+      if (isPlayingRef.current && !document.hidden) {
+        startLoop();
+      }
 
       return () => {
         alive = false;
+        startLoopRef.current = null;
+        drawNowRef.current = null;
+        document.removeEventListener('visibilitychange', onVisibilityChange);
         if (rafId !== null) window.cancelAnimationFrame(rafId);
-        stopSpectrum();
-        pcmStream.unsubscribe();
+        stopSpectrum?.();
+        pcmStream?.unsubscribe();
       };
-    }, [sampleRate]);
+    }, []);
+
+    // Wake animation loop whenever playback starts (and let it glide to rest on pause)
+    useEffect(() => {
+      if (isPlaying) {
+        startLoopRef.current?.();
+      }
+    }, [isPlaying]);
 
     const handleCanvasMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
       const canvas = specCanvasRef.current;
@@ -288,16 +409,20 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
       const x = e.clientX - rect.left - padLeft;
       if (x < 0 || x > plotW) {
         hoverNormXRef.current = null;
-        return;
+      } else {
+        hoverNormXRef.current = x / plotW;
       }
-      hoverNormXRef.current = x / plotW;
+      if (!isPlayingRef.current) {
+        drawNowRef.current?.();
+      }
     };
 
     const isHiResStream = stats.nyquist > 24500;
     const hasUltrasonic = isHiResStream && stats.ceilingHz > 22500;
-    const lufsGaugePct = Number.isFinite(stats.momentaryLufs) && stats.momentaryLufs > -68
-      ? clamp(((stats.momentaryLufs + 36) / 36) * 100, 0, 100)
-      : 0;
+    const lufsGaugePct =
+      Number.isFinite(stats.momentaryLufs) && stats.momentaryLufs > -68
+        ? clamp(((stats.momentaryLufs + 36) / 36) * 100, 0, 100)
+        : 0;
 
     return (
       <div className="spectrum-body">
@@ -354,10 +479,7 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
             className="dossier-gauge-track"
             title="Loudness scale: -36 to 0 LUFS (tick at -14 LUFS)"
           >
-            <div
-              className="dossier-gauge-fill"
-              style={{ width: `${lufsGaugePct}%` }}
-            />
+            <div className="dossier-gauge-fill" style={{ width: `${lufsGaugePct}%` }} />
             <span
               className="dossier-gauge-tick"
               style={{ left: `${((-14 + 36) / 36) * 100}%` }}
@@ -377,6 +499,9 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
               onMouseMove={handleCanvasMove}
               onMouseLeave={() => {
                 hoverNormXRef.current = null;
+                if (!isPlayingRef.current) {
+                  drawNowRef.current?.();
+                }
               }}
             />
           )}

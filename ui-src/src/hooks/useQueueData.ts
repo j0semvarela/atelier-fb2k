@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import fb from 'foo-webview-sdk';
 import type { PlaylistTrackPartial, QueueItem } from 'foo-webview-sdk';
 import { pruneInternalQueuePlaylistIfIdle } from '@/services/fbActions';
+import { logDiag } from '@/services/diagLog';
 
 export interface QueueDataOptions {
   /** Whether to also fetch tracks from the currently playing playlist. */
@@ -21,18 +22,36 @@ export function useQueueData({ includePlaylist, playlistScope, trackSignature }:
   const [playlistTracks, setPlaylistTracks] = useState<PlaylistTrackPartial[]>([]);
   const [playingPlaylistIndex, setPlayingPlaylistIndex] = useState<number>(0);
 
+  const mountedRef = useRef(true);
   const includeRef = useRef(includePlaylist);
   includeRef.current = includePlaylist;
   const seqRef = useRef(0);
   const timerRef = useRef<number | null>(null);
 
+  const bumpSeq = useCallback(() => {
+    seqRef.current += 1;
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      bumpSeq();
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, [bumpSeq]);
+
   const refresh = useCallback(
     async (withPlaylist = includeRef.current) => {
       if (!fb.isAvailable()) return;
       const seq = ++seqRef.current;
+      const isStale = () => !mountedRef.current || seq !== seqRef.current;
       try {
         const qRes = await fb.queue.get();
-        if (seq !== seqRef.current) return;
+        if (isStale()) return;
         if (qRes.success) {
           setQueueItems(qRes.items);
           if (qRes.items.length === 0) {
@@ -46,7 +65,7 @@ export function useQueueData({ includePlaylist, playlistScope, trackSignature }:
           fb.player.getPlayingPlaylist(),
           fb.player.getCurrentTrackIndex(false),
         ]);
-        if (seq !== seqRef.current) return;
+        if (isStale()) return;
 
         const plIdx =
           plRes.success && plRes.found && typeof plRes.playlist === 'number' && plRes.playlist >= 0
@@ -62,7 +81,7 @@ export function useQueueData({ includePlaylist, playlistScope, trackSignature }:
         if (playlistScope === 'upcoming') {
           const startFrom = curIdx >= 0 ? curIdx + 1 : 0;
           const tracksRes = await fb.playlist.getTracks(plIdx, startFrom, 20);
-          if (seq !== seqRef.current) return;
+          if (isStale()) return;
           setPlaylistTracks(
             tracksRes.success && Array.isArray(tracksRes.tracks) ? tracksRes.tracks : [],
           );
@@ -70,7 +89,7 @@ export function useQueueData({ includePlaylist, playlistScope, trackSignature }:
         }
 
         const countRes = await fb.playlist.getCount(plIdx);
-        if (seq !== seqRef.current) return;
+        if (isStale()) return;
         const total = countRes.success ? countRes.count : 0;
         if (total <= 0) {
           setPlaylistTracks([]);
@@ -84,12 +103,14 @@ export function useQueueData({ includePlaylist, playlistScope, trackSignature }:
           count = Math.min(WINDOW_TOTAL_COUNT, total - start);
         }
         const tracksRes = await fb.playlist.getTracks(plIdx, start, count);
-        if (seq !== seqRef.current) return;
+        if (isStale()) return;
         setPlaylistTracks(
           tracksRes.success && Array.isArray(tracksRes.tracks) ? tracksRes.tracks : [],
         );
-      } catch {
-        // Non-fatal
+      } catch (err) {
+        if (!isStale()) {
+          logDiag('playback', 'Failed to refresh playback queue data', err);
+        }
       }
     },
     [playlistScope],
@@ -105,7 +126,9 @@ export function useQueueData({ includePlaylist, playlistScope, trackSignature }:
       if (timerRef.current !== null) window.clearTimeout(timerRef.current);
       timerRef.current = window.setTimeout(() => {
         timerRef.current = null;
-        void refresh(includeRef.current);
+        if (mountedRef.current) {
+          void refresh(includeRef.current);
+        }
       }, 120);
     };
     const unsubs = [
@@ -117,23 +140,62 @@ export function useQueueData({ includePlaylist, playlistScope, trackSignature }:
       fb.on('playlist:itemsReplaced', schedule),
     ];
     return () => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
       for (const u of unsubs) u();
     };
   }, [refresh]);
 
   const removeQueueItem = useCallback(
-    async (queueIndex: number) => {
-      if (!fb.isAvailable()) return;
-      await fb.queue.remove(queueIndex);
+    async (queueIndex: number): Promise<void> => {
+      if (!fb.isAvailable()) {
+        const err = new Error('foobar2000 host unavailable');
+        logDiag('playback', 'Remove queue item failed: host unavailable', err);
+        throw err;
+      }
+      let res;
+      try {
+        res = await fb.queue.remove(queueIndex);
+      } catch (err) {
+        logDiag('playback', 'Remove queue item IPC failed', err);
+        throw err instanceof Error ? err : new Error('Failed to remove item from queue');
+      }
+      if (!res.success) {
+        const err = new Error(
+          ('error' in res && typeof res.error === 'string' && res.error) ||
+            'Failed to remove item from queue',
+        );
+        logDiag('playback', 'Remove queue item IPC returned unsuccessful response', err);
+        throw err;
+      }
       await refresh(includeRef.current);
     },
     [refresh],
   );
 
-  const clearQueue = useCallback(async () => {
-    if (!fb.isAvailable()) return;
-    await fb.queue.clear();
+  const clearQueue = useCallback(async (): Promise<void> => {
+    if (!fb.isAvailable()) {
+      const err = new Error('foobar2000 host unavailable');
+      logDiag('playback', 'Clear queue failed: host unavailable', err);
+      throw err;
+    }
+    let res;
+    try {
+      res = await fb.queue.clear();
+    } catch (err) {
+      logDiag('playback', 'Clear queue IPC failed', err);
+      throw err instanceof Error ? err : new Error('Failed to clear playback queue');
+    }
+    if (!res.success) {
+      const err = new Error(
+        ('error' in res && typeof res.error === 'string' && res.error) ||
+          'Failed to clear playback queue',
+      );
+      logDiag('playback', 'Clear queue IPC returned unsuccessful response', err);
+      throw err;
+    }
     await refresh(includeRef.current);
   }, [refresh]);
 

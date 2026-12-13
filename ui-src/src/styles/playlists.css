@@ -22,7 +22,12 @@
   z-index: 0;
   overflow: hidden;
   contain: strict;
-  -webkit-mask-image: linear-gradient(180deg, #000000 0%, rgba(0, 0, 0, 0.78) 54%, transparent 100%);
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    #000000 0%,
+    rgba(0, 0, 0, 0.78) 54%,
+    transparent 100%
+  );
   mask-image: linear-gradient(180deg, #000000 0%, rgba(0, 0, 0, 0.78) 54%, transparent 100%);
 }
 
@@ -32,7 +37,7 @@
   width: 136%;
   height: 136%;
   object-fit: cover;
-  filter: blur(82px) saturate(1.68) brightness(0.46);
+  filter: blur(22px) saturate(1.68) brightness(0.46);
   opacity: 0.52;
   animation: plBackdropIn 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -50,7 +55,12 @@
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(ellipse 72% 80% at 24% 34%, rgba(6, 6, 10, 0.2) 0%, rgba(6, 6, 10, 0.62) 76%, rgba(6, 6, 10, 0.82) 100%),
+    radial-gradient(
+      ellipse 72% 80% at 24% 34%,
+      rgba(6, 6, 10, 0.2) 0%,
+      rgba(6, 6, 10, 0.62) 76%,
+      rgba(6, 6, 10, 0.82) 100%
+    ),
     linear-gradient(180deg, rgba(6, 6, 10, 0.16) 0%, rgba(8, 8, 12, 0.58) 100%);
 }
 
@@ -114,7 +124,9 @@
   white-space: nowrap;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .pl-tab-pill:hover {
@@ -165,7 +177,9 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.54);
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .pl-tool-btn:hover,
@@ -180,7 +194,7 @@
   top: calc(100% + 8px);
   right: 0;
   width: 280px;
-  z-index: 60;
+  z-index: var(--z-popover);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -214,7 +228,9 @@
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .pl-preset-chip:hover {
@@ -231,13 +247,19 @@
   background: rgba(255, 255, 255, 0.045);
   color: #ffffff;
   font-size: 12.5px;
-  outline: none;
-  transition: border-color 0.14s ease, background-color 0.14s ease;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease;
 }
 
 .pl-matte-input:focus {
   border-color: rgba(255, 255, 255, 0.24);
   background: rgba(255, 255, 255, 0.075);
+}
+
+.pl-matte-input:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.72);
+  outline-offset: -2px;
 }
 
 .pl-matte-input.is-mono {
@@ -314,7 +336,7 @@
   height: 100%;
   object-fit: cover;
   border-radius: 16px;
-  filter: blur(36px) saturate(1.75) brightness(0.74);
+  filter: blur(18px) saturate(1.75) brightness(0.74);
   opacity: 0.36;
   pointer-events: none;
   z-index: 0;
@@ -414,7 +436,12 @@
   font-size: 26px;
   font-weight: 700;
   letter-spacing: -0.025em;
-  outline: none;
+}
+
+.pl-hero-rename-input:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.72);
+  outline-offset: 2px;
+  border-color: rgba(255, 255, 255, 0.48);
 }
 
 .pl-hero-stats {
@@ -448,7 +475,9 @@
   font-weight: 700;
   cursor: pointer;
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32);
-  transition: transform 0.14s ease, opacity 0.14s ease;
+  transition:
+    transform 0.14s ease,
+    opacity 0.14s ease;
 }
 
 .pl-play-pill:hover {
@@ -471,7 +500,10 @@
   background: rgba(255, 255, 255, 0.085);
   color: rgba(255, 255, 255, 0.86);
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease, transform 0.13s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    transform 0.13s ease;
 }
 
 .pl-action-circle:hover,
@@ -493,7 +525,7 @@
   top: calc(100% + 8px);
   left: 0;
   min-width: 176px;
-  z-index: 60;
+  z-index: var(--z-popover);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -520,7 +552,9 @@
   font-weight: 500;
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .pl-menu-item:hover {
@@ -552,7 +586,7 @@
 
 .pl-track-row {
   display: grid;
-  grid-template-columns: 36px 38px minmax(180px, 1.8fr) minmax(110px, 1.1fr) auto 52px;
+  grid-template-columns: 36px 38px minmax(0, 1.8fr) minmax(0, 1.1fr) auto 52px;
   align-items: center;
   gap: 14px;
   height: 54px;
@@ -565,11 +599,15 @@
 }
 
 .pl-track-row.is-editable {
-  grid-template-columns: 36px 38px minmax(180px, 1.8fr) minmax(100px, 1fr) auto 50px 76px;
+  grid-template-columns: 36px 38px minmax(0, 1.8fr) minmax(0, 1.1fr) auto 50px 76px;
 }
 
 .pl-track-row:hover {
   background: rgba(255, 255, 255, 0.06);
+}
+
+.pl-track-row:focus-visible {
+  outline-offset: -2px;
 }
 
 .pl-track-row.is-current {
@@ -674,7 +712,9 @@
   transition: opacity 0.14s ease;
 }
 
-.pl-track-row:hover .pl-row-controls {
+.pl-track-row:hover .pl-row-controls,
+.pl-track-row:focus-within .pl-row-controls,
+.pl-row-controls:focus-within {
   opacity: 1;
 }
 
@@ -689,7 +729,9 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.54);
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .pl-row-controls button:hover:not(:disabled) {

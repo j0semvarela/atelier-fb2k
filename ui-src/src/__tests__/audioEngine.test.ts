@@ -23,6 +23,9 @@ import {
   setReplayGainPreamp,
   setReplayGainProcessing,
   setReplayGainSource,
+  subscribeAudioConsoleEvents,
+  subscribeAudioSpectrum,
+  subscribeAudioStream,
 } from '@/services/audioEngine';
 
 describe('audioEngine service', () => {
@@ -161,5 +164,93 @@ describe('audioEngine service', () => {
     expect(byId.get('sacd')?.installed).toBe(true);
     expect(byId.get('sox')?.installed).toBe(true);
     expect(byId.get('convolver')?.installed).toBe(false);
+  });
+
+  it('reports failedDomains in fetchAudioEngineSnapshot and never caches failed getComponents responses', async () => {
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.dsp.getChain.mockRejectedValueOnce(new Error('DSP timeout'));
+    fbMock.replaygain.getSettings.mockResolvedValueOnce({ success: false });
+
+    const degraded = await fetchAudioEngineSnapshot(false);
+    expect(degraded.failedDomains).toEqual(expect.arrayContaining(['dsp', 'replaygain']));
+
+    // 1) Unsuccessful getComponents response must reject and NOT populate cache
+    fbMock.config.getComponents.mockResolvedValueOnce({ success: false });
+    await expect(fetchAudiophileComponents()).rejects.toThrow(/components/i);
+
+    // 2) Rejected getComponents must reject and NOT populate cache
+    fbMock.config.getComponents.mockRejectedValueOnce(new Error('Host busy'));
+    await expect(fetchAudiophileComponents()).rejects.toThrow('Host busy');
+
+    // 3) Subsequent healthy call succeeds and caches properly
+    fbMock.config.getComponents.mockResolvedValueOnce({
+      success: true,
+      components: [{ filename: 'foo_out_asio.dll', name: 'ASIO Output', version: '2.3.0' }],
+    });
+    const loaded = await fetchAudiophileComponents();
+    expect(loaded.find((c) => c.id === 'asio')?.installed).toBe(true);
+    expect(fbMock.config.getComponents).toHaveBeenCalledTimes(3);
+
+    const cached = await fetchAudiophileComponents();
+    expect(cached).toBe(loaded);
+    expect(fbMock.config.getComponents).toHaveBeenCalledTimes(3);
+  });
+
+  it('wraps audio spectrum/stream/console event subscriptions and logs setter IPC rejections safely', async () => {
+    // Offline guards
+    fbMock.isAvailable.mockReturnValue(false);
+    expect(subscribeAudioSpectrum(vi.fn())).toBeNull();
+    expect(subscribeAudioStream()).toBeNull();
+    const noopUnsub = subscribeAudioConsoleEvents(vi.fn());
+    expect(() => noopUnsub()).not.toThrow();
+
+    // Online subscriptions (both bins & default spectrum modes, stream, and console events)
+    fbMock.isAvailable.mockReturnValue(true);
+    const binsSub = subscribeAudioSpectrum(vi.fn(), { output: 'bins', fftSize: 2048 });
+    expect(binsSub).not.toBeNull();
+    const bandsSub = subscribeAudioSpectrum(vi.fn(), { fftSize: 1024 });
+    expect(bandsSub).not.toBeNull();
+    const stream = subscribeAudioStream({ interval: 0.05 });
+    expect(stream).not.toBeNull();
+    expect(fbMock.audio.subscribeSpectrum).toHaveBeenCalledTimes(2);
+    expect(fbMock.audio.subscribeStream).toHaveBeenCalledTimes(1);
+
+    const onExternal = vi.fn();
+    const unsubEvents = subscribeAudioConsoleEvents(onExternal);
+    fbMock.emit('audio:dspPresetChanged');
+    fbMock.emit('audio:replaygainModeChanged');
+    expect(onExternal).toHaveBeenCalledTimes(2);
+    unsubEvents();
+    fbMock.emit('audio:dspPresetChanged');
+    expect(onExternal).toHaveBeenCalledTimes(2);
+
+    // Snapshot domain failure reporting for presets & availableDsps
+    fbMock.dsp.getPresets.mockRejectedValueOnce(new Error('presets down'));
+    fbMock.dsp.getAvailable.mockResolvedValueOnce({ success: false });
+    const partial = await fetchAudioEngineSnapshot(true);
+    expect(partial.failedDomains).toEqual(expect.arrayContaining(['dsp-presets', 'dsp-available']));
+
+    // Setter rejection fallbacks
+    fbMock.replaygain.setMode.mockRejectedValue(new Error('RG boom'));
+    fbMock.replaygain.setPreamp.mockRejectedValue(new Error('Preamp boom'));
+    fbMock.dsp.applyPreset.mockRejectedValue(new Error('Preset boom'));
+    fbMock.dsp.setChain.mockRejectedValue(new Error('Chain boom'));
+    fbMock.dsp.removeDsp.mockRejectedValue(new Error('Remove boom'));
+    fbMock.dsp.moveDsp.mockRejectedValue(new Error('Move boom'));
+    fbMock.config.setOutputBuffer.mockRejectedValue(new Error('Buffer boom'));
+    fbMock.replaygain.scan.mockRejectedValue(new Error('Scan boom'));
+    fbMock.replaygain.clear.mockRejectedValue(new Error('Clear boom'));
+
+    expect(await setReplayGainSource('album', 'gain')).toBe(false);
+    expect(await setReplayGainProcessing('album', 'gain')).toBe(false);
+    expect(await setReplayGainPreamp(undefined, undefined)).toBe(false);
+    expect(await applyDspPreset(0)).toBe(false);
+    expect(await clearDspChain()).toBe(false);
+    expect(await restoreDspChain(['{a}'])).toBe(false);
+    expect(await removeDspFromChain(0)).toBe(false);
+    expect(await moveDspInChain(0, 1)).toBe(false);
+    expect(await setOutputBufferMs(250)).toBe(false);
+    expect(await scanReplayGain(['a.flac'])).toBe(false);
+    expect(await clearReplayGain(['a.flac'])).toBe(false);
   });
 });

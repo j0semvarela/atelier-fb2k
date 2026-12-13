@@ -69,17 +69,9 @@ export const LibrarySpotlightWash: React.FC<LibrarySpotlightWashProps> = React.m
     const isActive = Boolean(activeCoverPath && layer.curr);
 
     return (
-      <div
-        className={`library-spotlight-wash ${isActive ? 'is-active' : ''}`}
-        aria-hidden="true"
-      >
+      <div className={`library-spotlight-wash ${isActive ? 'is-active' : ''}`} aria-hidden="true">
         {layer.prev && (
-          <img
-            src={layer.prev}
-            alt=""
-            className="library-spotlight-img is-prev"
-            decoding="async"
-          />
+          <img src={layer.prev} alt="" className="library-spotlight-img is-prev" decoding="async" />
         )}
         {layer.curr && (
           <img

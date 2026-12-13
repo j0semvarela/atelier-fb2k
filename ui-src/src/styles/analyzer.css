@@ -115,7 +115,6 @@
   color: var(--tone-gold);
 }
 
-
 /* ==================== Audio Engine Components ==================== */
 
 .engine-collapse-head {
@@ -207,7 +206,7 @@
 .studio-stage-overlay {
   position: fixed;
   inset: 0;
-  z-index: 260;
+  z-index: var(--z-studio);
   display: flex;
   justify-content: center;
   background: #07070a;
@@ -221,7 +220,7 @@
   width: 132%;
   height: 132%;
   object-fit: cover;
-  filter: blur(76px) saturate(1.38) brightness(0.3);
+  filter: blur(22px) saturate(1.38) brightness(0.3);
   opacity: 0.68;
   pointer-events: none;
   z-index: 0;
@@ -332,7 +331,9 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.5);
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .studio-close-btn:hover {
@@ -521,7 +522,12 @@
 
 .dossier-gauge-fill.is-authentic-hires,
 .dossier-gauge-fill.is-dsd-noise-shaped {
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.86) 0%, rgba(255, 255, 255, 0.88) 58%, var(--tone-gold) 100%);
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.86) 0%,
+    rgba(255, 255, 255, 0.88) 58%,
+    var(--tone-gold) 100%
+  );
 }
 
 .dossier-gauge-fill.is-upsampled {
@@ -647,7 +653,9 @@
   width: 6px;
   border-radius: 99px 99px 0 0;
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(255, 255, 255, 0.22) 100%);
-  transition: height 0.35s cubic-bezier(0.22, 1, 0.36, 1), background 0.16s ease;
+  transition:
+    height 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+    background 0.16s ease;
 }
 
 .dossier-tonal-col.is-hovered .dossier-tonal-fill {

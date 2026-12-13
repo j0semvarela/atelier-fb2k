@@ -1,19 +1,35 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import fb from 'foo-webview-sdk';
 import type { PlaylistTrackPartial, QueueItem, Track } from 'foo-webview-sdk';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Trash2 } from 'lucide-react';
 import { CoverArt } from '@/components/CoverArt';
 import { SyncedLyricsPanel } from '@/components/SyncedLyricsPanel';
 import { formatDuration, trackKey } from '@/utils/format';
-import { showNativeContextMenu } from '@/services/fbActions';
+import {
+  fetchTrackLyrics,
+  isHostAvailable,
+  playPlaylistTrack,
+  playQueueItemNow,
+  showNativeContextMenu,
+} from '@/services/fbActions';
 
 interface CachedLyricsEntry {
   text: string;
   sourceLabel: string;
 }
 
+const MAX_LYRICS_CACHE = 150;
 const lyricsCache = new Map<string, CachedLyricsEntry>();
+
+function setLyricsCached(path: string, entry: CachedLyricsEntry): void {
+  if (lyricsCache.has(path)) {
+    lyricsCache.delete(path);
+  } else if (lyricsCache.size >= MAX_LYRICS_CACHE) {
+    const oldest = lyricsCache.keys().next().value;
+    if (oldest !== undefined) lyricsCache.delete(oldest);
+  }
+  lyricsCache.set(path, entry);
+}
 
 interface NowPlayingSidePanelProps {
   mode: 'queue' | 'lyrics';
@@ -56,13 +72,15 @@ export const NowPlayingSidePanel: React.FC<NowPlayingSidePanelProps> = React.mem
     useEffect(() => {
       let active = true;
       const path = track?.path;
-      if (!path || mode !== 'lyrics' || !fb.isAvailable()) {
+      if (!path || mode !== 'lyrics' || !isHostAvailable()) {
         setLyricsLoading(false);
         return;
       }
 
       const cached = lyricsCache.get(path);
       if (cached !== undefined) {
+        lyricsCache.delete(path);
+        lyricsCache.set(path, cached);
         setLyricsText(cached.text);
         setLyricsSource(cached.sourceLabel);
         setLyricsLoading(false);
@@ -71,38 +89,9 @@ export const NowPlayingSidePanel: React.FC<NowPlayingSidePanelProps> = React.mem
 
       setLyricsLoading(true);
       void (async () => {
-        let text = '';
-        let sourceLabel = '';
-        let hadError = false;
-        try {
-          const res = await fb.lyrics.get(path);
-          if (res.success && res.available && res.lyrics) {
-            text = res.lyrics;
-            sourceLabel = res.source === 'file' ? 'Sidecar File' : 'Embedded';
-          }
-        } catch {
-          hadError = true;
-        }
-
-        if (!text) {
-          try {
-            const fallback = await fb.artwork.getLyrics(path);
-            if (fallback.success && fallback.available && fallback.lyrics) {
-              text = fallback.lyrics;
-              sourceLabel = 'Embedded';
-              hadError = false;
-            }
-          } catch {
-            hadError = true;
-          }
-        }
-
+        const { text, sourceLabel, hadError } = await fetchTrackLyrics(path);
         if (text || !hadError) {
-          if (lyricsCache.size >= 150) {
-            const oldest = lyricsCache.keys().next().value;
-            if (oldest !== undefined) lyricsCache.delete(oldest);
-          }
-          lyricsCache.set(path, { text, sourceLabel });
+          setLyricsCached(path, { text, sourceLabel });
         }
         if (active) {
           setLyricsText(text);
@@ -119,7 +108,7 @@ export const NowPlayingSidePanel: React.FC<NowPlayingSidePanelProps> = React.mem
     const handleLyricsFetched = useCallback(
       (text: string, source: string, fetchedPath: string) => {
         if (fetchedPath) {
-          lyricsCache.set(fetchedPath, { text, sourceLabel: source });
+          setLyricsCached(fetchedPath, { text, sourceLabel: source });
         }
         if (track?.path === fetchedPath) {
           setLyricsText(text);
@@ -137,7 +126,9 @@ export const NowPlayingSidePanel: React.FC<NowPlayingSidePanelProps> = React.mem
     });
 
     return (
-      <aside className={`np-side-panel ${mode === 'lyrics' ? 'is-frameless-lyrics' : 'is-queue-panel'}`}>
+      <aside
+        className={`np-side-panel ${mode === 'lyrics' ? 'is-frameless-lyrics' : 'is-queue-panel'}`}
+      >
         {mode === 'queue' && (
           <div className="np-side-header">
             <span>Playing Next</span>
@@ -145,7 +136,11 @@ export const NowPlayingSidePanel: React.FC<NowPlayingSidePanelProps> = React.mem
               <button
                 type="button"
                 className="np-text-btn"
-                onClick={() => void onClearQueue()}
+                onClick={() => {
+                  void Promise.resolve(onClearQueue()).catch(() => {
+                    onToast?.('Failed to clear playback queue');
+                  });
+                }}
               >
                 <Trash2 size={12} />
                 <span>Clear ({queueItems.length})</span>
@@ -166,7 +161,17 @@ export const NowPlayingSidePanel: React.FC<NowPlayingSidePanelProps> = React.mem
                     <div
                       key={`q-${item.queueIndex}-${item.path}`}
                       className="np-track-row is-queued"
-                      onDoubleClick={() => fb.isAvailable() && void fb.queue.playNow(item.queueIndex)}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Play queued track ${item.title}`}
+                      onDoubleClick={() => void playQueueItemNow(item.queueIndex)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          void playQueueItemNow(item.queueIndex);
+                        }
+                      }}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         void showNativeContextMenu([item]);
@@ -227,9 +232,17 @@ export const NowPlayingSidePanel: React.FC<NowPlayingSidePanelProps> = React.mem
                       >
                         <div
                           className={`np-track-row ${isCurr ? 'is-current' : ''}`}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`Play ${item.title || item.path || 'track'}`}
                           onDoubleClick={() => {
-                            if (fb.isAvailable()) {
-                              void fb.playlist.playTrack(playingPlaylistIndex, rowIdx);
+                            void playPlaylistTrack(playingPlaylistIndex, rowIdx);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              void playPlaylistTrack(playingPlaylistIndex, rowIdx);
                             }
                           }}
                           onContextMenu={(e) => {

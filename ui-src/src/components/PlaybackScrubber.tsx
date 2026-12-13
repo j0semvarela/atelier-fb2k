@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { formatDuration } from '@/utils/format';
 import { prepareHiDpiCanvas } from '@/utils/canvasCurves';
 import { clamp01 } from '@/utils/math';
@@ -114,16 +114,34 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = React.memo(
     const [peaks, setPeaks] = useState<number[] | null>(() =>
       getCachedWaveform(trackPath, trackSubsong),
     );
-    const [canvasWidth, setCanvasWidth] = useState(0);
+    const [trackWidth, setTrackWidth] = useState(0);
 
     const progressRef = useRef<HTMLDivElement>(null);
     const baseCanvasRef = useRef<HTMLCanvasElement>(null);
     const playedCanvasRef = useRef<HTMLCanvasElement>(null);
     const prevPosRef = useRef<number>(position);
+    const activePointerIdRef = useRef<number | null>(null);
 
     const isWaveMode = scrubberMode === 'waveform';
     const hasWaveform = isWaveMode && Boolean(peaks && peaks.length > 0);
     const canvasHeight = variant === 'now-playing' ? 32 : 20;
+
+    // Cancel any active scrub / hover overlay immediately when the track changes
+    useEffect(() => {
+      setIsScrubbing(false);
+      setHoverRatio(null);
+      const pointerId = activePointerIdRef.current;
+      activePointerIdRef.current = null;
+      const el = progressRef.current;
+      if (
+        pointerId !== null &&
+        el &&
+        typeof el.hasPointerCapture === 'function' &&
+        el.hasPointerCapture(pointerId)
+      ) {
+        el.releasePointerCapture(pointerId);
+      }
+    }, [trackPath, trackSubsong]);
 
     // Fetch / hydrate real 600-point RMS waveform (cached in RAM + IndexedDB forever after first play)
     useEffect(() => {
@@ -151,30 +169,32 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = React.memo(
       };
     }, [isWaveMode, trackPath, trackSubsong]);
 
-    // Track exact container pixel width for HiDPI canvas rendering
+    // Track exact container pixel width in BOTH minimal and waveform modes
+    // (drives HiDPI waveform canvas rendering and GPU translate3d playhead/thumb offsets)
     useEffect(() => {
       const el = progressRef.current;
-      if (!el || !isWaveMode) return;
+      if (!el) return;
       const update = () => {
-        const w = Math.floor(el.clientWidth);
-        if (w > 0) setCanvasWidth((prev) => (prev === w ? prev : w));
+        const w = Math.floor(el.clientWidth || el.getBoundingClientRect().width);
+        if (w > 0) setTrackWidth((prev) => (prev === w ? prev : w));
       };
       update();
+      if (typeof ResizeObserver === 'undefined') return;
       const ro = new ResizeObserver(update);
       ro.observe(el);
       return () => ro.disconnect();
-    }, [isWaveMode, hasWaveform]);
+    }, [variant, isWaveMode, hasWaveform]);
 
     // Paint static base & played silhouette canvases ONCE when track or width changes
     useEffect(() => {
-      if (!hasWaveform || !peaks || canvasWidth <= 0) return;
+      if (!hasWaveform || !peaks || trackWidth <= 0) return;
       if (baseCanvasRef.current) {
-        paintSilhouetteCanvas(baseCanvasRef.current, peaks, canvasWidth, canvasHeight, 'base');
+        paintSilhouetteCanvas(baseCanvasRef.current, peaks, trackWidth, canvasHeight, 'base');
       }
       if (playedCanvasRef.current) {
-        paintSilhouetteCanvas(playedCanvasRef.current, peaks, canvasWidth, canvasHeight, 'played');
+        paintSilhouetteCanvas(playedCanvasRef.current, peaks, trackWidth, canvasHeight, 'played');
       }
-    }, [hasWaveform, peaks, canvasWidth, canvasHeight]);
+    }, [hasWaveform, peaks, trackWidth, canvasHeight]);
 
     const duration = clockDuration || fallbackDuration || 0;
     const displayPos = isScrubbing ? scrubPos : position;
@@ -185,7 +205,10 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = React.memo(
     // Smooth GPU linear glide during continuous playback; instant snap on seek/scrub/track reset
     const posDelta = displayPos - prevPosRef.current;
     const shouldGlide = !isScrubbing && posDelta >= 0 && posDelta < 0.8;
-    prevPosRef.current = displayPos;
+
+    useLayoutEffect(() => {
+      prevPosRef.current = displayPos;
+    }, [displayPos]);
 
     const computeRatioFromPointer = (clientX: number): number => {
       const el = progressRef.current;
@@ -212,10 +235,22 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = React.memo(
       }
     };
 
+    const releaseCaptureIfHeld = (el: HTMLDivElement, pointerId: number) => {
+      if (typeof el.hasPointerCapture === 'function' && el.hasPointerCapture(pointerId)) {
+        el.releasePointerCapture(pointerId);
+      }
+      if (activePointerIdRef.current === pointerId) {
+        activePointerIdRef.current = null;
+      }
+    };
+
     const sliderHandlers = {
       onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
         if (e.button !== 0 || duration <= 0) return;
-        e.currentTarget.setPointerCapture(e.pointerId);
+        if (typeof e.currentTarget.setPointerCapture === 'function') {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }
+        activePointerIdRef.current = e.pointerId;
         const r = computeRatioFromPointer(e.clientX);
         setIsScrubbing(true);
         setScrubPos(r * duration);
@@ -230,11 +265,18 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = React.memo(
       },
       onPointerUp: (e: React.PointerEvent<HTMLDivElement>) => {
         if (!isScrubbing) return;
+        releaseCaptureIfHeld(e.currentTarget, e.pointerId);
         const r = computeRatioFromPointer(e.clientX);
         setIsScrubbing(false);
         void onSeek(r * duration);
       },
-      onPointerCancel: () => {
+      onPointerCancel: (e: React.PointerEvent<HTMLDivElement>) => {
+        releaseCaptureIfHeld(e.currentTarget, e.pointerId);
+        setIsScrubbing(false);
+        setHoverRatio(null);
+      },
+      onLostPointerCapture: () => {
+        activePointerIdRef.current = null;
         setIsScrubbing(false);
         setHoverRatio(null);
       },
@@ -273,7 +315,13 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = React.memo(
         {duration > 0 && (
           <span
             className={`wave-playhead ${shouldGlide ? 'is-gliding' : ''}`}
-            style={{ left: `${progressPct.toFixed(3)}%` }}
+            style={
+              trackWidth > 0
+                ? {
+                    transform: `translate3d(${(progressRatio * trackWidth).toFixed(2)}px, 0, 0) translateX(-50%)`,
+                  }
+                : { left: `${progressPct.toFixed(3)}%` }
+            }
             aria-hidden="true"
           />
         )}
@@ -310,7 +358,7 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = React.memo(
               <div className="np-progress-track">
                 <div
                   className={`np-progress-fill ${shouldGlide ? 'is-gliding' : ''}`}
-                  style={{ width: `${progressPct.toFixed(3)}%` }}
+                  style={{ transform: `scaleX(${progressRatio.toFixed(5)})` }}
                 />
               </div>
             )}
@@ -341,12 +389,18 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = React.memo(
               <div className="pb-progress-track">
                 <div
                   className={`pb-progress-fill ${shouldGlide ? 'is-gliding' : ''}`}
-                  style={{ width: `${progressPct.toFixed(3)}%` }}
+                  style={{ transform: `scaleX(${progressRatio.toFixed(5)})` }}
                 />
               </div>
               <div
                 className={`pb-progress-thumb ${shouldGlide ? 'is-gliding' : ''}`}
-                style={{ left: `${progressPct.toFixed(3)}%` }}
+                style={
+                  trackWidth > 0
+                    ? {
+                        transform: `translate3d(${(progressRatio * trackWidth).toFixed(2)}px, -50%, 0) translateX(-50%)`,
+                      }
+                    : { left: `${progressPct.toFixed(3)}%` }
+                }
               />
             </>
           )}

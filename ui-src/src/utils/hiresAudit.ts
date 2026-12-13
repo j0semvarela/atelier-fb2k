@@ -1,6 +1,7 @@
 import fb from 'foo-webview-sdk';
 import HiResAuditWorker from '@/utils/hiresAudit.worker?worker&inline';
 import type { AuditWorkerRequest, AuditWorkerResponse } from '@/utils/hiresAudit.worker';
+import { logDiag } from '@/services/diagLog';
 import {
   AuditAccumulator,
   allocateSpecCols,
@@ -34,7 +35,19 @@ export {
 
 // In-memory LRU cache (last 10 audited tracks by path|subsong|mode)
 const MAX_CACHE_ENTRIES = 10;
-const auditCache = new Map<string, HiResAuditReport>();
+
+interface CachedAuditEntry {
+  report: HiResAuditReport;
+  bitDepth: number | null;
+}
+
+const auditCache = new Map<string, CachedAuditEntry>();
+
+function normalizeBitDepth(bitDepth?: number | null): number | null {
+  return typeof bitDepth === 'number' && Number.isFinite(bitDepth) && bitDepth > 0
+    ? bitDepth
+    : null;
+}
 
 function makeCacheKey(path: string, subsong: number, mode: AuditMode): string {
   const req = subsong > 0 ? `${path}|subsong:${subsong}` : path;
@@ -45,22 +58,29 @@ export function getCachedHiResAudit(
   path: string,
   subsong: number,
   mode: AuditMode = 'quick',
+  expectedBitDepth?: number | null,
 ): HiResAuditReport | null {
   const key = makeCacheKey(path, subsong, mode);
   const hit = auditCache.get(key);
   if (!hit) return null;
+
+  const expected = normalizeBitDepth(expectedBitDepth);
+  if (expected !== null && hit.bitDepth !== expected) {
+    return null;
+  }
+
   auditCache.delete(key);
   auditCache.set(key, hit);
-  return hit;
+  return hit.report;
 }
 
 export function clearHiResAuditCache(): void {
   auditCache.clear();
 }
 
-function storeCachedAudit(key: string, report: HiResAuditReport): void {
+function storeCachedAudit(key: string, report: HiResAuditReport, bitDepth?: number | null): void {
   if (auditCache.has(key)) auditCache.delete(key);
-  auditCache.set(key, report);
+  auditCache.set(key, { report, bitDepth: normalizeBitDepth(bitDepth) });
   if (auditCache.size > MAX_CACHE_ENTRIES) {
     const oldestKey = auditCache.keys().next().value;
     if (oldestKey !== undefined) auditCache.delete(oldestKey);
@@ -96,7 +116,8 @@ function createAuditWorker(): AuditWorkerLike | null {
   }
   try {
     return new HiResAuditWorker() as unknown as AuditWorkerLike;
-  } catch {
+  } catch (err) {
+    logDiag('spectral-audit', 'Spectral audit Worker unavailable; using in-process fallback', err);
     return null;
   }
 }
@@ -133,7 +154,9 @@ class WorkerAuditSession {
     };
 
     this.worker.onerror = (event: ErrorEvent) => {
-      this.failAndDispose(new Error(event.message || 'Spectral audit worker crashed'));
+      const msg = event.message || 'Spectral audit worker crashed';
+      logDiag('spectral-audit', 'Spectral audit Web Worker crashed', msg, 'error');
+      this.failAndDispose(new Error(msg));
     };
 
     if (this.signal) {
@@ -242,7 +265,7 @@ export async function runHiResAudit(
   const cacheKey = makeCacheKey(path, subsong, mode);
 
   if (!options.bypassCache) {
-    const cached = getCachedHiResAudit(path, subsong, mode);
+    const cached = getCachedHiResAudit(path, subsong, mode, options.bitDepth);
     if (cached) return cached;
   }
 
@@ -259,7 +282,7 @@ export async function runHiResAudit(
   const scheduled =
     mode === 'full'
       ? buildFullTrackWindows(dur, options.sampleRate, options.channels)
-      : buildQuickWindows(dur);
+      : buildQuickWindows(dur, options.sampleRate, options.channels);
   const colsPerWindow = allocateSpecCols(mode, scheduled);
   const totalSpecCols = colsPerWindow.reduce((a, b) => a + b, 0);
 
@@ -274,47 +297,108 @@ export async function runHiResAudit(
   const workerSession = worker ? new WorkerAuditSession(worker, options.signal) : null;
   const fallbackAcc = workerSession ? null : new AuditAccumulator(accOpts);
 
+  const decodeWindow = (idx: number) =>
+    fb.audio.decodePcm(requestPath, {
+      start: scheduled[idx].startSec,
+      end: scheduled[idx].endSec,
+      mono: false,
+      signal: options.signal,
+      timeoutMs: 30000,
+    });
+
+  let pendingDecode: ReturnType<typeof fb.audio.decodePcm> | null = null;
+  let workerInFlight: Promise<void> | null = null;
+
   try {
     if (workerSession) {
       await workerSession.init(accOpts);
-    }
+      if (scheduled.length > 0) {
+        pendingDecode = decodeWindow(0);
+      }
 
-    for (let wIdx = 0; wIdx < scheduled.length; wIdx++) {
-      if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-      const win = scheduled[wIdx];
+      // Double-buffered pipeline: decode window i+1 in C++ host while Worker runs DSP on window i
+      for (let wIdx = 0; wIdx < scheduled.length; wIdx++) {
+        if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        const win = scheduled[wIdx];
 
-      options.onProgress?.({
-        completedWindows: wIdx,
-        totalWindows: scheduled.length,
-        fraction: wIdx / scheduled.length,
-        stageLabel:
-          mode === 'full'
-            ? `Scanning full track (${wIdx + 1}/${scheduled.length})…`
-            : `Auditing ${win.label.toLowerCase()} passage (${wIdx + 1}/${scheduled.length})…`,
-      });
+        options.onProgress?.({
+          completedWindows: wIdx,
+          totalWindows: scheduled.length,
+          fraction: wIdx / scheduled.length,
+          stageLabel:
+            mode === 'full'
+              ? `Scanning full track (${wIdx + 1}/${scheduled.length})…`
+              : `Auditing ${win.label.toLowerCase()} passage (${wIdx + 1}/${scheduled.length})…`,
+        });
 
-      const pcm = await fb.audio.decodePcm(requestPath, {
-        start: win.startSec,
-        end: win.endSec,
-        mono: false,
-        signal: options.signal,
-        timeoutMs: 30000,
-      });
+        const currentDecode = pendingDecode!;
+        pendingDecode = null;
+        const pcm = await currentDecode;
 
-      let decodedSr = 44100;
-      let transferredChannels: Float32Array[] | null = null;
+        let decodedSr = 44100;
+        let transferredChannels: Float32Array[];
 
-      try {
-        const chCount = Math.max(1, pcm.channels || 1);
-        decodedSr = pcm.sampleRate || 44100;
-
-        if (workerSession) {
-          // Copy out of host shared memory so pcm.release() frees C++ memory before DSP runs
+        try {
+          const chCount = Math.max(1, pcm.channels || 1);
+          decodedSr = pcm.sampleRate || 44100;
+          // Copy out of host shared memory so pcm.release() frees C++ memory before next decode
           transferredChannels = [];
           for (let c = 0; c < chCount; c++) {
             transferredChannels.push(new Float32Array(pcm.getChannelView(c)));
           }
-        } else {
+        } finally {
+          pcm.release();
+        }
+
+        if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+
+        // Preserve strict sequential order for streaming True Peak, TT-DR, and EBU R128 LUFS
+        if (workerInFlight) {
+          await workerInFlight;
+          workerInFlight = null;
+        }
+
+        workerInFlight = workerSession.addWindow(
+          {
+            label: win.label,
+            startSec: win.startSec,
+            endSec: win.endSec,
+            sampleRate: decodedSr,
+            channels: transferredChannels,
+          },
+          colsPerWindow[wIdx],
+        );
+        // Prevent unhandled rejection if next decode rejects before workerInFlight is awaited
+        void workerInFlight.catch(() => {});
+
+        if (wIdx + 1 < scheduled.length && !options.signal?.aborted) {
+          pendingDecode = decodeWindow(wIdx + 1);
+        }
+      }
+
+      if (workerInFlight) {
+        await workerInFlight;
+        workerInFlight = null;
+      }
+    } else {
+      for (let wIdx = 0; wIdx < scheduled.length; wIdx++) {
+        if (options.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        const win = scheduled[wIdx];
+
+        options.onProgress?.({
+          completedWindows: wIdx,
+          totalWindows: scheduled.length,
+          fraction: wIdx / scheduled.length,
+          stageLabel:
+            mode === 'full'
+              ? `Scanning full track (${wIdx + 1}/${scheduled.length})…`
+              : `Auditing ${win.label.toLowerCase()} passage (${wIdx + 1}/${scheduled.length})…`,
+        });
+
+        const pcm = await decodeWindow(wIdx);
+        try {
+          const chCount = Math.max(1, pcm.channels || 1);
+          const decodedSr = pcm.sampleRate || 44100;
           const views: Float32Array[] = [];
           for (let c = 0; c < chCount; c++) {
             views.push(pcm.getChannelView(c));
@@ -329,22 +413,9 @@ export async function runHiResAudit(
             },
             colsPerWindow[wIdx],
           );
+        } finally {
+          pcm.release();
         }
-      } finally {
-        pcm.release();
-      }
-
-      if (workerSession && transferredChannels) {
-        await workerSession.addWindow(
-          {
-            label: win.label,
-            startSec: win.startSec,
-            endSec: win.endSec,
-            sampleRate: decodedSr,
-            channels: transferredChannels,
-          },
-          colsPerWindow[wIdx],
-        );
       }
     }
 
@@ -357,12 +428,24 @@ export async function runHiResAudit(
       stageLabel: 'Finalizing forensic dossier…',
     });
 
-    const report = workerSession
-      ? await workerSession.finalize(dur)
-      : fallbackAcc!.finalize(dur);
-    storeCachedAudit(cacheKey, report);
+    const report = workerSession ? await workerSession.finalize(dur) : fallbackAcc!.finalize(dur);
+    storeCachedAudit(cacheKey, report, options.bitDepth);
     return report;
   } finally {
+    if (pendingDecode) {
+      void pendingDecode.then(
+        (pcm) => {
+          try {
+            pcm.release();
+          } catch {
+            // Ignore release failure during teardown
+          }
+        },
+        () => {
+          // Suppress rejection from pre-fetched window after abort/error
+        },
+      );
+    }
     workerSession?.dispose();
   }
 }

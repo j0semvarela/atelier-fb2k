@@ -1,10 +1,15 @@
 import fb from 'foo-webview-sdk';
-import type { Track } from 'foo-webview-sdk';
+import type { AlbumArtType, PlaylistInfo, PlaylistTrackPartial, Track } from 'foo-webview-sdk';
 import type { AlbumExtraMeta, TrackTechBadge } from '@/types/models';
+import { logDiag } from '@/services/diagLog';
 import { trackKey, trackToContextHandle } from '@/utils/format';
 
 export const LIBRARY_PLAYBACK_PLAYLIST = 'Library Playback';
 export const WEBVIEW_QUEUE_PLAYLIST = '[WebView Queue]';
+
+export function isHostAvailable(): boolean {
+  return fb.isAvailable();
+}
 
 export function isInternalPlaylist(name: string): boolean {
   return name.trim().toLowerCase() === WEBVIEW_QUEUE_PLAYLIST.toLowerCase();
@@ -18,6 +23,7 @@ interface ResolvedPlaylist {
 
 let lastLibraryPlaylistGuid: string | null = null;
 let lastLibrarySignature: string | null = null;
+let playAlbumSeq = 0;
 
 /**
  * Finds or creates a dedicated playlist by name so Library playback and Queueing
@@ -56,15 +62,19 @@ async function ensureNamedPlaylist(name: string): Promise<ResolvedPlaylist | nul
  * Plays a list of Library tracks instantaneously using `playlist.addHandles`
  * (direct in-memory metadb_handle lookup) instead of `replaceAllAndPlay` /
  * `addPaths`, which trigger foobar2000's native "Processing files..." dialog.
+ * Cancels superseded concurrent invocations via `playAlbumSeq`.
  */
 export async function playAlbumTracks(tracks: Track[], startIndex = 0): Promise<boolean> {
   if (!tracks.length || !fb.isAvailable()) return false;
+  const seq = ++playAlbumSeq;
+  const isStale = () => seq !== playAlbumSeq;
   const clampedStart = Math.max(0, Math.min(startIndex, tracks.length - 1));
   const handles = tracks.map(trackToContextHandle);
   const signature = tracks.map(trackKey).join('\n');
 
   try {
     const target = await ensureNamedPlaylist(LIBRARY_PLAYBACK_PLAYLIST);
+    if (isStale()) return false;
     if (target) {
       // Fast path: if this exact album is already loaded in Library Playback, just jump & play!
       if (
@@ -72,66 +82,81 @@ export async function playAlbumTracks(tracks: Track[], startIndex = 0): Promise<
         signature === lastLibrarySignature &&
         target.trackCount === tracks.length
       ) {
-        const probe = await fb.playlist.getTracksAt(
-          target.guid,
-          [clampedStart],
-          undefined,
-          ['path', 'subsong'],
-        );
+        const probe = await fb.playlist.getTracksAt(target.guid, [clampedStart], undefined, [
+          'path',
+          'subsong',
+        ]);
+        if (isStale()) return false;
         const row = probe.success ? probe.tracks[0] : undefined;
         const expected = tracks[clampedStart];
         if (row && row.path === expected.path && (row.subsong ?? 0) === (expected.subsong ?? 0)) {
           await fb.playlist.setActive(target.guid);
+          if (isStale()) return false;
           const playRes = await fb.playlist.playTrack(target.guid, clampedStart);
+          if (isStale()) return false;
           if (playRes.success) return true;
         }
       }
 
       // Direct handle insertion (0ms metadb lookup, NO "Processing files..." popup)
       await fb.playlist.clear(target.guid);
+      if (isStale()) return false;
       const addRes = await fb.playlist.addHandles(target.guid, handles);
+      if (isStale()) return false;
       if (addRes.success && addRes.addedCount > 0) {
         lastLibraryPlaylistGuid = target.guid;
         lastLibrarySignature = signature;
         await fb.playlist.setActive(target.guid);
+        if (isStale()) return false;
         const playRes = await fb.playlist.playTrack(
           target.guid,
           Math.min(clampedStart, addRes.addedCount - 1),
         );
+        if (isStale()) return false;
         if (playRes.success) return true;
       }
     }
-  } catch {
-    // Fallback below if any handle wasn't yet in metadb
+  } catch (err) {
+    if (isStale()) return false;
+    logDiag('playback', 'Fast-path playAlbumTracks failed; falling back to replaceAllAndPlay', err);
   }
+
+  if (isStale()) return false;
 
   try {
     const paths = tracks.map(trackKey);
     const target = await ensureNamedPlaylist(LIBRARY_PLAYBACK_PLAYLIST);
+    if (isStale()) return false;
     const res = await fb.playlist.replaceAllAndPlay({
       playlist: target ? target.index : 0,
       paths,
       playIndex: clampedStart,
     });
+    if (isStale()) return false;
     if (res.success && target) {
       lastLibraryPlaylistGuid = target.guid;
       lastLibrarySignature = signature;
     }
     return res.success;
-  } catch {
+  } catch (err) {
+    logDiag('playback', 'Fallback replaceAllAndPlay failed', err);
     return false;
   }
 }
 
-let queuePruneInFlight = false;
+let queuePlaylistLock: Promise<void> = Promise.resolve();
+let activeQueueStageOps = 0;
 
-/**
- * Clears the internal `[WebView Queue]` staging playlist whenever foobar2000's native
- * playback queue is empty so old queued tracks never accumulate indefinitely.
- */
-export async function pruneInternalQueuePlaylistIfIdle(): Promise<void> {
-  if (!fb.isAvailable() || queuePruneInFlight) return;
-  queuePruneInFlight = true;
+function withQueuePlaylistLock<T>(task: () => Promise<T>): Promise<T> {
+  const run = queuePlaylistLock.then(task, task);
+  queuePlaylistLock = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
+
+async function pruneInternalQueuePlaylistUnlocked(): Promise<void> {
   try {
     const qCount = await fb.queue.getCount();
     if (!qCount.success || qCount.count > 0) return;
@@ -144,17 +169,28 @@ export async function pruneInternalQueuePlaylistIfIdle(): Promise<void> {
     if (staging && staging.trackCount > 0) {
       await fb.playlist.clear(staging.guid);
     }
-  } catch {
-    // Non-fatal
-  } finally {
-    queuePruneInFlight = false;
+  } catch (err) {
+    logDiag('playback', 'Failed to prune idle [WebView Queue] playlist', err);
   }
 }
 
-async function stageTracksInQueuePlaylist(
+/**
+ * Clears the internal `[WebView Queue]` staging playlist whenever foobar2000's native
+ * playback queue is empty so old queued tracks never accumulate indefinitely.
+ * Serialized with `queueTracks` / `playTracksNext` so staging is never wiped mid-enqueue.
+ */
+export async function pruneInternalQueuePlaylistIfIdle(): Promise<void> {
+  if (!fb.isAvailable() || activeQueueStageOps > 0) return;
+  await withQueuePlaylistLock(async () => {
+    if (activeQueueStageOps > 0) return;
+    await pruneInternalQueuePlaylistUnlocked();
+  });
+}
+
+async function stageTracksInQueuePlaylistUnlocked(
   tracks: Track[],
 ): Promise<{ playlistGuid: string; indices: number[] } | null> {
-  await pruneInternalQueuePlaylistIfIdle();
+  await pruneInternalQueuePlaylistUnlocked();
   const queuePl = await ensureNamedPlaylist(WEBVIEW_QUEUE_PLAYLIST);
   if (!queuePl) return null;
   const addRes = await fb.playlist.addHandles(queuePl.guid, tracks.map(trackToContextHandle));
@@ -165,64 +201,96 @@ async function stageTracksInQueuePlaylist(
 
 export async function queueTracks(tracks: Track[]): Promise<boolean> {
   if (!tracks.length || !fb.isAvailable()) return false;
+  activeQueueStageOps++;
 
-  // Fast path: add via in-memory handles to [WebView Queue] to avoid "Processing files..." dialog
-  try {
-    const staged = await stageTracksInQueuePlaylist(tracks);
-    if (staged) {
-      const qRes = await fb.queue.add({ playlistGuid: staged.playlistGuid, tracks: staged.indices });
-      if (qRes.success) return true;
+  return withQueuePlaylistLock(async () => {
+    try {
+      // Fast path: add via in-memory handles to [WebView Queue] to avoid "Processing files..." dialog
+      try {
+        const staged = await stageTracksInQueuePlaylistUnlocked(tracks);
+        if (staged) {
+          const qRes = await fb.queue.add({
+            playlistGuid: staged.playlistGuid,
+            tracks: staged.indices,
+          });
+          if (qRes.success) return true;
+        }
+      } catch (err) {
+        logDiag('playback', 'Fast-path queueTracks failed; falling back to addPaths', err);
+      }
+
+      try {
+        const res = await fb.queue.addPaths(tracks.map(trackKey));
+        return res.success;
+      } catch (err) {
+        logDiag('playback', 'Fallback queue.addPaths failed', err);
+        return false;
+      }
+    } finally {
+      activeQueueStageOps = Math.max(0, activeQueueStageOps - 1);
     }
-  } catch {
-    // Fallback below
-  }
-
-  try {
-    const res = await fb.queue.addPaths(tracks.map(trackKey));
-    return res.success;
-  } catch {
-    return false;
-  }
+  });
 }
 
 export async function playTracksNext(tracks: Track[]): Promise<boolean> {
   if (!tracks.length || !fb.isAvailable()) return false;
+  activeQueueStageOps++;
 
-  // Fast path: stage via in-memory handles so insertNext NEVER pops up "Processing files..."
-  try {
-    const staged = await stageTracksInQueuePlaylist(tracks);
-    if (staged) {
-      const refs = staged.indices.map((item) => ({ playlistGuid: staged.playlistGuid, item }));
-      const qRes = await fb.queue.insertNext(refs, 0);
-      if (qRes.success) return true;
+  return withQueuePlaylistLock(async () => {
+    try {
+      // Fast path: stage via in-memory handles so insertNext NEVER pops up "Processing files..."
+      try {
+        const staged = await stageTracksInQueuePlaylistUnlocked(tracks);
+        if (staged) {
+          const refs = staged.indices.map((item) => ({ playlistGuid: staged.playlistGuid, item }));
+          const qRes = await fb.queue.insertNext(refs, 0);
+          if (qRes.success) return true;
+        }
+      } catch (err) {
+        logDiag(
+          'playback',
+          'Fast-path playTracksNext failed; falling back to insertNext paths',
+          err,
+        );
+      }
+
+      try {
+        const res = await fb.queue.insertNext(tracks.map(trackKey), 0);
+        return res.success;
+      } catch (err) {
+        logDiag('playback', 'Fallback queue.insertNext failed', err);
+        return false;
+      }
+    } finally {
+      activeQueueStageOps = Math.max(0, activeQueueStageOps - 1);
     }
-  } catch {
-    // Fallback below
-  }
+  });
+}
 
+export async function playQueueItemNow(queueIndex: number): Promise<boolean> {
+  if (!fb.isAvailable()) return false;
   try {
-    const res = await fb.queue.insertNext(tracks.map(trackKey), 0);
-    return res.success;
-  } catch {
+    const res = await fb.queue.playNow(queueIndex);
+    return Boolean(res.success);
+  } catch (err) {
+    logDiag('playback', 'Play queue item IPC failed', err);
     return false;
   }
 }
 
-export async function addTracksToPlaylist(
-  playlistGuid: string,
-  tracks: Track[],
-): Promise<boolean> {
+export async function addTracksToPlaylist(playlistGuid: string, tracks: Track[]): Promise<boolean> {
   if (!playlistGuid || !tracks.length || !fb.isAvailable()) return false;
   try {
     const res = await fb.playlist.addHandles(playlistGuid, tracks.map(trackToContextHandle));
     if (res.success && res.addedCount > 0) return true;
-  } catch {
-    // Fallback below
+  } catch (err) {
+    logDiag('playback', 'playlist.addHandles failed; falling back to playlist.add', err);
   }
   try {
     const res = await fb.playlist.add(playlistGuid, tracks.map(trackKey));
     return res.success;
-  } catch {
+  } catch (err) {
+    logDiag('playback', 'Fallback playlist.add failed', err);
     return false;
   }
 }
@@ -235,8 +303,490 @@ export async function createPlaylistWithTracks(name: string, tracks: Track[]): P
     if (!created.success || !created.guid) return false;
     if (tracks.length === 0) return true;
     return await addTracksToPlaylist(created.guid, tracks);
-  } catch {
+  } catch (err) {
+    logDiag('playback', 'createPlaylistWithTracks IPC failed', err);
     return false;
+  }
+}
+
+export async function getAllPlaylists(): Promise<{
+  success: boolean;
+  playlists: PlaylistInfo[];
+  error?: string;
+}> {
+  if (!fb.isAvailable()) return { success: false, playlists: [], error: 'Host unavailable' };
+  try {
+    const res = await fb.playlist.getAll();
+    if (res.success && Array.isArray(res.playlists)) {
+      return { success: true, playlists: res.playlists };
+    }
+    return {
+      success: false,
+      playlists: [],
+      error: !res.success && 'error' in res ? res.error : 'Failed to load playlists',
+    };
+  } catch (err) {
+    logDiag('playback', 'getAllPlaylists IPC failed', err);
+    return {
+      success: false,
+      playlists: [],
+      error: err instanceof Error ? err.message : 'Failed to load playlists',
+    };
+  }
+}
+
+export async function getPlaylistTrackCount(
+  playlist: string | number,
+): Promise<{ success: boolean; count: number; error?: string }> {
+  if (!fb.isAvailable()) return { success: false, count: 0, error: 'Host unavailable' };
+  try {
+    const res = await fb.playlist.getCount(playlist);
+    if (res.success) {
+      return { success: true, count: res.count };
+    }
+    return {
+      success: false,
+      count: 0,
+      error: 'error' in res ? res.error : 'Failed to query playlist count',
+    };
+  } catch (err) {
+    logDiag('playback', 'getPlaylistTrackCount IPC failed', err);
+    return {
+      success: false,
+      count: 0,
+      error: err instanceof Error ? err.message : 'Failed to query playlist count',
+    };
+  }
+}
+
+export async function getPlaylistTracks(
+  playlist: string | number,
+  start: number,
+  count: number,
+): Promise<{ success: boolean; tracks: PlaylistTrackPartial[]; error?: string }> {
+  if (!fb.isAvailable()) return { success: false, tracks: [], error: 'Host unavailable' };
+  try {
+    const res = await fb.playlist.getTracks(playlist, start, count);
+    if (res.success && Array.isArray(res.tracks)) {
+      return { success: true, tracks: res.tracks };
+    }
+    return {
+      success: false,
+      tracks: [],
+      error: !res.success && 'error' in res ? res.error : 'Failed to load playlist tracks',
+    };
+  } catch (err) {
+    logDiag('playback', 'getPlaylistTracks IPC failed', err);
+    return {
+      success: false,
+      tracks: [],
+      error: err instanceof Error ? err.message : 'Failed to load playlist tracks',
+    };
+  }
+}
+
+export async function setActivePlaylist(playlist: string | number): Promise<boolean> {
+  if (!fb.isAvailable()) return false;
+  try {
+    const res = await fb.playlist.setActive(playlist);
+    return Boolean(res.success);
+  } catch (err) {
+    logDiag('playback', 'setActivePlaylist IPC failed', err);
+    return false;
+  }
+}
+
+export async function createPlaylist(
+  name: string,
+): Promise<{ success: boolean; index?: number; guid?: string; error?: string }> {
+  if (!fb.isAvailable()) return { success: false, error: 'Host unavailable' };
+  try {
+    const res = await fb.playlist.create(name);
+    if (res.success) {
+      return { success: true, index: res.index, guid: res.guid };
+    }
+    return { success: false, error: 'error' in res ? res.error : 'Failed to create playlist' };
+  } catch (err) {
+    logDiag('playback', 'createPlaylist IPC failed', err);
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to create playlist',
+    };
+  }
+}
+
+export async function createManagedAutoplaylist(
+  name: string,
+  query: string,
+  sort?: string,
+  keepSorted = true,
+): Promise<{ success: boolean; playlistGuid?: string; error?: string }> {
+  if (!fb.isAvailable()) return { success: false, error: 'Host unavailable' };
+  try {
+    const res = await fb.playlist.createManagedAutoplaylist(name, query, sort, keepSorted);
+    if (res.success) {
+      return { success: true, playlistGuid: res.playlistGuid };
+    }
+    return {
+      success: false,
+      error: 'error' in res ? res.error : 'Failed to create smart playlist',
+    };
+  } catch (err) {
+    logDiag('playback', 'createManagedAutoplaylist IPC failed', err);
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to create smart playlist',
+    };
+  }
+}
+
+export async function renamePlaylist(playlist: string | number, newName: string): Promise<boolean> {
+  if (!fb.isAvailable()) return false;
+  try {
+    const res = await fb.playlist.rename(playlist, newName);
+    return Boolean(res.success);
+  } catch (err) {
+    logDiag('playback', 'renamePlaylist IPC failed', err);
+    return false;
+  }
+}
+
+export async function duplicatePlaylist(
+  playlist: string | number,
+  newName?: string,
+): Promise<{ success: boolean; index?: number; guid?: string }> {
+  if (!fb.isAvailable()) return { success: false };
+  try {
+    const res = await fb.playlist.duplicate(playlist, newName);
+    if (res.success) {
+      return { success: true, index: res.index, guid: res.guid };
+    }
+    return { success: false };
+  } catch (err) {
+    logDiag('playback', 'duplicatePlaylist IPC failed', err);
+    return { success: false };
+  }
+}
+
+export async function removePlaylist(playlist: string | number): Promise<boolean> {
+  if (!fb.isAvailable()) return false;
+  try {
+    const res = await fb.playlist.remove(playlist);
+    return Boolean(res.success);
+  } catch (err) {
+    logDiag('playback', 'removePlaylist IPC failed', err);
+    return false;
+  }
+}
+
+export async function movePlaylistTracks(
+  playlist: string | number,
+  indices: number[],
+  delta: number,
+): Promise<boolean> {
+  if (!fb.isAvailable()) return false;
+  try {
+    const res = await fb.playlist.moveTracks(playlist, indices, delta);
+    return Boolean(res.success);
+  } catch (err) {
+    logDiag('playback', 'movePlaylistTracks IPC failed', err);
+    return false;
+  }
+}
+
+export async function removePlaylistTracks(
+  playlist: string | number,
+  indices: number[],
+): Promise<boolean> {
+  if (!fb.isAvailable()) return false;
+  try {
+    const res = await fb.playlist.removeTracks(playlist, indices);
+    return Boolean(res.success);
+  } catch (err) {
+    logDiag('playback', 'removePlaylistTracks IPC failed', err);
+    return false;
+  }
+}
+
+export async function playPlaylistTrack(
+  playlist: string | number,
+  trackIndex: number,
+): Promise<boolean> {
+  if (!fb.isAvailable()) return false;
+  try {
+    const res = await fb.playlist.playTrack(playlist, trackIndex);
+    return Boolean(res.success);
+  } catch (err) {
+    logDiag('playback', 'playPlaylistTrack IPC failed', err);
+    return false;
+  }
+}
+
+export async function playPlaylistShuffled(
+  playlist: string | number,
+  trackIndex: number,
+): Promise<boolean> {
+  if (!fb.isAvailable()) return false;
+  try {
+    await fb.player.setOrder('shuffle-tracks');
+    const res = await fb.playlist.playTrack(playlist, trackIndex);
+    return Boolean(res.success);
+  } catch (err) {
+    logDiag('playback', 'playPlaylistShuffled IPC failed', err);
+    return false;
+  }
+}
+
+export function subscribePlaylistEvents(handlers: {
+  onChange: () => void;
+  onActivated?: () => void;
+}): () => void {
+  if (!fb.isAvailable()) return () => {};
+  const unsubs = [
+    fb.on('playlist:created', handlers.onChange),
+    fb.on('playlist:removed', handlers.onChange),
+    fb.on('playlist:renamed', handlers.onChange),
+    fb.on('playlist:itemsAdded', handlers.onChange),
+    fb.on('playlist:itemsRemoved', handlers.onChange),
+    fb.on('playlist:itemsReordered', handlers.onChange),
+    fb.on('playlist:itemsReplaced', handlers.onChange),
+  ];
+  if (handlers.onActivated) {
+    unsubs.push(fb.on('playlist:activated', handlers.onActivated));
+  }
+  return () => {
+    for (const u of unsubs) u();
+  };
+}
+
+export async function getTrackRating(
+  trackPath: string,
+  subsong?: number,
+): Promise<{ success: boolean; rating: number }> {
+  if (!trackPath || !fb.isAvailable()) return { success: false, rating: 0 };
+  try {
+    const res = await fb.rating.get(trackPath, subsong ? { cueIndex: subsong } : undefined);
+    if (res.success) {
+      return { success: true, rating: res.rating || 0 };
+    }
+    return { success: false, rating: 0 };
+  } catch (err) {
+    logDiag('playback', 'getTrackRating IPC failed', err);
+    return { success: false, rating: 0 };
+  }
+}
+
+export async function setTrackRating(
+  trackPath: string,
+  rating: number,
+  subsong?: number,
+): Promise<boolean> {
+  if (!trackPath || !fb.isAvailable()) return false;
+  try {
+    const res = await fb.rating.set(trackPath, rating, subsong ? { cueIndex: subsong } : undefined);
+    if (res.success) {
+      invalidateAlbumExtraMetaPaths([trackPath]);
+      return true;
+    }
+    return false;
+  } catch (err) {
+    logDiag('playback', 'setTrackRating IPC failed', err);
+    return false;
+  }
+}
+
+export async function fetchTrackLyrics(
+  trackPath: string,
+): Promise<{ text: string; sourceLabel: string; hadError: boolean }> {
+  if (!trackPath || !fb.isAvailable()) {
+    return { text: '', sourceLabel: '', hadError: true };
+  }
+
+  let text = '';
+  let sourceLabel = '';
+  let hadError = false;
+
+  try {
+    const res = await fb.lyrics.get(trackPath);
+    if (!res.success) {
+      hadError = true;
+    } else if (res.available && res.lyrics) {
+      text = res.lyrics;
+      sourceLabel = res.source === 'file' ? 'Sidecar File' : 'Embedded';
+    }
+  } catch (err) {
+    logDiag('playback', 'lyrics.get IPC failed', err);
+    hadError = true;
+  }
+
+  if (!text) {
+    try {
+      const fallback = await fb.artwork.getLyrics(trackPath);
+      if (!fallback.success) {
+        hadError = true;
+      } else if (fallback.available && fallback.lyrics) {
+        text = fallback.lyrics;
+        sourceLabel = 'Embedded';
+        hadError = false;
+      }
+    } catch (err) {
+      logDiag('playback', 'artwork.getLyrics fallback IPC failed', err);
+      hadError = true;
+    }
+  }
+
+  return { text, sourceLabel, hadError };
+}
+
+export async function saveTrackLyricsFile(trackPath: string, lyricsText: string): Promise<boolean> {
+  if (!trackPath || !lyricsText.trim() || !fb.isAvailable()) return false;
+  try {
+    const res = await fb.lyrics.save(trackPath, lyricsText, { target: 'file' });
+    return Boolean(res.success);
+  } catch (err) {
+    logDiag('playback', 'saveTrackLyricsFile IPC failed', err);
+    return false;
+  }
+}
+
+export async function httpGetText(
+  url: string,
+): Promise<{ success: boolean; status?: number; body?: string; error?: string }> {
+  if (!url || !fb.isAvailable()) return { success: false, error: 'Host unavailable' };
+  try {
+    const res = await fb.http.get(url);
+    if (res.success) {
+      return { success: true, status: res.status, body: res.body };
+    }
+    return { success: false, error: 'error' in res ? res.error : 'HTTP request failed' };
+  } catch (err) {
+    logDiag('playback', 'http.get IPC failed', err);
+    return { success: false, error: err instanceof Error ? err.message : 'HTTP request failed' };
+  }
+}
+
+export async function readTrackMetadata(trackKeyPath: string): Promise<{
+  success: boolean;
+  tags?: Record<string, unknown>;
+  info?: {
+    codec?: string;
+    sampleRate?: number;
+    bitrate?: number;
+    channels?: number;
+    duration?: number;
+  };
+  error?: string;
+}> {
+  if (!trackKeyPath || !fb.isAvailable()) return { success: false, error: 'Host unavailable' };
+  try {
+    const res = await fb.metadata.read(trackKeyPath);
+    if (res.success) {
+      return { success: true, tags: res.tags, info: res.info };
+    }
+    return { success: false, error: 'error' in res ? res.error : 'Failed to read metadata' };
+  } catch (err) {
+    logDiag('playback', 'metadata.read IPC failed', err);
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to read metadata',
+    };
+  }
+}
+
+export async function writeTrackMetadata(
+  trackPath: string,
+  tags: Record<string, string>,
+  subsong?: number,
+): Promise<{ success: boolean; error?: string }> {
+  if (!trackPath || !fb.isAvailable()) return { success: false, error: 'Host unavailable' };
+  try {
+    const res = await fb.metadata.write(
+      trackPath,
+      tags,
+      subsong ? { cueIndex: subsong } : undefined,
+    );
+    if (res.success) {
+      invalidateAlbumExtraMetaPaths([trackPath]);
+      return { success: true };
+    }
+    return { success: false, error: 'error' in res ? res.error : 'Failed to write metadata' };
+  } catch (err) {
+    logDiag('playback', 'metadata.write IPC failed', err);
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to write metadata',
+    };
+  }
+}
+
+export async function showFileInExplorer(filePath: string): Promise<boolean> {
+  if (!filePath || !fb.isAvailable()) return false;
+  try {
+    const res = await fb.shell.showInExplorer(filePath);
+    return Boolean(res.success);
+  } catch (err) {
+    logDiag('playback', 'shell.showInExplorer IPC failed', err);
+    return false;
+  }
+}
+
+export async function getArtworkUrlByPath(
+  trackPath: string,
+  type: AlbumArtType = 'front',
+  maxSize = 0,
+): Promise<string | null> {
+  if (!trackPath || !fb.isAvailable()) return null;
+  try {
+    const res = await fb.artwork.getFb2kUrlByPath(trackPath, type, { maxSize });
+    return res.success && res.available && res.dataUrl ? res.dataUrl : null;
+  } catch (err) {
+    logDiag('playback', 'artwork.getFb2kUrlByPath IPC failed', err);
+    return null;
+  }
+}
+
+export async function getAvailableTrackArtwork(
+  trackPath: string,
+): Promise<Array<{ type: string; source: string }>> {
+  if (!trackPath || !fb.isAvailable()) return [];
+  try {
+    const res = await fb.artwork.getAvailableArtwork(trackPath);
+    return res.success && Array.isArray(res.artworks) ? res.artworks : [];
+  } catch (err) {
+    logDiag('playback', 'artwork.getAvailableArtwork IPC failed', err);
+    return [];
+  }
+}
+
+export async function getAlbumFolderImages(
+  dirPath: string,
+): Promise<Array<{ name: string; path: string; size: number }>> {
+  if (!dirPath || !fb.isAvailable()) return [];
+  try {
+    const res = await fb.artwork.getFolderImages(dirPath);
+    return res.success && Array.isArray(res.images) ? res.images : [];
+  } catch (err) {
+    logDiag('playback', 'artwork.getFolderImages IPC failed', err);
+    return [];
+  }
+}
+
+export async function readBinaryFileBase64(
+  filePath: string,
+): Promise<{ success: boolean; content?: string; error?: string }> {
+  if (!filePath || !fb.isAvailable()) return { success: false, error: 'Host unavailable' };
+  try {
+    const res = await fb.file.read(filePath, { encoding: 'binary' });
+    if (res.success && res.content) {
+      return { success: true, content: res.content };
+    }
+    return { success: false, error: !res.success && 'error' in res ? res.error : 'Empty file' };
+  } catch (err) {
+    logDiag('playback', 'file.read binary IPC failed', err);
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to read binary file',
+    };
   }
 }
 
@@ -249,7 +799,8 @@ export async function showNativeContextMenu(tracks: Track[]): Promise<boolean> {
       handles,
     });
     return res.success;
-  } catch {
+  } catch (err) {
+    logDiag('playback', 'showNativeContextMenu IPC failed', err);
     return false;
   }
 }
@@ -259,7 +810,8 @@ export async function showNowPlayingContextMenu(): Promise<boolean> {
   try {
     const res = await fb.menu.showNativePopup({ mode: 'nowPlaying' });
     return res.success;
-  } catch {
+  } catch (err) {
+    logDiag('playback', 'showNowPlayingContextMenu IPC failed', err);
     return false;
   }
 }
@@ -268,8 +820,8 @@ export async function openPreferences(): Promise<void> {
   if (!fb.isAvailable()) return;
   try {
     await fb.misc.showPreferences();
-  } catch {
-    // Ignore
+  } catch (err) {
+    logDiag('playback', 'misc.showPreferences IPC failed', err);
   }
 }
 
@@ -277,7 +829,12 @@ export async function openLibraryPreferences(): Promise<void> {
   if (!fb.isAvailable()) return;
   try {
     await fb.config.showLibraryPreferences();
-  } catch {
+  } catch (err) {
+    logDiag(
+      'playback',
+      'config.showLibraryPreferences IPC failed; falling back to Preferences',
+      err,
+    );
     await openPreferences();
   }
 }
@@ -313,8 +870,8 @@ export async function fetchTrackTechInfo(track: Track): Promise<TrackTechBadge> 
       if (Number.isFinite(parsedSr) && parsedSr > 0) base.sampleRate = parsedSr;
       if (codecStr && codecStr.trim()) base.codec = codecStr.trim().toUpperCase();
     }
-  } catch {
-    // Keep base info from Track
+  } catch (err) {
+    logDiag('playback', 'fetchTrackTechInfo titleformat eval failed', err);
   }
 
   return base;
@@ -368,18 +925,35 @@ function formatAppleReleaseDate(rawDate: string | undefined): string {
 }
 
 const MAX_ALBUM_META_CACHE = 500;
+const MAX_TRACK_EXPLICIT_CACHE = 2000;
+let albumMetaGen = 0;
 const albumMetaCache = new Map<string, AlbumExtraMeta>();
+const albumMetaTrackPaths = new Map<string, Set<string>>();
 const albumMetaInFlight = new Map<string, Promise<AlbumExtraMeta>>();
 const trackExplicitCache = new Map<string, boolean>();
 
+function setTrackExplicitCached(key: string, val: boolean): void {
+  if (trackExplicitCache.has(key)) {
+    trackExplicitCache.delete(key);
+  } else if (trackExplicitCache.size >= MAX_TRACK_EXPLICIT_CACHE) {
+    const oldest = trackExplicitCache.keys().next().value;
+    if (oldest !== undefined) trackExplicitCache.delete(oldest);
+  }
+  trackExplicitCache.set(key, val);
+}
+
 export function clearAlbumExtraMetaCache(): void {
+  albumMetaGen++;
   albumMetaCache.clear();
+  albumMetaTrackPaths.clear();
   albumMetaInFlight.clear();
   trackExplicitCache.clear();
 }
 
 export function invalidateAlbumExtraMetaPaths(paths: string[]): void {
   if (paths.length === 0) return;
+  albumMetaGen++;
+  albumMetaInFlight.clear();
   const pathSet = new Set(paths.map((p) => p.trim().toLowerCase()));
   for (const key of trackExplicitCache.keys()) {
     const base = key.split('|subsong:')[0].trim().toLowerCase();
@@ -389,19 +963,31 @@ export function invalidateAlbumExtraMetaPaths(paths: string[]): void {
   }
   // Album extra meta is cheap to re-evaluate lazily when opened; drop any cache entry whose tracks changed
   for (const [albumId, meta] of albumMetaCache.entries()) {
+    const trackedPaths = albumMetaTrackPaths.get(albumId);
+    const matchesTracked = trackedPaths
+      ? Array.from(pathSet).some((p) => trackedPaths.has(p))
+      : false;
+    if (matchesTracked) {
+      albumMetaCache.delete(albumId);
+      albumMetaTrackPaths.delete(albumId);
+      continue;
+    }
     const metaKeys = [
       ...Object.keys(meta.explicitByPath),
       ...Object.keys(meta.bitDepthByPath),
+      ...Object.keys(meta.ratingByPath),
     ];
-    if (
-      metaKeys.some((k) => pathSet.has(k.split('|subsong:')[0].trim().toLowerCase()))
-    ) {
+    if (metaKeys.some((k) => pathSet.has(k.split('|subsong:')[0].trim().toLowerCase()))) {
       albumMetaCache.delete(albumId);
+      albumMetaTrackPaths.delete(albumId);
     }
   }
 }
 
-export async function fetchAlbumExtraMeta(albumId: string, tracks: Track[]): Promise<AlbumExtraMeta> {
+export async function fetchAlbumExtraMeta(
+  albumId: string,
+  tracks: Track[],
+): Promise<AlbumExtraMeta> {
   const cached = albumMetaCache.get(albumId);
   if (cached) return cached;
 
@@ -422,7 +1008,8 @@ export async function fetchAlbumExtraMeta(albumId: string, tracks: Track[]): Pro
 
   if (!fb.isAvailable() || tracks.length === 0) return empty;
 
-  const promise = (async () => {
+  const gen = albumMetaGen;
+  const run = async (): Promise<AlbumExtraMeta> => {
     try {
       const paths = tracks.map(trackKey);
       const res = await fb.titleformat.evalFieldsBatch(paths, {
@@ -458,7 +1045,9 @@ export async function fetchAlbumExtraMeta(albumId: string, tracks: Track[]): Pro
         if (!row.success) continue;
 
         const isExp = parseExplicitValue(row.advisory);
-        trackExplicitCache.set(key, isExp);
+        if (gen === albumMetaGen) {
+          setTrackExplicitCached(key, isExp);
+        }
         if (isExp) {
           explicitByPath[key] = true;
         }
@@ -531,44 +1120,55 @@ export async function fetchAlbumExtraMeta(albumId: string, tracks: Track[]): Pro
         catalogNumber,
       };
 
-      if (albumMetaCache.size >= MAX_ALBUM_META_CACHE) {
-        const oldest = albumMetaCache.keys().next().value;
-        if (oldest !== undefined) albumMetaCache.delete(oldest);
+      if (gen === albumMetaGen) {
+        if (albumMetaCache.size >= MAX_ALBUM_META_CACHE) {
+          const oldest = albumMetaCache.keys().next().value;
+          if (oldest !== undefined) {
+            albumMetaCache.delete(oldest);
+            albumMetaTrackPaths.delete(oldest);
+          }
+        }
+        albumMetaCache.set(albumId, meta);
+        albumMetaTrackPaths.set(
+          albumId,
+          new Set(tracks.map((t) => t.path.trim().toLowerCase()).filter(Boolean)),
+        );
       }
-      albumMetaCache.set(albumId, meta);
       return meta;
-    } catch {
+    } catch (err) {
+      logDiag('playback', 'fetchAlbumExtraMeta IPC failed', err);
       return empty;
     } finally {
-      albumMetaInFlight.delete(albumId);
+      if (albumMetaInFlight.get(albumId) === promise) {
+        albumMetaInFlight.delete(albumId);
+      }
     }
-  })();
+  };
 
+  const promise = run();
   albumMetaInFlight.set(albumId, promise);
   return promise;
 }
 
-export async function fetchTrackExplicit(
-  track: Pick<Track, 'path' | 'subsong'>,
-): Promise<boolean> {
+export async function fetchTrackExplicit(track: Pick<Track, 'path' | 'subsong'>): Promise<boolean> {
   if (!fb.isAvailable() || !track.path) return false;
   const key = trackKey(track);
   const cached = trackExplicitCache.get(key);
   if (cached !== undefined) return cached;
 
+  const gen = albumMetaGen;
   try {
     const res = await fb.titleformat.eval(
       '$if2(%itunesadvisory%,$if2(%explicit%,$if2(%advisory%,$if2(%contentadvisory%,%parental_advisory%))))',
       key,
     );
     const val = res.success ? parseExplicitValue(res.result) : false;
-    if (trackExplicitCache.size >= 2000) {
-      const oldest = trackExplicitCache.keys().next().value;
-      if (oldest !== undefined) trackExplicitCache.delete(oldest);
+    if (gen === albumMetaGen) {
+      setTrackExplicitCached(key, val);
     }
-    trackExplicitCache.set(key, val);
     return val;
-  } catch {
+  } catch (err) {
+    logDiag('playback', 'fetchTrackExplicit IPC failed', err);
     return false;
   }
 }

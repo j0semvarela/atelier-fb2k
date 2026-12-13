@@ -2,9 +2,16 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'node:path';
 
+const defaultOutDir = path.resolve(__dirname, 'dist');
 const resolvedOutDir = process.env.ATELIER_OUT_DIR
   ? path.resolve(process.env.ATELIER_OUT_DIR)
-  : path.resolve(__dirname, 'dist');
+  : defaultOutDir;
+
+const normalizePath = (target: string): string =>
+  process.platform === 'win32' ? path.resolve(target).toLowerCase() : path.resolve(target);
+
+const isDefaultOutDir = normalizePath(resolvedOutDir) === normalizePath(defaultOutDir);
+const isStagingDir = process.env.ATELIER_STAGING_DIR === '1';
 
 export default defineConfig({
   base: './',
@@ -16,7 +23,7 @@ export default defineConfig({
   },
   build: {
     outDir: resolvedOutDir,
-    emptyOutDir: true,
+    emptyOutDir: isDefaultOutDir || isStagingDir,
     sourcemap: false,
     target: 'es2022',
     rollupOptions: {

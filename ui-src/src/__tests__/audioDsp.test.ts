@@ -4,17 +4,24 @@ import {
   AUDIT_FFT_SIZE,
   AUDIT_HALF_FFT,
   DrBlockStream,
+  EbuR128LoudnessStream,
   STUDIO_TONAL_TARGET_DB,
   accumulateBitDepthStats,
   blackmanHarrisWindow,
+  bs1770ChannelWeight,
+  chooseAuditFftSize,
   classifyEffectiveBitDepth,
   computeDynamicRange,
+  computeKWeightingCoeffs,
+  computeStereoRealFftPower,
   computeTonalBalance,
   createBitDepthStats,
   createTruePeakState,
   extractDrBlocks,
   fftInPlace,
+  getAuditFftPlan,
   integrateBandPower,
+  type AuditFftSize,
   linearToDbTp,
   measureChannelTruePeak,
   measureChannelTruePeakStreaming,
@@ -250,5 +257,250 @@ describe('audioDsp — pure spectral & mastering primitives', () => {
     const warmBands = computeTonalBalance(warmMagSq, binHz, sr / 2);
     expect(warmBands[0].tiltDb).toBeGreaterThan(warmBands[4].tiltDb + 10);
     expect(warmBands[0].norm).toBeGreaterThan(warmBands[4].norm + 0.35);
+  });
+
+  it('selects adaptive FFT sizes (4096/8192/16384) maintaining <-90 dB sidelobes and exact Parseval RMS', () => {
+    expect(chooseAuditFftSize(44100)).toBe(4096);
+    expect(chooseAuditFftSize(48000)).toBe(4096);
+    expect(chooseAuditFftSize(88200)).toBe(8192);
+    expect(chooseAuditFftSize(96000)).toBe(8192);
+    expect(chooseAuditFftSize(176400)).toBe(16384);
+    expect(chooseAuditFftSize(192000)).toBe(16384);
+    expect(chooseAuditFftSize(384000)).toBe(16384);
+
+    // Cached plan identity
+    expect(getAuditFftPlan(8192)).toBe(getAuditFftPlan(8192));
+    expect(getAuditFftPlan(16384)).toBe(getAuditFftPlan(16384));
+
+    const cases: Array<{ size: AuditFftSize; sr: number }> = [
+      { size: 4096, sr: 48000 },
+      { size: 8192, sr: 96000 },
+      { size: 16384, sr: 192000 },
+    ];
+
+    for (const { size, sr } of cases) {
+      const plan = getAuditFftPlan(size);
+      const binHz = sr / size;
+      // Exact ~11.72 Hz/bin across 48 / 96 / 192 kHz!
+      expect(binHz).toBeCloseTo(11.71875, 4);
+
+      const targetBin = 128; // 1500 Hz
+      const re = new Float64Array(size);
+      const im = new Float64Array(size);
+      for (let i = 0; i < size; i++) {
+        re[i] = Math.sin((2 * Math.PI * targetBin * i) / size) * plan.window[i];
+      }
+      fftInPlace(re, im, plan);
+
+      const meanMagSq = new Float64Array(plan.halfSize);
+      for (let b = 0; b < plan.halfSize; b++) {
+        meanMagSq[b] = (re[b] * re[b] + im[b] * im[b]) * plan.magScaleSq;
+      }
+
+      expect(10 * Math.log10(meanMagSq[targetBin])).toBeCloseTo(0, 1);
+      expect(10 * Math.log10(Math.max(1e-15, meanMagSq[targetBin + 40]))).toBeLessThan(-90);
+      expect(10 * Math.log10(integrateBandPower(meanMagSq, binHz, 1000, 2000))).toBeCloseTo(
+        -3.0103,
+        1,
+      );
+    }
+  });
+
+  it('matches two independent complex FFTs to machine precision using single-pass L+jR stereo FFT', () => {
+    for (const size of [4096, 8192] as const) {
+      const plan = getAuditFftPlan(size);
+      const offset = 37;
+      const left = new Float32Array(size + offset + 10);
+      const right = new Float32Array(size + offset + 10);
+
+      // Distinct frequencies, amplitudes, DC offsets, and anti-phase harmonics in L and R
+      for (let i = 0; i < left.length; i++) {
+        const anti = 0.2 * Math.sin((2 * Math.PI * 310 * i) / size);
+        left[i] =
+          0.03 +
+          0.5 * Math.sin((2 * Math.PI * 19 * i) / size + 0.4) +
+          0.15 * Math.cos((2 * Math.PI * 173 * i) / size) +
+          anti;
+        right[i] =
+          -0.02 +
+          0.35 * Math.sin((2 * Math.PI * 43 * i) / size + 1.1) +
+          0.25 * Math.cos((2 * Math.PI * 173 * i) / size - 0.7) -
+          anti;
+      }
+
+      // Reference: two independent complex FFTs
+      const refMean = new Float64Array(plan.halfSize);
+      const refPeak = new Float64Array(plan.halfSize);
+      const reRef = new Float64Array(size);
+      const imRef = new Float64Array(size);
+      for (const ch of [left, right]) {
+        for (let i = 0; i < size; i++) {
+          reRef[i] = ch[offset + i] * plan.window[i];
+          imRef[i] = 0;
+        }
+        fftInPlace(reRef, imRef, plan);
+        for (let b = 0; b < plan.halfSize; b++) {
+          const p = (reRef[b] * reRef[b] + imRef[b] * imRef[b]) * plan.magScaleSq;
+          refMean[b] += p * 0.5;
+          if (p > refPeak[b]) refPeak[b] = p;
+        }
+      }
+
+      // Optimized single-pass L + jR stereo FFT
+      const fastMean = new Float64Array(plan.halfSize);
+      const fastPeak = new Float64Array(plan.halfSize);
+      const reFast = new Float64Array(size);
+      const imFast = new Float64Array(size);
+      computeStereoRealFftPower(left, right, offset, plan, reFast, imFast, fastMean, fastPeak);
+
+      let maxMeanErr = 0;
+      let maxPeakErr = 0;
+      for (let b = 0; b < plan.halfSize; b++) {
+        const em = Math.abs(fastMean[b] - refMean[b]);
+        const ep = Math.abs(fastPeak[b] - refPeak[b]);
+        if (em > maxMeanErr) maxMeanErr = em;
+        if (ep > maxPeakErr) maxPeakErr = ep;
+      }
+
+      expect(maxMeanErr).toBeLessThan(1e-12);
+      expect(maxPeakErr).toBeLessThan(1e-12);
+    }
+  });
+
+  it('measures ITU-R BS.1770-4 / EBU R128 Integrated LUFS, gating, LRA, 5.1 LFE exclusion, and streaming equivalence', () => {
+    const sr = 48000;
+
+    // 1) Stereo 1 kHz 0 dBFS sine -> exact BS.1770-4 calibration: ~0.00 LUFS, LRA ≈ 0 LU
+    const durSec = 4;
+    const sine = new Float32Array(sr * durSec);
+    for (let i = 0; i < sine.length; i++) {
+      sine[i] = Math.sin((2 * Math.PI * 1000 * i) / sr);
+    }
+    const stereoMeter = new EbuR128LoudnessStream(sr, 2);
+    stereoMeter.push([sine, sine]);
+    const stereoRes = stereoMeter.finish();
+    expect(stereoRes.integratedLufs).not.toBeNull();
+    expect(stereoRes.integratedLufs!).toBeCloseTo(0.0, 1);
+    expect(stereoRes.loudnessRangeLu).not.toBeNull();
+    expect(stereoRes.loudnessRangeLu!).toBeLessThan(0.2);
+
+    // 2) Streaming chunked push produces identical LUFS & LRA as single continuous pass
+    const chunkedMeter = new EbuR128LoudnessStream(sr, 2);
+    const step = 11333; // non-100ms-aligned chunks
+    for (let off = 0; off < sine.length; off += step) {
+      const slice = sine.subarray(off, Math.min(sine.length, off + step));
+      chunkedMeter.push([slice, slice]);
+    }
+    const chunkedRes = chunkedMeter.finish();
+    expect(chunkedRes.integratedLufs!).toBeCloseTo(stereoRes.integratedLufs!, 10);
+    expect(chunkedRes.loudnessRangeLu!).toBeCloseTo(stereoRes.loudnessRangeLu!, 10);
+
+    // 3) Pure silence stays below -70 LUFS absolute gate -> returns null
+    const silent = new Float32Array(sr * 4);
+    const silentMeter = new EbuR128LoudnessStream(sr, 2);
+    silentMeter.push([silent, silent]);
+    const silentRes = silentMeter.finish();
+    expect(silentRes.integratedLufs).toBeNull();
+    expect(silentRes.loudnessRangeLu).toBeNull();
+
+    // 4) Relative -10 LU gate ignores quiet passage (-26 LUFS) when loud passage (-10 LUFS) dominates;
+    //    EBU Tech 3342 LRA (-20 LU relative gate) captures the ~16 LU dynamic spread across both sections!
+    const twoLevel = new Float32Array(sr * 12);
+    const ampQuiet = Math.pow(10, -26 / 20);
+    const ampLoud = Math.pow(10, -10 / 20);
+    for (let i = 0; i < sr * 6; i++) {
+      twoLevel[i] = ampQuiet * Math.sin((2 * Math.PI * 1000 * i) / sr);
+    }
+    for (let i = sr * 6; i < sr * 12; i++) {
+      twoLevel[i] = ampLoud * Math.sin((2 * Math.PI * 1000 * i) / sr);
+    }
+    const dynMeter = new EbuR128LoudnessStream(sr, 2);
+    dynMeter.push([twoLevel, twoLevel]);
+    const dynRes = dynMeter.finish();
+    // Relative -10 LU gate drops the -26 LUFS half -> Integrated LUFS settles near -10 LUFS (not -13!)
+    expect(dynRes.integratedLufs!).toBeGreaterThan(-11.2);
+    expect(dynRes.integratedLufs!).toBeLessThan(-9.5);
+    // LRA uses -20 LU relative gate -> includes both halves -> LRA ≈ 16 LU
+    expect(dynRes.loudnessRangeLu!).toBeGreaterThan(13.5);
+    expect(dynRes.loudnessRangeLu!).toBeLessThan(17.5);
+
+    // 5) 5.1 channel weighting excludes LFE (index 3) and applies +1.5 dB (1.41) to surrounds
+    expect(bs1770ChannelWeight(0, 6)).toBe(1.0);
+    expect(bs1770ChannelWeight(3, 6)).toBe(0.0);
+    expect(bs1770ChannelWeight(4, 6)).toBe(1.41);
+    expect(bs1770ChannelWeight(2, 4)).toBe(1.41);
+    expect(bs1770ChannelWeight(3, 5)).toBe(1.41);
+
+    const zero = new Float32Array(sr * 2);
+    const loudLfe = new Float32Array(sr * 2);
+    for (let i = 0; i < loudLfe.length; i++) {
+      loudLfe[i] = Math.sin((2 * Math.PI * 80 * i) / sr);
+    }
+    const lfeOnlyMeter = new EbuR128LoudnessStream(sr, 6);
+    lfeOnlyMeter.push([zero, zero, zero, loudLfe, zero, zero]);
+    expect(lfeOnlyMeter.finish().integratedLufs).toBeNull();
+
+    // 6) breakContiguity() cleanly separates non-contiguous Quick passages
+    const quickMeter = new EbuR128LoudnessStream(sr, 2);
+    const halfSec = sine.subarray(0, sr * 0.5);
+    quickMeter.push([halfSec, halfSec]);
+    quickMeter.breakContiguity();
+    quickMeter.push([halfSec, halfSec]);
+    const quickRes = quickMeter.finish();
+    expect(quickRes.integratedLufs!).toBeCloseTo(0.0, 1);
+    expect(quickRes.loudnessRangeLu).toBeNull(); // each passage < 3 s
+  });
+
+  it('computes accurate ITU-R BS.1770-4 K-weighting coefficients from 8 kHz to 384 kHz and +4 dB at 10 kHz / 48 kHz', () => {
+    const biquadMagDb = (
+      c: { b0: number; b1: number; b2: number; a1: number; a2: number },
+      hz: number,
+      fs: number,
+    ): number => {
+      const w = (2 * Math.PI * hz) / fs;
+      const nr = c.b0 + c.b1 * Math.cos(-w) + c.b2 * Math.cos(-2 * w);
+      const ni = c.b1 * Math.sin(-w) + c.b2 * Math.sin(-2 * w);
+      const dr = 1 + c.a1 * Math.cos(-w) + c.a2 * Math.cos(-2 * w);
+      const di = c.a1 * Math.sin(-w) + c.a2 * Math.sin(-2 * w);
+      return 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di));
+    };
+
+    const rates = [8000, 16000, 22050, 44100, 48000, 96000, 192000, 384000];
+    for (const fs of rates) {
+      const { shelf, highpass } = computeKWeightingCoeffs(fs);
+      for (const stage of [shelf, highpass]) {
+        expect(Number.isFinite(stage.b0)).toBe(true);
+        expect(Number.isFinite(stage.b1)).toBe(true);
+        expect(Number.isFinite(stage.b2)).toBe(true);
+        expect(Number.isFinite(stage.a1)).toBe(true);
+        expect(Number.isFinite(stage.a2)).toBe(true);
+        // Jury stability condition for 2nd-order digital biquad
+        expect(Math.abs(stage.a2)).toBeLessThan(1);
+        expect(Math.abs(stage.a1)).toBeLessThan(1 + stage.a2);
+      }
+
+      const g3k = biquadMagDb(shelf, 3000, fs) + biquadMagDb(highpass, 3000, fs);
+      expect(g3k).toBeGreaterThan(3.5);
+      expect(g3k).toBeLessThan(4.2);
+    }
+
+    // 8 kHz and 16 kHz must NOT be clamped to 22.05 kHz
+    const c8k = computeKWeightingCoeffs(8000);
+    const c16k = computeKWeightingCoeffs(16000);
+    const c22k = computeKWeightingCoeffs(22050);
+    expect(Math.abs(c8k.shelf.b0 - c22k.shelf.b0)).toBeGreaterThan(0.05);
+    expect(Math.abs(c16k.shelf.b0 - c22k.shelf.b0)).toBeGreaterThan(0.02);
+
+    // 48 kHz K-weighting response: +4.0 ± 0.1 dB shelf gain at 10 kHz (vs 500 Hz midband)
+    const c48 = computeKWeightingCoeffs(48000);
+    const g500 = biquadMagDb(c48.shelf, 500, 48000) + biquadMagDb(c48.highpass, 500, 48000);
+    const g1k = biquadMagDb(c48.shelf, 1000, 48000) + biquadMagDb(c48.highpass, 1000, 48000);
+    const g10k = biquadMagDb(c48.shelf, 10000, 48000) + biquadMagDb(c48.highpass, 10000, 48000);
+    expect(g10k).toBeGreaterThan(3.9);
+    expect(g10k).toBeLessThan(4.1);
+    expect(g10k - g500).toBeGreaterThan(3.9);
+    expect(g10k - g500).toBeLessThan(4.1);
+    expect(g10k - g1k).toBeGreaterThan(3.25);
+    expect(g10k - g1k).toBeLessThan(3.45);
   });
 });

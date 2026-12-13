@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
 import { SignalOutputMeter } from '@/components/signal-path/SignalOutputMeter';
-import type { PlaybackSnapshot } from '@/types/models';
+import type { PlaybackSnapshot, VolumeSnapshot } from '@/types/models';
 import type { OutputDeviceState } from '@/hooks/usePlayback';
 import {
   classifyOutputBackend,
@@ -29,19 +29,16 @@ import {
   type StageIconKind,
 } from '@/services/signalPath';
 import { classifyOutputDeviceIcon } from '@/utils/outputDevices';
-import {
-  formatBitrate,
-  formatChannels,
-  formatSampleRate,
-  isDsdCodec,
-} from '@/utils/format';
+import { formatBitrate, formatChannels, formatSampleRate, isDsdCodec } from '@/utils/format';
 
 interface SignalPathTabProps {
   report: SignalPathReport | null;
   playback: PlaybackSnapshot;
+  volumeState?: VolumeSnapshot;
   outputState: OutputDeviceState;
   quickTone: SignalVerdictKind;
   loading: boolean;
+  refreshError?: string | null;
   mutating: boolean;
   pendingPureSteps: string[];
   onPureBitPerfect: () => void;
@@ -52,7 +49,7 @@ interface SignalPathTabProps {
 
 function renderStageGlyph(
   kind: StageIconKind,
-  playback: Pick<PlaybackSnapshot, 'isMuted' | 'volume'>,
+  volume: Pick<VolumeSnapshot, 'isMuted' | 'volume'>,
   outputName: string,
   backendKind: OutputBackendKind,
 ) {
@@ -66,10 +63,10 @@ function renderStageGlyph(
     case 'dsp':
       return <Cpu size={15} strokeWidth={1.65} />;
     case 'volume':
-      if (playback.isMuted || playback.volume === 0) {
+      if (volume.isMuted || volume.volume === 0) {
         return <VolumeX size={15} strokeWidth={1.65} />;
       }
-      if (playback.volume < 50) {
+      if (volume.volume < 50) {
         return <Volume1 size={15} strokeWidth={1.65} />;
       }
       return <Volume2 size={15} strokeWidth={1.65} />;
@@ -99,9 +96,11 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
   ({
     report,
     playback,
+    volumeState,
     outputState,
     quickTone,
     loading,
+    refreshError,
     mutating,
     pendingPureSteps,
     onPureBitPerfect,
@@ -110,6 +109,7 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
     onLockVolume,
   }) => {
     const verdict = report?.verdict ?? quickTone;
+    const effectiveVolume = volumeState ?? playback;
     const sourceStage = report?.stages.find((s) => s.id === 'source');
     const outputStage = report?.stages.find((s) => s.id === 'output') ?? null;
     const pipelineStages = report ? report.stages.filter((s) => s.id !== 'output') : [];
@@ -168,12 +168,11 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
           </div>
 
           <h2 className="signal-hero-title">
-            {report?.verdictTitle || 'Inspecting Signal Path…'}
+            {report?.verdictTitle ||
+              (refreshError ? 'Telemetry Unavailable' : 'Inspecting Signal Path…')}
           </h2>
 
-          {report?.verdictSubtitle && (
-            <p className="signal-hero-sub">{report.verdictSubtitle}</p>
-          )}
+          {report?.verdictSubtitle && <p className="signal-hero-sub">{report.verdictSubtitle}</p>}
 
           {dacMetrics.length > 0 && (
             <dl className="signal-dac-strip" aria-label="Stream specifications">
@@ -208,10 +207,14 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
 
         <div className="signal-rows">
           {!report || pipelineStages.length === 0 ? (
-            <div className="output-empty">
+            <div className="output-empty" role={refreshError ? 'alert' : undefined}>
               {loading
                 ? 'Analyzing audio pipeline…'
-                : 'Start playing a track to inspect Signal Path'}
+                : refreshError
+                  ? refreshError
+                  : track
+                    ? 'Waiting for audio pipeline telemetry…'
+                    : 'Start playing a track to inspect Signal Path'}
             </div>
           ) : (
             pipelineStages.map((stage, idx) => {
@@ -250,7 +253,7 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
                     <span className={`signal-stage-glyph ${stageToneClass}`}>
                       {renderStageGlyph(
                         stage.icon,
-                        playback,
+                        effectiveVolume,
                         outputState.currentDeviceName || outputState.currentOutputName,
                         backendKind,
                       )}
@@ -281,14 +284,10 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
                         Lock 0 dB
                       </button>
                     ) : (
-                      <span className={`signal-row-status ${stageToneClass}`}>
-                        {stage.badge}
-                      </span>
+                      <span className={`signal-row-status ${stageToneClass}`}>{stage.badge}</span>
                     )}
                     <span className="signal-row-chevron-slot" aria-hidden="true">
-                      {isInteractive && (
-                        <ChevronRight size={13} className="signal-row-chevron" />
-                      )}
+                      {isInteractive && <ChevronRight size={13} className="signal-row-chevron" />}
                     </span>
                   </div>
                 </div>
@@ -310,7 +309,7 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
                 <span className={`signal-stage-glyph tone-${outputStage.tone}`}>
                   {renderStageGlyph(
                     'output',
-                    playback,
+                    effectiveVolume,
                     outputState.currentDeviceName || outputState.currentOutputName,
                     backendKind,
                   )}
@@ -331,9 +330,7 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
                   {outputStage.badge}
                 </span>
                 <span className="signal-row-chevron-slot" aria-hidden="true">
-                  {onOpenOutputDevice && (
-                    <ChevronRight size={13} className="signal-row-chevron" />
-                  )}
+                  {onOpenOutputDevice && <ChevronRight size={13} className="signal-row-chevron" />}
                 </span>
               </div>
             </div>

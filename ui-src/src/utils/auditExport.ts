@@ -1,9 +1,5 @@
 import type { HiResAuditReport } from '@/utils/hiresAudit';
-import {
-  drawAuditCanvas,
-  type AuditFreqScale,
-  type AuditSpecPalette,
-} from '@/utils/analyzerDraw';
+import { drawAuditCanvas, type AuditFreqScale, type AuditSpecPalette } from '@/utils/analyzerDraw';
 import { formatSampleRate } from '@/utils/format';
 
 export interface AuditExportParams {
@@ -24,9 +20,7 @@ export function buildAuditExportFilename(
   title: string | undefined,
   vizMode: 'response' | 'spectrogram',
 ): string {
-  const raw = [artist, title]
-    .filter((s): s is string => Boolean(s && s.trim()))
-    .join(' - ');
+  const raw = [artist, title].filter((s): s is string => Boolean(s && s.trim())).join(' - ');
   const clean = (raw || 'track')
     // eslint-disable-next-line no-control-regex -- Strip ASCII control characters for Windows-safe filenames
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, '')
@@ -36,12 +30,28 @@ export function buildAuditExportFilename(
   return `atelier-audit-${clean}-${vizMode}.png`;
 }
 
-function loadCoverImage(url: string): Promise<HTMLImageElement | null> {
+const COVER_LOAD_TIMEOUT_MS = 4000;
+const BLOB_REVOKE_DELAY_MS = 10_000;
+
+function loadCoverImage(
+  url: string,
+  timeoutMs = COVER_LOAD_TIMEOUT_MS,
+): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
+    let settled = false;
     const img = new Image();
+    const finish = (result: HTMLImageElement | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      img.onload = null;
+      img.onerror = null;
+      resolve(result);
+    };
+    const timer = window.setTimeout(() => finish(null), timeoutMs);
     img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
+    img.onload = () => finish(img);
+    img.onerror = () => finish(null);
     img.src = url;
   });
 }
@@ -95,144 +105,15 @@ function describeDrShort(dr: number): string {
   return 'Compressed';
 }
 
-/**
- * Composes a self-contained 1600×900 Dark-Cinema Matte PNG forensic report card
- * combining track metadata, authenticity verdict, mastering ledger, tonal signature,
- * and the active Frequency Response or Spectrogram chart, then triggers a PNG download.
- */
-export async function exportAuditReportPng(params: AuditExportParams): Promise<void> {
-  const { report, vizMode, freqScale, specPalette, title, artist, album, specSummary, coverUrl } =
-    params;
+export interface AuditLedgerRow {
+  label: string;
+  value: string;
+  accent?: string;
+}
 
-  const width = 1600;
-  const height = 900;
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('Unable to initialize export canvas');
-  }
-
-  // 1. Obsidian Dark-Cinema backdrop + soft ambient radial tone
-  ctx.fillStyle = '#07070a';
-  ctx.fillRect(0, 0, width, height);
-
-  const coverImg = coverUrl ? await loadCoverImage(coverUrl) : null;
-  if (coverImg) {
-    ctx.save();
-    ctx.globalAlpha = 0.24;
-    ctx.filter = 'blur(64px) saturate(1.3) brightness(0.45)';
-    ctx.drawImage(coverImg, -120, -120, width + 240, height + 240);
-    ctx.restore();
-  }
-
-  const scrim = ctx.createRadialGradient(520, 420, 60, 800, 450, 1080);
-  scrim.addColorStop(0, 'rgba(8, 9, 13, 0.35)');
-  scrim.addColorStop(1, 'rgba(6, 6, 9, 0.88)');
-  ctx.fillStyle = scrim;
-  ctx.fillRect(0, 0, width, height);
-
-  const padX = 56;
-  const padTop = 44;
-
-  // 2. Editorial Header
-  ctx.font = '500 14px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.46)';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  const leftHead = album ? `Atelier · Spectral Audit · ${album}` : 'Atelier · Spectral Audit';
-  ctx.fillText(leftHead, padX, padTop);
-
-  ctx.textAlign = 'right';
-  const modeLabel = report.mode === 'full' ? 'Full Track' : `${report.passageCount} Passages`;
-  const vizLabel = vizMode === 'response' ? 'Frequency Response' : 'Spectrogram';
-  const scaleLabel = freqScale === 'log' ? 'Log' : 'Linear';
-  const rightHead =
-    vizMode === 'spectrogram'
-      ? `${vizLabel} · ${scaleLabel} · ${specPalette === 'thermal' ? 'Thermal' : 'Silver'} · ${modeLabel}`
-      : `${vizLabel} · ${scaleLabel} · ${modeLabel}`;
-  ctx.fillText(rightHead, width - padX, padTop);
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(padX, padTop + 26);
-  ctx.lineTo(width - padX, padTop + 26);
-  ctx.stroke();
-
-  // 3. Left Dossier Column
-  const colLeft = padX;
-  const colW = 396;
-  const bodyTop = padTop + 56;
-
-  // Divider between dossier and chart stage
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
-  ctx.beginPath();
-  ctx.moveTo(colLeft + colW + 32, bodyTop);
-  ctx.lineTo(colLeft + colW + 32, height - 48);
-  ctx.stroke();
-
-  // Track anchor (cover + title/artist/spec)
-  const coverSize = 76;
-  if (coverImg) {
-    ctx.save();
-    ctx.beginPath();
-    ctx.roundRect(colLeft, bodyTop, coverSize, coverSize, 10);
-    ctx.clip();
-    ctx.drawImage(coverImg, colLeft, bodyTop, coverSize, coverSize);
-    ctx.restore();
-  } else {
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
-    ctx.beginPath();
-    ctx.roundRect(colLeft, bodyTop, coverSize, coverSize, 10);
-    ctx.fill();
-  }
-
-  const metaX = colLeft + coverSize + 16;
-  const metaMaxW = colW - coverSize - 16;
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'top';
-  ctx.font = '700 19px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
-  const titleLines = wrapTextLines(ctx, title || 'Untitled Track', metaMaxW, 2);
-  titleLines.forEach((line, idx) => {
-    ctx.fillText(line, metaX, bodyTop + 2 + idx * 23);
-  });
-
-  const artistY = bodyTop + 6 + titleLines.length * 23;
-  ctx.font = '500 14px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.62)';
-  ctx.fillText(wrapTextLines(ctx, artist || 'Unknown Artist', metaMaxW, 1)[0] ?? '', metaX, artistY);
-
-  const specLine =
-    specSummary || `${report.codec} · ${formatSampleRate(report.sampleRate)}`;
-  ctx.font = '500 12px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
-  ctx.fillText(specLine, metaX, artistY + 21);
-
-  // Verdict block
-  let cursorY = bodyTop + coverSize + 34;
-  ctx.font = '600 12px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
-  ctx.fillStyle = verdictAccentColor(report.verdict);
-  ctx.fillText('Master Authenticity', colLeft, cursorY);
-
-  cursorY += 20;
-  ctx.font = '700 30px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
-  ctx.fillText(report.verdictTitle, colLeft, cursorY);
-
-  cursorY += 40;
-  ctx.font = '400 13.5px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.54)';
-  const detailLines = wrapTextLines(ctx, report.verdictDetail, colW, 3);
-  detailLines.forEach((line, idx) => {
-    ctx.fillText(line, colLeft, cursorY + idx * 20);
-  });
-  cursorY += detailLines.length * 20 + 26;
-
-  // Precision Spec Ledger
-  const rows: Array<{ label: string; value: string; accent?: string }> = [
+/** Builds the deterministic forensic ledger rows rendered in the 1600×900 PNG dossier card. */
+export function buildAuditLedgerRows(report: HiResAuditReport): AuditLedgerRow[] {
+  const rows: AuditLedgerRow[] = [
     { label: 'Effective Ceiling', value: `${(report.ceilingHz / 1000).toFixed(1)} kHz` },
     { label: 'Nyquist Limit', value: `${(report.nyquist / 1000).toFixed(1)} kHz` },
     {
@@ -247,6 +128,19 @@ export async function exportAuditReportPng(params: AuditExportParams): Promise<v
       accent: report.truePeakDb > 0.05 ? '#ff9c9c' : undefined,
     },
   ];
+
+  if (report.integratedLufs !== null) {
+    const prefix = report.loudnessIsEstimated ? '~' : '';
+    const suffix = report.loudnessIsEstimated
+      ? ' · Est.'
+      : report.loudnessRangeLu !== null
+        ? ` · LRA ${report.loudnessRangeLu.toFixed(1)} LU`
+        : '';
+    rows.push({
+      label: 'Loudness',
+      value: `${prefix}${report.integratedLufs.toFixed(1)} LUFS${suffix}`,
+    });
+  }
 
   if (report.effectiveBitDepth !== null) {
     rows.push({
@@ -275,118 +169,273 @@ export async function exportAuditReportPng(params: AuditExportParams): Promise<v
     });
   }
 
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
-  ctx.beginPath();
-  ctx.moveTo(colLeft, cursorY);
-  ctx.lineTo(colLeft + colW, cursorY);
-  ctx.stroke();
+  return rows;
+}
 
-  const rowH = 38;
-  for (const row of rows) {
-    const midY = cursorY + rowH * 0.5;
-    ctx.textBaseline = 'middle';
+/**
+ * Composes a self-contained 1600×900 Dark-Cinema Matte PNG forensic report card
+ * combining track metadata, authenticity verdict, mastering ledger, tonal signature,
+ * and the active Frequency Response or Spectrogram chart, then triggers a PNG download.
+ */
+export async function exportAuditReportPng(params: AuditExportParams): Promise<void> {
+  const { report, vizMode, freqScale, specPalette, title, artist, album, specSummary, coverUrl } =
+    params;
+
+  const width = 1600;
+  const height = 900;
+  const canvas = document.createElement('canvas');
+  let chartCanvas: HTMLCanvasElement | null = null;
+
+  try {
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Unable to initialize export canvas');
+    }
+
+    // 1. Obsidian Dark-Cinema backdrop + soft ambient radial tone
+    ctx.fillStyle = '#07070a';
+    ctx.fillRect(0, 0, width, height);
+
+    const coverImg = coverUrl ? await loadCoverImage(coverUrl) : null;
+    if (coverImg) {
+      ctx.save();
+      ctx.globalAlpha = 0.24;
+      ctx.filter = 'blur(64px) saturate(1.3) brightness(0.45)';
+      ctx.drawImage(coverImg, -120, -120, width + 240, height + 240);
+      ctx.restore();
+    }
+
+    const scrim = ctx.createRadialGradient(520, 420, 60, 800, 450, 1080);
+    scrim.addColorStop(0, 'rgba(8, 9, 13, 0.35)');
+    scrim.addColorStop(1, 'rgba(6, 6, 9, 0.88)');
+    ctx.fillStyle = scrim;
+    ctx.fillRect(0, 0, width, height);
+
+    const padX = 56;
+    const padTop = 44;
+
+    // 2. Editorial Header
+    ctx.font = '500 14px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.46)';
     ctx.textAlign = 'left';
-    ctx.font = '500 13px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.48)';
-    ctx.fillText(row.label, colLeft, midY);
+    ctx.textBaseline = 'middle';
+    const leftHead = album ? `Atelier · Spectral Audit · ${album}` : 'Atelier · Spectral Audit';
+    ctx.fillText(leftHead, padX, padTop);
 
     ctx.textAlign = 'right';
-    ctx.font = '600 13.5px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
-    ctx.fillStyle = row.accent ?? 'rgba(255, 255, 255, 0.92)';
-    ctx.fillText(row.value, colLeft + colW, midY);
+    const modeLabel = report.mode === 'full' ? 'Full Track' : `${report.passageCount} Passages`;
+    const vizLabel = vizMode === 'response' ? 'Frequency Response' : 'Spectrogram';
+    const scaleLabel = freqScale === 'log' ? 'Log' : 'Linear';
+    const rightHead =
+      vizMode === 'spectrogram'
+        ? `${vizLabel} · ${scaleLabel} · ${specPalette === 'thermal' ? 'Thermal' : 'Silver'} · ${modeLabel} · ${report.fftSize}-pt`
+        : `${vizLabel} · ${scaleLabel} · ${modeLabel} · ${report.fftSize}-pt FFT`;
+    ctx.fillText(rightHead, width - padX, padTop);
 
-    cursorY += rowH;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.065)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padX, padTop + 26);
+    ctx.lineTo(width - padX, padTop + 26);
+    ctx.stroke();
+
+    // 3. Left Dossier Column
+    const colLeft = padX;
+    const colW = 396;
+    const bodyTop = padTop + 56;
+
+    // Divider between dossier and chart stage
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.beginPath();
+    ctx.moveTo(colLeft + colW + 32, bodyTop);
+    ctx.lineTo(colLeft + colW + 32, height - 48);
+    ctx.stroke();
+
+    // Track anchor (cover + title/artist/spec)
+    const coverSize = 76;
+    if (coverImg) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(colLeft, bodyTop, coverSize, coverSize, 10);
+      ctx.clip();
+      ctx.drawImage(coverImg, colLeft, bodyTop, coverSize, coverSize);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+      ctx.beginPath();
+      ctx.roundRect(colLeft, bodyTop, coverSize, coverSize, 10);
+      ctx.fill();
+    }
+
+    const metaX = colLeft + coverSize + 16;
+    const metaMaxW = colW - coverSize - 16;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.font = '700 19px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+    const titleLines = wrapTextLines(ctx, title || 'Untitled Track', metaMaxW, 2);
+    titleLines.forEach((line, idx) => {
+      ctx.fillText(line, metaX, bodyTop + 2 + idx * 23);
+    });
+
+    const artistY = bodyTop + 6 + titleLines.length * 23;
+    ctx.font = '500 14px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.62)';
+    ctx.fillText(
+      wrapTextLines(ctx, artist || 'Unknown Artist', metaMaxW, 1)[0] ?? '',
+      metaX,
+      artistY,
+    );
+
+    const specLine = specSummary || `${report.codec} · ${formatSampleRate(report.sampleRate)}`;
+    ctx.font = '500 12px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+    ctx.fillText(specLine, metaX, artistY + 21);
+
+    // Verdict block
+    let cursorY = bodyTop + coverSize + 34;
+    ctx.font = '600 12px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = verdictAccentColor(report.verdict);
+    ctx.fillText('Master Authenticity', colLeft, cursorY);
+
+    cursorY += 20;
+    ctx.font = '700 30px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
+    ctx.fillText(report.verdictTitle, colLeft, cursorY);
+
+    cursorY += 40;
+    ctx.font = '400 13.5px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.54)';
+    const detailLines = wrapTextLines(ctx, report.verdictDetail, colW, 3);
+    detailLines.forEach((line, idx) => {
+      ctx.fillText(line, colLeft, cursorY + idx * 20);
+    });
+    cursorY += detailLines.length * 20 + 26;
+
+    // Precision Spec Ledger (dynamically spaced so even 9 rows never collide with Tonal Balance)
+    const rows = buildAuditLedgerRows(report);
+
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
     ctx.beginPath();
     ctx.moveTo(colLeft, cursorY);
     ctx.lineTo(colLeft + colW, cursorY);
     ctx.stroke();
-  }
 
-  // Pink-calibrated 5-band Tonal Balance mini bars near bottom of left rail
-  const tonalTop = Math.max(cursorY + 26, height - 140);
-  if (tonalTop + 76 <= height - 36 && report.tonalBands.length > 0) {
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    ctx.font = '600 12px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.44)';
-    ctx.fillText('Tonal Balance (vs. Studio Ref)', colLeft, tonalTop);
+    const maxLedgerBottom = height - 158;
+    const availLedgerH = Math.max(180, maxLedgerBottom - cursorY);
+    const rowH = Math.max(28, Math.min(38, Math.floor(availLedgerH / Math.max(1, rows.length))));
+    for (const row of rows) {
+      const midY = cursorY + rowH * 0.5;
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
+      ctx.font = '500 13px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.48)';
+      ctx.fillText(row.label, colLeft, midY);
 
-    const barAreaTop = tonalTop + 26;
-    const barMaxH = 44;
-    const slotW = colW / report.tonalBands.length;
+      ctx.textAlign = 'right';
+      ctx.font = '600 13.5px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = row.accent ?? 'rgba(255, 255, 255, 0.92)';
+      ctx.fillText(row.value, colLeft + colW, midY);
 
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
-    ctx.beginPath();
-    ctx.moveTo(colLeft, barAreaTop + barMaxH);
-    ctx.lineTo(colLeft + colW, barAreaTop + barMaxH);
-    ctx.stroke();
-
-    report.tonalBands.forEach((b, idx) => {
-      const cx = colLeft + slotW * (idx + 0.5);
-      const bh = Math.max(4, Math.round(b.norm * barMaxH));
-      const grad = ctx.createLinearGradient(0, barAreaTop + barMaxH - bh, 0, barAreaTop + barMaxH);
-      grad.addColorStop(0, 'rgba(255, 255, 255, 0.88)');
-      grad.addColorStop(1, 'rgba(255, 255, 255, 0.22)');
-      ctx.fillStyle = grad;
+      cursorY += rowH;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.065)';
       ctx.beginPath();
-      ctx.roundRect(cx - 4, barAreaTop + barMaxH - bh, 8, bh, [4, 4, 0, 0]);
-      ctx.fill();
+      ctx.moveTo(colLeft, cursorY);
+      ctx.lineTo(colLeft + colW, cursorY);
+      ctx.stroke();
+    }
 
-      ctx.textAlign = 'center';
+    // Pink-calibrated 5-band Tonal Balance mini bars near bottom of left rail
+    const tonalTop = Math.max(cursorY + 26, height - 140);
+    if (tonalTop + 76 <= height - 36 && report.tonalBands.length > 0) {
+      ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.font = '500 11px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.46)';
-      ctx.fillText(b.label, cx, barAreaTop + barMaxH + 8);
+      ctx.font = '600 12px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.44)';
+      ctx.fillText('Tonal Balance (vs. Studio Ref)', colLeft, tonalTop);
+
+      const barAreaTop = tonalTop + 26;
+      const barMaxH = 44;
+      const slotW = colW / report.tonalBands.length;
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+      ctx.beginPath();
+      ctx.moveTo(colLeft, barAreaTop + barMaxH);
+      ctx.lineTo(colLeft + colW, barAreaTop + barMaxH);
+      ctx.stroke();
+
+      report.tonalBands.forEach((b, idx) => {
+        const cx = colLeft + slotW * (idx + 0.5);
+        const bh = Math.max(4, Math.round(b.norm * barMaxH));
+        const grad = ctx.createLinearGradient(
+          0,
+          barAreaTop + barMaxH - bh,
+          0,
+          barAreaTop + barMaxH,
+        );
+        grad.addColorStop(0, 'rgba(255, 255, 255, 0.88)');
+        grad.addColorStop(1, 'rgba(255, 255, 255, 0.22)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.roundRect(cx - 4, barAreaTop + barMaxH - bh, 8, bh, [4, 4, 0, 0]);
+        ctx.fill();
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.font = '500 11px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.46)';
+        ctx.fillText(b.label, cx, barAreaTop + barMaxH + 8);
+      });
+    }
+
+    // 4. Right Chart Stage (reuses exact production drawAuditCanvas with zero duplication)
+    const chartX = colLeft + colW + 64;
+    const chartY = bodyTop;
+    const chartW = width - chartX - padX;
+    const chartH = height - chartY - 48;
+
+    chartCanvas = document.createElement('canvas');
+    chartCanvas.width = chartW;
+    chartCanvas.height = chartH;
+    drawAuditCanvas(chartCanvas, report, vizMode, {
+      freqScale,
+      specPalette,
+      hover: null,
+      cssWidth: chartW,
+      cssHeight: chartH,
     });
+
+    ctx.drawImage(chartCanvas, chartX, chartY, chartW, chartH);
+
+    // 5. Trigger crisp PNG download
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), 'image/png'),
+    );
+    if (!blob) {
+      throw new Error('Failed to encode PNG snapshot');
+    }
+
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = buildAuditExportFilename(artist, title, vizMode);
+    document.body.appendChild(link);
+    try {
+      link.click();
+    } finally {
+      if (link.parentNode) {
+        link.parentNode.removeChild(link);
+      }
+      window.setTimeout(() => URL.revokeObjectURL(url), BLOB_REVOKE_DELAY_MS);
+    }
+  } finally {
+    if (chartCanvas) {
+      chartCanvas.width = 0;
+      chartCanvas.height = 0;
+    }
+    canvas.width = 0;
+    canvas.height = 0;
   }
-
-  // 4. Right Chart Stage (reuses exact production drawAuditCanvas with zero duplication)
-  const chartX = colLeft + colW + 64;
-  const chartY = bodyTop;
-  const chartW = width - chartX - padX;
-  const chartH = height - chartY - 48;
-
-  const chartCanvas = document.createElement('canvas');
-  // Provide explicit CSS dimensions via style + direct layout fallback for offscreen HiDPI draw
-  chartCanvas.width = chartW;
-  chartCanvas.height = chartH;
-  Object.defineProperty(chartCanvas, 'getBoundingClientRect', {
-    value: () => ({
-      width: chartW,
-      height: chartH,
-      top: 0,
-      left: 0,
-      right: chartW,
-      bottom: chartH,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    }),
-  });
-
-  drawAuditCanvas(chartCanvas, report, vizMode, {
-    freqScale,
-    specPalette,
-    hover: null,
-  });
-
-  ctx.drawImage(chartCanvas, chartX, chartY, chartW, chartH);
-
-  // 5. Trigger crisp PNG download
-  const blob = await new Promise<Blob | null>((resolve) =>
-    canvas.toBlob((b) => resolve(b), 'image/png'),
-  );
-  if (!blob) {
-    throw new Error('Failed to encode PNG snapshot');
-  }
-
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = buildAuditExportFilename(artist, title, vizMode);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 }

@@ -33,11 +33,54 @@ function makeAlbum(overrides: Partial<AlbumGroup>): AlbumGroup {
 
 describe('sidebarTaxonomy builders', () => {
   const sampleAlbums: AlbumGroup[] = [
-    makeAlbum({ id: 'a1', artist: 'Björk', genre: 'Electronic', trackCount: 10, maxSampleRate: 44100, bitDepth: 16 }),
-    makeAlbum({ id: 'a2', artist: 'Björk', genre: 'Electronic', trackCount: 12, maxSampleRate: 96000, bitDepth: 24, isHiRes: true, editionLabel: '24-bit Master' }),
-    makeAlbum({ id: 'a3', artist: 'Miles Davis', genre: 'Jazz', trackCount: 5, maxSampleRate: 2_822_400, bitDepth: 1, isHiRes: true, isDsd: true, codecSummary: 'DSD' }),
-    makeAlbum({ id: 'a4', artist: 'Kanye West', genre: '', trackCount: 10, maxSampleRate: 48000, bitDepth: 24, codecSummary: 'FLAC' }),
-    makeAlbum({ id: 'a5', artist: 'Daft Punk', genre: 'Electronic', trackCount: 13, maxSampleRate: 44100, bitDepth: null, isLossless: false, codecSummary: 'MP3' }),
+    makeAlbum({
+      id: 'a1',
+      artist: 'Björk',
+      genre: 'Electronic',
+      trackCount: 10,
+      maxSampleRate: 44100,
+      bitDepth: 16,
+    }),
+    makeAlbum({
+      id: 'a2',
+      artist: 'Björk',
+      genre: 'Electronic',
+      trackCount: 12,
+      maxSampleRate: 96000,
+      bitDepth: 24,
+      isHiRes: true,
+      editionLabel: '24-bit Master',
+    }),
+    makeAlbum({
+      id: 'a3',
+      artist: 'Miles Davis',
+      genre: 'Jazz',
+      trackCount: 5,
+      maxSampleRate: 2_822_400,
+      bitDepth: 1,
+      isHiRes: true,
+      isDsd: true,
+      codecSummary: 'DSD',
+    }),
+    makeAlbum({
+      id: 'a4',
+      artist: 'Kanye West',
+      genre: '',
+      trackCount: 10,
+      maxSampleRate: 48000,
+      bitDepth: 24,
+      codecSummary: 'FLAC',
+    }),
+    makeAlbum({
+      id: 'a5',
+      artist: 'Daft Punk',
+      genre: 'Electronic',
+      trackCount: 13,
+      maxSampleRate: 44100,
+      bitDepth: null,
+      isLossless: false,
+      codecSummary: 'MP3',
+    }),
   ];
 
   it('aggregates artists case-insensitively and sorts naturally', () => {

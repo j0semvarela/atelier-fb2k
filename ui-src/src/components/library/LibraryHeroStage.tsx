@@ -60,7 +60,11 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
       const el = recentRailRef.current;
       if (!el) return;
       const step = Math.max(360, Math.round(el.clientWidth * 0.72));
-      el.scrollBy({ left: dir * step, behavior: 'smooth' });
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      el.scrollBy({ left: dir * step, behavior: prefersReduced ? 'auto' : 'smooth' });
     }, []);
 
     const shelfCardSize = clamp(Math.round(cardWidth * 0.92), 176, 220);
@@ -83,7 +87,17 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
           <div className="lib-hero-inner">
             <div
               className="lib-hero-art-wrap"
+              role="button"
+              tabIndex={0}
+              aria-label={`Open album ${heroAlbum.title}`}
               onClick={() => onSelectAlbum(heroAlbum)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onSelectAlbum(heroAlbum);
+                }
+              }}
               onContextMenu={(e) => {
                 e.preventDefault();
                 void showNativeContextMenu(heroAlbum.tracks);
@@ -127,12 +141,14 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
                 )}
               </div>
 
-              <h1
-                className="lib-hero-title"
-                onClick={() => onSelectAlbum(heroAlbum)}
-                title={heroAlbum.title}
-              >
-                {heroAlbum.title}
+              <h1 className="lib-hero-title" title={heroAlbum.title}>
+                <button
+                  type="button"
+                  className="lib-hero-title-btn"
+                  onClick={() => onSelectAlbum(heroAlbum)}
+                >
+                  {heroAlbum.title}
+                </button>
               </h1>
               <div className="lib-hero-artist">{heroAlbum.artist}</div>
 
@@ -142,16 +158,22 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
                     {heroQuality.isLossless && (
                       <LosslessWaveGlyph className="lib-hero-wave" width={17} height={11} />
                     )}
-                    {heroQuality.tier && <span className="lib-hero-q-tier">{heroQuality.tier}</span>}
+                    {heroQuality.tier && (
+                      <span className="lib-hero-q-tier">{heroQuality.tier}</span>
+                    )}
                     {heroQuality.tier && heroQuality.spec && (
                       <span className="lib-hero-dot">·</span>
                     )}
-                    {heroQuality.spec && <span className="lib-hero-q-spec">{heroQuality.spec}</span>}
+                    {heroQuality.spec && (
+                      <span className="lib-hero-q-spec">{heroQuality.spec}</span>
+                    )}
                   </span>
                 )}
                 <span className="lib-hero-tracks">
                   {heroAlbum.trackCount} {heroAlbum.trackCount === 1 ? 'track' : 'tracks'}
-                  {heroAlbum.totalDuration > 0 ? ` · ${formatTotalDuration(heroAlbum.totalDuration)}` : ''}
+                  {heroAlbum.totalDuration > 0
+                    ? ` · ${formatTotalDuration(heroAlbum.totalDuration)}`
+                    : ''}
                 </span>
               </div>
 
@@ -216,13 +238,13 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
               </div>
             </div>
 
-            <div
-              ref={recentRailRef}
-              className="lib-recent-rail"
-              onMouseLeave={onRailMouseLeave}
-            >
+            <div ref={recentRailRef} className="lib-recent-rail" onMouseLeave={onRailMouseLeave}>
               {recentAlbums.map((album) => (
-                <div key={`recent-${album.id}`} className="lib-recent-item">
+                <div
+                  key={`recent-${album.id}`}
+                  className="lib-recent-item"
+                  style={{ width: shelfCardSize }}
+                >
                   <AlbumCard
                     album={album}
                     cardWidth={shelfCardSize}

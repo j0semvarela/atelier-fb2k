@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import fb from 'foo-webview-sdk';
 import { CloudDownload, Minus, Plus, RefreshCw, Save } from 'lucide-react';
 import type { Track } from '@/types/models';
+import { httpGetText, isHostAvailable, saveTrackLyricsFile } from '@/services/fbActions';
 import { usePlaybackTime } from '@/services/playbackClock';
 import {
   findActiveLyricIndex,
@@ -35,22 +35,10 @@ interface LrcLineRowProps {
 }
 
 const LrcLineRow: React.FC<LrcLineRowProps> = React.memo(
-  ({
-    line,
-    isActive,
-    isPast,
-    isFar,
-    effectivePos,
-    offsetSec,
-    activeLineRef,
-    onJump,
-  }) => {
+  ({ line, isActive, isPast, isFar, effectivePos, offsetSec, activeLineRef, onJump }) => {
     if (!line.text) {
       return (
-        <div
-          className={`lrc-interlude ${isActive ? 'is-active' : ''}`}
-          aria-hidden="true"
-        >
+        <div className={`lrc-interlude ${isActive ? 'is-active' : ''}`} aria-hidden="true">
           <i />
           <i />
           <i />
@@ -97,15 +85,7 @@ const LrcLineRow: React.FC<LrcLineRowProps> = React.memo(
 LrcLineRow.displayName = 'LrcLineRow';
 
 export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
-  ({
-    track,
-    lyricsText,
-    sourceLabel,
-    isLoading = false,
-    onSeek,
-    onLyricsFetched,
-    onToast,
-  }) => {
+  ({ track, lyricsText, sourceLabel, isLoading = false, onSeek, onLyricsFetched, onToast }) => {
     const { position } = usePlaybackTime();
     const parsed = useMemo(() => parseLyricsText(lyricsText), [lyricsText]);
 
@@ -121,15 +101,30 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
     const recenterTimerRef = useRef<number | null>(null);
     const trackPathRef = useRef(trackKeyStr);
     trackPathRef.current = trackKeyStr;
+    const fetchSeqRef = useRef(0);
+    const mountedRef = useRef(true);
 
     useEffect(() => {
+      fetchSeqRef.current++;
       setOffsetSec(trackOffsets.get(trackKeyStr) ?? 0);
       setFetchedOnline(false);
+      setFetchingOnline(false);
+      setSavingLrc(false);
+      userScrolledUntilRef.current = 0;
+      if (recenterTimerRef.current !== null) {
+        window.clearTimeout(recenterTimerRef.current);
+        recenterTimerRef.current = null;
+      }
     }, [trackKeyStr]);
 
     useEffect(() => {
+      mountedRef.current = true;
       return () => {
-        if (recenterTimerRef.current !== null) window.clearTimeout(recenterTimerRef.current);
+        mountedRef.current = false;
+        if (recenterTimerRef.current !== null) {
+          window.clearTimeout(recenterTimerRef.current);
+          recenterTimerRef.current = null;
+        }
       };
     }, []);
 
@@ -149,8 +144,7 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
       const container = scrollRef.current;
       const node = activeLineRef.current;
       if (!container || !node) return;
-      const targetTop =
-        node.offsetTop - container.clientHeight / 2 + node.offsetHeight / 2;
+      const targetTop = node.offsetTop - container.clientHeight / 2 + node.offsetHeight / 2;
       container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
     }, []);
 
@@ -185,8 +179,11 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
     );
 
     const handleFetchLrclib = async () => {
-      if (!track || fetchingOnline || !fb.isAvailable()) return;
+      if (!track || fetchingOnline || !isHostAvailable()) return;
       const reqPath = track.path;
+      const seq = ++fetchSeqRef.current;
+      const isStale = () =>
+        !mountedRef.current || fetchSeqRef.current !== seq || trackPathRef.current !== reqPath;
       setFetchingOnline(true);
       try {
         const params = new URLSearchParams();
@@ -201,8 +198,8 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
         let isSynced = false;
 
         if (track.title && track.artist && track.album && track.duration && track.duration > 0) {
-          const res = await fb.http.get(`https://lrclib.net/api/get?${params.toString()}`);
-          if (trackPathRef.current !== reqPath) return;
+          const res = await httpGetText(`https://lrclib.net/api/get?${params.toString()}`);
+          if (isStale()) return;
           if (res.success && res.status === 200 && res.body) {
             const data = JSON.parse(res.body) as {
               syncedLyrics?: string | null;
@@ -218,8 +215,8 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
           if (track.title) sParams.set('track_name', track.title);
           if (track.artist) sParams.set('artist_name', track.artist);
           if (track.album) sParams.set('album_name', track.album);
-          const sRes = await fb.http.get(`https://lrclib.net/api/search?${sParams.toString()}`);
-          if (trackPathRef.current !== reqPath) return;
+          const sRes = await httpGetText(`https://lrclib.net/api/search?${sParams.toString()}`);
+          if (isStale()) return;
           if (sRes.success && sRes.status === 200 && sRes.body) {
             const items = JSON.parse(sRes.body) as Array<{
               syncedLyrics?: string | null;
@@ -244,7 +241,7 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
           }
         }
 
-        if (trackPathRef.current !== reqPath) return;
+        if (isStale()) return;
         if (found) {
           onLyricsFetched?.(found, isSynced ? 'LRCLIB · Synced' : 'LRCLIB', reqPath);
           setFetchedOnline(true);
@@ -253,31 +250,41 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
         }
         onToast?.('No matching lyrics found on LRCLIB');
       } catch {
-        if (trackPathRef.current === reqPath) {
+        if (!isStale()) {
           onToast?.('Unable to reach LRCLIB');
         }
       } finally {
-        setFetchingOnline(false);
+        if (!isStale()) {
+          setFetchingOnline(false);
+        }
       }
     };
 
     const handleSaveSidecar = async () => {
-      if (!track?.path || !lyricsText.trim() || savingLrc || !fb.isAvailable()) return;
+      if (!track?.path || !lyricsText.trim() || savingLrc || !isHostAvailable()) return;
+      const savePath = track.path;
       setSavingLrc(true);
       try {
-        const res = await fb.lyrics.save(track.path, lyricsText, { target: 'file' });
-        if (res.success) {
+        const ok = await saveTrackLyricsFile(savePath, lyricsText);
+        if (!mountedRef.current || trackPathRef.current !== savePath) return;
+        if (ok) {
           setFetchedOnline(false);
           onToast?.('Saved sidecar .lrc next to audio file');
         } else {
           onToast?.('Failed to save .lrc file');
         }
       } catch {
-        onToast?.('Failed to save .lrc file');
+        if (mountedRef.current && trackPathRef.current === savePath) {
+          onToast?.('Failed to save .lrc file');
+        }
       } finally {
-        setSavingLrc(false);
+        if (mountedRef.current && trackPathRef.current === savePath) {
+          setSavingLrc(false);
+        }
       }
     };
+
+    const hostAvailable = isHostAvailable();
 
     if (isLoading) {
       return <div className="np-empty-list">Loading lyrics…</div>;
@@ -287,14 +294,18 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
       return (
         <div className="np-empty-list lyrics-empty-wrap">
           <p>No embedded or sidecar (.lrc / .txt) lyrics found for this track.</p>
-          {track && fb.isAvailable() && (
+          {track && hostAvailable && (
             <button
               type="button"
               className="lyrics-action-btn"
               disabled={fetchingOnline}
               onClick={() => void handleFetchLrclib()}
             >
-              {fetchingOnline ? <RefreshCw size={13} className="spin-icon" /> : <CloudDownload size={13} />}
+              {fetchingOnline ? (
+                <RefreshCw size={13} className="spin-icon" />
+              ) : (
+                <CloudDownload size={13} />
+              )}
               <span>{fetchingOnline ? 'Searching LRCLIB…' : 'Fetch Synced Lyrics (LRCLIB)'}</span>
             </button>
           )}
@@ -302,7 +313,7 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
       );
     }
 
-    const hasTools = parsed.synced || fetchedOnline || (Boolean(track) && fb.isAvailable());
+    const hasTools = parsed.synced || fetchedOnline || (Boolean(track) && hostAvailable);
     const pinTools = offsetSec !== 0 || fetchedOnline;
 
     const floatingTools = hasTools ? (
@@ -354,7 +365,7 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
           </button>
         )}
 
-        {!parsed.synced && track && fb.isAvailable() && (
+        {!parsed.synced && track && hostAvailable && (
           <button
             type="button"
             className="lyrics-mini-btn"
@@ -362,7 +373,11 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
             onClick={() => void handleFetchLrclib()}
             title="Search synced lyrics on LRCLIB"
           >
-            {fetchingOnline ? <RefreshCw size={11} className="spin-icon" /> : <CloudDownload size={11} />}
+            {fetchingOnline ? (
+              <RefreshCw size={11} className="spin-icon" />
+            ) : (
+              <CloudDownload size={11} />
+            )}
             <span>Find Synced</span>
           </button>
         )}

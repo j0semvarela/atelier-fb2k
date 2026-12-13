@@ -11,6 +11,7 @@ foobar2000*/
 node_modules/
 ui-src/node_modules/
 dist/
+dist-release/
 ui-src/dist/
 coverage/
 ui-src/coverage/

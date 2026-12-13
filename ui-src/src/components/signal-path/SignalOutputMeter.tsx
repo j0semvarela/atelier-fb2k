@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import fb from 'foo-webview-sdk';
+import { subscribeAudioStream } from '@/services/audioEngine';
 import { linearToDb } from '@/utils/audioMeters';
 
 interface SignalOutputMeterProps {
@@ -24,7 +24,7 @@ function drawTrackBar(
   h: number,
   levelNorm: number,
   holdNorm: number,
-  clipped: boolean,
+  fillGrad: CanvasGradient,
 ): void {
   const r = h / 2;
 
@@ -34,16 +34,10 @@ function drawTrackBar(
   ctx.roundRect(0, y, w, h, r);
   ctx.fill();
 
-  // Active level fill
+  // Active level fill (pre-cached width-keyed gradient)
   if (levelNorm > 0.004) {
     const fillW = Math.max(h, levelNorm * w);
-    const grad = ctx.createLinearGradient(0, 0, w, 0);
-    grad.addColorStop(0, 'rgba(255, 255, 255, 0.62)');
-    grad.addColorStop(0.76, 'rgba(255, 255, 255, 0.88)');
-    grad.addColorStop(0.9, 'rgba(246, 224, 174, 0.94)');
-    grad.addColorStop(1, clipped ? '#ff6b6b' : 'rgba(246, 224, 174, 0.98)');
-
-    ctx.fillStyle = grad;
+    ctx.fillStyle = fillGrad;
     ctx.beginPath();
     ctx.roundRect(0, y, fillW, h, r);
     ctx.fill();
@@ -62,12 +56,53 @@ function drawTrackBar(
   }
 }
 
+function foldPlanesPeak(planes: readonly Float32Array[]): { lPk: number; rPk: number } {
+  const chCount = planes.length;
+  let lPk = 0;
+  let rPk = 0;
+
+  for (let c = 0; c < chCount; c++) {
+    const plane = planes[c];
+    let chPk = 0;
+    for (let i = 0; i < plane.length; i++) {
+      const a = Math.abs(plane[i]);
+      if (a > chPk) chPk = a;
+    }
+
+    if (c === 0) {
+      if (chPk > lPk) lPk = chPk;
+      if (chCount === 1 && chPk > rPk) rPk = chPk;
+    } else if (c === 1) {
+      if (chPk > rPk) rPk = chPk;
+    } else if (chCount === 4) {
+      // Quad layout: Back Left (2) -> L, Back Right (3) -> R
+      if (c === 2) {
+        if (chPk > lPk) lPk = chPk;
+      } else if (chPk > rPk) {
+        rPk = chPk;
+      }
+    } else if (c === 2 || c === 3) {
+      // Center / LFE in 3.0, 5.1, 7.1 fold equally into L and R
+      if (chPk > lPk) lPk = chPk;
+      if (chPk > rPk) rPk = chPk;
+    } else if (c % 2 === 0) {
+      if (chPk > lPk) lPk = chPk;
+    } else if (chPk > rPk) {
+      rPk = chPk;
+    }
+  }
+
+  return { lPk, rPk };
+}
+
 export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
   ({ isPlaying, sampleRate, trackPath }) => {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const readoutRef = useRef<HTMLSpanElement>(null);
     const isPlayingRef = useRef(isPlaying);
     isPlayingRef.current = isPlaying;
+    const sampleRateRef = useRef(sampleRate);
+    sampleRateRef.current = sampleRate;
     const startLoopRef = useRef<(() => void) | null>(null);
 
     const stateRef = useRef({
@@ -101,6 +136,32 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
       let rafId: number | null = null;
       let widthCss = 0;
       let heightCss = 22;
+      let gradCache: {
+        ctx: CanvasRenderingContext2D;
+        width: number;
+        normalGrad: CanvasGradient;
+        clipGrad: CanvasGradient;
+      } | null = null;
+
+      const getBarGradients = (ctx: CanvasRenderingContext2D, w: number) => {
+        if (gradCache && gradCache.ctx === ctx && gradCache.width === w) {
+          return gradCache;
+        }
+        const normalGrad = ctx.createLinearGradient(0, 0, w, 0);
+        normalGrad.addColorStop(0, 'rgba(255, 255, 255, 0.62)');
+        normalGrad.addColorStop(0.76, 'rgba(255, 255, 255, 0.88)');
+        normalGrad.addColorStop(0.9, 'rgba(246, 224, 174, 0.94)');
+        normalGrad.addColorStop(1, 'rgba(246, 224, 174, 0.98)');
+
+        const clipGrad = ctx.createLinearGradient(0, 0, w, 0);
+        clipGrad.addColorStop(0, 'rgba(255, 255, 255, 0.62)');
+        clipGrad.addColorStop(0.76, 'rgba(255, 255, 255, 0.88)');
+        clipGrad.addColorStop(0.9, 'rgba(246, 224, 174, 0.94)');
+        clipGrad.addColorStop(1, '#ff6b6b');
+
+        gradCache = { ctx, width: w, normalGrad, clipGrad };
+        return gradCache;
+      };
 
       const syncCanvasSize = () => {
         const rect = canvas.getBoundingClientRect();
@@ -119,6 +180,7 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
         const ctx = canvas.getContext('2d');
         if (!ctx || widthCss <= 0) return;
         const dpr = canvas.width / widthCss;
+        const { normalGrad, clipGrad } = getBarGradients(ctx, widthCss);
         ctx.save();
         ctx.scale(dpr, dpr);
         ctx.clearRect(0, 0, widthCss, heightCss);
@@ -143,7 +205,7 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
           barH,
           dbToNorm(s.lDb),
           dbToNorm(s.lHoldDb),
-          s.lDb >= -0.15,
+          s.lDb >= -0.15 ? clipGrad : normalGrad,
         );
         drawTrackBar(
           ctx,
@@ -152,7 +214,7 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
           barH,
           dbToNorm(s.rDb),
           dbToNorm(s.rHoldDb),
-          s.rDb >= -0.15,
+          s.rDb >= -0.15 ? clipGrad : normalGrad,
         );
 
         ctx.restore();
@@ -161,28 +223,45 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
       syncCanvasSize();
       paint();
 
-      const ro = new ResizeObserver(() => {
-        syncCanvasSize();
-        paint();
-      });
-      ro.observe(canvas);
+      const ro =
+        typeof ResizeObserver !== 'undefined'
+          ? new ResizeObserver(() => {
+              syncCanvasSize();
+              paint();
+            })
+          : null;
+      ro?.observe(canvas);
 
-      if (!fb.isAvailable()) {
+      const pcmStream = subscribeAudioStream({ bufferSeconds: 0.2, interval: 0.033 });
+      if (!pcmStream) {
         return () => {
           alive = false;
-          ro.disconnect();
+          ro?.disconnect();
         };
       }
 
       let pcmReady = false;
-      const pcmStream = fb.audio.subscribeStream({ bufferSeconds: 0.2, interval: 0.033 });
       void pcmStream.ready.then((outcome) => {
         if (!alive) return;
         pcmReady = outcome.ok;
       });
 
+      const isCurrentlySettledIdle = () => {
+        const s = stateRef.current;
+        return (
+          !isPlayingRef.current &&
+          s.lDb <= METER_FLOOR_DB + 0.1 &&
+          s.rDb <= METER_FLOOR_DB + 0.1 &&
+          s.lHoldDb <= METER_FLOOR_DB + 0.1 &&
+          s.rHoldDb <= METER_FLOOR_DB + 0.1
+        );
+      };
+
       const tick = (now: number) => {
-        if (!alive) return;
+        if (!alive || document.hidden) {
+          rafId = null;
+          return;
+        }
         const s = stateRef.current;
 
         let gotAudio = false;
@@ -190,16 +269,7 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
           const chunk = pcmStream.read();
           if (chunk && chunk.planes.length > 0 && chunk.planes[0].length > 0) {
             gotAudio = true;
-            const left = chunk.planes[0];
-            const right = chunk.planes.length > 1 ? chunk.planes[1] : left;
-            let lPk = 0;
-            let rPk = 0;
-            for (let i = 0; i < left.length; i++) {
-              const al = Math.abs(left[i]);
-              const ar = Math.abs(right[i]);
-              if (al > lPk) lPk = al;
-              if (ar > rPk) rPk = ar;
-            }
+            const { lPk, rPk } = foldPlanesPeak(chunk.planes);
 
             const instL = linearToDb(lPk, METER_FLOOR_DB);
             const instR = linearToDb(rPk, METER_FLOOR_DB);
@@ -250,14 +320,7 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
           }
         }
 
-        const isSettledIdle =
-          !isPlayingRef.current &&
-          s.lDb <= METER_FLOOR_DB + 0.1 &&
-          s.rDb <= METER_FLOOR_DB + 0.1 &&
-          s.lHoldDb <= METER_FLOOR_DB + 0.1 &&
-          s.rHoldDb <= METER_FLOOR_DB + 0.1;
-
-        if (!isSettledIdle) {
+        if (!isCurrentlySettledIdle()) {
           rafId = requestAnimationFrame(tick);
         } else {
           rafId = null;
@@ -269,23 +332,36 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
       };
 
       const startLoop = () => {
-        if (!alive || rafId !== null) return;
+        if (!alive || rafId !== null || document.hidden) return;
         rafId = requestAnimationFrame(tick);
       };
       startLoopRef.current = startLoop;
 
-      if (isPlayingRef.current) {
+      const onVisibilityChange = () => {
+        if (document.hidden) {
+          if (rafId !== null) {
+            cancelAnimationFrame(rafId);
+            rafId = null;
+          }
+        } else if (isPlayingRef.current || !isCurrentlySettledIdle()) {
+          startLoop();
+        }
+      };
+      document.addEventListener('visibilitychange', onVisibilityChange);
+
+      if (isPlayingRef.current && !document.hidden) {
         startLoop();
       }
 
       return () => {
         alive = false;
         startLoopRef.current = null;
-        ro.disconnect();
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+        ro?.disconnect();
         if (rafId !== null) cancelAnimationFrame(rafId);
         pcmStream.unsubscribe();
       };
-    }, [sampleRate]);
+    }, []);
 
     // Wake animation loop whenever playback starts (and let it glide down to idle on pause)
     useEffect(() => {

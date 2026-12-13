@@ -55,7 +55,10 @@ describe('outputDevices utils', () => {
     ]);
 
     expect(groups.map((g) => g.id)).toEqual(['direct', 'shared', 'virtual']);
-    expect(groups[0].items.map((i) => i.primaryLabel)).toEqual(['Primary Sound Driver', 'Speakers']);
+    expect(groups[0].items.map((i) => i.primaryLabel)).toEqual([
+      'Primary Sound Driver',
+      'Speakers',
+    ]);
     expect(groups[1].items.map((i) => i.primaryLabel)).toEqual([
       'Primary Sound Driver',
       'Speakers',

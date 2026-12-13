@@ -10,6 +10,8 @@ import type { PlaybackSnapshot, Track } from '@/types/models';
 import type { OutputDeviceState } from '@/hooks/usePlayback';
 import {
   classifyOutputBackend,
+  deriveQuickSignalVerdict,
+  fetchAudioConsoleSnapshot,
   formatBackendLabel,
   formatBackendShortBadge,
   inspectSignalPath,
@@ -180,9 +182,9 @@ describe('inspectSignalPath', () => {
     expect(report.verdictTitle).toBe('OS Mixer Active');
   });
 
-  it('flags Bit-Depth Truncated when 24-bit lossless outputs to 16-bit DAC', async () => {
+  it('flags Bit-Depth Truncated with dedicated bit-truncated verdict when 24-bit lossless outputs to 16-bit DAC', async () => {
     const report = await inspectSignalPath(makePlayback(), makeOutput({ bitDepth: 16 }));
-    expect(report.verdict).toBe('os-mixer');
+    expect(report.verdict).toBe('bit-truncated');
     expect(report.verdictTitle).toBe('Bit-Depth Truncated');
     expect(report.telemetryChips.some((c) => c.label === '24→16-bit' && c.warn)).toBe(true);
   });
@@ -311,6 +313,179 @@ describe('inspectSignalPath', () => {
     );
   });
 
+  it('reports DoP on WASAPI Exclusive DSD and honest DSD→PCM when volume, ReplayGain, or fades alter DSD', async () => {
+    const dsdTrack = makeTrack({ codec: 'DSD', sampleRate: 2_822_400, bitrate: 5644 });
+    const dsdTech = {
+      codec: 'DSD',
+      bitDepth: 1,
+      sampleRate: 2_822_400,
+      bitrate: 5644,
+      channels: 2,
+      encoding: 'lossless',
+      profile: '',
+    };
+
+    // 1) WASAPI Exclusive + unity volume + no RG/DSP/fades -> honest DoP container
+    const dopReport = await inspectSignalPath(
+      makePlayback({ track: dsdTrack, tech: dsdTech }),
+      makeOutput({ currentOutputModule: 'WASAPI (exclusive)', bitDepth: 24 }),
+    );
+    expect(dopReport.verdict).toBe('bit-perfect');
+    expect(dopReport.telemetryChips.some((c) => c.label === 'DSD DoP')).toBe(true);
+    expect(dopReport.stages.find((s) => s.id === 'decoder')?.badge).toBe('DSD DoP');
+    expect(dopReport.stages.find((s) => s.id === 'dither')?.badge).toBe('DoP');
+
+    // 2) ASIO DSD with attenuated software volume -> honest DSD→PCM (NOT native 1-bit!)
+    const attenDsd = await inspectSignalPath(
+      makePlayback({ track: dsdTrack, tech: dsdTech, volume: 78, volumeDb: -5.4 }),
+      makeOutput({ currentOutputModule: 'ASIO', currentDeviceName: 'Topping DAC', bitDepth: 32 }),
+    );
+    expect(attenDsd.verdict).toBe('enhanced');
+    expect(attenDsd.stages.find((s) => s.id === 'decoder')?.badge).toBe('DSD→PCM');
+    expect(attenDsd.stages.find((s) => s.id === 'decoder')?.subtitle).toContain('software volume');
+    expect(attenDsd.stages.find((s) => s.id === 'dither')?.badge).toBe('32-bit');
+
+    // 3) ASIO DSD with Output Fades -> honest DSD→PCM
+    const fadedDsd = await inspectSignalPath(
+      makePlayback({ track: dsdTrack, tech: dsdTech }),
+      makeOutput({
+        currentOutputModule: 'ASIO',
+        currentDeviceName: 'Topping DAC',
+        bitDepth: 32,
+        useFades: true,
+      }),
+    );
+    expect(fadedDsd.verdict).toBe('enhanced');
+    expect(fadedDsd.stages.find((s) => s.id === 'decoder')?.badge).toBe('DSD→PCM');
+    expect(fadedDsd.stages.find((s) => s.id === 'decoder')?.subtitle).toContain('output fades');
+
+    // 4) ASIO DSD with active ReplayGain -> honest DSD→PCM
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.config.getOutputConfig.mockResolvedValue({
+      success: true,
+      outputName: 'ASIO',
+      deviceName: 'Topping DAC',
+      bitDepth: 32,
+      bufferLength: 250,
+      useDither: false,
+      useFades: false,
+    });
+    fbMock.replaygain.getSettings.mockResolvedValue({
+      success: true,
+      sourceMode: 'track',
+      processingMode: 'gain',
+      preampWithRg: 0,
+      preampWithoutRg: 0,
+    });
+    fbMock.replaygain.get.mockResolvedValue({
+      success: true,
+      results: [
+        {
+          path: dsdTrack.path,
+          success: true,
+          hasReplayGain: true,
+          trackGainRaw: -4.2,
+          trackPeakRaw: 0.9,
+        },
+      ],
+    });
+    const rgDsd = await inspectSignalPath(
+      makePlayback({ track: dsdTrack, tech: dsdTech }),
+      makeOutput({ currentOutputModule: 'ASIO', currentDeviceName: 'Topping DAC', bitDepth: 32 }),
+    );
+    expect(rgDsd.verdict).toBe('enhanced');
+    expect(rgDsd.stages.find((s) => s.id === 'decoder')?.badge).toBe('DSD→PCM');
+    expect(rgDsd.stages.find((s) => s.id === 'decoder')?.subtitle).toContain('ReplayGain');
+  });
+
+  it('keeps native 1-bit DSD and DoP Bit-Perfect when PCM dither is enabled, while still flagging dither on DSD→PCM', async () => {
+    const dsdTrack = makeTrack({ codec: 'DSD', sampleRate: 2_822_400, bitrate: 5644 });
+    const dsdTech = {
+      codec: 'DSD',
+      bitDepth: 1,
+      sampleRate: 2_822_400,
+      bitrate: 5644,
+      channels: 2,
+      encoding: 'lossless',
+      profile: '',
+    };
+
+    // 1) Native ASIO DSD64 with PCM dither enabled -> dither is bypassed, verdict stays bit-perfect
+    const asioOut = makeOutput({
+      currentOutputModule: 'ASIO',
+      currentDeviceName: 'Topping DAC',
+      bitDepth: 32,
+      useDither: true,
+    });
+    const asioDsd = await inspectSignalPath(
+      makePlayback({ track: dsdTrack, tech: dsdTech }),
+      asioOut,
+    );
+    expect(asioDsd.verdict).toBe('bit-perfect');
+    expect(asioDsd.stages.find((s) => s.id === 'dither')?.tone).toBe('pure');
+    expect(asioDsd.stages.find((s) => s.id === 'dither')?.subtitle).toContain('Dither bypassed');
+    expect(
+      deriveQuickSignalVerdict(makePlayback({ track: dsdTrack, tech: dsdTech }), asioOut),
+    ).toBe('bit-perfect');
+
+    // 2) WASAPI Exclusive DoP with PCM dither enabled -> dither is bypassed, verdict stays bit-perfect
+    const dopOut = makeOutput({
+      currentOutputModule: 'WASAPI (exclusive)',
+      bitDepth: 24,
+      useDither: true,
+    });
+    const dopDsd = await inspectSignalPath(
+      makePlayback({ track: dsdTrack, tech: dsdTech }),
+      dopOut,
+    );
+    expect(dopDsd.verdict).toBe('bit-perfect');
+    expect(dopDsd.stages.find((s) => s.id === 'dither')?.badge).toBe('DoP');
+    expect(dopDsd.stages.find((s) => s.id === 'dither')?.subtitle).toContain('Dither bypassed');
+    expect(deriveQuickSignalVerdict(makePlayback({ track: dsdTrack, tech: dsdTech }), dopOut)).toBe(
+      'bit-perfect',
+    );
+
+    // 3) DSD converted to PCM (attenuated volume or PCM-rate SACD output) with dither -> enhanced + Dither
+    const attenDsd = await inspectSignalPath(
+      makePlayback({ track: dsdTrack, tech: dsdTech, volume: 80, volumeDb: -4.8 }),
+      asioOut,
+    );
+    expect(attenDsd.verdict).toBe('enhanced');
+    expect(attenDsd.verdictSubtitle).toContain('Dither');
+    expect(attenDsd.stages.find((s) => s.id === 'dither')?.tone).toBe('enhanced');
+
+    const pcmRateDsd = makePlayback({
+      track: makeTrack({ codec: 'DSD', sampleRate: 176400, bitrate: 5644 }),
+      tech: { ...dsdTech, sampleRate: 176400 },
+    });
+    const pcmRateReport = await inspectSignalPath(pcmRateDsd, asioOut);
+    expect(pcmRateReport.verdict).toBe('enhanced');
+    expect(pcmRateReport.verdictSubtitle).toContain('Dither');
+    expect(deriveQuickSignalVerdict(pcmRateDsd, asioOut)).toBe('enhanced');
+  });
+
+  it('derives synchronous quick verdicts accurately including bit-truncated and lossy', () => {
+    expect(deriveQuickSignalVerdict(makePlayback({ track: null, tech: null }), makeOutput())).toBe(
+      'idle',
+    );
+    expect(
+      deriveQuickSignalVerdict(
+        makePlayback({ track: makeTrack({ codec: 'MP3' }), tech: null }),
+        makeOutput(),
+      ),
+    ).toBe('lossy');
+    expect(
+      deriveQuickSignalVerdict(makePlayback(), makeOutput({ currentOutputModule: 'Default' })),
+    ).toBe('os-mixer');
+    expect(deriveQuickSignalVerdict(makePlayback(), makeOutput({ bitDepth: 16 }))).toBe(
+      'bit-truncated',
+    );
+    expect(deriveQuickSignalVerdict(makePlayback({ volume: 80, volumeDb: -5 }), makeOutput())).toBe(
+      'enhanced',
+    );
+    expect(deriveQuickSignalVerdict(makePlayback(), makeOutput())).toBe('bit-perfect');
+  });
+
   it('classifies MP3 as Lossy Source', async () => {
     const mp3 = makeTrack({ codec: 'MP3', sampleRate: 44100, bitrate: 320 });
     const report = await inspectSignalPath(
@@ -359,6 +534,7 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
       success: true,
       results: [
         {
+          path: 'C:\\Music\\Test\\01 Track.flac',
           success: true,
           hasReplayGain: true,
           trackGainRaw: -7.5,
@@ -400,6 +576,7 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
       success: true,
       results: [
         {
+          path: 'C:\\Music\\Test\\01 Track.flac',
           success: true,
           hasReplayGain: true,
           trackGainRaw: 0,
@@ -443,6 +620,7 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
       success: true,
       results: [
         {
+          path: 'C:\\Music\\Test\\01 Track.flac',
           success: true,
           hasReplayGain: true,
           albumGain: '-5.20 dB',
@@ -479,6 +657,16 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
     expect(dspStages[0].subtitle).toBe('Preset · Headphone Studio');
     expect(dspStages[1].label).toBe('DSP 02 · Resampler (SoX)');
     expect(dspStages[1].badge).toBe('Resampling');
+
+    // Recognizes PGGB-RT as an active resampler too
+    fbMock.dsp.getChain.mockResolvedValueOnce({
+      success: true,
+      activePreset: '',
+      dsps: [{ index: 0, guid: '{pggb}', name: 'PGGB-RT' }],
+    });
+    const pggbReport = await inspectSignalPath(makePlayback(), makeOutput());
+    expect(pggbReport.telemetryChips.some((c) => c.label === 'Resampled' && c.warn)).toBe(true);
+    expect(pggbReport.stages.find((s) => s.icon === 'dsp')?.badge).toBe('Resampling');
   });
 
   it('applies live getOutputConfig overrides and stays resilient when one IPC query rejects', async () => {
@@ -495,10 +683,83 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
     fbMock.titleformat.eval.mockResolvedValue({ success: true, result: '?' });
 
     const report = await inspectSignalPath(makePlayback(), makeOutput({ bitDepth: 24 }));
-    expect(report.verdict).toBe('os-mixer');
+    expect(report.verdict).toBe('bit-truncated');
     expect(report.verdictTitle).toBe('Bit-Depth Truncated');
     expect(report.telemetryChips.some((c) => c.label === '24→16-bit' && c.warn)).toBe(true);
     expect(report.telemetryChips.some((c) => c.label.startsWith('DR'))).toBe(false);
-    expect(report.stages.find((s) => s.id === 'dsp')?.badge).toBe('Bypassed');
+    expect(report.stages.find((s) => s.id === 'dsp')?.badge).toBe('Unavailable');
+  });
+
+  it('requires >= 24-bit output for WASAPI Exclusive DSD DoP (16-bit -> enhanced DSD->PCM, 24/32-bit -> bit-perfect DoP)', async () => {
+    const dsdTrack = makeTrack({ codec: 'DSD', sampleRate: 2_822_400, bitrate: 5644 });
+    const dsdPlayback = makePlayback({
+      track: dsdTrack,
+      tech: {
+        codec: 'DSD',
+        bitDepth: 1,
+        sampleRate: 2_822_400,
+        bitrate: 5644,
+        channels: 2,
+        encoding: 'lossless',
+        profile: '',
+      },
+    });
+
+    // 16-bit WASAPI Exclusive cannot carry 24-bit DoP
+    fbMock.config.getOutputConfig.mockResolvedValueOnce({
+      success: true,
+      outputName: 'WASAPI (exclusive)',
+      deviceName: 'Topping E30 II',
+      bitDepth: 16,
+      bufferLength: 250,
+      useDither: false,
+      useFades: false,
+    });
+    const out16 = makeOutput({ currentOutputModule: 'WASAPI (exclusive)', bitDepth: 16 });
+    expect(deriveQuickSignalVerdict(dsdPlayback, out16)).toBe('enhanced');
+
+    const report16 = await inspectSignalPath(dsdPlayback, out16);
+    expect(report16.verdict).toBe('enhanced');
+    expect(report16.telemetryChips.some((c) => c.label === 'DSD→PCM')).toBe(true);
+    expect(report16.stages.find((s) => s.id === 'decoder')?.badge).toBe('DSD→PCM');
+    expect(report16.stages.find((s) => s.id === 'decoder')?.subtitle).toContain('16-bit');
+
+    // 24-bit and 32-bit WASAPI Exclusive carry DoP Bit-Perfect
+    for (const depth of [24, 32]) {
+      fbMock.config.getOutputConfig.mockResolvedValueOnce({
+        success: true,
+        outputName: 'WASAPI (exclusive)',
+        deviceName: 'Topping E30 II',
+        bitDepth: depth,
+        bufferLength: 250,
+        useDither: false,
+        useFades: false,
+      });
+      const outOk = makeOutput({ currentOutputModule: 'WASAPI (exclusive)', bitDepth: depth });
+      expect(deriveQuickSignalVerdict(dsdPlayback, outOk)).toBe('bit-perfect');
+
+      const reportOk = await inspectSignalPath(dsdPlayback, outOk);
+      expect(reportOk.verdict).toBe('bit-perfect');
+      expect(reportOk.telemetryChips.some((c) => c.label === 'DSD DoP')).toBe(true);
+      expect(reportOk.stages.find((s) => s.id === 'decoder')?.badge).toBe('DSD DoP');
+    }
+  });
+
+  it('refuses to declare Bit-Perfect and reports failedDomains when dsp.getChain or replaygain.getSettings fails', async () => {
+    fbMock.dsp.getChain.mockRejectedValueOnce(new Error('DSP IPC down'));
+    const snapDspFail = await fetchAudioConsoleSnapshot(makeTrack(), makeOutput(), false);
+    expect(snapDspFail.failedDomains).toContain('dsp');
+
+    fbMock.dsp.getChain.mockRejectedValueOnce(new Error('DSP IPC down'));
+    const dspFailReport = await inspectSignalPath(makePlayback(), makeOutput());
+    expect(dspFailReport.verdict).not.toBe('bit-perfect');
+    expect(dspFailReport.verdictTitle).toBe('Telemetry Incomplete');
+    expect(dspFailReport.stages.find((s) => s.id === 'dsp')?.badge).toBe('Unavailable');
+
+    fbMock.replaygain.getSettings.mockResolvedValueOnce({ success: false });
+    const rgFailReport = await inspectSignalPath(makePlayback(), makeOutput());
+    expect(rgFailReport.verdict).not.toBe('bit-perfect');
+    expect(rgFailReport.verdictTitle).toBe('Telemetry Incomplete');
+    expect(rgFailReport.stages.find((s) => s.id === 'replaygain')?.badge).toBe('Unavailable');
   });
 });

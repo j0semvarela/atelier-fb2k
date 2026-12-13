@@ -33,10 +33,9 @@
   height: 136%;
   object-fit: cover;
   pointer-events: none;
-  filter: blur(64px) saturate(var(--np-bg-saturate, 1.72)) brightness(var(--np-bg-brightness, 0.54));
+  filter: blur(22px) saturate(var(--np-bg-saturate, 1.72)) brightness(var(--np-bg-brightness, 0.54));
   transform-origin: center center;
   will-change: transform, opacity;
-  transition: filter 0.9s ease;
 }
 
 .np-art-backdrop.is-prev {
@@ -98,10 +97,10 @@
   inset: 0;
   z-index: 4;
   pointer-events: none;
-  opacity: 0.032;
-  mix-blend-mode: overlay;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  background-size: 160px 160px;
+  opacity: 0.016;
+  mix-blend-mode: normal;
+  background-image: var(--grain-tile);
+  background-size: 128px 128px;
 }
 
 /* Fallback orbs when no cover artwork is loaded */
@@ -140,18 +139,30 @@
 }
 
 @keyframes orbFloatA {
-  0% { transform: translate3d(0, 0, 0) scale(1); }
-  100% { transform: translate3d(5%, 7%, 0) scale(1.1); }
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(5%, 7%, 0) scale(1.1);
+  }
 }
 
 @keyframes orbFloatB {
-  0% { transform: translate3d(0, 0, 0) scale(1.05); }
-  100% { transform: translate3d(-6%, -5%, 0) scale(0.95); }
+  0% {
+    transform: translate3d(0, 0, 0) scale(1.05);
+  }
+  100% {
+    transform: translate3d(-6%, -5%, 0) scale(0.95);
+  }
 }
 
 @keyframes orbFloatC {
-  0% { transform: translate3d(-4%, 4%, 0) scale(0.96); }
-  100% { transform: translate3d(4%, -4%, 0) scale(1.08); }
+  0% {
+    transform: translate3d(-4%, 4%, 0) scale(0.96);
+  }
+  100% {
+    transform: translate3d(4%, -4%, 0) scale(1.08);
+  }
 }
 
 .np-content {
@@ -237,8 +248,8 @@
 }
 
 .np-content.has-side .np-cover-frame {
-  width: min(46vh, 30vw, 520px);
-  height: min(46vh, 30vw, 520px);
+  width: min(46vh, 30vw, 520px, max(160px, calc(100vh - 390px)));
+  height: min(46vh, 30vw, 520px, max(160px, calc(100vh - 390px)));
 }
 
 @media (min-width: 1520px) {
@@ -284,10 +295,12 @@
   border-radius: 26px;
   pointer-events: none;
   z-index: 0;
-  filter: blur(44px) saturate(1.85) brightness(0.95);
+  filter: blur(20px) saturate(1.85) brightness(0.95);
   opacity: 0.34;
   transform: scale(0.94);
-  transition: opacity 0.65s ease, transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    opacity 0.65s ease,
+    transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .np-cover-glow.is-playing {
@@ -309,7 +322,9 @@
   height: min(390px, 44vh, 34vw);
   border-radius: 18px;
   transform: scale(0.955);
-  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.5s ease;
+  transition:
+    transform 0.6s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.5s ease;
   box-shadow:
     0 30px 76px rgba(0, 0, 0, 0.56),
     0 6px 20px rgba(0, 0, 0, 0.32);
@@ -338,6 +353,26 @@
   }
 }
 
+@media (max-width: 960px) {
+  .np-content.has-side {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+    gap: 24px;
+    max-width: 100%;
+    padding: 36px 24px 24px;
+  }
+
+  .np-content.has-side .np-player-column {
+    width: 100%;
+    max-width: 420px;
+    gap: 16px;
+  }
+
+  .np-content.has-side .np-cover-frame {
+    width: min(36vh, 32vw, 320px, max(148px, calc(100vh - 360px)));
+    height: min(36vh, 32vw, 320px, max(148px, calc(100vh - 360px)));
+  }
+}
+
 @media (max-width: 880px) {
   .np-content {
     padding: 36px 28px 28px;
@@ -351,6 +386,59 @@
   .np-content.is-centered .np-cover-frame {
     width: min(360px, 42vh, 80vw);
     height: min(360px, 42vh, 80vw);
+  }
+}
+
+@media (max-width: 720px) {
+  .np-content.has-side {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 16px;
+    padding: 44px 20px 18px;
+  }
+
+  .np-content.has-side .np-player-column {
+    max-width: 100%;
+    gap: 12px;
+  }
+
+  .np-content.has-side .np-controls-stage {
+    gap: 12px;
+  }
+
+  .np-content.has-side .np-cover-frame {
+    width: min(160px, 22vh, 42vw);
+    height: min(160px, 22vh, 42vw);
+  }
+}
+
+@media (max-height: 700px) {
+  .np-content.has-side {
+    padding-top: 24px;
+    padding-bottom: 18px;
+  }
+
+  .np-content.has-side .np-player-column {
+    gap: 12px;
+  }
+
+  .np-content.has-side .np-controls-stage {
+    gap: 12px;
+  }
+}
+
+@media (max-height: 580px) {
+  .np-content.has-side {
+    padding-top: 16px;
+    padding-bottom: 12px;
+  }
+
+  .np-content.has-side .np-player-column {
+    gap: 8px;
+  }
+
+  .np-content.has-side .np-controls-stage {
+    gap: 8px;
   }
 }
 
@@ -481,14 +569,18 @@
 }
 
 .np-progress:hover .np-progress-track,
-.np-progress.is-scrubbing .np-progress-track {
+.np-progress.is-scrubbing .np-progress-track,
+.np-progress:focus-visible .np-progress-track {
   height: 8px;
 }
 
 .np-progress-fill {
+  width: 100%;
   height: 100%;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.84);
+  transform-origin: left center;
+  will-change: transform;
 }
 
 .np-time-row {
@@ -534,7 +626,10 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.44);
   cursor: pointer;
-  transition: color 0.14s ease, background-color 0.14s ease, opacity 0.24s ease;
+  transition:
+    color 0.14s ease,
+    background-color 0.14s ease,
+    opacity 0.24s ease;
 }
 
 .np-trans-sub:hover {
@@ -557,7 +652,10 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.86);
   cursor: pointer;
-  transition: transform 0.13s ease, color 0.14s ease, opacity 0.13s ease;
+  transition:
+    transform 0.13s ease,
+    color 0.14s ease,
+    opacity 0.13s ease;
 }
 
 .np-trans-main {
@@ -605,7 +703,9 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.42);
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 /* Zen Idle Mode: gently soften secondary chrome after inactivity so artwork dominates */
@@ -675,6 +775,7 @@
 .np-side-panel {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
   border-radius: 14px;
   background: rgba(12, 12, 16, 0.52);
@@ -686,6 +787,7 @@
 
 .np-side-panel.is-frameless-lyrics {
   border-radius: 0;
+  border: none;
   background: transparent;
   box-shadow: none;
   overflow: visible;
@@ -767,6 +869,10 @@
 
 .np-track-row:hover {
   background: rgba(255, 255, 255, 0.09);
+}
+
+.np-track-row:focus-visible {
+  outline-offset: -2px;
 }
 
 .np-track-row.is-current {

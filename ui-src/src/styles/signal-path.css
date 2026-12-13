@@ -6,10 +6,12 @@
   align-items: center;
   gap: 6px;
   border: none;
-  outline: none;
+  border-radius: 999px;
   background: transparent;
   cursor: pointer;
-  transition: background-color 0.18s ease, color 0.18s ease;
+  transition:
+    background-color 0.18s ease,
+    color 0.18s ease;
 }
 
 .np-signal-trigger:hover,
@@ -18,14 +20,12 @@
   color: #ffffff;
 }
 
-.np-signal-trigger:focus-visible {
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.36);
-}
-
 .np-lossless-glyph {
   flex-shrink: 0;
   color: rgba(255, 255, 255, 0.52);
-  transition: color 0.18s ease, opacity 0.18s ease;
+  transition:
+    color 0.18s ease,
+    opacity 0.18s ease;
 }
 
 .np-lossless-glyph.is-bit-perfect {
@@ -36,7 +36,8 @@
   color: var(--tone-gold);
 }
 
-.np-lossless-glyph.is-os-mixer {
+.np-lossless-glyph.is-os-mixer,
+.np-lossless-glyph.is-bit-truncated {
   color: var(--tone-warn);
 }
 
@@ -83,7 +84,7 @@
 
 .audio-console.is-docked {
   position: relative;
-  z-index: 15;
+  z-index: var(--z-sidebar);
   width: clamp(360px, 24vw, 432px);
   min-width: clamp(360px, 24vw, 432px);
   height: 100%;
@@ -104,7 +105,7 @@
   right: 0;
   bottom: 0;
   width: min(clamp(376px, 25vw, 444px), 100vw);
-  z-index: 45;
+  z-index: var(--z-overlay-console);
   padding-top: var(--titlebar-h);
   background: rgba(8, 9, 13, 0.42);
   box-shadow: -20px 0 56px rgba(0, 0, 0, 0.38);
@@ -221,7 +222,9 @@
   color: rgba(255, 255, 255, 0.48);
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .signal-refresh-btn:hover {
@@ -266,7 +269,8 @@
   color: var(--tone-gold);
 }
 
-.signal-kicker.is-os-mixer {
+.signal-kicker.is-os-mixer,
+.signal-kicker.is-bit-truncated {
   color: var(--tone-warn);
 }
 
@@ -363,7 +367,9 @@
   font-weight: 600;
   text-align: left;
   cursor: pointer;
-  transition: color 0.14s ease, opacity 0.14s ease;
+  transition:
+    color 0.14s ease,
+    opacity 0.14s ease;
 }
 
 .signal-pure-link:hover:not(:disabled) {
@@ -486,10 +492,6 @@
   min-width: 0;
 }
 
-:focus:not(:focus-visible) {
-  outline: none;
-}
-
 .signal-row-label {
   font-size: 13px;
   font-weight: 600;
@@ -560,7 +562,9 @@
 
 .signal-row-chevron {
   color: rgba(255, 255, 255, 0.22);
-  transition: color 0.14s ease, transform 0.14s ease;
+  transition:
+    color 0.14s ease,
+    transform 0.14s ease;
 }
 
 .signal-row.is-interactive:hover .signal-row-chevron {
@@ -679,7 +683,9 @@
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .signal-footer-link.is-right {
@@ -693,7 +699,9 @@
 
 .signal-footer-chevron {
   color: rgba(255, 255, 255, 0.34);
-  transition: transform 0.14s ease, color 0.14s ease;
+  transition:
+    transform 0.14s ease,
+    color 0.14s ease;
 }
 
 .signal-footer-link:hover .signal-footer-chevron {
@@ -904,7 +912,9 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.56);
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .engine-stepper > button:hover {
@@ -958,7 +968,11 @@
   border-radius: 50%;
   background: #2f2f38;
   border: 1px solid rgba(255, 255, 255, 0.22);
-  transition: transform 0.14s ease, background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+  transition:
+    transform 0.14s ease,
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
 }
 
 .engine-scale-stop:hover:not(:disabled) .engine-scale-dot {
@@ -1033,7 +1047,10 @@
   font-size: 10.5px;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    border-color 0.14s ease;
 }
 
 .engine-mini-btn:hover {
@@ -1102,7 +1119,9 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.48);
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .engine-dsp-actions > button:hover:not(:disabled) {
@@ -1132,6 +1151,12 @@
 
 .engine-dsp-search:focus-within {
   border-bottom-color: rgba(255, 255, 255, 0.36);
+}
+
+.engine-dsp-search:has(input:focus-visible) {
+  outline: 2px solid rgba(255, 255, 255, 0.72);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 .engine-dsp-search-icon {
@@ -1211,7 +1236,9 @@
   font-size: 12px;
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .engine-preset-row:hover {
@@ -1329,16 +1356,18 @@
   position: absolute;
   top: 1px;
   bottom: 1px;
+  left: 0;
   width: 1.5px;
   border-radius: 2px;
-  transform: translateX(-50%);
+  transform: translate3d(0, 0, 0) translateX(-50%);
   background: rgba(255, 255, 255, 0.92);
   box-shadow: 0 0 6px rgba(255, 255, 255, 0.45);
   pointer-events: none;
+  will-change: transform;
 }
 
 .wave-playhead.is-gliding {
-  transition: left 168ms linear;
+  transition: transform 168ms linear;
 }
 
 .wave-hover-line {
@@ -1350,13 +1379,39 @@
   pointer-events: none;
 }
 
+.np-progress-fill,
+.pb-progress-fill {
+  width: 100%;
+  transform-origin: left center;
+  will-change: transform;
+}
+
 .np-progress-fill.is-gliding,
 .pb-progress-fill.is-gliding {
-  transition: width 168ms linear;
+  transition: transform 168ms linear;
+}
+
+.pb-progress:focus-visible .pb-progress-track {
+  height: 5px;
+}
+
+.pb-progress-thumb {
+  left: 0;
+  opacity: 0;
+  transform: translate3d(0, -50%, 0) translateX(-50%);
+  transition: opacity 0.12s ease;
+  will-change: transform;
+}
+
+.pb-progress:hover .pb-progress-thumb,
+.pb-progress.is-scrubbing .pb-progress-thumb,
+.pb-progress:focus-visible .pb-progress-thumb {
+  opacity: 1;
+  transform: translate3d(0, -50%, 0) translateX(-50%);
 }
 
 .pb-progress-thumb.is-gliding {
-  transition: left 168ms linear;
+  transition: transform 168ms linear;
 }
 
 .wave-hover-tip {
@@ -1376,4 +1431,3 @@
   pointer-events: none;
   z-index: 12;
 }
-

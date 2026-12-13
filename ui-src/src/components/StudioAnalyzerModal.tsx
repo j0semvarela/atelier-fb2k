@@ -6,6 +6,7 @@ import { useAppActions } from '@/contexts/AppContext';
 import { getModalPortalTarget } from '@/components/ModalShell';
 import { StudioAuditDossier } from '@/components/studio/StudioAuditDossier';
 import { formatSampleRate, trackKey } from '@/utils/format';
+import { useAmbientThumbUrl } from '@/utils/ambientThumb';
 import {
   getCachedHiResAudit,
   runHiResAudit,
@@ -16,6 +17,7 @@ import {
 import {
   AUDIT_RESPONSE_PAD,
   AUDIT_SPEC_PAD,
+  clearAuditDrawCaches,
   drawAuditCanvas,
   type AuditFreqScale,
   type AuditHoverPoint,
@@ -23,6 +25,8 @@ import {
 } from '@/utils/analyzerDraw';
 import { exportAuditReportPng } from '@/utils/auditExport';
 import { readStorage, writeStorage } from '@/utils/storage';
+import { fetchTrackTechInfo } from '@/services/fbActions';
+import { logDiag } from '@/services/diagLog';
 
 interface StudioAnalyzerModalProps {
   isOpen: boolean;
@@ -68,43 +72,67 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
     const hoverRafRef = useRef<number | null>(null);
     const abortRef = useRef<AbortController | null>(null);
     const exportTimerRef = useRef<number | null>(null);
+    const mountedRef = useRef(true);
+    const wasOpenRef = useRef(isOpen);
 
     const track = playback.track;
     const tech = playback.tech;
     const trackKeyStr = track ? trackKey(track) : '';
+    const bgThumbUrl = useAmbientThumbUrl(isOpen ? coverUrl : null);
 
-    // Clear stale audit if playing track changed; restore LRU cache hit immediately when present
+    const trackRef = useRef(track);
+    trackRef.current = track;
+    const techBitDepthRef = useRef<number | undefined>(tech?.bitDepth ?? undefined);
+    techBitDepthRef.current = tech?.bitDepth ?? undefined;
+    const lastTrackKeyRef = useRef<string>(trackKeyStr);
+
+    // Clear stale audit ONLY when the active track actually changes (late tech.bitDepth hydration
+    // must never abort an in-flight Quick or Full Track audit)
     useEffect(() => {
-      if (trackKeyStr !== auditedPathKey) {
-        abortRef.current?.abort();
-        abortRef.current = null;
-        hoverPointRef.current = null;
-        setAuditProgress(null);
-        setAuditMode('quick');
+      if (trackKeyStr === lastTrackKeyRef.current) return;
+      lastTrackKeyRef.current = trackKeyStr;
 
-        const cached = track?.path
-          ? getCachedHiResAudit(track.path, track.subsong ?? 0, 'quick')
-          : null;
-        if (cached) {
-          setAuditReport(cached);
-          setAuditedPathKey(trackKeyStr);
-          setAuditError(null);
+      abortRef.current?.abort();
+      abortRef.current = null;
+      hoverPointRef.current = null;
+      setAuditProgress(null);
+      setAuditMode('quick');
+
+      const curTrack = trackRef.current;
+      const cached = curTrack?.path
+        ? getCachedHiResAudit(
+            curTrack.path,
+            curTrack.subsong ?? 0,
+            'quick',
+            techBitDepthRef.current,
+          )
+        : null;
+      if (cached) {
+        setAuditReport(cached);
+        setAuditedPathKey(trackKeyStr);
+        setAuditError(null);
+        setAuditing(false);
+      } else {
+        setAuditReport(null);
+        setAuditedPathKey('');
+        setAuditError(null);
+        setAuditing(false);
+      }
+    }, [trackKeyStr]);
+
+    useEffect(() => {
+      if (!isOpen) {
+        if (abortRef.current) {
+          abortRef.current.abort();
+          abortRef.current = null;
           setAuditing(false);
-        } else {
-          setAuditReport(null);
-          setAuditError(null);
-          setAuditing(false);
+          setAuditProgress(null);
+        }
+        if (wasOpenRef.current) {
+          clearAuditDrawCaches();
         }
       }
-    }, [trackKeyStr, auditedPathKey, track?.path, track?.subsong]);
-
-    useEffect(() => {
-      if (!isOpen && abortRef.current) {
-        abortRef.current.abort();
-        abortRef.current = null;
-        setAuditing(false);
-        setAuditProgress(null);
-      }
+      wasOpenRef.current = isOpen;
     }, [isOpen]);
 
     // Capture Escape before App's global listener
@@ -147,7 +175,9 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
     }, [specPalette]);
 
     useEffect(() => {
+      mountedRef.current = true;
       return () => {
+        mountedRef.current = false;
         abortRef.current?.abort();
         if (hoverRafRef.current !== null) {
           window.cancelAnimationFrame(hoverRafRef.current);
@@ -156,6 +186,7 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
         if (exportTimerRef.current !== null) {
           window.clearTimeout(exportTimerRef.current);
         }
+        clearAuditDrawCaches();
       };
     }, []);
 
@@ -171,51 +202,65 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
         setAuditProgress(null);
 
         try {
+          let resolvedBitDepth = tech?.bitDepth ?? undefined;
+          let resolvedSampleRate = tech?.sampleRate || track.sampleRate || undefined;
+          let resolvedChannels = tech?.channels || track.channels || undefined;
+          let resolvedCodec = tech?.codec || track.codec || 'AUDIO';
+
+          // Resolve authoritative bitDepth before auditing if track tech metadata is still hydrating
+          if (tech === null) {
+            try {
+              const fetchedTech = await fetchTrackTechInfo(track);
+              if (ctrl.signal.aborted || !mountedRef.current) return;
+              if (fetchedTech) {
+                resolvedBitDepth = fetchedTech.bitDepth ?? undefined;
+                resolvedSampleRate = fetchedTech.sampleRate || resolvedSampleRate;
+                resolvedChannels = fetchedTech.channels || resolvedChannels;
+                resolvedCodec = fetchedTech.codec || resolvedCodec;
+              }
+            } catch (techErr) {
+              logDiag('spectral-audit', 'Pre-audit track metadata probe failed', techErr);
+            }
+          }
+
           const report = await runHiResAudit(
             track.path,
             track.subsong ?? 0,
             playback.duration || track.duration || 120,
-            tech?.codec || track.codec || 'AUDIO',
+            resolvedCodec,
             {
               mode: targetMode,
-              bitDepth: tech?.bitDepth ?? undefined,
-              sampleRate: tech?.sampleRate || track.sampleRate || undefined,
-              channels: tech?.channels || track.channels || undefined,
+              bitDepth: resolvedBitDepth,
+              sampleRate: resolvedSampleRate,
+              channels: resolvedChannels,
               signal: ctrl.signal,
               bypassCache,
               onProgress: (prog) => {
-                if (!ctrl.signal.aborted) {
+                if (!ctrl.signal.aborted && mountedRef.current) {
                   setAuditProgress(prog);
                 }
               },
             },
           );
-          if (!ctrl.signal.aborted) {
+          if (!ctrl.signal.aborted && mountedRef.current) {
             setAuditReport(report);
             setAuditedPathKey(trackKeyStr);
           }
         } catch (err) {
-          if (!ctrl.signal.aborted) {
+          if (!ctrl.signal.aborted && mountedRef.current) {
+            logDiag('spectral-audit', 'Spectral audit failed', err, 'error');
             setAuditError(
               err instanceof Error ? err.message : 'Unable to decode track PCM for spectral audit.',
             );
           }
         } finally {
-          if (!ctrl.signal.aborted) {
+          if (!ctrl.signal.aborted && mountedRef.current) {
             setAuditing(false);
             setAuditProgress(null);
           }
         }
       },
-      [
-        playback.duration,
-        tech?.bitDepth,
-        tech?.channels,
-        tech?.codec,
-        tech?.sampleRate,
-        track,
-        trackKeyStr,
-      ],
+      [playback.duration, tech, track, trackKeyStr],
     );
 
     const handleSwitchAuditMode = useCallback(
@@ -223,7 +268,12 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
         if (!track?.path) return;
         if (nextMode === auditMode && auditReport?.mode === nextMode && !auditing) return;
 
-        const cached = getCachedHiResAudit(track.path, track.subsong ?? 0, nextMode);
+        const cached = getCachedHiResAudit(
+          track.path,
+          track.subsong ?? 0,
+          nextMode,
+          tech?.bitDepth ?? undefined,
+        );
         if (cached) {
           abortRef.current?.abort();
           abortRef.current = null;
@@ -237,7 +287,16 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
         }
         void triggerAudit(nextMode, false);
       },
-      [auditMode, auditReport?.mode, auditing, track?.path, track?.subsong, trackKeyStr, triggerAudit],
+      [
+        auditMode,
+        auditReport?.mode,
+        auditing,
+        tech?.bitDepth,
+        track?.path,
+        track?.subsong,
+        trackKeyStr,
+        triggerAudit,
+      ],
     );
 
     const handleCancelAudit = useCallback(() => {
@@ -264,11 +323,24 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
         !auditError &&
         auditedPathKey !== trackKeyStr
       ) {
+        const cached = getCachedHiResAudit(
+          track.path,
+          track.subsong ?? 0,
+          'quick',
+          tech?.bitDepth ?? undefined,
+        );
+        if (cached) {
+          setAuditReport(cached);
+          setAuditedPathKey(trackKeyStr);
+          return;
+        }
         void triggerAudit('quick', false);
       }
     }, [
       isOpen,
       track?.path,
+      track?.subsong,
+      tech?.bitDepth,
       auditReport,
       auditing,
       auditError,
@@ -350,32 +422,37 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
       .filter(Boolean)
       .join(' · ');
 
-    const handleExportPng = useCallback(async () => {
+    const handleExportPng = useCallback(() => {
       if (!auditReport || exportState === 'saving') return;
       setExportState('saving');
-      try {
-        await exportAuditReportPng({
-          report: auditReport,
-          vizMode: auditVizMode,
-          freqScale,
-          specPalette,
-          title: track?.title || 'Untitled Track',
-          artist: track?.artist || 'Unknown Artist',
-          album: track?.album || undefined,
-          specSummary,
-          coverUrl,
-        });
-        setExportState('saved');
-        if (exportTimerRef.current !== null) window.clearTimeout(exportTimerRef.current);
-        exportTimerRef.current = window.setTimeout(() => {
-          setExportState('idle');
-          exportTimerRef.current = null;
-        }, 1800);
-      } catch (err) {
-        console.warn('[Atelier] Failed to export PNG forensic report:', err);
-        setExportState('idle');
-        showToast('Failed to export PNG report');
-      }
+      void (async () => {
+        try {
+          await exportAuditReportPng({
+            report: auditReport,
+            vizMode: auditVizMode,
+            freqScale,
+            specPalette,
+            title: track?.title || 'Untitled Track',
+            artist: track?.artist || 'Unknown Artist',
+            album: track?.album || undefined,
+            specSummary,
+            coverUrl,
+          });
+          if (!mountedRef.current) return;
+          setExportState('saved');
+          if (exportTimerRef.current !== null) window.clearTimeout(exportTimerRef.current);
+          exportTimerRef.current = window.setTimeout(() => {
+            if (mountedRef.current) setExportState('idle');
+            exportTimerRef.current = null;
+          }, 1800);
+        } catch (err) {
+          logDiag('spectral-audit', 'Failed to export PNG forensic report', err);
+          if (mountedRef.current) {
+            setExportState('idle');
+            showToast('Failed to export PNG report');
+          }
+        }
+      })();
     }, [
       auditReport,
       auditVizMode,
@@ -402,12 +479,13 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
         aria-modal="true"
         aria-label="Spectral Audit"
       >
-        {coverUrl && (
+        {bgThumbUrl && (
           <img
-            src={coverUrl}
+            src={bgThumbUrl}
             alt=""
             aria-hidden="true"
             className="studio-stage-bg-art"
+            decoding="async"
           />
         )}
         <div className="studio-stage-scrim" aria-hidden="true" />
@@ -479,7 +557,7 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
                 onSwitchAuditMode={handleSwitchAuditMode}
                 onCancelAudit={handleCancelAudit}
                 onReaudit={handleRetryOrReaudit}
-                onExportPng={() => void handleExportPng()}
+                onExportPng={handleExportPng}
               />
 
               <section className="studio-viz-stage">
@@ -488,10 +566,10 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
                     <div className="studio-viz-bar">
                       <span className="studio-viz-caption">
                         {auditVizMode === 'response'
-                          ? `Frequency Response · ${freqScale === 'log' ? '20 Hz' : '0'} – ${(auditReport.nyquist / 1000).toFixed(1)} kHz`
+                          ? `Frequency Response · ${freqScale === 'log' ? '20 Hz' : '0'} – ${(auditReport.nyquist / 1000).toFixed(1)} kHz · ${auditReport.fftSize}-pt FFT`
                           : auditReport.mode === 'full' || auditReport.passageCount <= 1
-                            ? 'Time-Frequency Spectrogram · Full Track'
-                            : `Time-Frequency Spectrogram · ${auditReport.passageCount} Passages`}
+                            ? `Time-Frequency Spectrogram · Full Track · ${auditReport.fftSize}-pt`
+                            : `Time-Frequency Spectrogram · ${auditReport.passageCount} Passages · ${auditReport.fftSize}-pt`}
                       </span>
 
                       <div className="studio-viz-controls">
@@ -596,7 +674,7 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
                         <div className="studio-empty-title">Auditing Master Spectrum…</div>
                         <div className="studio-empty-sub">
                           {auditProgress?.stageLabel ||
-                            'Computing stereo 4096-pt Blackman-Harris FFT across 5 balanced passages'}
+                            'Computing adaptive stereo Blackman-Harris FFT across 5 balanced passages'}
                         </div>
                       </>
                     ) : (
