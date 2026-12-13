@@ -5,7 +5,7 @@
   left: 0;
   right: 0;
   bottom: 0;
-  z-index: 45;
+  z-index: var(--z-playerbar);
   height: var(--playerbar-h);
   min-height: var(--playerbar-h);
   margin: 0;
@@ -244,7 +244,7 @@
   position: absolute;
   bottom: calc(100% + 12px);
   right: 0;
-  z-index: 60;
+  z-index: var(--z-popover);
   display: inline-flex;
   align-items: center;
   gap: 9px;
@@ -373,7 +373,7 @@
   border: 1px solid var(--border-floating);
   box-shadow: var(--shadow-popover);
   overflow: hidden;
-  z-index: 100;
+  z-index: var(--z-popover);
   transition: background-color 0.45s ease;
   animation: fadeInFast 0.14s ease;
 }
@@ -926,7 +926,7 @@
   left: 50%;
   bottom: calc(var(--playerbar-offset) + 16px);
   transform: translateX(-50%);
-  z-index: 200;
+  z-index: var(--z-toast);
   padding: 7px 15px;
   border-radius: 9px;
   background: var(--surface-menu);

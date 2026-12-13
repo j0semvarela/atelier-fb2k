@@ -49,6 +49,19 @@
   --titlebar-h: 52px;
   --playerbar-h: 72px;
   --sidebar-w: 256px;
+
+  /* Global z-index layering hierarchy */
+  --z-stage: 1;
+  --z-sidebar: 15;
+  --z-now-playing: 30;
+  --z-overlay-console: 45;
+  --z-playerbar: 45;
+  --z-titlebar: 60;
+  --z-popover: 120;
+  --z-studio: 260;
+  --z-modal: 300;
+  --z-dnd: 400;
+  --z-toast: 500;
 }
 
 *,
@@ -257,7 +270,7 @@ svg {
   top: 0;
   left: 0;
   right: 0;
-  z-index: 60;
+  z-index: var(--z-titlebar);
   height: var(--titlebar-h);
   min-height: var(--titlebar-h);
   display: flex;
@@ -279,7 +292,7 @@ svg {
   top: 0;
   left: 0;
   right: 0;
-  z-index: 60;
+  z-index: var(--z-titlebar);
   padding: 0 12px 0 16px;
   background: transparent;
   backdrop-filter: none;
@@ -508,7 +521,7 @@ svg {
   visibility: visible;
   opacity: 1;
   pointer-events: auto;
-  z-index: 1;
+  z-index: var(--z-stage);
 }
 
 .stage-pane.is-hidden {
@@ -526,7 +539,7 @@ svg {
 .now-playing-overlay {
   position: fixed;
   inset: 0;
-  z-index: 30;
+  z-index: var(--z-now-playing);
   display: flex;
   background: #0c0c0e;
   animation: fadeInFast 0.16s ease;

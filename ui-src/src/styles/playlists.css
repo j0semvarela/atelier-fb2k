@@ -194,7 +194,7 @@
   top: calc(100% + 8px);
   right: 0;
   width: 280px;
-  z-index: 60;
+  z-index: var(--z-popover);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -516,7 +516,7 @@
   top: calc(100% + 8px);
   left: 0;
   min-width: 176px;
-  z-index: 60;
+  z-index: var(--z-popover);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -577,7 +577,7 @@
 
 .pl-track-row {
   display: grid;
-  grid-template-columns: 36px 38px minmax(180px, 1.8fr) minmax(110px, 1.1fr) auto 52px;
+  grid-template-columns: 36px 38px minmax(0, 1.8fr) minmax(0, 1.1fr) auto 52px;
   align-items: center;
   gap: 14px;
   height: 54px;
@@ -590,7 +590,7 @@
 }
 
 .pl-track-row.is-editable {
-  grid-template-columns: 36px 38px minmax(180px, 1.8fr) minmax(100px, 1fr) auto 50px 76px;
+  grid-template-columns: 36px 38px minmax(0, 1.8fr) minmax(0, 1.1fr) auto 50px 76px;
 }
 
 .pl-track-row:hover {

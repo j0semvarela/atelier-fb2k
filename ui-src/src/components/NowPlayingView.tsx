@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import type { Track } from 'foo-webview-sdk';
 import { Disc3, ListMusic, MessageSquareQuote, MoreHorizontal, Star } from 'lucide-react';
 import type { PlaybackHookResult } from '@/hooks/usePlayback';
@@ -36,6 +36,7 @@ interface NowPlayingViewProps {
   cacheVersion: number;
   audioConsoleOpen: boolean;
   onToggleAudioConsole: () => void;
+  onCloseAudioConsole?: () => void;
   outputPopoverRequest: number | null;
   onConsumeOutputPopoverRequest: () => void;
   onNavigateToArtist?: (artistName: string) => void;
@@ -49,6 +50,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
     cacheVersion,
     audioConsoleOpen,
     onToggleAudioConsole,
+    onCloseAudioConsole,
     outputPopoverRequest,
     onConsumeOutputPopoverRequest,
     onNavigateToArtist,
@@ -150,12 +152,42 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
 
     useDismissable(volOpen, volPopoverRef, () => setVolOpen(false));
 
+    const closeAudioConsoleIfOpen = useCallback(() => {
+      if (!audioConsoleOpen) return;
+      if (onCloseAudioConsole) {
+        onCloseAudioConsole();
+      } else {
+        onToggleAudioConsole();
+      }
+    }, [audioConsoleOpen, onCloseAudioConsole, onToggleAudioConsole]);
+
+    const handleToggleVol = () => {
+      const next = !volOpen;
+      if (next) {
+        setOutputOpen(false);
+        closeAudioConsoleIfOpen();
+      }
+      setVolOpen(next);
+    };
+
+    const handleOutputOpenChange = useCallback(
+      (next: boolean) => {
+        if (next) {
+          setVolOpen(false);
+          closeAudioConsoleIfOpen();
+        }
+        setOutputOpen(next);
+      },
+      [closeAudioConsoleIfOpen],
+    );
+
     useEffect(() => {
       if (outputPopoverRequest === null) return;
       setVolOpen(false);
+      closeAudioConsoleIfOpen();
       setOutputOpen(true);
       onConsumeOutputPopoverRequest();
-    }, [outputPopoverRequest, onConsumeOutputPopoverRequest]);
+    }, [outputPopoverRequest, onConsumeOutputPopoverRequest, closeAudioConsoleIfOpen]);
 
     // Show transient Volume HUD pill whenever foobar2000 volume changes (skip initial mount)
     useEffect(() => {
@@ -467,7 +499,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                           type="button"
                           className={`np-util-btn ${volOpen ? 'is-active' : ''}`}
                           onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => setVolOpen((v) => !v)}
+                          onClick={handleToggleVol}
                           title={
                             isBitPerfectVol
                               ? 'Volume: 0.00 dB (Bit-Perfect) · Click or scroll wheel'
@@ -503,7 +535,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                         refreshOutputDevices={refreshOutputDevices}
                         selectOutputDevice={selectOutputDevice}
                         isOpen={outputOpen}
-                        onOpenChange={setOutputOpen}
+                        onOpenChange={handleOutputOpenChange}
                         onToast={onToast}
                       />
 

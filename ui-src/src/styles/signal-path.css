@@ -88,7 +88,7 @@
 
 .audio-console.is-docked {
   position: relative;
-  z-index: 15;
+  z-index: var(--z-sidebar);
   width: clamp(360px, 24vw, 432px);
   min-width: clamp(360px, 24vw, 432px);
   height: 100%;
@@ -109,7 +109,7 @@
   right: 0;
   bottom: 0;
   width: min(clamp(376px, 25vw, 444px), 100vw);
-  z-index: 45;
+  z-index: var(--z-overlay-console);
   padding-top: var(--titlebar-h);
   background: rgba(8, 9, 13, 0.42);
   box-shadow: -20px 0 56px rgba(0, 0, 0, 0.38);

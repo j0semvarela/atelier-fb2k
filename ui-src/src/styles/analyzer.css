@@ -206,7 +206,7 @@
 .studio-stage-overlay {
   position: fixed;
   inset: 0;
-  z-index: 260;
+  z-index: var(--z-studio);
   display: flex;
   justify-content: center;
   background: #07070a;

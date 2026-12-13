@@ -460,6 +460,7 @@ export const App: React.FC = () => {
                   cacheVersion={library.cacheVersion}
                   audioConsoleOpen={audioConsoleOpen}
                   onToggleAudioConsole={handleToggleAudioConsole}
+                  onCloseAudioConsole={handleCloseAudioConsole}
                   outputPopoverRequest={outputPopoverRequest}
                   onConsumeOutputPopoverRequest={handleConsumeOutputPopoverRequest}
                   onNavigateToArtist={handleNavigateToArtist}

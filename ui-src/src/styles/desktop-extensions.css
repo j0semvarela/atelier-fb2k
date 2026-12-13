@@ -349,7 +349,7 @@
   border: 1px solid var(--border-floating);
   box-shadow: var(--shadow-popover);
   overflow: hidden;
-  z-index: 40;
+  z-index: var(--z-popover);
   animation: fadeInFast 0.14s ease;
 }
 
@@ -471,10 +471,6 @@
   grid-template-columns: 38px minmax(0, 1fr) auto auto 52px 34px;
 }
 
-.pl-track-row.is-editable {
-  grid-template-columns: 36px 36px minmax(0, 1.5fr) minmax(0, 1fr) 110px 52px 68px;
-}
-
 .apple-track-stars {
   display: inline-flex;
   align-items: center;
@@ -507,42 +503,6 @@
 
 .row-star-btn.is-filled {
   color: rgba(255, 255, 255, 0.92);
-}
-
-.pl-row-controls {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  opacity: 0;
-  margin-left: 6px;
-  transition: opacity 0.12s ease;
-}
-
-.pl-track-row:hover .pl-row-controls {
-  opacity: 1;
-}
-
-.pl-row-controls button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-
-.pl-row-controls button:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.12);
-  color: #ffffff;
-}
-
-.pl-row-controls button:disabled {
-  opacity: 0.25;
-  cursor: default;
 }
 
 /* ==================== Phase 4: NowPlaying Volume HUD/Popover, Themes, Mini-Player, Settings & Metadata ==================== */
@@ -657,7 +617,7 @@ html.theme-mica .titlebar {
   background: var(--surface-popover);
   border: 1px solid var(--border-floating);
   box-shadow: var(--shadow-popover);
-  z-index: 50;
+  z-index: var(--z-popover);
   transition: background-color 0.45s ease;
   animation: fadeInFast 0.14s ease;
 }

@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { useRef, useState } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -45,7 +47,11 @@ import { ThinSlider } from '@/components/ThinSlider';
 import { AlbumShowcaseCarousel } from '@/components/AlbumShowcaseCarousel';
 import { ModalShell } from '@/components/ModalShell';
 import { Sidebar } from '@/components/Sidebar';
+import { MiniPlayerView } from '@/components/MiniPlayerView';
 import { useGlobalShortcuts } from '@/hooks/useGlobalShortcuts';
+
+const readStyleSheet = (name: string): string =>
+  readFileSync(path.resolve(__dirname, '../styles', name), 'utf8');
 
 function makePlaylist(overrides: Partial<PlaylistInfo> = {}): PlaylistInfo {
   return {
@@ -1013,5 +1019,212 @@ describe('Bloque 5 hardening regressions', () => {
       fireEvent.keyDown(screen.getByTestId('neutral-surface'), { key: ' ', code: 'Space' });
       expect(player.togglePlayPause).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+function parseZTokens(css: string): Map<string, number> {
+  const tokens = new Map<string, number>();
+  const re = /(--z-[a-z-]+)\s*:\s*(\d+)\s*;/g;
+  for (const match of css.matchAll(re)) {
+    tokens.set(match[1], Number(match[2]));
+  }
+  return tokens;
+}
+
+function resolveSelectorZIndex(css: string, selector: string, tokens: Map<string, number>): number {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const ruleRe = new RegExp(`(^|\\n)${escaped}\\s*\\{([^}]*)\\}`, 'm');
+  const match = css.match(ruleRe);
+  expect(match, `Expected CSS rule for ${selector}`).not.toBeNull();
+  const body = match![2];
+  const zMatch = body.match(/z-index\s*:\s*([^;]+);/);
+  expect(zMatch, `Expected z-index declaration in ${selector}`).not.toBeNull();
+  const raw = zMatch![1].trim();
+  const varMatch = raw.match(/^var\((--z-[a-z-]+)\)$/);
+  if (varMatch) {
+    const val = tokens.get(varMatch[1]);
+    expect(val, `Expected token ${varMatch[1]} in base.css`).toBeTypeOf('number');
+    return val!;
+  }
+  return Number(raw);
+}
+
+describe('Bloque 6 CSS architecture & NowPlaying popover stacking regressions', () => {
+  beforeEach(() => {
+    resetMockFbSdk(fbMock);
+    fbMock.isAvailable.mockReturnValue(true);
+    playbackClock.sync({ playing: false, position: 0, duration: 240 });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('closes audioConsoleOpen when opening Volume or Output popovers in NowPlayingView and preserves useDismissable', async () => {
+    const user = userEvent.setup();
+    const onCloseAudioConsole = vi.fn();
+    const player = makePlayer({ track: makeTrack({ title: 'Stacking Track' }) });
+
+    function NowPlayingHarness() {
+      const [consoleOpen, setConsoleOpen] = useState(true);
+      return (
+        <div>
+          <span data-testid="console-state">{consoleOpen ? 'open' : 'closed'}</span>
+          <button type="button" onClick={() => setConsoleOpen(true)}>
+            Reopen Console
+          </button>
+          <NowPlayingView
+            player={player}
+            cacheVersion={0}
+            audioConsoleOpen={consoleOpen}
+            onToggleAudioConsole={() => setConsoleOpen((v) => !v)}
+            onCloseAudioConsole={() => {
+              onCloseAudioConsole();
+              setConsoleOpen(false);
+            }}
+            outputPopoverRequest={null}
+            onConsumeOutputPopoverRequest={vi.fn()}
+          />
+        </div>
+      );
+    }
+
+    const { container } = render(<NowPlayingHarness />);
+    expect(screen.getByTestId('console-state')).toHaveTextContent('open');
+
+    // Opening Volume popover must close AudioConsole
+    await user.click(screen.getByRole('button', { name: 'Volume control' }));
+    expect(container.querySelector('.np-vol-popover')).not.toBeNull();
+    expect(screen.getByTestId('console-state')).toHaveTextContent('closed');
+    expect(onCloseAudioConsole).toHaveBeenCalledTimes(1);
+
+    // Escape dismisses Volume popover via useDismissable
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(container.querySelector('.np-vol-popover')).toBeNull();
+
+    // Reopen AudioConsole, then open Output Device popover -> closes AudioConsole
+    await user.click(screen.getByRole('button', { name: 'Reopen Console' }));
+    expect(screen.getByTestId('console-state')).toHaveTextContent('open');
+
+    await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
+    expect(container.querySelector('.output-popover')).not.toBeNull();
+    expect(screen.getByTestId('console-state')).toHaveTextContent('closed');
+    expect(onCloseAudioConsole).toHaveBeenCalledTimes(2);
+
+    // Escape dismisses Output popover via useDismissable
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(container.querySelector('.output-popover')).toBeNull();
+  });
+
+  it('preserves data-no-drag="true" on .mini-win-actions in MiniPlayerView horizontal and square modes', async () => {
+    const user = userEvent.setup();
+    window.localStorage.removeItem('atelier.miniMode');
+
+    const { container } = render(<MiniPlayerView />);
+    const horizActions = container.querySelector('.mini-win-actions');
+    expect(horizActions).not.toBeNull();
+    expect(horizActions).toHaveAttribute('data-no-drag', 'true');
+
+    await user.click(screen.getByRole('button', { name: 'Toggle Mini Player layout' }));
+    const squareActions = container.querySelector('.mini-win-actions');
+    expect(squareActions).not.toBeNull();
+    expect(squareActions).toHaveAttribute('data-no-drag', 'true');
+  });
+
+  it('defines global --z-* tokens and keeps .toast-pill strictly above modals, studio overlay, lightbox, and DnD overlay', () => {
+    const baseCss = readStyleSheet('base.css');
+    const playerbarCss = readStyleSheet('playerbar.css');
+    const modalsCss = readStyleSheet('modals.css');
+    const lyricsLightboxCss = readStyleSheet('lyrics-lightbox.css');
+    const analyzerCss = readStyleSheet('analyzer.css');
+    const signalPathCss = readStyleSheet('signal-path.css');
+    const libraryCss = readStyleSheet('library.css');
+    const desktopExtensionsCss = readStyleSheet('desktop-extensions.css');
+
+    const tokens = parseZTokens(baseCss);
+    expect(Object.fromEntries(tokens)).toEqual({
+      '--z-stage': 1,
+      '--z-sidebar': 15,
+      '--z-now-playing': 30,
+      '--z-overlay-console': 45,
+      '--z-playerbar': 45,
+      '--z-titlebar': 60,
+      '--z-popover': 120,
+      '--z-studio': 260,
+      '--z-modal': 300,
+      '--z-dnd': 400,
+      '--z-toast': 500,
+    });
+
+    const toastZ = resolveSelectorZIndex(playerbarCss, '.toast-pill', tokens);
+    const dndZ = resolveSelectorZIndex(modalsCss, '.dnd-overlay', tokens);
+    const modalZ = resolveSelectorZIndex(modalsCss, '.modal-backdrop', tokens);
+    const lightboxZ = resolveSelectorZIndex(lyricsLightboxCss, '.lightbox-backdrop', tokens);
+    const studioZ = resolveSelectorZIndex(analyzerCss, '.studio-stage-overlay', tokens);
+    const playerBarZ = resolveSelectorZIndex(playerbarCss, '.player-bar', tokens);
+    const overlayConsoleZ = resolveSelectorZIndex(
+      signalPathCss,
+      '.audio-console.is-overlay',
+      tokens,
+    );
+    const dockedConsoleZ = resolveSelectorZIndex(signalPathCss, '.audio-console.is-docked', tokens);
+    const titlebarZ = resolveSelectorZIndex(baseCss, '.titlebar', tokens);
+    const npOverlayZ = resolveSelectorZIndex(baseCss, '.now-playing-overlay', tokens);
+    const sortMenuZ = resolveSelectorZIndex(libraryCss, '.sort-dropdown-menu', tokens);
+    const viewOptsZ = resolveSelectorZIndex(libraryCss, '.view-options-menu', tokens);
+    const npVolPopZ = resolveSelectorZIndex(desktopExtensionsCss, '.np-vol-popover', tokens);
+
+    expect(toastZ).toBe(500);
+    expect(toastZ).toBeGreaterThan(dndZ);
+    expect(toastZ).toBeGreaterThan(modalZ);
+    expect(toastZ).toBeGreaterThan(lightboxZ);
+    expect(toastZ).toBeGreaterThan(studioZ);
+    expect(playerBarZ).toBe(45);
+    expect(overlayConsoleZ).toBe(45);
+    expect(dockedConsoleZ).toBe(15);
+    expect(titlebarZ).toBe(60);
+    expect(npOverlayZ).toBe(30);
+    expect(sortMenuZ).toBe(120);
+    expect(viewOptsZ).toBe(120);
+    expect(npVolPopZ).toBe(120);
+  });
+
+  it('removes colliding playlist rules from desktop-extensions.css and enforces minmax(0, ...) tracks in playlists.css', () => {
+    const desktopExtensionsCss = readStyleSheet('desktop-extensions.css');
+    const playlistsCss = readStyleSheet('playlists.css');
+
+    expect(desktopExtensionsCss).not.toMatch(/\.pl-track-row\.is-editable\b/);
+    expect(desktopExtensionsCss).not.toMatch(/\.pl-row-controls\b/);
+
+    expect(playlistsCss).toMatch(
+      /\.pl-track-row\s*\{[^}]*grid-template-columns:\s*36px 38px minmax\(0,\s*1\.8fr\) minmax\(0,\s*1\.1fr\) auto 52px;/,
+    );
+    expect(playlistsCss).toMatch(
+      /\.pl-track-row\.is-editable\s*\{[^}]*grid-template-columns:\s*36px 38px minmax\(0,\s*1\.8fr\) minmax\(0,\s*1\.1fr\) auto 50px 76px;/,
+    );
+  });
+
+  it('defines compact MiniPlayer positioning/breakpoints, NowPlaying side-panel responsiveness, and bounded Library popovers', () => {
+    const miniPlayerCss = readStyleSheet('mini-player.css');
+    const nowPlayingCss = readStyleSheet('now-playing.css');
+    const libraryCss = readStyleSheet('library.css');
+
+    expect(miniPlayerCss).toMatch(
+      /\.mini-player-shell\.is-horizontal \.mini-win-actions\s*\{[^}]*position:\s*absolute;[^}]*top:\s*8px;[^}]*right:\s*8px;[^}]*z-index:\s*5;/s,
+    );
+    expect(miniPlayerCss).toContain('@media (max-width: 340px)');
+    expect(miniPlayerCss).toContain('@media (max-width: 280px)');
+    expect(miniPlayerCss).toContain('@media (max-height: 180px)');
+
+    expect(nowPlayingCss).toMatch(/\.np-side-panel\s*\{[^}]*min-width:\s*0;/s);
+    expect(nowPlayingCss).toMatch(/@media \(max-width:\s*960px\)[\s\S]*?\.np-content\.has-side/);
+    expect(nowPlayingCss).toMatch(/@media \(max-width:\s*720px\)[\s\S]*?\.np-content\.has-side/);
+
+    expect(libraryCss).toMatch(
+      /\.sort-dropdown-menu\s*\{[^}]*max-height:\s*calc\(100vh - var\(--playerbar-offset\) - 120px\);[^}]*overflow-y:\s*auto;/s,
+    );
+    expect(libraryCss).toMatch(
+      /\.view-options-menu\s*\{[^}]*max-height:\s*calc\(100vh - var\(--playerbar-offset\) - 120px\);[^}]*overflow-y:\s*auto;/s,
+    );
   });
 });
