@@ -124,16 +124,17 @@ See [CHANGELOG.md](./CHANGELOG.md) for the complete version history.
 
 ## Installation
 
-### Option A — Double-Click Installer (Recommended, No Node.js required)
+### Option A — Double-Click Graphical Installer (Recommended, No Node.js required)
 
 1. Download the latest **`atelier-ui.zip`** from [**GitHub Releases**](https://github.com/j0semvarela/atelier-fb2k/releases/latest) and extract it to a temporary folder.
-2. Double-click **`Install.cmd`** (no PowerShell commands or `ExecutionPolicy` prompts required):
-   - Automatically detects a standard `%APPDATA%\foobar2000-v2` install, or opens a Windows folder picker so you can select your **portable** foobar2000 folder with the mouse.
-   - If `foo_ui_webview2` is not yet installed, shows the download link and optionally lets you pick your downloaded `.fb2k-component` file so foobar2000 installs it directly.
+2. Double-click **`Install.cmd`** — opens the native dark **Atelier Installer** window directly (no black console window or `ExecutionPolicy` prompts):
+   - **Auto-detection & native picker:** automatically pre-fills a standard `%APPDATA%\foobar2000-v2` installation, or click **Browse...** to locate `foobar2000.exe` (for portable installs) or **Folder...** to choose a profile directory directly.
+   - **Live status preview:** immediately displays whether the target is Portable or Standard (and verifies 64-bit x64), whether `foo_ui_webview2` is already installed, and which theme slot will be used.
+   - **Automatic `foo_ui_webview2` installation:** if `foo_ui_webview2` is missing, the installer can automatically download and extract the latest official `.fb2k-component` from GitHub Releases directly into `<profile>\user-components-x64\foo_ui_webview2\` (or click **Use local .fb2k-component...** to extract an offline copy).
    - **Smart theme slot detection:** installs into `default` on fresh setups so foobar2000 launches straight into Atelier once *WebView2 UI* is enabled. If you already have another theme in `default`, your existing `default` folder is left untouched and Atelier installs into `atelier`.
-3. Activate Atelier in foobar2000:
-   - Open **Preferences (`Ctrl + P`) → Display → User Interface Module** and select **WebView2 UI**, then restart foobar2000.
-   - If you already had another theme in `default` (so Atelier installed into `atelier`), press **`Ctrl + P` → Display → WebView2 UI** and select **`atelier`**, then press `F5` (or restart).
+3. Click **Launch foobar2000** (when available) and activate Atelier:
+   - Choose **WebView2 UI** when foobar2000 prompts (or open **Preferences (`Ctrl + P`) → Display → User Interface Module → WebView2 UI**).
+   - If you already had another theme in `default` (so Atelier installed into `atelier`), press **`Ctrl + P` → Display → WebView2 UI** and select **`atelier`**.
 
 ### Option B — Pure Theme `.zip` (Manual / Drag-and-Drop, No Scripts)
 
@@ -149,11 +150,13 @@ If you prefer not to run any installer script:
 git clone https://github.com/j0semvarela/atelier-fb2k.git
 cd atelier-fb2k
 
-# Interactive double-click launcher (also works from terminal)
+# Launch native dark WPF installer (double-click or run with no arguments)
 .\Install.cmd
 
-# Or unattended CLI install (portable or explicit theme folder)
+# Or unattended CLI install (portable, explicit theme, or automated foo_ui_webview2 install)
 powershell -ExecutionPolicy Bypass -File .\Install.ps1 -TargetDir "D:\Portable\foobar2000"
+powershell -ExecutionPolicy Bypass -File .\Install.ps1 -TargetDir "D:\Portable\foobar2000" -InstallWebView2
+powershell -ExecutionPolicy Bypass -File .\Install.ps1 -TargetDir "D:\Portable\foobar2000" -ComponentPath "C:\Downloads\foo_ui_webview2.fb2k-component"
 powershell -ExecutionPolicy Bypass -File .\Install.ps1 -TargetDir "$env:APPDATA\foobar2000-v2" -ThemeName "atelier"
 ```
 
@@ -212,8 +215,10 @@ ui-src/
     utils/            # Pure DSP primitives, forensic audit core & Web Worker, GPU ambient thumb cache, Canvas 2D & PNG export
     __tests__/        # Vitest + Testing Library (RTL, jest-dom, user-event) suites covering pure DSP, hooks, Hook↔UI integration & critical components with per-file V8 coverage thresholds
 Build_UI.ps1          # Local dev, CI build & pure theme .zip packager
-Install.cmd           # Double-click Windows installer launcher (invokes Install.ps1 -Interactive)
-Install.ps1           # Hardened atomic installer for standard & portable foobar2000 (PS 5.1 & PS 7)
+Install.cmd           # Double-click Windows launcher (opens dark WPF GUI with no console window; passes CLI args through)
+Install.ps1           # Hardened atomic installer & real foo_ui_webview2 x64 extractor (PS 5.1 & PS 7)
+scripts/
+  InstallGui.ps1      # Native dark WPF installer UI (HiDPI-clean, non-blocking background runspace)
 ```
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for architecture rules, coding standards, and PR guidelines.
@@ -235,5 +240,5 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for architecture rules, coding standard
 - **Security**: See [SECURITY.md](./SECURITY.md) for supported versions and responsible vulnerability reporting.
 - **Independence**: Atelier is an independent open-source interface. It is **not affiliated with, endorsed by, or sponsored by** foobar2000 / Peter Pawłowski or any third-party audio hardware or software vendor.
 - **No Proprietary Redistribution**: This repository contains **source code only** and does **not** redistribute foobar2000 binaries, third-party encoders, or proprietary DLLs.
-- **Privacy & Network**: Atelier runs **100% locally and offline** by default, communicating only with your local foobar2000 process via `foo_ui_webview2`. The sole optional external request is synced lyrics lookup against [LRCLIB](https://lrclib.net), triggered strictly on demand when you manually click the online lookup button inside the Lyrics panel (`SyncedLyricsPanel`; sends track title, artist, album, and duration only).
+- **Privacy & Network**: Atelier runs **100% locally and offline** by default, communicating only with your local foobar2000 process via `foo_ui_webview2`. Optional external requests occur strictly under explicit user action: downloading `foo_ui_webview2` from official GitHub Releases during installation (opt-in via the installer checkbox or `-InstallWebView2`), and on-demand synced lyrics lookup against [LRCLIB](https://lrclib.net) when you manually click the online lookup button inside the Lyrics panel (`SyncedLyricsPanel`; sends track title, artist, album, and duration only).
 - **Powered by**: [`foo_ui_webview2` / `foo-webview-sdk`](https://github.com/NereaFantasia/foo_ui_webview2) (MIT), React (MIT), TanStack Virtual (MIT), Lucide Icons (ISC), and optional lyrics lookup via [LRCLIB](https://lrclib.net).

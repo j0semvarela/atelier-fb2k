@@ -64,12 +64,16 @@ jobs:
           if (Test-Path release-pkg) { Remove-Item -Recurse -Force release-pkg }
           if (Test-Path atelier-ui.zip) { Remove-Item -Force atelier-ui.zip }
           New-Item -ItemType Directory -Force -Path release-pkg | Out-Null
+          New-Item -ItemType Directory -Force -Path release-pkg/scripts | Out-Null
           Copy-Item -Force ui-src/dist/index.html release-pkg/index.html
           Copy-Item -Recurse -Force ui-src/dist/assets release-pkg/assets
           Copy-Item -Force Install.cmd release-pkg/Install.cmd
           Copy-Item -Force Install.ps1 release-pkg/Install.ps1
+          Copy-Item -Force scripts/InstallGui.ps1 release-pkg/scripts/InstallGui.ps1
           Copy-Item -Force LICENSE release-pkg/LICENSE
           Copy-Item -Force docs/RELEASE_INSTALL.md release-pkg/INSTALL.md
+          $pkgMeta = Get-Content -Raw ui-src/package.json | ConvertFrom-Json
+          @{ name = [string]$pkgMeta.name; version = [string]$pkgMeta.version } | ConvertTo-Json | Set-Content -LiteralPath release-pkg/atelier-meta.json -Encoding UTF8
           Compress-Archive -Path release-pkg/* -DestinationPath atelier-ui.zip -Force
 
       - name: Verify zero broken relative links in release-pkg
@@ -219,14 +223,16 @@ jobs:
             powershell -NoProfile -ExecutionPolicy Bypass -File $buildScript -ThemeName 'CON'
             if ($LASTEXITCODE -eq 0) { throw 'Case 9c failed: Build_UI.ps1 accepted reserved -ThemeName CON' }
 
-            # 10. Non-interactive guard: -Interactive combined with -TargetDir or -NonInteractive never blocks (and Install.cmd passes through)
+            # 10. Non-interactive guard: -Interactive / -Gui combined with -TargetDir or -NonInteractive never blocks (and Install.cmd passes through)
             powershell -NoProfile -ExecutionPolicy Bypass -File $pkgInstall -Interactive -NonInteractive -TargetDir $virginPortable -UsePrebuilt
             if ($LASTEXITCODE -ne 0) { throw "Case 10a failed: -Interactive -NonInteractive -TargetDir exited $LASTEXITCODE" }
+            powershell -NoProfile -ExecutionPolicy Bypass -File $pkgInstall -Gui -NonInteractive -TargetDir $virginPortable -UsePrebuilt
+            if ($LASTEXITCODE -ne 0) { throw "Case 10b failed: -Gui -NonInteractive -TargetDir exited $LASTEXITCODE" }
             $pkgCmd = (Resolve-Path 'release-pkg/Install.cmd').Path
             & $pkgCmd -TargetDir $virginPortable -ThemeName 'cmd-smoke' -UsePrebuilt
-            if ($LASTEXITCODE -ne 0) { throw "Case 10b failed: Install.cmd unattended pass-through exited $LASTEXITCODE" }
+            if ($LASTEXITCODE -ne 0) { throw "Case 10c failed: Install.cmd unattended pass-through exited $LASTEXITCODE" }
             if (-not (Test-Path -LiteralPath (Join-Path $virginPortable 'profile\webview-ui\cmd-smoke\index.html') -PathType Leaf)) {
-              throw 'Case 10b failed: index.html missing after Install.cmd run'
+              throw 'Case 10c failed: index.html missing after Install.cmd run'
             }
 
             # 11. Build_UI.ps1 -PackageZip generates dist-release/atelier-v<version>-theme.zip with index.html and assets/ at root
@@ -255,6 +261,110 @@ jobs:
             if ($unexpectedEntries.Count -gt 0) {
               throw ("Case 11 failed: unexpected root entries in pure theme zip: " + ($unexpectedEntries -join ', '))
             }
+
+            # 12. PowerShell 5.1 AST parse check + release-pkg GUI files + Install-WebView2Component smoke tests (x64/, root, x86 rejection, atomic rollback)
+            if (-not (Test-Path -LiteralPath 'release-pkg/scripts/InstallGui.ps1' -PathType Leaf)) {
+              throw 'Case 12 failed: release-pkg/scripts/InstallGui.ps1 missing'
+            }
+            if (-not (Test-Path -LiteralPath 'release-pkg/atelier-meta.json' -PathType Leaf)) {
+              throw 'Case 12 failed: release-pkg/atelier-meta.json missing'
+            }
+            powershell -NoProfile -ExecutionPolicy Bypass -Command "
+              foreach (`$f in @('Install.ps1', 'scripts/InstallGui.ps1', 'Build_UI.ps1')) {
+                `$tokens = `$null; `$errors = `$null
+                [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path `$f).Path, [ref]`$tokens, [ref]`$errors)
+                if (`$errors -and `$errors.Count -gt 0) {
+                  throw ('PS 5.1 parse error in ' + `$f + ': ' + (`$errors | Out-String))
+                }
+              }
+            "
+            if ($LASTEXITCODE -ne 0) { throw 'Case 12 failed: Windows PowerShell 5.1 AST parse check failed' }
+
+            function New-MinimalPeStub {
+              param([string]$OutPath, [uint16]$Machine)
+              $bytes = New-Object byte[] 128
+              $bytes[0] = 0x4D; $bytes[1] = 0x5A # MZ
+              $bytes[0x3C] = 0x40                # e_lfanew = 0x40
+              $bytes[0x40] = 0x50; $bytes[0x41] = 0x45; $bytes[0x42] = 0x00; $bytes[0x43] = 0x00 # PE\0\0
+              $mBytes = [System.BitConverter]::GetBytes($Machine)
+              $bytes[0x44] = $mBytes[0]; $bytes[0x45] = $mBytes[1]
+              [System.IO.File]::WriteAllBytes($OutPath, $bytes)
+            }
+
+            # 12a. Synthetic .fb2k-component with x64/foo_ui_webview2.dll (plus decoy root DLL)
+            $compSrcX64 = Join-Path $smokeRoot 'comp-src-x64'
+            New-Item -ItemType Directory -Force -Path (Join-Path $compSrcX64 'x64') | Out-Null
+            Set-Content -LiteralPath (Join-Path $compSrcX64 'foo_ui_webview2.dll') -Value 'decoy-x86-root' -NoNewline
+            Set-Content -LiteralPath (Join-Path $compSrcX64 'x64\foo_ui_webview2.dll') -Value 'payload-x64-dll' -NoNewline
+            Set-Content -LiteralPath (Join-Path $compSrcX64 'x64\WebView2Loader.dll') -Value 'loader-x64' -NoNewline
+            $compZipX64 = Join-Path $smokeRoot 'foo_ui_webview2-x64.fb2k-component'
+            [System.IO.Compression.ZipFile]::CreateFromDirectory($compSrcX64, $compZipX64)
+
+            $portableX64 = Join-Path $smokeRoot 'portable-wv2-x64'
+            New-Item -ItemType Directory -Force -Path $portableX64 | Out-Null
+            New-MinimalPeStub -OutPath (Join-Path $portableX64 'foobar2000.exe') -Machine 0x8664
+            Set-Content -LiteralPath (Join-Path $portableX64 'portable_mode_enabled') -Value ''
+
+            powershell -NoProfile -ExecutionPolicy Bypass -File $pkgInstall -TargetDir $portableX64 -ComponentPath $compZipX64 -UsePrebuilt
+            if ($LASTEXITCODE -ne 0) { throw "Case 12a failed: x64 .fb2k-component install exited $LASTEXITCODE" }
+            $installedDllX64 = Join-Path $portableX64 'profile\user-components-x64\foo_ui_webview2\foo_ui_webview2.dll'
+            if (-not (Test-Path -LiteralPath $installedDllX64 -PathType Leaf)) {
+              throw 'Case 12a failed: foo_ui_webview2.dll missing in profile\user-components-x64\foo_ui_webview2'
+            }
+            if ((Get-Content -LiteralPath $installedDllX64 -Raw) -ne 'payload-x64-dll') {
+              throw 'Case 12a failed: extracted DLL did not come from x64/ subdirectory'
+            }
+            if (-not (Test-Path -LiteralPath (Join-Path $portableX64 'profile\user-components-x64\foo_ui_webview2\WebView2Loader.dll') -PathType Leaf)) {
+              throw 'Case 12a failed: companion x64\WebView2Loader.dll was not extracted'
+            }
+            $leakedComp = Get-ChildItem -LiteralPath (Join-Path $portableX64 'profile\user-components-x64') -Force | Where-Object { $_.Name -like '.foo_ui_webview2.*' }
+            if ($leakedComp) { throw 'Case 12a failed: staging/backup dirs leaked in user-components-x64' }
+
+            # 12b. Synthetic .fb2k-component with root foo_ui_webview2.dll
+            $compSrcRoot = Join-Path $smokeRoot 'comp-src-root'
+            New-Item -ItemType Directory -Force -Path $compSrcRoot | Out-Null
+            Set-Content -LiteralPath (Join-Path $compSrcRoot 'foo_ui_webview2.dll') -Value 'payload-root-dll' -NoNewline
+            $compZipRoot = Join-Path $smokeRoot 'foo_ui_webview2-root.fb2k-component'
+            [System.IO.Compression.ZipFile]::CreateFromDirectory($compSrcRoot, $compZipRoot)
+
+            $portableRootComp = Join-Path $smokeRoot 'portable-wv2-root'
+            New-Item -ItemType Directory -Force -Path $portableRootComp | Out-Null
+            New-MinimalPeStub -OutPath (Join-Path $portableRootComp 'foobar2000.exe') -Machine 0x8664
+            Set-Content -LiteralPath (Join-Path $portableRootComp 'portable_mode_enabled') -Value ''
+
+            powershell -NoProfile -ExecutionPolicy Bypass -File $pkgInstall -TargetDir $portableRootComp -ComponentPath $compZipRoot -UsePrebuilt
+            if ($LASTEXITCODE -ne 0) { throw "Case 12b failed: root .fb2k-component install exited $LASTEXITCODE" }
+            $installedDllRoot = Join-Path $portableRootComp 'profile\user-components-x64\foo_ui_webview2\foo_ui_webview2.dll'
+            if ((Get-Content -LiteralPath $installedDllRoot -Raw) -ne 'payload-root-dll') {
+              throw 'Case 12b failed: root foo_ui_webview2.dll was not extracted properly'
+            }
+
+            # 12c. 32-bit foobar2000.exe (PE Machine 0x014C) rejected cleanly
+            $portableX86 = Join-Path $smokeRoot 'portable-wv2-x86'
+            New-Item -ItemType Directory -Force -Path $portableX86 | Out-Null
+            New-MinimalPeStub -OutPath (Join-Path $portableX86 'foobar2000.exe') -Machine 0x014C
+            Set-Content -LiteralPath (Join-Path $portableX86 'portable_mode_enabled') -Value ''
+
+            powershell -NoProfile -ExecutionPolicy Bypass -File $pkgInstall -TargetDir $portableX86 -ComponentPath $compZipX64 -UsePrebuilt
+            if ($LASTEXITCODE -eq 0) { throw 'Case 12c failed: 32-bit foobar2000.exe was not rejected' }
+            if (Test-Path -LiteralPath (Join-Path $portableX86 'profile\user-components-x64\foo_ui_webview2\foo_ui_webview2.dll')) {
+              throw 'Case 12c failed: component was extracted into a 32-bit foobar2000 target'
+            }
+
+            # 12d. Invalid .fb2k-component preserves existing installed component atomically
+            $compSrcInvalid = Join-Path $smokeRoot 'comp-src-invalid'
+            New-Item -ItemType Directory -Force -Path $compSrcInvalid | Out-Null
+            Set-Content -LiteralPath (Join-Path $compSrcInvalid 'unrelated.txt') -Value 'nope'
+            $compZipInvalid = Join-Path $smokeRoot 'invalid.fb2k-component'
+            [System.IO.Compression.ZipFile]::CreateFromDirectory($compSrcInvalid, $compZipInvalid)
+
+            powershell -NoProfile -ExecutionPolicy Bypass -File $pkgInstall -TargetDir $portableX64 -ComponentPath $compZipInvalid -UsePrebuilt
+            if ($LASTEXITCODE -eq 0) { throw 'Case 12d failed: invalid .fb2k-component unexpectedly succeeded' }
+            if ((Get-Content -LiteralPath $installedDllX64 -Raw) -ne 'payload-x64-dll') {
+              throw 'Case 12d failed: existing foo_ui_webview2.dll was not preserved after invalid archive'
+            }
+            $leakedAfterInvalid = Get-ChildItem -LiteralPath (Join-Path $portableX64 'profile\user-components-x64') -Force | Where-Object { $_.Name -like '.foo_ui_webview2.*' }
+            if ($leakedAfterInvalid) { throw 'Case 12d failed: staging/backup dirs leaked after failed component install' }
 
             Write-Host 'All PowerShell smoke tests passed!'
           } finally {
