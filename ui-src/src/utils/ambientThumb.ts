@@ -7,6 +7,8 @@ export interface AmbientThumbInfo {
 }
 
 const AMBIENT_THUMB_SIZE = 96;
+const AMBIENT_DOWNSAMPLE_SIZE = 24;
+const AMBIENT_OVERSCAN = 12;
 const MAX_AMBIENT_CACHE = 60;
 
 const ambientThumbCache = new Map<string, AmbientThumbInfo>();
@@ -130,8 +132,49 @@ export function buildAmbientThumb(src: string): Promise<AmbientThumbInfo | null>
             count++;
           }
 
+          // Pre-blur pass AFTER luminance/saturation sampling: bicubic downsample + overscan
+          // draw (-12, -12, 120, 120) prevents dark edge vignettes while allowing CSS background
+          // blur radii to drop to 18px–24px (~16× lower Skia GPU cost).
+          let outputCanvas = canvas;
+          const smallCanvas = document.createElement('canvas');
+          smallCanvas.width = AMBIENT_DOWNSAMPLE_SIZE;
+          smallCanvas.height = AMBIENT_DOWNSAMPLE_SIZE;
+          const smallCtx = smallCanvas.getContext('2d');
+          const blurCanvas = document.createElement('canvas');
+          blurCanvas.width = AMBIENT_THUMB_SIZE;
+          blurCanvas.height = AMBIENT_THUMB_SIZE;
+          const blurCtx = blurCanvas.getContext('2d');
+
+          if (smallCtx && blurCtx) {
+            smallCtx.imageSmoothingEnabled = true;
+            smallCtx.imageSmoothingQuality = 'high';
+            smallCtx.drawImage(canvas, 0, 0, AMBIENT_DOWNSAMPLE_SIZE, AMBIENT_DOWNSAMPLE_SIZE);
+
+            blurCtx.imageSmoothingEnabled = true;
+            blurCtx.imageSmoothingQuality = 'high';
+            try {
+              blurCtx.filter = 'blur(4px)';
+            } catch {
+              // Ignore environments without CanvasRenderingContext2D.filter
+            }
+            const overscanSize = AMBIENT_THUMB_SIZE + AMBIENT_OVERSCAN * 2;
+            blurCtx.drawImage(
+              smallCanvas,
+              -AMBIENT_OVERSCAN,
+              -AMBIENT_OVERSCAN,
+              overscanSize,
+              overscanSize,
+            );
+            try {
+              blurCtx.filter = 'none';
+            } catch {
+              // Ignore environments without CanvasRenderingContext2D.filter
+            }
+            outputCanvas = blurCanvas;
+          }
+
           const info: AmbientThumbInfo = {
-            dataUrl: canvas.toDataURL('image/jpeg', 0.84),
+            dataUrl: outputCanvas.toDataURL('image/jpeg', 0.84),
             luminance: count > 0 ? lumSum / count : 0.35,
             saturation: count > 0 ? satSum / count : 0.3,
           };

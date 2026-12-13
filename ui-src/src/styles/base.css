@@ -62,6 +62,9 @@
   --z-modal: 300;
   --z-dnd: 400;
   --z-toast: 500;
+
+  /* Lightweight 32x32 monochrome raster film-grain tile */
+  --grain-tile: url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAQAAADZc7J/AAAFV0lEQVR42h2Vf0Qc/h/HH5JJMnMyJzM5SZIkM0kySZIkmZNMkpnJJJMkJ5NMkkkmySRJJmfOSTJJTk5OMkmSnK+POZOZJElOj2/154u3l5fnj8cbxwwySIwiem0yYDu1lNJpFwE+2s1jG61kyFzOhIQX/mOABaYo8Jxy6CbBRzqMs8g8Ty0zz3F/W+iFm1RY6ClDjvKaHNP0uMawkGHOZZ+zDoW0uk01zWbdsoBao2b84pV95HjqNEnreM0Gl/6xgDeEiTvNFlGXyMMURVwyxV/C9puxkVeWGPadbcR5xBxxnnnjDkn2WSXAvPsG/Wk9z+4vqLDFBF0Mc8Qn1yi225QvmbbYSYdN8M8J+t2wgFaD/qaUTTvY55gdZjHJsgvGjNBAiClxyZQf3TXDuH1eOu4MQXsZJuoGWY49tpi2O82KiEHkTsYGK831pb2ek6KVUQbcY58KV/xIm6e00GUDJXwjYIQz1zyjhayb+Iww7eAJQVNusEsdLb5ljAwHHvLc7y6ZwxlRcnzigI+8Zox9J+j0BSbN8y3r3hvUaKkZ87l/NGk916xYQIQhziiyh6hDjpA17SsnaDbBNZTw3RdGXDLrrp02mXCZUn5SY4oZiu2l288U0G+vzzmk2WlvnXed/XsXnvmK58Rso8231jjBHgFGjPmeGq4dZppFDqjhvV/tMMkMCR8Zd5BGQjDIjLPUuWMLAe8j206Ft8z5ml3/cuYJ3fxymnbrLDPuEGMEqGaGS99BmD6KSJtrgnYGreGjxUZoZM16V0ib5jWPLOadM44ybBU/6HeSMC1EIckUNRS4To9HNPOCI3P9RLfzhBy3iiYOrPeGHhopAG8sNsgvY9ZSAgtUuWDQSh4zwY3TBCymwjUuuKCLfJqtI88GZ016Q64NbviPdvq8IQdmmGLPVd8T8ytbfLbZQYasAZcoNMwxq/ZRSwW91DrlCFFe0n3Xj0Y/cXf2rj99Yi7lPjHPVTrs94aMbSyRw4rvWDRELjukbSfE/+h31WZvbfUC9sg3RY5tVrjlT+Zc9D9qCNjLU6LsUUXnXSNy2eXMHjuMO0KVE8T5RSe2O8scc6QYs+MuUCFXzCfkuRUeWWI91TwjjzduGmKUObccodpL/vOSOnxqjlmnWWGUWRscsI0hZs015AL3YDmymg+ss00p11RTxgwT1HHICMf4jX3DZslzmAETnHPggH/csJlersxjiT9MWeC9VgGivHeGQo9pcsPP+Jy0cca95ZR9RykkyAEZ6w3dSTduI0VEHmJzP0e8dtlpp2h21ocgZT2i1VKzHtLFK59YTA83TJmwy1KXvXHvgUoD9phv2mUmuKSPc0JUQhnLLNrNIQscOUuzE1yZc1fZbbs5sYVjo07TypjLBm2z3W2W2TCfLLcQo8ZKk3zhxIwn1ntokC6/W2c1Xx3lijWqzFDLJU/vGrjEBo33qOXAdWwl6SU/7HzAdqWV1Jp+gFmaJpeNs8Wuv43wz1lGTPqVFWNUOEkTEaj20EtSnDtqKfnsk/bINcOUmyLmJ0eY54hx59h3w8r7tVy7whcK3YMb6ijz6u6rmnKMeUtpfjDxhBIyRulkkRSb9Pn4rkBnhOi0njK26fPCGGywTauvzbPPBBNcs8CK34B9W00aMOYHfvObFl7wyL++8LujbjNOsSUYcBx8S4HvnfEPmKWIJXZ4S5EDVHBEiiD/7LbUSQZs5KULBPhFq6dw7aELjHNl1kkb7LKfblsI+4FlNknTZ7klZIjaShu/qPPScnZs5AerkMcnytih1jorKHfGFc4897ERc+myx6RN9DPqoHFLDfPGU36YoJwRT/4PqKPm7bKZlhsAAAAASUVORK5CYII=');
 }
 
 *,
@@ -101,13 +104,13 @@ select {
   color: inherit;
 }
 
-button {
+:focus:not(:focus-visible) {
   outline: none;
 }
 
-button:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.28);
+:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.72);
+  outline-offset: 2px;
 }
 
 svg {
@@ -164,12 +167,10 @@ svg {
   width: 136%;
   height: 136%;
   object-fit: cover;
-  filter: blur(92px) saturate(1.68) brightness(0.48);
+  filter: blur(24px) saturate(1.68) brightness(0.48);
   opacity: 0.46;
   transform: scale(1.04);
-  transition:
-    opacity 0.85s ease,
-    filter 0.85s ease;
+  transition: opacity 0.85s ease;
   animation: appAmbientIn 0.72s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
@@ -183,7 +184,7 @@ svg {
 }
 
 .app-ambient-backdrop.is-album-rich .app-ambient-art {
-  filter: blur(78px) saturate(1.7) brightness(0.48);
+  filter: blur(22px) saturate(1.7) brightness(0.48);
   opacity: 0.54;
   animation: appAmbientRichIn 0.72s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -227,9 +228,9 @@ svg {
   position: absolute;
   inset: 0;
   opacity: 0.026;
-  mix-blend-mode: overlay;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  background-size: 160px 160px;
+  mix-blend-mode: normal;
+  background-image: var(--grain-tile);
+  background-size: 64px 64px;
 }
 
 /* Full-window seamless album color canvas fallback when viewing an album */
@@ -331,6 +332,12 @@ svg {
   opacity: 0;
   transform: translateY(-10px);
   pointer-events: none;
+}
+
+.app-shell.is-now-playing .titlebar.is-auto-hidden:focus-within {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
 }
 
 .titlebar-left {
@@ -531,6 +538,13 @@ svg {
   z-index: 0;
 }
 
+.stage-pane.is-hidden *,
+.stage-pane.is-hidden *::before,
+.stage-pane.is-hidden *::after {
+  animation-play-state: paused !important;
+  will-change: auto !important;
+}
+
 .stage-pane-overlay {
   z-index: 5 !important;
   background: transparent;
@@ -643,4 +657,22 @@ svg {
 
 .error-boundary-btn.is-primary:hover {
   background: rgba(255, 255, 255, 0.9);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .np-art-backdrop.is-curr,
+  .np-orb,
+  .eq-bars i,
+  .spin-icon {
+    animation: none !important;
+  }
 }

@@ -114,7 +114,7 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = React.memo(
     const [peaks, setPeaks] = useState<number[] | null>(() =>
       getCachedWaveform(trackPath, trackSubsong),
     );
-    const [canvasWidth, setCanvasWidth] = useState(0);
+    const [trackWidth, setTrackWidth] = useState(0);
 
     const progressRef = useRef<HTMLDivElement>(null);
     const baseCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -169,30 +169,32 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = React.memo(
       };
     }, [isWaveMode, trackPath, trackSubsong]);
 
-    // Track exact container pixel width for HiDPI canvas rendering
+    // Track exact container pixel width in BOTH minimal and waveform modes
+    // (drives HiDPI waveform canvas rendering and GPU translate3d playhead/thumb offsets)
     useEffect(() => {
       const el = progressRef.current;
-      if (!el || !isWaveMode) return;
+      if (!el) return;
       const update = () => {
-        const w = Math.floor(el.clientWidth);
-        if (w > 0) setCanvasWidth((prev) => (prev === w ? prev : w));
+        const w = Math.floor(el.clientWidth || el.getBoundingClientRect().width);
+        if (w > 0) setTrackWidth((prev) => (prev === w ? prev : w));
       };
       update();
+      if (typeof ResizeObserver === 'undefined') return;
       const ro = new ResizeObserver(update);
       ro.observe(el);
       return () => ro.disconnect();
-    }, [isWaveMode, hasWaveform]);
+    }, [variant, isWaveMode, hasWaveform]);
 
     // Paint static base & played silhouette canvases ONCE when track or width changes
     useEffect(() => {
-      if (!hasWaveform || !peaks || canvasWidth <= 0) return;
+      if (!hasWaveform || !peaks || trackWidth <= 0) return;
       if (baseCanvasRef.current) {
-        paintSilhouetteCanvas(baseCanvasRef.current, peaks, canvasWidth, canvasHeight, 'base');
+        paintSilhouetteCanvas(baseCanvasRef.current, peaks, trackWidth, canvasHeight, 'base');
       }
       if (playedCanvasRef.current) {
-        paintSilhouetteCanvas(playedCanvasRef.current, peaks, canvasWidth, canvasHeight, 'played');
+        paintSilhouetteCanvas(playedCanvasRef.current, peaks, trackWidth, canvasHeight, 'played');
       }
-    }, [hasWaveform, peaks, canvasWidth, canvasHeight]);
+    }, [hasWaveform, peaks, trackWidth, canvasHeight]);
 
     const duration = clockDuration || fallbackDuration || 0;
     const displayPos = isScrubbing ? scrubPos : position;
@@ -313,7 +315,13 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = React.memo(
         {duration > 0 && (
           <span
             className={`wave-playhead ${shouldGlide ? 'is-gliding' : ''}`}
-            style={{ left: `${progressPct.toFixed(3)}%` }}
+            style={
+              trackWidth > 0
+                ? {
+                    transform: `translate3d(${(progressRatio * trackWidth).toFixed(2)}px, 0, 0) translateX(-50%)`,
+                  }
+                : { left: `${progressPct.toFixed(3)}%` }
+            }
             aria-hidden="true"
           />
         )}
@@ -350,7 +358,7 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = React.memo(
               <div className="np-progress-track">
                 <div
                   className={`np-progress-fill ${shouldGlide ? 'is-gliding' : ''}`}
-                  style={{ width: `${progressPct.toFixed(3)}%` }}
+                  style={{ transform: `scaleX(${progressRatio.toFixed(5)})` }}
                 />
               </div>
             )}
@@ -381,12 +389,18 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = React.memo(
               <div className="pb-progress-track">
                 <div
                   className={`pb-progress-fill ${shouldGlide ? 'is-gliding' : ''}`}
-                  style={{ width: `${progressPct.toFixed(3)}%` }}
+                  style={{ transform: `scaleX(${progressRatio.toFixed(5)})` }}
                 />
               </div>
               <div
                 className={`pb-progress-thumb ${shouldGlide ? 'is-gliding' : ''}`}
-                style={{ left: `${progressPct.toFixed(3)}%` }}
+                style={
+                  trackWidth > 0
+                    ? {
+                        transform: `translate3d(${(progressRatio * trackWidth).toFixed(2)}px, -50%, 0) translateX(-50%)`,
+                      }
+                    : { left: `${progressPct.toFixed(3)}%` }
+                }
               />
             </>
           )}

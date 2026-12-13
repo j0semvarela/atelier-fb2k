@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { CoverArt } from '@/components/CoverArt';
 import { useDismissable } from '@/hooks/useDismissable';
+import { useAmbientThumbUrl } from '@/utils/ambientThumb';
 import { formatTotalDuration } from '@/utils/format';
 
 interface PlaylistHeroProps {
@@ -72,13 +73,20 @@ export const PlaylistHero: React.FC<PlaylistHeroProps> = React.memo(
       }
     };
 
+    const glowThumbUrl = useAmbientThumbUrl(leadCoverUrl);
     const isMosaic = collagePaths.length >= 4;
 
     return (
       <header ref={heroRef} className="pl-hero">
         <div className="pl-hero-art-wrap">
-          {leadCoverUrl && (
-            <img src={leadCoverUrl} alt="" className="pl-hero-art-glow" aria-hidden="true" />
+          {glowThumbUrl && (
+            <img
+              src={glowThumbUrl}
+              alt=""
+              className="pl-hero-art-glow"
+              aria-hidden="true"
+              decoding="async"
+            />
           )}
           {isMosaic ? (
             <div className="pl-mosaic-frame" aria-label={playlist.name}>
@@ -128,6 +136,7 @@ export const PlaylistHero: React.FC<PlaylistHeroProps> = React.memo(
             <input
               type="text"
               className="pl-hero-rename-input"
+              aria-label="Rename playlist"
               value={renameValue}
               autoFocus
               onChange={(e) => setRenameValue(e.target.value)}
@@ -189,6 +198,8 @@ export const PlaylistHero: React.FC<PlaylistHeroProps> = React.memo(
                   onClick={() => setActionsMenuOpen((v) => !v)}
                   title="Playlist options"
                   aria-label="Playlist options"
+                  aria-haspopup="menu"
+                  aria-expanded={actionsMenuOpen}
                 >
                   <MoreHorizontal size={16} />
                 </button>

@@ -37,7 +37,7 @@
   width: 136%;
   height: 136%;
   object-fit: cover;
-  filter: blur(82px) saturate(1.68) brightness(0.46);
+  filter: blur(22px) saturate(1.68) brightness(0.46);
   opacity: 0.52;
   animation: plBackdropIn 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -247,7 +247,6 @@
   background: rgba(255, 255, 255, 0.045);
   color: #ffffff;
   font-size: 12.5px;
-  outline: none;
   transition:
     border-color 0.14s ease,
     background-color 0.14s ease;
@@ -256,6 +255,11 @@
 .pl-matte-input:focus {
   border-color: rgba(255, 255, 255, 0.24);
   background: rgba(255, 255, 255, 0.075);
+}
+
+.pl-matte-input:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.72);
+  outline-offset: -2px;
 }
 
 .pl-matte-input.is-mono {
@@ -332,7 +336,7 @@
   height: 100%;
   object-fit: cover;
   border-radius: 16px;
-  filter: blur(36px) saturate(1.75) brightness(0.74);
+  filter: blur(18px) saturate(1.75) brightness(0.74);
   opacity: 0.36;
   pointer-events: none;
   z-index: 0;
@@ -432,7 +436,12 @@
   font-size: 26px;
   font-weight: 700;
   letter-spacing: -0.025em;
-  outline: none;
+}
+
+.pl-hero-rename-input:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.72);
+  outline-offset: 2px;
+  border-color: rgba(255, 255, 255, 0.48);
 }
 
 .pl-hero-stats {
@@ -597,6 +606,10 @@
   background: rgba(255, 255, 255, 0.06);
 }
 
+.pl-track-row:focus-visible {
+  outline-offset: -2px;
+}
+
 .pl-track-row.is-current {
   background: rgba(255, 255, 255, 0.1);
 }
@@ -699,7 +712,9 @@
   transition: opacity 0.14s ease;
 }
 
-.pl-track-row:hover .pl-row-controls {
+.pl-track-row:hover .pl-row-controls,
+.pl-track-row:focus-within .pl-row-controls,
+.pl-row-controls:focus-within {
   opacity: 1;
 }
 

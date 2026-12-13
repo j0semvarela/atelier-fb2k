@@ -6,7 +6,7 @@
   align-items: center;
   gap: 6px;
   border: none;
-  outline: none;
+  border-radius: 999px;
   background: transparent;
   cursor: pointer;
   transition:
@@ -18,10 +18,6 @@
 .np-signal-trigger.is-open {
   background: rgba(255, 255, 255, 0.085);
   color: #ffffff;
-}
-
-.np-signal-trigger:focus-visible {
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.36);
 }
 
 .np-lossless-glyph {
@@ -494,10 +490,6 @@
 .signal-row-main {
   flex: 1;
   min-width: 0;
-}
-
-:focus:not(:focus-visible) {
-  outline: none;
 }
 
 .signal-row-label {
@@ -1161,6 +1153,12 @@
   border-bottom-color: rgba(255, 255, 255, 0.36);
 }
 
+.engine-dsp-search:has(input:focus-visible) {
+  outline: 2px solid rgba(255, 255, 255, 0.72);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
 .engine-dsp-search-icon {
   color: rgba(255, 255, 255, 0.36);
   flex-shrink: 0;
@@ -1358,16 +1356,18 @@
   position: absolute;
   top: 1px;
   bottom: 1px;
+  left: 0;
   width: 1.5px;
   border-radius: 2px;
-  transform: translateX(-50%);
+  transform: translate3d(0, 0, 0) translateX(-50%);
   background: rgba(255, 255, 255, 0.92);
   box-shadow: 0 0 6px rgba(255, 255, 255, 0.45);
   pointer-events: none;
+  will-change: transform;
 }
 
 .wave-playhead.is-gliding {
-  transition: left 168ms linear;
+  transition: transform 168ms linear;
 }
 
 .wave-hover-line {
@@ -1379,13 +1379,39 @@
   pointer-events: none;
 }
 
+.np-progress-fill,
+.pb-progress-fill {
+  width: 100%;
+  transform-origin: left center;
+  will-change: transform;
+}
+
 .np-progress-fill.is-gliding,
 .pb-progress-fill.is-gliding {
-  transition: width 168ms linear;
+  transition: transform 168ms linear;
+}
+
+.pb-progress:focus-visible .pb-progress-track {
+  height: 5px;
+}
+
+.pb-progress-thumb {
+  left: 0;
+  opacity: 0;
+  transform: translate3d(0, -50%, 0) translateX(-50%);
+  transition: opacity 0.12s ease;
+  will-change: transform;
+}
+
+.pb-progress:hover .pb-progress-thumb,
+.pb-progress.is-scrubbing .pb-progress-thumb,
+.pb-progress:focus-visible .pb-progress-thumb {
+  opacity: 1;
+  transform: translate3d(0, -50%, 0) translateX(-50%);
 }
 
 .pb-progress-thumb.is-gliding {
-  transition: left 168ms linear;
+  transition: transform 168ms linear;
 }
 
 .wave-hover-tip {

@@ -241,6 +241,25 @@ export const Titlebar: React.FC<TitlebarProps> = React.memo(
           }
           setBarRevealed(true);
         }}
+        onFocus={() => {
+          if (!isNowPlaying) return;
+          if (hideTimerRef.current !== null) {
+            window.clearTimeout(hideTimerRef.current);
+            hideTimerRef.current = null;
+          }
+          setBarRevealed(true);
+        }}
+        onBlur={(e) => {
+          if (!isNowPlaying) return;
+          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+          if (hideTimerRef.current !== null) {
+            window.clearTimeout(hideTimerRef.current);
+          }
+          hideTimerRef.current = window.setTimeout(() => {
+            hideTimerRef.current = null;
+            setBarRevealed(false);
+          }, 450);
+        }}
       >
         <div className="titlebar-left">
           {isNowPlaying && (

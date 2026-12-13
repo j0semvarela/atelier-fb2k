@@ -60,7 +60,11 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
       const el = recentRailRef.current;
       if (!el) return;
       const step = Math.max(360, Math.round(el.clientWidth * 0.72));
-      el.scrollBy({ left: dir * step, behavior: 'smooth' });
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      el.scrollBy({ left: dir * step, behavior: prefersReduced ? 'auto' : 'smooth' });
     }, []);
 
     const shelfCardSize = clamp(Math.round(cardWidth * 0.92), 176, 220);

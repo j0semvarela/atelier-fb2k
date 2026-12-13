@@ -7,6 +7,7 @@ import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
 import { PlaylistSwitcherBar } from '@/components/playlists/PlaylistSwitcherBar';
 import { PlaylistHero } from '@/components/playlists/PlaylistHero';
 import { useArtwork } from '@/hooks/useArtwork';
+import { useAmbientThumbUrl } from '@/utils/ambientThumb';
 import {
   formatDuration,
   formatSampleRate,
@@ -240,6 +241,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
     }, [tracks]);
 
     const leadCoverUrl = useArtwork(collagePaths[0], cacheVersion);
+    const leadBackdropThumbUrl = useAmbientThumbUrl(leadCoverUrl);
     const selectedPlaylist = useMemo(() => {
       if (playlists.length === 0) return null;
       if (selectedGuid) {
@@ -437,11 +439,11 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
 
     return (
       <div className="playlists-stage">
-        {leadCoverUrl && (
+        {leadBackdropThumbUrl && (
           <div className="pl-backdrop" aria-hidden="true">
             <img
-              key={leadCoverUrl}
-              src={leadCoverUrl}
+              key={leadBackdropThumbUrl}
+              src={leadBackdropThumbUrl}
               alt=""
               className="pl-backdrop-img"
               decoding="async"
@@ -610,12 +612,28 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
                         >
                           <div
                             className={`pl-track-row ${canEditSelectedTracks ? 'is-editable' : ''} ${isCurr ? 'is-current' : ''}`}
+                            role="button"
+                            tabIndex={0}
+                            aria-label={`Play ${track.title || track.path || 'track'}`}
                             onDoubleClick={() => {
                               if (selectedPlaylist) {
                                 void playPlaylistTrack(
                                   selectedPlaylist.guid || selectedPlaylist.index,
                                   tIndex,
                                 );
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.target !== e.currentTarget) return;
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                if (selectedPlaylist) {
+                                  void playPlaylistTrack(
+                                    selectedPlaylist.guid || selectedPlaylist.index,
+                                    tIndex,
+                                  );
+                                }
                               }
                             }}
                             onContextMenu={(e) => {

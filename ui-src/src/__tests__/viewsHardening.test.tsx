@@ -9,9 +9,54 @@ import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbS
 import { createDeferred } from '@/__tests__/helpers/asyncTestUtils';
 import { makeOutput, makePlayback, makeTrack } from '@/__tests__/helpers/testFixtures';
 
+const { ambientThumbUrlOverride, artworkOverride, waveformOverride } = vi.hoisted(() => ({
+  ambientThumbUrlOverride: vi.fn<(src: string | null | undefined) => string | null>(),
+  artworkOverride: vi.fn<(path: string | undefined, cacheVersion?: number) => string | null>(),
+  waveformOverride: vi.fn<(path: string | undefined, subsong?: number) => number[] | null>(),
+}));
+
 vi.mock('foo-webview-sdk', async () => {
   const { mockFbSdk } = await import('@/__tests__/helpers/mockFbSdk');
   return { default: mockFbSdk };
+});
+
+vi.mock('@/utils/ambientThumb', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/utils/ambientThumb')>();
+  return {
+    ...actual,
+    useAmbientThumbUrl: (src: string | null | undefined) => {
+      const actualVal = actual.useAmbientThumbUrl(src);
+      return ambientThumbUrlOverride.getMockImplementation()
+        ? ambientThumbUrlOverride(src)
+        : actualVal;
+    },
+  };
+});
+
+vi.mock('@/hooks/useArtwork', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/hooks/useArtwork')>();
+  return {
+    ...actual,
+    useArtwork: (p: string | undefined, v?: number) => {
+      const actualVal = actual.useArtwork(p, v);
+      return artworkOverride.getMockImplementation() ? artworkOverride(p, v) : actualVal;
+    },
+  };
+});
+
+vi.mock('@/services/waveformCache', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/services/waveformCache')>();
+  return {
+    ...actual,
+    getCachedWaveform: (p: string | undefined, s?: number) =>
+      waveformOverride.getMockImplementation()
+        ? waveformOverride(p, s)
+        : actual.getCachedWaveform(p, s),
+    loadTrackWaveform: (p: string, s?: number, sig?: AbortSignal) =>
+      waveformOverride.getMockImplementation()
+        ? Promise.resolve(waveformOverride(p, s))
+        : actual.loadTrackWaveform(p, s, sig),
+  };
 });
 
 vi.mock('@/components/now-playing/NowPlayingBackdrop', () => ({
@@ -28,10 +73,11 @@ vi.mock('@/services/uiPrefs', async (importOriginal) => {
   };
 });
 
-import type { PlaylistInfo, PlaylistTrackPartial } from 'foo-webview-sdk';
+import type { PlaylistInfo, PlaylistTrackPartial, QueueItem } from 'foo-webview-sdk';
 import type { PlaybackHookResult } from '@/hooks/usePlayback';
 import type { AlbumGroup, PlaybackSnapshot, Track } from '@/types/models';
 import { DEFAULT_PALETTE } from '@/utils/colorExtract';
+import { artworkCache } from '@/services/artworkCache';
 import { clearAlbumExtraMetaCache } from '@/services/fbActions';
 import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
 import { playbackClock } from '@/services/playbackClock';
@@ -48,7 +94,14 @@ import { AlbumShowcaseCarousel } from '@/components/AlbumShowcaseCarousel';
 import { ModalShell } from '@/components/ModalShell';
 import { Sidebar } from '@/components/Sidebar';
 import { MiniPlayerView } from '@/components/MiniPlayerView';
+import { Titlebar } from '@/components/Titlebar';
+import { AlbumCard } from '@/components/library/AlbumCard';
+import { LibraryHeroStage } from '@/components/library/LibraryHeroStage';
+import { LibraryView } from '@/components/LibraryView';
+import { PlaylistHero } from '@/components/playlists/PlaylistHero';
 import { useGlobalShortcuts } from '@/hooks/useGlobalShortcuts';
+import { setScrubberMode } from '@/services/scrubberPrefs';
+import { clearWaveformCache } from '@/services/waveformCache';
 
 const readStyleSheet = (name: string): string =>
   readFileSync(path.resolve(__dirname, '../styles', name), 'utf8');
@@ -1226,5 +1279,672 @@ describe('Bloque 6 CSS architecture & NowPlaying popover stacking regressions', 
     expect(libraryCss).toMatch(
       /\.view-options-menu\s*\{[^}]*max-height:\s*calc\(100vh - var\(--playerbar-offset\) - 120px\);[^}]*overflow-y:\s*auto;/s,
     );
+  });
+});
+
+describe('Bloque 7 GPU compositor, scrubber transforms, A11y & reduced-motion regressions', () => {
+  beforeEach(() => {
+    resetMockFbSdk(fbMock);
+    fbMock.isAvailable.mockReturnValue(true);
+    clearAlbumExtraMetaCache();
+    clearWaveformCache();
+    setScrubberMode('minimal');
+    playbackClock.sync({ playing: false, position: 60, duration: 240 });
+    ambientThumbUrlOverride.mockReset();
+    artworkOverride.mockReset();
+    waveformOverride.mockReset();
+  });
+
+  afterEach(() => {
+    ambientThumbUrlOverride.mockReset();
+    artworkOverride.mockReset();
+    waveformOverride.mockReset();
+    setScrubberMode('minimal');
+    clearWaveformCache();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  // (a) Mock of useAmbientThumbUrl confirming all 5 views never render raw 720/1400px URLs in blur layers
+  it('routes all 5 blurred backdrop/glow views through useAmbientThumbUrl and clears Showcase bgPair when cover becomes null', async () => {
+    const RAW_COVER = 'blob:raw-1400px-cover';
+    const THUMB_COVER = 'data:image/jpeg;base64,preblurred-96px';
+
+    artworkOverride.mockImplementation((p) => (p ? RAW_COVER : null));
+    ambientThumbUrlOverride.mockImplementation((src) => (src ? THUMB_COVER : null));
+
+    // 1. MiniPlayerView (horizontal backdrop)
+    window.localStorage.removeItem('atelier.miniMode');
+    fbMock.player.getState.mockResolvedValue({ success: true, state: 'playing' });
+    fbMock.player.getCurrentTrack.mockResolvedValue({
+      success: true,
+      found: true,
+      track: makeTrack({ path: 'C:\\Music\\Mini.flac', title: 'Mini Track' }),
+    });
+    vi.spyOn(artworkCache, 'getCurrentHighResInfo').mockResolvedValue({
+      url: RAW_COVER,
+      isHiRes: true,
+    });
+    const miniRender = render(<MiniPlayerView />);
+    await waitFor(() => {
+      const miniBg = miniRender.container.querySelector<HTMLImageElement>('.mini-bg-art');
+      expect(miniBg).not.toBeNull();
+      expect(miniBg?.getAttribute('src')).toBe(THUMB_COVER);
+      expect(miniBg?.getAttribute('src')).not.toBe(RAW_COVER);
+    });
+    miniRender.unmount();
+
+    // 2. AlbumShowcaseCarousel (backdrop + center glow + clearing bgPair.curr on focusedCoverUrl === null)
+    const albums = [
+      makeAlbum('sc-1', [makeTrack({ path: 'C:\\Music\\SC1.flac', album: 'Showcase One' })]),
+    ];
+    const showcaseRender = render(
+      <AlbumShowcaseCarousel
+        albums={albums}
+        sortMode="album-asc"
+        playingAlbumKey={null}
+        isPlaying={false}
+        cacheVersion={0}
+        onSelectAlbum={vi.fn()}
+      />,
+    );
+    await waitFor(() => {
+      const bgCurr = showcaseRender.container.querySelector<HTMLImageElement>(
+        '.showcase-bg-img.is-curr',
+      );
+      const glow =
+        showcaseRender.container.querySelector<HTMLImageElement>('.showcase-center-glow');
+      expect(bgCurr?.getAttribute('src')).toBe(THUMB_COVER);
+      expect(glow?.getAttribute('src')).toBe(THUMB_COVER);
+      expect(bgCurr?.getAttribute('src')).not.toBe(RAW_COVER);
+      expect(glow?.getAttribute('src')).not.toBe(RAW_COVER);
+    });
+
+    // When focusedCoverUrl becomes null, bgPair.curr must clear
+    artworkOverride.mockImplementation(() => null);
+    showcaseRender.rerender(
+      <AlbumShowcaseCarousel
+        albums={albums}
+        sortMode="album-asc"
+        playingAlbumKey={null}
+        isPlaying={false}
+        cacheVersion={1}
+        onSelectAlbum={vi.fn()}
+      />,
+    );
+    await waitFor(() => {
+      expect(showcaseRender.container.querySelector('.showcase-bg-img.is-curr')).toBeNull();
+      expect(showcaseRender.container.querySelector('.showcase-center-glow')).toBeNull();
+    });
+    showcaseRender.unmount();
+
+    // Restore artwork mock for remaining 3 views
+    artworkOverride.mockImplementation((p) => (p ? RAW_COVER : null));
+
+    // 3. PlaylistsView (.pl-backdrop-img) + 4. PlaylistHero (.pl-hero-art-glow)
+    const pl = makePlaylist();
+    fbMock.playlist.getAll.mockResolvedValue({ success: true, playlists: [pl] });
+    fbMock.playlist.getCount.mockResolvedValue({ success: true, count: 1 });
+    fbMock.playlist.getTracks.mockResolvedValue({
+      success: true,
+      tracks: [makePlaylistTrack({ path: 'C:\\Music\\PL1.flac' })],
+    });
+    const plRender = render(
+      <PlaylistsView currentTrack={null} isPlaying={false} cacheVersion={0} searchQuery="" />,
+    );
+    await waitFor(() => {
+      const plBg = plRender.container.querySelector<HTMLImageElement>('.pl-backdrop-img');
+      const plGlow = plRender.container.querySelector<HTMLImageElement>('.pl-hero-art-glow');
+      expect(plBg?.getAttribute('src')).toBe(THUMB_COVER);
+      expect(plGlow?.getAttribute('src')).toBe(THUMB_COVER);
+      expect(plBg?.getAttribute('src')).not.toBe(RAW_COVER);
+      expect(plGlow?.getAttribute('src')).not.toBe(RAW_COVER);
+    });
+    plRender.unmount();
+
+    // Standalone PlaylistHero check as well
+    const heroRender = render(
+      <PlaylistHero
+        playlist={pl}
+        isLibAuto={false}
+        trackCount={1}
+        totalSec={300}
+        collagePaths={['C:\\Music\\PL1.flac']}
+        leadCoverUrl={RAW_COVER}
+        cacheVersion={0}
+        onPlay={vi.fn()}
+        onShuffle={vi.fn()}
+        onRename={vi.fn(async () => {})}
+        onDuplicate={vi.fn(async () => {})}
+        onDelete={vi.fn(async () => {})}
+      />,
+    );
+    const standaloneGlow =
+      heroRender.container.querySelector<HTMLImageElement>('.pl-hero-art-glow');
+    expect(standaloneGlow?.getAttribute('src')).toBe(THUMB_COVER);
+    expect(standaloneGlow?.getAttribute('src')).not.toBe(RAW_COVER);
+    heroRender.unmount();
+
+    // 5. AlbumDetailPanel (.album-hero-glow)
+    const detailAlbum = makeAlbum('ad-1', [
+      makeTrack({ path: 'C:\\Music\\AD1.flac', album: 'Detail Album' }),
+    ]);
+    const detailRender = render(
+      <AlbumDetailPanel
+        album={detailAlbum}
+        currentTrack={null}
+        isPlaying={false}
+        cacheVersion={0}
+        onClose={vi.fn()}
+      />,
+    );
+    const detailGlow = detailRender.container.querySelector<HTMLImageElement>('.album-hero-glow');
+    expect(detailGlow?.getAttribute('src')).toBe(THUMB_COVER);
+    expect(detailGlow?.getAttribute('src')).not.toBe(RAW_COVER);
+    detailRender.unmount();
+  });
+
+  // (b) PlaybackScrubber applies transform: scaleX(...) and translate3d(...) instead of width/left
+  it('renders PlaybackScrubber fills with transform: scaleX(...) and playhead/thumb with translate3d(...) in minimal and waveform modes', async () => {
+    const observed = new Map<Element, ResizeObserverCallback>();
+    class MockRO {
+      private cb: ResizeObserverCallback;
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = cb;
+      }
+      observe(el: Element) {
+        observed.set(el, this.cb);
+      }
+      unobserve(el: Element) {
+        observed.delete(el);
+      }
+      disconnect() {
+        observed.clear();
+      }
+    }
+    vi.stubGlobal('ResizeObserver', MockRO);
+
+    // 1. Minimal bar mode at 25% progress (60 / 240)
+    playbackClock.sync({ playing: false, position: 60, duration: 240 });
+    const barRender = render(
+      <PlaybackScrubber
+        variant="bar"
+        trackPath="C:\\Music\\GPU.flac"
+        trackSubsong={0}
+        fallbackDuration={240}
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+    const barProgress = barRender.container.querySelector<HTMLDivElement>('.pb-progress')!;
+    const barFill = barRender.container.querySelector<HTMLDivElement>('.pb-progress-fill')!;
+    const barThumb = barRender.container.querySelector<HTMLDivElement>('.pb-progress-thumb')!;
+
+    // When trackWidth === 0, fill still uses scaleX and thumb falls back to left
+    expect(barFill.style.transform).toBe('scaleX(0.25000)');
+    expect(barFill.style.width).toBe('');
+    expect(barThumb.style.left).toBe('25.000%');
+
+    // Measure width = 400px via ResizeObserver -> thumb switches to translate3d(100.00px, ...)
+    Object.defineProperty(barProgress, 'clientWidth', { value: 400, configurable: true });
+    act(() => {
+      observed.get(barProgress)?.([], {} as ResizeObserver);
+    });
+    expect(barThumb.style.transform).toContain('translate3d(100.00px, -50%, 0)');
+    expect(barThumb.style.left).toBe('');
+    barRender.unmount();
+
+    // 2. Minimal now-playing mode at 50% progress (120 / 240)
+    playbackClock.sync({ playing: false, position: 120, duration: 240 });
+    const npRender = render(
+      <PlaybackScrubber
+        variant="now-playing"
+        trackPath="C:\\Music\\GPU.flac"
+        trackSubsong={0}
+        fallbackDuration={240}
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+    const npFill = npRender.container.querySelector<HTMLDivElement>('.np-progress-fill')!;
+    expect(npFill.style.transform).toBe('scaleX(0.50000)');
+    expect(npFill.style.width).toBe('');
+    npRender.unmount();
+
+    // 3. Waveform mode at 50% progress with measured width = 300px -> .wave-playhead uses translate3d(150.00px, 0, 0)
+    waveformOverride.mockImplementation(() => Array.from({ length: 60 }, () => 0.5));
+    setScrubberMode('waveform');
+    const waveRender = render(
+      <PlaybackScrubber
+        variant="now-playing"
+        trackPath="C:\\Music\\Wave.flac"
+        trackSubsong={0}
+        fallbackDuration={240}
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+    const waveProgress = waveRender.container.querySelector<HTMLDivElement>('.np-progress')!;
+    Object.defineProperty(waveProgress, 'clientWidth', { value: 300, configurable: true });
+    act(() => {
+      observed.get(waveProgress)?.([], {} as ResizeObserver);
+    });
+    const playhead = waveRender.container.querySelector<HTMLSpanElement>('.wave-playhead')!;
+    expect(playhead.style.transform).toContain('translate3d(150.00px, 0, 0)');
+    expect(playhead.style.left).toBe('');
+    waveRender.unmount();
+  });
+
+  // (c) Keyboard A11y suite across AlbumCard, Lightbox triggers, 4 track lists, Showcase slider & Titlebar
+  it('supports keyboard navigation (Tab/Enter/Space/Arrows) across AlbumCard, Lightbox triggers, 4 track lists, Showcase slider, and Titlebar without nested buttons', async () => {
+    const user = userEvent.setup();
+    const track1 = makeTrack({
+      path: 'C:\\Music\\KB\\01.flac',
+      title: 'Blue in Green',
+      artist: 'Miles Davis',
+      album: 'Kind of Blue',
+    });
+    const track2 = makeTrack({
+      path: 'C:\\Music\\KB\\02.flac',
+      title: 'Flamenco Sketches',
+      artist: 'Miles Davis',
+      album: 'Kind of Blue',
+    });
+    const album1 = makeAlbum('kb-1', [track1, track2]);
+    const album2 = makeAlbum('kb-2', [
+      makeTrack({
+        path: 'C:\\Music\\KB2\\01.flac',
+        title: 'Take Five',
+        artist: 'Dave Brubeck',
+        album: 'Time Out',
+      }),
+    ]);
+
+    // 1. AlbumCard: Tab/Enter/Space selects album, inner Play button does not double-select, no nested <button>
+    const onSelect = vi.fn();
+    const cardRender = render(
+      <AlbumCard
+        album={album1}
+        cardWidth={200}
+        cacheVersion={0}
+        isSelected={false}
+        isCurrAlbum={false}
+        isPlaying={false}
+        pureArt={false}
+        onSelect={onSelect}
+        onHoverStart={vi.fn()}
+      />,
+    );
+    const cardEl = cardRender.container.querySelector<HTMLElement>('.album-card')!;
+    expect(cardEl.tagName).toBe('ARTICLE');
+    expect(cardEl).toHaveAttribute('role', 'button');
+    expect(cardEl).toHaveAttribute('tabindex', '0');
+    expect(cardEl.querySelectorAll('button button')).toHaveLength(0);
+
+    cardEl.focus();
+    expect(document.activeElement).toBe(cardEl);
+    fireEvent.keyDown(cardEl, { key: 'Enter' });
+    fireEvent.keyDown(cardEl, { key: ' ' });
+    expect(onSelect).toHaveBeenCalledTimes(2);
+
+    // Pressing Enter/Space on nested play button must NOT trigger card onSelect
+    const cardPlayBtn = cardRender.container.querySelector<HTMLButtonElement>('.album-card-play')!;
+    await user.tab();
+    expect(document.activeElement).toBe(cardPlayBtn);
+    fireEvent.keyDown(cardPlayBtn, { key: 'Enter' });
+    expect(onSelect).toHaveBeenCalledTimes(2);
+    cardRender.unmount();
+
+    // 2. Lightbox triggers + AlbumDetailPanel track row
+    fbMock.artwork.getFb2kUrlByPath.mockResolvedValue({
+      success: true,
+      available: true,
+      dataUrl: 'fb2k://front',
+    });
+    fbMock.artwork.getAvailableArtwork.mockResolvedValue({ success: true, artworks: [] });
+    fbMock.artwork.getFolderImages.mockResolvedValue({ success: true, images: [] });
+    fbMock.playlist.getAll.mockResolvedValue({ success: true, playlists: [] });
+    fbMock.playlist.create.mockResolvedValue({ success: true, index: 0, guid: 'lib-pb' });
+    fbMock.playlist.add.mockResolvedValue({ success: true });
+    fbMock.playlist.replaceAllAndPlay.mockResolvedValue({ success: true });
+    fbMock.playlist.playTrack.mockResolvedValue({ success: true });
+
+    const detailRender = render(
+      <AlbumDetailPanel
+        album={album1}
+        currentTrack={null}
+        isPlaying={false}
+        cacheVersion={0}
+        onClose={vi.fn()}
+      />,
+    );
+    const detailTrigger =
+      detailRender.container.querySelector<HTMLElement>('.album-hero-art-wrap')!;
+    expect(detailTrigger).toHaveAttribute('role', 'button');
+    expect(detailTrigger).toHaveAttribute('tabindex', '0');
+    detailTrigger.focus();
+    fireEvent.keyDown(detailTrigger, { key: 'Enter' });
+    await waitFor(() => {
+      expect(screen.getByRole('dialog', { name: /Artwork viewer/i })).toBeInTheDocument();
+    });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /Artwork viewer/i })).not.toBeInTheDocument();
+    });
+
+    const albumRow = detailRender.container.querySelector<HTMLElement>('.apple-track-row')!;
+    expect(albumRow).toHaveAttribute('role', 'button');
+    expect(albumRow).toHaveAttribute('tabindex', '0');
+    expect(albumRow.querySelectorAll('button button')).toHaveLength(0);
+    albumRow.focus();
+    fireEvent.keyDown(albumRow, { key: ' ' });
+    await waitFor(() => {
+      expect(fbMock.playlist.replaceAllAndPlay).toHaveBeenCalled();
+    });
+    detailRender.unmount();
+
+    // NowPlayingView lightbox trigger
+    const npRender = render(
+      <NowPlayingView
+        player={makePlayer({ track: track1 })}
+        cacheVersion={0}
+        audioConsoleOpen={false}
+        onToggleAudioConsole={vi.fn()}
+        outputPopoverRequest={null}
+        onConsumeOutputPopoverRequest={vi.fn()}
+      />,
+    );
+    const npCoverTrigger = npRender.container.querySelector<HTMLElement>('.np-cover-frame')!;
+    expect(npCoverTrigger).toHaveAttribute('role', 'button');
+    expect(npCoverTrigger).toHaveAttribute('tabindex', '0');
+    npCoverTrigger.focus();
+    fireEvent.keyDown(npCoverTrigger, { key: ' ' });
+    await waitFor(() => {
+      expect(screen.getByRole('dialog', { name: /Artwork viewer/i })).toBeInTheDocument();
+    });
+    npRender.unmount();
+
+    // 3. Remaining 3 track lists: LibraryView search tracks, PlaylistsView, NowPlayingSidePanel
+    fbMock.playlist.replaceAllAndPlay.mockClear();
+    const libRender = render(
+      <LibraryView
+        albums={[album1]}
+        totalTracks={2}
+        matchingTracks={[track1]}
+        searchQuery="Blue"
+        activeFilter={null}
+        onClearFilter={vi.fn()}
+        sortMode="album-asc"
+        onSortModeChange={vi.fn()}
+        coverSize={200}
+        onCoverSizeChange={vi.fn()}
+        selectedAlbumId={null}
+        playingAlbumKey={null}
+        currentTrack={null}
+        isPlaying={false}
+        isLoading={false}
+        isReloading={false}
+        libraryEnabled
+        cacheVersion={0}
+        onSelectAlbum={vi.fn()}
+        onReloadLibrary={vi.fn()}
+      />,
+    );
+    const searchRow = libRender.container.querySelector<HTMLElement>('.search-track-row')!;
+    expect(searchRow).toHaveAttribute('role', 'button');
+    expect(searchRow).toHaveAttribute('tabindex', '0');
+    searchRow.focus();
+    fireEvent.keyDown(searchRow, { key: 'Enter' });
+    await waitFor(() => {
+      expect(fbMock.playlist.replaceAllAndPlay).toHaveBeenCalled();
+    });
+    libRender.unmount();
+
+    fbMock.playlist.playTrack.mockClear();
+    const pl = makePlaylist({ guid: 'kb-pl' });
+    fbMock.playlist.getAll.mockResolvedValue({ success: true, playlists: [pl] });
+    fbMock.playlist.getCount.mockResolvedValue({ success: true, count: 1 });
+    fbMock.playlist.getTracks.mockResolvedValue({
+      success: true,
+      tracks: [makePlaylistTrack({ index: 0, title: 'Playlist Song' })],
+    });
+    const clientHeightSpy = vi
+      .spyOn(HTMLElement.prototype, 'clientHeight', 'get')
+      .mockReturnValue(600);
+    const clientWidthSpy = vi
+      .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+      .mockReturnValue(900);
+    const plRender = render(
+      <PlaylistsView currentTrack={null} isPlaying={false} cacheVersion={0} searchQuery="" />,
+    );
+    await screen.findByRole('heading', { name: 'Jazz Essentials' });
+    const plRow = await waitFor(() => {
+      const row = plRender.container.querySelector<HTMLElement>('.pl-track-row');
+      expect(row).not.toBeNull();
+      return row!;
+    });
+    expect(plRow).toHaveAttribute('role', 'button');
+    expect(plRow).toHaveAttribute('tabindex', '0');
+    expect(plRow.querySelectorAll('button button')).toHaveLength(0);
+    plRow.focus();
+    fireEvent.keyDown(plRow, { key: 'Enter' });
+    await waitFor(() => {
+      expect(fbMock.playlist.playTrack).toHaveBeenCalledWith('kb-pl', 0);
+    });
+    plRender.unmount();
+
+    fbMock.queue.playNow.mockResolvedValue({ success: true });
+    fbMock.playlist.playTrack.mockClear();
+    const queuedItem: QueueItem = {
+      ...track2,
+      queueIndex: 0,
+      playlist: 0,
+      playlistGuid: 'kb-pl',
+      playlistItem: 1,
+    };
+    const sideRender = render(
+      <NowPlayingSidePanel
+        mode="queue"
+        track={track1}
+        currentKey={null}
+        queueItems={[queuedItem]}
+        playingListTracks={[makePlaylistTrack({ index: 0, title: 'Side Track' })]}
+        playingPlaylistIndex={0}
+        cacheVersion={0}
+        onClearQueue={vi.fn(async () => {})}
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+    const queuedRow = sideRender.container.querySelector<HTMLElement>('.np-track-row.is-queued')!;
+    expect(queuedRow).toHaveAttribute('role', 'button');
+    expect(queuedRow).toHaveAttribute('tabindex', '0');
+    queuedRow.focus();
+    fireEvent.keyDown(queuedRow, { key: 'Enter' });
+    await waitFor(() => {
+      expect(fbMock.queue.playNow).toHaveBeenCalledWith(0);
+    });
+    const sidePlaylistRow = await waitFor(() => {
+      const row = sideRender.container.querySelector<HTMLElement>('.np-track-row:not(.is-queued)');
+      expect(row).not.toBeNull();
+      return row!;
+    });
+    expect(sidePlaylistRow).toHaveAttribute('role', 'button');
+    expect(sidePlaylistRow).toHaveAttribute('tabindex', '0');
+    sidePlaylistRow.focus();
+    fireEvent.keyDown(sidePlaylistRow, { key: ' ' });
+    await waitFor(() => {
+      expect(fbMock.playlist.playTrack).toHaveBeenCalledWith(0, 0);
+    });
+    sideRender.unmount();
+    clientHeightSpy.mockRestore();
+    clientWidthSpy.mockRestore();
+
+    // 4. Showcase slider keyboard navigation (ArrowRight / ArrowLeft)
+    const showcaseRender = render(
+      <AlbumShowcaseCarousel
+        albums={[album1, album2]}
+        sortMode="album-asc"
+        playingAlbumKey={null}
+        isPlaying={false}
+        cacheVersion={0}
+        onSelectAlbum={vi.fn()}
+      />,
+    );
+    const slider = screen.getByRole('slider', { name: 'Browse albums' });
+    expect(slider).toHaveAttribute('aria-valuenow', '1');
+    expect(slider).toHaveAttribute('aria-valuemax', '2');
+    slider.focus();
+    fireEvent.keyDown(slider, { key: 'ArrowRight' });
+    expect(slider).toHaveAttribute('aria-valuenow', '2');
+    fireEvent.keyDown(slider, { key: 'ArrowLeft' });
+    expect(slider).toHaveAttribute('aria-valuenow', '1');
+    showcaseRender.unmount();
+
+    // 5. Titlebar reveals on keyboard focus when auto-hidden in Now Playing
+    vi.useFakeTimers();
+    const titleRender = render(
+      <Titlebar
+        activeTab="now-playing"
+        onTabChange={vi.fn()}
+        sidebarOpen={false}
+        onToggleSidebar={vi.fn()}
+      />,
+    );
+    const header = titleRender.container.querySelector('header.titlebar')!;
+    act(() => {
+      vi.advanceTimersByTime(700);
+    });
+    expect(header).toHaveClass('is-auto-hidden');
+    fireEvent.focus(screen.getByRole('button', { name: 'Back to Library' }));
+    expect(header).not.toHaveClass('is-auto-hidden');
+    vi.useRealTimers();
+    titleRender.unmount();
+  });
+
+  // (d) LibraryHeroStage uses behavior: 'auto' when prefers-reduced-motion: reduce
+  it('uses behavior: "auto" in LibraryHeroStage when prefers-reduced-motion: reduce matches and "smooth" otherwise', async () => {
+    const user = userEvent.setup();
+    const albums = Array.from({ length: 4 }, (_, i) =>
+      makeAlbum(`hero-${i}`, [
+        makeTrack({
+          path: `C:\\Music\\Hero\\${i}.flac`,
+          album: `Hero Album ${i}`,
+          artist: `Artist ${i}`,
+        }),
+      ]),
+    );
+
+    let reducedMotion = true;
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn((query: string) => ({
+        matches: query.includes('prefers-reduced-motion: reduce') ? reducedMotion : false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    );
+
+    const { container } = render(
+      <LibraryHeroStage
+        heroAlbum={albums[0]}
+        isHeroPlaying={false}
+        canShuffleHero
+        recentAlbums={albums}
+        showRecentShelf
+        cardWidth={200}
+        cacheVersion={0}
+        selectedAlbumId={null}
+        playingAlbumKey={null}
+        isPlaying={false}
+        pureArt={false}
+        onSelectAlbum={vi.fn()}
+        onShuffleHeroPick={vi.fn()}
+        onCardHoverStart={vi.fn()}
+        onRailMouseLeave={vi.fn()}
+      />,
+    );
+
+    const rail = container.querySelector<HTMLDivElement>('.lib-recent-rail')!;
+    const scrollBySpy = vi.fn();
+    rail.scrollBy = scrollBySpy;
+
+    await user.click(screen.getByRole('button', { name: 'Scroll Recently Added right' }));
+    expect(scrollBySpy).toHaveBeenLastCalledWith(expect.objectContaining({ behavior: 'auto' }));
+
+    reducedMotion = false;
+    await user.click(screen.getByRole('button', { name: 'Scroll Recently Added left' }));
+    expect(scrollBySpy).toHaveBeenLastCalledWith(expect.objectContaining({ behavior: 'smooth' }));
+  });
+
+  // Static CSS invariants for P1-17, P1-20, P1-21, P1-22, P1-25
+  it('enforces Bloque 7 GPU blur/grain budgets, hidden-pane pausing, transform scrubber transitions, focus-visible contrast, and reduced-motion CSS', () => {
+    const baseCss = readStyleSheet('base.css');
+    const libraryCss = readStyleSheet('library.css');
+    const showcaseCss = readStyleSheet('showcase.css');
+    const playlistsCss = readStyleSheet('playlists.css');
+    const nowPlayingCss = readStyleSheet('now-playing.css');
+    const analyzerCss = readStyleSheet('analyzer.css');
+    const miniPlayerCss = readStyleSheet('mini-player.css');
+    const albumCss = readStyleSheet('album.css');
+    const signalPathCss = readStyleSheet('signal-path.css');
+    const desktopExtensionsCss = readStyleSheet('desktop-extensions.css');
+
+    // P1-17: no SVG feTurbulence, no mix-blend-mode: overlay, no transition: filter on backdrops, no saturate on :has(.album-card:hover), blur radii <= 24px
+    for (const css of [baseCss, nowPlayingCss, showcaseCss]) {
+      expect(css).not.toContain('feTurbulence');
+      expect(css).not.toContain('mix-blend-mode: overlay');
+    }
+    expect(baseCss).not.toMatch(/\.app-ambient-art\s*\{[^}]*filter\s+0\./s);
+    expect(nowPlayingCss).not.toMatch(/\.np-art-backdrop\s*\{[^}]*transition:\s*filter/s);
+    expect(libraryCss).not.toContain('filter: saturate(0.84)');
+
+    for (const css of [
+      baseCss,
+      libraryCss,
+      showcaseCss,
+      playlistsCss,
+      nowPlayingCss,
+      analyzerCss,
+      miniPlayerCss,
+      albumCss,
+    ]) {
+      for (const m of css.matchAll(/filter:\s*blur\((\d+)px\)/g)) {
+        expect(Number(m[1])).toBeLessThanOrEqual(24);
+      }
+    }
+
+    // P1-21: paused animations & will-change: auto on hidden panes
+    expect(baseCss).toMatch(
+      /\.stage-pane\.is-hidden \*[\s\S]*?animation-play-state:\s*paused !important;[\s\S]*?will-change:\s*auto !important;/,
+    );
+    expect(albumCss).toMatch(
+      /\.library-stage\.is-album-open \.library-container \*[\s\S]*?animation-play-state:\s*paused !important;[\s\S]*?will-change:\s*auto !important;/,
+    );
+
+    // P1-22: signal-path.css transitions transform instead of width/left on gliding scrubber elements
+    expect(signalPathCss).toMatch(/\.wave-playhead\.is-gliding\s*\{[^}]*transition:\s*transform/s);
+    expect(signalPathCss).toMatch(
+      /\.pb-progress-fill\.is-gliding\s*\{[^}]*transition:\s*transform/s,
+    );
+    expect(signalPathCss).toMatch(
+      /\.pb-progress-thumb\.is-gliding\s*\{[^}]*transition:\s*transform/s,
+    );
+    expect(signalPathCss).not.toMatch(/\.is-gliding\s*\{[^}]*transition:\s*(width|left)/s);
+
+    // P1-20: .apple-track-play-btn uses opacity (not display: none), high-contrast :focus-visible, .pl-hero-rename-input:focus-visible, hover-only reveal
+    expect(albumCss).not.toMatch(/\.apple-track-play-btn\s*\{[^}]*display:\s*none/s);
+    expect(albumCss).toContain('.apple-track-row:focus-within .apple-track-play-btn');
+    expect(albumCss).toContain('.apple-track-row:focus-within .apple-track-more');
+    expect(desktopExtensionsCss).toContain('.apple-track-row:focus-within .apple-track-stars');
+    expect(libraryCss).toContain('.album-card:focus-within .album-card-play');
+    expect(playlistsCss).toContain('.pl-track-row:focus-within .pl-row-controls');
+    expect(showcaseCss).toContain('.showcase-stage:focus-within .showcase-nav-arrow');
+    expect(playlistsCss).toContain('.pl-hero-rename-input:focus-visible');
+    expect(baseCss).toContain('outline: 2px solid rgba(255, 255, 255, 0.72)');
+
+    // P1-25: global reduced-motion media query in base.css
+    expect(baseCss).toContain('@media (prefers-reduced-motion: reduce)');
   });
 });

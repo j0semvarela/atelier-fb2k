@@ -220,7 +220,7 @@
   width: 132%;
   height: 132%;
   object-fit: cover;
-  filter: blur(76px) saturate(1.38) brightness(0.3);
+  filter: blur(22px) saturate(1.38) brightness(0.3);
   opacity: 0.68;
   pointer-events: none;
   z-index: 0;

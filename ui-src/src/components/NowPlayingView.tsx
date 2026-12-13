@@ -352,9 +352,21 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                 )}
                 <div
                   className={`np-cover-frame is-clickable ${playback.state === 'playing' ? 'is-playing' : ''}`}
+                  role={track ? 'button' : undefined}
+                  tabIndex={track ? 0 : undefined}
+                  aria-label={
+                    track ? `Inspect full artwork for ${track.album || track.title}` : undefined
+                  }
                   title={track ? 'Click to inspect full artwork & booklet' : undefined}
                   onClick={() => {
                     if (track) setLightboxOpen(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (track && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setLightboxOpen(true);
+                    }
                   }}
                   onContextMenu={(e) => {
                     e.preventDefault();
@@ -486,6 +498,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                         onClick={() => toggleSide('lyrics')}
                         title="Lyrics"
                         aria-label="Toggle Lyrics"
+                        aria-expanded={sidePanel === 'lyrics'}
                       >
                         <MessageSquareQuote size={18} strokeWidth={1.65} />
                       </button>
@@ -506,6 +519,8 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                               : `Volume: ${volumeState.isMuted ? 'Muted' : `${volumeState.volumeDb.toFixed(1)} dB`} · Click or scroll wheel`
                           }
                           aria-label="Volume control"
+                          aria-haspopup="dialog"
+                          aria-expanded={volOpen}
                         >
                           <VolumeIcon
                             isMuted={volumeState.isMuted}
@@ -546,6 +561,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                         onClick={() => toggleSide('queue')}
                         title="Playing Next"
                         aria-label="Toggle Playing Next"
+                        aria-expanded={sidePanel === 'queue'}
                       >
                         <ListMusic size={18} strokeWidth={1.65} />
                         {queueItems.length > 0 && (

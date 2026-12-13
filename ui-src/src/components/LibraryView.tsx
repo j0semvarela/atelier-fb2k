@@ -578,7 +578,17 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(
                           <div
                             key={`${trackKey(track)}-${idx}`}
                             className={`search-track-row ${isCurr ? 'is-current' : ''}`}
+                            role="button"
+                            tabIndex={0}
+                            aria-label={`Play ${track.title} by ${track.artist}`}
                             onDoubleClick={() => void playAlbumTracks(matchingTracks, idx)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                void playAlbumTracks(matchingTracks, idx);
+                              }
+                            }}
                             onContextMenu={(e) => {
                               e.preventDefault();
                               void showNativeContextMenu([track]);

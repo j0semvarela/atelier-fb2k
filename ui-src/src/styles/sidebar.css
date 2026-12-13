@@ -359,6 +359,11 @@
   background: rgba(255, 255, 255, 0.1);
 }
 
+.sidebar-search:has(input:focus-visible) {
+  outline: 2px solid rgba(255, 255, 255, 0.72);
+  outline-offset: -2px;
+}
+
 .sidebar-search-icon {
   color: rgba(255, 255, 255, 0.38);
   flex-shrink: 0;
@@ -451,6 +456,10 @@
 
 .sidebar-item:hover {
   background: rgba(255, 255, 255, 0.042);
+}
+
+.sidebar-item:focus-visible {
+  outline-offset: -2px;
 }
 
 .sidebar-item.is-selected {

@@ -4,6 +4,7 @@ import type { AlbumGroup, AlbumSortMode } from '@/types/models';
 import { CoverArt } from '@/components/CoverArt';
 import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
 import { useArtwork } from '@/hooks/useArtwork';
+import { useAmbientThumbUrl } from '@/utils/ambientThumb';
 import { formatTotalDuration, getAlbumQualityInfo } from '@/utils/format';
 import { ALPHABET, getBucketLetter } from '@/utils/libraryQueries';
 import { clamp, clamp01, shuffleCopy } from '@/utils/math';
@@ -81,8 +82,9 @@ export const AlbumShowcaseCarousel: React.FC<AlbumShowcaseCarouselProps> = React
 
     const focusedAlbum = albums[activeIndex] ?? null;
     const focusedCoverUrl = useArtwork(focusedAlbum?.coverTrackPath, cacheVersion);
+    const focusedThumbUrl = useAmbientThumbUrl(focusedCoverUrl);
 
-    // Smooth dark-cinema crossfade ambient backdrop keyed by focused album cover
+    // Smooth dark-cinema crossfade ambient backdrop keyed by focused album pre-blurred thumb
     const [bgPair, setBgPair] = useState<{
       curr: string | null;
       prev: string | null;
@@ -90,12 +92,16 @@ export const AlbumShowcaseCarousel: React.FC<AlbumShowcaseCarouselProps> = React
     }>({ curr: null, prev: null, epoch: 0 });
 
     useEffect(() => {
-      if (!focusedCoverUrl) return;
+      if (!focusedCoverUrl) {
+        setBgPair((p) => (p.curr === null ? p : { curr: null, prev: p.curr, epoch: p.epoch + 1 }));
+        return;
+      }
+      if (!focusedThumbUrl) return;
       setBgPair((p) => {
-        if (p.curr === focusedCoverUrl) return p;
-        return { curr: focusedCoverUrl, prev: p.curr, epoch: p.epoch + 1 };
+        if (p.curr === focusedThumbUrl) return p;
+        return { curr: focusedThumbUrl, prev: p.curr, epoch: p.epoch + 1 };
       });
-    }, [focusedCoverUrl]);
+    }, [focusedCoverUrl, focusedThumbUrl]);
 
     const stepBy = useCallback(
       (delta: number) => {
@@ -114,6 +120,7 @@ export const AlbumShowcaseCarousel: React.FC<AlbumShowcaseCarouselProps> = React
           target?.tagName === 'TEXTAREA' ||
           target?.tagName === 'SELECT' ||
           target?.isContentEditable ||
+          target?.closest('.showcase-scrub-track') ||
           document.querySelector('[role="dialog"][aria-modal="true"]')
         ) {
           return;
@@ -246,6 +253,35 @@ export const AlbumShowcaseCarousel: React.FC<AlbumShowcaseCarouselProps> = React
 
     const handleScrubLostPointerCapture = () => {
       setIsScrubbing(false);
+    };
+
+    const handleScrubKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (albums.length <= 1) return;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        e.stopPropagation();
+        stepBy(1);
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        e.stopPropagation();
+        stepBy(-1);
+      } else if (e.key === 'PageDown') {
+        e.preventDefault();
+        e.stopPropagation();
+        stepBy(10);
+      } else if (e.key === 'PageUp') {
+        e.preventDefault();
+        e.stopPropagation();
+        stepBy(-10);
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        e.stopPropagation();
+        setActiveIndex(0);
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        e.stopPropagation();
+        setActiveIndex(albums.length - 1);
+      }
     };
 
     // Map A–Z jump letters when sorted alphabetically
@@ -381,12 +417,13 @@ export const AlbumShowcaseCarousel: React.FC<AlbumShowcaseCarouselProps> = React
                   }}
                   title={isCenter ? `Open ${album.title}` : album.title}
                 >
-                  {isCenter && focusedCoverUrl && (
+                  {isCenter && focusedThumbUrl && (
                     <img
-                      src={focusedCoverUrl}
+                      src={focusedThumbUrl}
                       alt=""
                       aria-hidden="true"
                       className="showcase-center-glow"
+                      decoding="async"
                     />
                   )}
                   <div className="showcase-sleeve-frame">
@@ -508,11 +545,19 @@ export const AlbumShowcaseCarousel: React.FC<AlbumShowcaseCarouselProps> = React
             <div
               ref={scrubTrackRef}
               className={`showcase-scrub-track ${isScrubbing ? 'is-dragging' : ''}`}
+              role="slider"
+              tabIndex={0}
+              aria-label="Browse albums"
+              aria-valuemin={1}
+              aria-valuemax={albums.length}
+              aria-valuenow={activeIndex + 1}
+              aria-valuetext={`${focusedAlbum.title} (${activeIndex + 1} of ${albums.length})`}
               onPointerDown={handleScrubPointerDown}
               onPointerMove={handleScrubPointerMove}
               onPointerUp={handleScrubPointerUp}
               onPointerCancel={handleScrubPointerUp}
               onLostPointerCapture={handleScrubLostPointerCapture}
+              onKeyDown={handleScrubKeyDown}
               title="Click or drag to glide across your library"
             >
               <div className="showcase-scrub-fill" style={{ width: `${progressPct.toFixed(2)}%` }}>

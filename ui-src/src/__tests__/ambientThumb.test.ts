@@ -118,4 +118,101 @@ describe('ambientThumb — shared 96px GPU texture cache', () => {
     expect(await p2).toBeNull();
     expect(getCachedAmbientThumb('blob:stale-2')).toBeNull();
   });
+
+  it('samples luminance/saturation on sharp 96x96 BEFORE running the overscanned pre-blur pass', async () => {
+    class InstantImage {
+      crossOrigin = '';
+      decoding = '';
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_val: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    vi.stubGlobal('Image', InstantImage);
+
+    const callOrder: string[] = [];
+    const createdCanvases: Array<{
+      width: number;
+      height: number;
+      drawCalls: unknown[][];
+      filters: string[];
+      toDataURL: ReturnType<typeof vi.fn>;
+    }> = [];
+
+    const origCreateElement = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+      if (tagName === 'canvas') {
+        const idx = createdCanvases.length;
+        const drawCalls: unknown[][] = [];
+        const filters: string[] = [];
+        const toDataURL = vi.fn(() => `data:image/jpeg;base64,canvas-${idx}`);
+        let currentFilter = 'none';
+        const ctx = {
+          imageSmoothingEnabled: false,
+          imageSmoothingQuality: 'low',
+          get filter() {
+            return currentFilter;
+          },
+          set filter(v: string) {
+            currentFilter = v;
+            filters.push(v);
+          },
+          drawImage: vi.fn((...args: unknown[]) => {
+            drawCalls.push(args);
+            callOrder.push(`draw:${idx}`);
+          }),
+          getImageData: vi.fn(() => {
+            callOrder.push(`sample:${idx}`);
+            const pixels = new Uint8ClampedArray(96 * 96 * 4);
+            for (let i = 0; i < pixels.length; i += 4) {
+              pixels[i] = 200;
+              pixels[i + 1] = 100;
+              pixels[i + 2] = 50;
+              pixels[i + 3] = 255;
+            }
+            return { data: pixels };
+          }),
+        };
+        const record = { width: 0, height: 0, drawCalls, filters, toDataURL };
+        createdCanvases.push(record);
+        return {
+          get width() {
+            return record.width;
+          },
+          set width(v: number) {
+            record.width = v;
+          },
+          get height() {
+            return record.height;
+          },
+          set height(v: number) {
+            record.height = v;
+          },
+          getContext: () => ctx,
+          toDataURL,
+        } as unknown as HTMLCanvasElement;
+      }
+      return origCreateElement(tagName);
+    });
+
+    const info = await buildAmbientThumb('blob:sharp-1400');
+    expect(info).not.toBeNull();
+    // Sharp sampling must happen on canvas 0 BEFORE downsample (canvas 1) and overscan blur (canvas 2)
+    expect(callOrder).toEqual(['draw:0', 'sample:0', 'draw:1', 'draw:2']);
+    expect(createdCanvases).toHaveLength(3);
+    expect(createdCanvases[0].width).toBe(96);
+    expect(createdCanvases[1].width).toBe(24);
+    expect(createdCanvases[2].width).toBe(96);
+    // Overscan draw (-12, -12, 120, 120) avoids dark edge vignettes
+    expect(createdCanvases[2].drawCalls[0].slice(1)).toEqual([-12, -12, 120, 120]);
+    expect(createdCanvases[2].filters).toContain('blur(4px)');
+    expect(info?.dataUrl).toBe('data:image/jpeg;base64,canvas-2');
+    // Luminance/saturation come from the sharp 96x96 pixels (200, 100, 50)
+    expect(info?.luminance).toBeCloseTo(
+      0.2126 * (200 / 255) + 0.7152 * (100 / 255) + 0.0722 * (50 / 255),
+      3,
+    );
+    expect(info?.saturation).toBeCloseTo((200 - 50) / 200, 3);
+  });
 });

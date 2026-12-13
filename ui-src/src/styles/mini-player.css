@@ -18,7 +18,7 @@
   width: 148%;
   height: 148%;
   object-fit: cover;
-  filter: blur(46px) saturate(1.75) brightness(0.56);
+  filter: blur(20px) saturate(1.75) brightness(0.56);
   pointer-events: none;
   z-index: 0;
 }
@@ -275,8 +275,14 @@
 }
 
 .mini-edge-progress:hover::before,
-.mini-edge-progress:hover .mini-edge-progress-fill {
+.mini-edge-progress:hover .mini-edge-progress-fill,
+.mini-edge-progress:focus-visible::before,
+.mini-edge-progress:focus-visible .mini-edge-progress-fill {
   height: 5px;
+}
+
+.mini-edge-progress:focus-visible {
+  outline-offset: -2px;
 }
 
 /* Floating Volume Toast on Wheel Scroll */

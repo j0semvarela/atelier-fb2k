@@ -35,7 +35,7 @@
   width: 136%;
   height: 136%;
   object-fit: cover;
-  filter: blur(84px) saturate(1.65) brightness(0.42);
+  filter: blur(22px) saturate(1.65) brightness(0.42);
   pointer-events: none;
 }
 
@@ -85,9 +85,9 @@
   z-index: 4;
   pointer-events: none;
   opacity: 0.028;
-  mix-blend-mode: overlay;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  background-size: 160px 160px;
+  mix-blend-mode: normal;
+  background-image: var(--grain-tile);
+  background-size: 64px 64px;
 }
 
 /* 3D Perspective Cover Flow Deck */
@@ -136,7 +136,7 @@
   height: 100%;
   object-fit: cover;
   border-radius: 22px;
-  filter: blur(44px) saturate(1.75) brightness(0.7);
+  filter: blur(20px) saturate(1.75) brightness(0.7);
   opacity: 0.34;
   animation: showcaseGlowIn 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
   pointer-events: none;
@@ -222,7 +222,9 @@
     transform 0.14s ease;
 }
 
-.showcase-stage:hover .showcase-nav-arrow:not(:disabled) {
+.showcase-stage:hover .showcase-nav-arrow:not(:disabled),
+.showcase-stage:focus-within .showcase-nav-arrow:not(:disabled),
+.showcase-nav-arrow:focus-visible:not(:disabled) {
   opacity: 1;
 }
 
@@ -456,6 +458,7 @@
   height: 18px;
   display: flex;
   align-items: center;
+  border-radius: 6px;
   cursor: pointer;
   touch-action: none;
 }
@@ -507,13 +510,16 @@
 
 .showcase-scrub-track:hover::before,
 .showcase-scrub-track.is-dragging::before,
+.showcase-scrub-track:focus-visible::before,
 .showcase-scrub-track:hover .showcase-scrub-fill,
-.showcase-scrub-track.is-dragging .showcase-scrub-fill {
+.showcase-scrub-track.is-dragging .showcase-scrub-fill,
+.showcase-scrub-track:focus-visible .showcase-scrub-fill {
   height: 5px;
 }
 
 .showcase-scrub-track:hover .showcase-scrub-thumb,
-.showcase-scrub-track.is-dragging .showcase-scrub-thumb {
+.showcase-scrub-track.is-dragging .showcase-scrub-thumb,
+.showcase-scrub-track:focus-visible .showcase-scrub-thumb {
   opacity: 1;
   transform: translateY(-50%) scale(1);
 }

@@ -426,7 +426,6 @@
   background: var(--surface-control-track);
   color: #ffffff;
   font-size: 12px;
-  outline: none;
   transition:
     border-color 0.14s ease,
     background-color 0.14s ease;
@@ -435,6 +434,11 @@
 .album-pl-create input:focus {
   border-color: rgba(255, 255, 255, 0.28);
   background: #1b1b21;
+}
+
+.album-pl-create input:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.72);
+  outline-offset: -2px;
 }
 
 .album-pl-create input::placeholder {
@@ -480,7 +484,9 @@
 }
 
 .apple-track-stars.has-rating,
-.apple-track-row:hover .apple-track-stars {
+.apple-track-row:hover .apple-track-stars,
+.apple-track-row:focus-within .apple-track-stars,
+.apple-track-stars:focus-within {
   opacity: 1;
 }
 

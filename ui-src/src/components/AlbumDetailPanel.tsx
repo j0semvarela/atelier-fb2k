@@ -22,6 +22,7 @@ const ArtworkLightbox = lazy(() =>
 );
 import { useArtwork } from '@/hooks/useArtwork';
 import { useDismissable } from '@/hooks/useDismissable';
+import { useAmbientThumbUrl } from '@/utils/ambientThumb';
 import {
   DEFAULT_PALETTE,
   extractPaletteFromUrl,
@@ -76,6 +77,7 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
     onToast,
   }) => {
     const albumCoverUrl = useArtwork(album?.coverTrackPath, cacheVersion);
+    const albumGlowThumbUrl = useAmbientThumbUrl(albumCoverUrl);
     const showRatings = useShowRatings();
     const [albumPalette, setAlbumPalette] = useState<DynamicPalette>(
       () => getCachedPaletteForPath(album?.coverTrackPath) ?? DEFAULT_PALETTE,
@@ -333,7 +335,16 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
 
             <div
               className={`album-sticky-meta ${showStickyBar ? 'is-visible' : ''}`}
-              onClick={() => scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })}
+              onClick={() => {
+                const prefersReduced =
+                  typeof window !== 'undefined' &&
+                  typeof window.matchMedia === 'function' &&
+                  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                scrollRef.current?.scrollTo({
+                  top: 0,
+                  behavior: prefersReduced ? 'auto' : 'smooth',
+                });
+              }}
               title="Scroll to top"
             >
               <CoverArt
@@ -381,6 +392,8 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
               onClick={() => setPlMenuOpen((v) => !v)}
               title="Add album to playlist"
               aria-label="Add album to playlist"
+              aria-haspopup="dialog"
+              aria-expanded={plMenuOpen}
             >
               <FolderPlus size={16} />
             </button>
@@ -461,15 +474,31 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
             <header className="album-hero">
               <div
                 className="album-hero-art-wrap is-clickable"
+                role="button"
+                tabIndex={0}
+                aria-label={`Inspect full artwork for ${album.title}`}
                 title="Click to inspect full artwork & booklet"
                 onClick={() => setLightboxOpen(true)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setLightboxOpen(true);
+                  }
+                }}
                 onContextMenu={(e) => {
                   e.preventDefault();
                   void showNativeContextMenu(album.tracks);
                 }}
               >
-                {albumCoverUrl && (
-                  <img src={albumCoverUrl} alt="" className="album-hero-glow" aria-hidden="true" />
+                {albumGlowThumbUrl && (
+                  <img
+                    src={albumGlowThumbUrl}
+                    alt=""
+                    className="album-hero-glow"
+                    aria-hidden="true"
+                    decoding="async"
+                  />
                 )}
                 <CoverArt
                   src={albumCoverUrl}
@@ -607,7 +636,18 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
                       <div
                         key={`${key}-${flatIndex}`}
                         className={`apple-track-row ${showRatings ? 'has-ratings-col' : ''} ${isCurrent ? 'is-current' : ''}`}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Play ${track.title || track.path}`}
                         onDoubleClick={() => void playAlbumTracks(album.tracks, flatIndex)}
+                        onKeyDown={(e) => {
+                          if (e.target !== e.currentTarget) return;
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            void playAlbumTracks(album.tracks, flatIndex);
+                          }
+                        }}
                         onContextMenu={(e) => {
                           e.preventDefault();
                           void showNativeContextMenu([track]);

@@ -119,6 +119,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
             className="pb-cover-btn"
             onClick={onOpenNowPlaying}
             title="Open Now Playing view"
+            aria-label="Open Now Playing view"
           >
             <CoverArt
               src={coverUrl}
@@ -171,6 +172,8 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
               }}
               title={`Volume: ${volumeState.isMuted ? 'Muted' : `${Math.round(volumeState.volume)}% (${isBitPerfectVol ? '0.00' : volumeState.volumeDb.toFixed(1)} dB)`} · Scroll to adjust`}
               aria-label="Volume"
+              aria-haspopup="dialog"
+              aria-expanded={volumeOpen}
             >
               <VolumeIcon isMuted={volumeState.isMuted} volume={volumeState.volume} size={15} />
             </button>
@@ -199,6 +202,8 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
               }}
               title="Up Next & Playback Queue"
               aria-label="Up Next & Playback Queue"
+              aria-haspopup="dialog"
+              aria-expanded={queueOpen}
             >
               <ListOrdered size={15} />
               {queueItems.length > 0 && (

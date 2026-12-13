@@ -34,6 +34,7 @@ import {
 } from '@/services/miniPlayerLayout';
 import { formatDuration } from '@/utils/format';
 import { clamp, clamp01 } from '@/utils/math';
+import { useAmbientThumbUrl } from '@/utils/ambientThumb';
 
 export const MiniPlayerView: React.FC = () => {
   const player = usePlayback(0);
@@ -42,6 +43,7 @@ export const MiniPlayerView: React.FC = () => {
   const volumeState = useVolumeState();
 
   const [mode, setMode] = useState<MiniMode>(getStoredMiniMode);
+  const bgThumbUrl = useAmbientThumbUrl(mode === 'horizontal' ? coverUrl : null);
   const [volToast, setVolToast] = useState<string | null>(null);
   const volTimerRef = useRef<number | null>(null);
   const resizeSeqRef = useRef(0);
@@ -281,8 +283,10 @@ export const MiniPlayerView: React.FC = () => {
       onMouseDown={handleDragMouseDown}
       onWheel={handleWheelVolume}
     >
-      {/* Real blurred album artwork backdrop matching Now Playing */}
-      {coverUrl && <img src={coverUrl} alt="" aria-hidden="true" className="mini-bg-art" />}
+      {/* Pre-blurred 96x96 ambient artwork backdrop matching Now Playing */}
+      {bgThumbUrl && (
+        <img src={bgThumbUrl} alt="" aria-hidden="true" className="mini-bg-art" decoding="async" />
+      )}
       <div className="mini-bg-scrim" aria-hidden="true" />
 
       <div className="mini-horiz-inner">
@@ -293,6 +297,7 @@ export const MiniPlayerView: React.FC = () => {
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => void focusWindow('main')}
           title="Open main window"
+          aria-label="Open main window"
         >
           <CoverArt
             src={coverUrl}

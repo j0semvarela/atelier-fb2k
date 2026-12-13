@@ -54,7 +54,7 @@
   width: 148%;
   height: 148%;
   object-fit: cover;
-  filter: blur(96px) saturate(1.72) brightness(0.5);
+  filter: blur(24px) saturate(1.72) brightness(0.5);
   will-change: opacity;
 }
 
@@ -519,7 +519,7 @@
   width: 136%;
   height: 136%;
   object-fit: cover;
-  filter: blur(78px) saturate(1.78) brightness(0.58);
+  filter: blur(22px) saturate(1.78) brightness(0.58);
   opacity: 0.68;
   animation: heroBackdropIn 0.68s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -575,7 +575,7 @@
   height: 100%;
   object-fit: cover;
   border-radius: 18px;
-  filter: blur(42px) saturate(1.9) brightness(0.92);
+  filter: blur(20px) saturate(1.9) brightness(0.92);
   opacity: 0.52;
   pointer-events: none;
   z-index: 0;
@@ -859,9 +859,9 @@
   height: 18px;
   display: flex;
   align-items: center;
+  border-radius: 6px;
   cursor: pointer;
   touch-action: none;
-  outline: none;
 }
 
 .thin-slider-rail {
@@ -956,17 +956,15 @@
 .album-card {
   display: flex;
   flex-direction: column;
+  border-radius: 12px;
   cursor: pointer;
-  transition:
-    opacity 0.24s ease,
-    filter 0.24s ease;
+  transition: opacity 0.24s ease;
 }
 
 .album-card.is-dimmed,
 .album-grid-canvas:has(.album-card:hover) .album-card:not(:hover),
 .lib-recent-rail:has(.album-card:hover) .album-card:not(:hover) {
   opacity: 0.58;
-  filter: saturate(0.84);
 }
 
 .album-card-art-wrap {
@@ -989,7 +987,7 @@
   height: 100%;
   object-fit: cover;
   border-radius: 16px;
-  filter: blur(32px) saturate(1.75) brightness(0.74);
+  filter: blur(18px) saturate(1.75) brightness(0.74);
   opacity: 0.34;
   pointer-events: none;
   z-index: 0;
@@ -1052,7 +1050,8 @@
 }
 
 .album-card:hover .album-card-pure-overlay,
-.album-card.is-spotlight .album-card-pure-overlay {
+.album-card.is-spotlight .album-card-pure-overlay,
+.album-card:focus-within .album-card-pure-overlay {
   opacity: 1;
 }
 
@@ -1099,7 +1098,9 @@
     color 0.15s ease;
 }
 
-.album-card:hover .album-card-play {
+.album-card:hover .album-card-play,
+.album-card:focus-within .album-card-play,
+.album-card-play:focus-visible {
   opacity: 1;
   transform: translate3d(0, 0, 0) scale(1);
 }
@@ -1207,7 +1208,8 @@
   transition: opacity 0.2s ease;
 }
 
-.alpha-jump-bar:hover {
+.alpha-jump-bar:hover,
+.alpha-jump-bar:focus-within {
   opacity: 1;
 }
 
@@ -1307,6 +1309,10 @@
 
 .search-track-row:hover {
   background: var(--bg-hover);
+}
+
+.search-track-row:focus-visible {
+  outline-offset: -2px;
 }
 
 .search-track-row.is-current .search-track-title {

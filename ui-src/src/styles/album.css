@@ -5,6 +5,13 @@
   pointer-events: none;
 }
 
+.library-stage.is-album-open .library-container *,
+.library-stage.is-album-open .library-container *::before,
+.library-stage.is-album-open .library-container *::after {
+  animation-play-state: paused !important;
+  will-change: auto !important;
+}
+
 .album-page {
   position: absolute;
   inset: 0;
@@ -234,7 +241,7 @@
   height: 100%;
   object-fit: cover;
   border-radius: 18px;
-  filter: blur(42px) saturate(1.75) brightness(0.72);
+  filter: blur(20px) saturate(1.75) brightness(0.72);
   opacity: 0.36;
   pointer-events: none;
   z-index: 0;
@@ -444,6 +451,10 @@
   background: rgba(255, 255, 255, 0.065);
 }
 
+.apple-track-row:focus-visible {
+  outline-offset: -2px;
+}
+
 .apple-track-row.is-current {
   background: rgba(255, 255, 255, 0.105);
 }
@@ -460,8 +471,15 @@
   font-variant-numeric: tabular-nums;
 }
 
+.apple-track-idx {
+  transition: opacity 0.12s ease;
+}
+
 .apple-track-play-btn {
-  display: none;
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 28px;
@@ -471,7 +489,9 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.92);
   cursor: pointer;
+  opacity: 0;
   transition:
+    opacity 0.12s ease,
     transform 0.12s ease,
     color 0.12s ease;
 }
@@ -481,12 +501,15 @@
   transform: scale(1.12);
 }
 
-.apple-track-row:hover .apple-track-idx {
-  display: none;
+.apple-track-row:hover .apple-track-idx,
+.apple-track-row:focus-within .apple-track-idx {
+  opacity: 0;
 }
 
-.apple-track-row:hover .apple-track-play-btn {
-  display: inline-flex;
+.apple-track-row:hover .apple-track-play-btn,
+.apple-track-row:focus-within .apple-track-play-btn,
+.apple-track-play-btn:focus-visible {
+  opacity: 1;
 }
 
 .apple-track-main {
@@ -599,7 +622,9 @@
 }
 
 .apple-track-row:hover .apple-track-more,
-.apple-track-row.is-current .apple-track-more {
+.apple-track-row.is-current .apple-track-more,
+.apple-track-row:focus-within .apple-track-more,
+.apple-track-more:focus-visible {
   opacity: 1;
 }
 

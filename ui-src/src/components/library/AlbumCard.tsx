@@ -33,13 +33,24 @@ export const AlbumCard: React.FC<AlbumCardProps> = React.memo(
     const [hovered, setHovered] = useState(false);
     // Only fetch cached cover URL for under-glow on this single hovered sleeve (0 re-renders on siblings)
     const rawGlowUrl = useArtwork(hovered ? album.coverTrackPath : undefined, cacheVersion);
-    const glowUrl = useAmbientThumbUrl(rawGlowUrl) ?? rawGlowUrl;
+    const glowUrl = useAmbientThumbUrl(rawGlowUrl);
 
     return (
       <article
         className={`album-card ${isSelected ? 'is-selected' : ''} ${isCurrAlbum ? 'is-playing' : ''} ${hovered ? 'is-spotlight' : ''} ${pureArt ? 'is-pure-art' : ''}`}
+        role="button"
+        tabIndex={0}
+        aria-label={`Open album ${album.title} by ${album.artist}`}
         onClick={() => onSelect(album)}
         onDoubleClick={() => void playAlbumTracks(album.tracks, 0)}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            e.stopPropagation();
+            onSelect(album);
+          }
+        }}
         onMouseEnter={() => {
           setHovered(true);
           onHoverStart(album);

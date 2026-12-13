@@ -161,7 +161,17 @@ export const NowPlayingSidePanel: React.FC<NowPlayingSidePanelProps> = React.mem
                     <div
                       key={`q-${item.queueIndex}-${item.path}`}
                       className="np-track-row is-queued"
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Play queued track ${item.title}`}
                       onDoubleClick={() => void playQueueItemNow(item.queueIndex)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          void playQueueItemNow(item.queueIndex);
+                        }
+                      }}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         void showNativeContextMenu([item]);
@@ -222,8 +232,18 @@ export const NowPlayingSidePanel: React.FC<NowPlayingSidePanelProps> = React.mem
                       >
                         <div
                           className={`np-track-row ${isCurr ? 'is-current' : ''}`}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`Play ${item.title || item.path || 'track'}`}
                           onDoubleClick={() => {
                             void playPlaylistTrack(playingPlaylistIndex, rowIdx);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              void playPlaylistTrack(playingPlaylistIndex, rowIdx);
+                            }
                           }}
                           onContextMenu={(e) => {
                             e.preventDefault();

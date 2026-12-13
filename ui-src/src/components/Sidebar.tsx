@@ -378,6 +378,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
               }}
               title="Search library (Ctrl+F)"
               aria-label="Search library"
+              aria-expanded={searchOpen || searchQuery.length > 0}
             >
               <Search size={13.5} strokeWidth={1.8} />
             </button>
@@ -433,6 +434,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
                   }
                 }}
                 placeholder={placeholder}
+                aria-label="Search library"
                 spellCheck={false}
               />
               {matchBadge && searchQuery.trim() && (

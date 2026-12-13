@@ -114,6 +114,8 @@ export const PlaylistSwitcherBar: React.FC<PlaylistSwitcherBarProps> = React.mem
             onClick={() => setCreateMode((m) => (m === 'smart' ? 'none' : 'smart'))}
             title="New Smart Autoplaylist"
             aria-label="New Smart Autoplaylist"
+            aria-haspopup="dialog"
+            aria-expanded={createMode === 'smart'}
           >
             <Sparkles size={14} strokeWidth={1.75} />
           </button>
@@ -124,6 +126,8 @@ export const PlaylistSwitcherBar: React.FC<PlaylistSwitcherBarProps> = React.mem
             onClick={() => setCreateMode((m) => (m === 'normal' ? 'none' : 'normal'))}
             title="New Playlist"
             aria-label="New Playlist"
+            aria-haspopup="dialog"
+            aria-expanded={createMode === 'normal'}
           >
             <Plus size={15} strokeWidth={1.8} />
           </button>
@@ -160,6 +164,7 @@ export const PlaylistSwitcherBar: React.FC<PlaylistSwitcherBarProps> = React.mem
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
                 placeholder={createMode === 'smart' ? 'Smart playlist name…' : 'Playlist name…'}
+                aria-label={createMode === 'smart' ? 'Smart playlist name' : 'Playlist name'}
                 autoFocus
               />
 
@@ -170,6 +175,7 @@ export const PlaylistSwitcherBar: React.FC<PlaylistSwitcherBarProps> = React.mem
                   value={smartQuery}
                   onChange={(e) => setSmartQuery(e.target.value)}
                   placeholder="Query (e.g. %samplerate% GREATER 48000)"
+                  aria-label="Smart playlist query"
                   spellCheck={false}
                 />
               )}
