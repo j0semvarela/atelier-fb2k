@@ -20,10 +20,12 @@ vi.mock('@/components/SpectrumAnalyzer', () => ({
 
 import { AudioConsole, type AudioConsoleTab } from '@/components/AudioConsole';
 import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
+import { resetVolumeState, syncVolumeState } from '@/services/volumeStore';
 
 describe('AudioConsole', () => {
   beforeEach(() => {
     resetMockFbSdk(fbMock);
+    resetVolumeState();
     clearDiagLog();
     fbMock.isAvailable.mockReturnValue(true);
     fbMock.config.getOutputConfig.mockResolvedValue({
@@ -93,6 +95,10 @@ describe('AudioConsole', () => {
     expect(fbMock.config.getOutputConfig).toHaveBeenCalledTimes(1);
     expect(fbMock.dsp.getChain).toHaveBeenCalledTimes(1);
 
+    act(() => {
+      syncVolumeState({ volume: 72, volumeDb: -7.1, isMuted: false });
+    });
+
     rerender(
       <AudioConsole
         isOpen
@@ -134,6 +140,7 @@ describe('AudioConsole', () => {
       results: [{ success: true, hasReplayGain: true, albumGainRaw: -5.0, trackPeakRaw: 0.9 }],
     });
 
+    syncVolumeState({ volume: 80, volumeDb: -5.0, isMuted: false });
     render(
       <AudioConsole
         isOpen
@@ -286,6 +293,7 @@ describe('AudioConsole', () => {
       .mockResolvedValueOnce({ ok: true, enabled: true })
       .mockResolvedValueOnce({ ok: true, enabled: false });
 
+    syncVolumeState({ volume: 75, volumeDb: -6.2, isMuted: false });
     const { rerender } = render(
       <AudioConsole
         isOpen

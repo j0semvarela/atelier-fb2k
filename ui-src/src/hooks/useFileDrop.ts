@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
 import type React from 'react';
 import fb from 'foo-webview-sdk';
+import { logDiag } from '@/services/diagLog';
 
 export function useFileDrop(showToast: (msg: string) => void) {
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
@@ -27,34 +28,53 @@ export function useFileDrop(showToast: (msg: string) => void) {
   const onDrop = useCallback(
     async (e: React.DragEvent<HTMLDivElement>) => {
       e.preventDefault();
+      const queueMode = e.shiftKey;
       dragDepthRef.current = 0;
       setIsDraggingFiles(false);
       if (!fb.isAvailable()) return;
 
-      let paths = fb.dnd.getPaths();
-      if (!paths || paths.length === 0) {
-        try {
-          const asyncRes = await fb.dnd.getPathsAsync();
-          if (asyncRes.success && Array.isArray(asyncRes.paths)) {
-            paths = asyncRes.paths;
+      try {
+        let paths = fb.dnd.getPaths();
+        if (!paths || paths.length === 0) {
+          try {
+            const asyncRes = await fb.dnd.getPathsAsync();
+            if (asyncRes.success && Array.isArray(asyncRes.paths)) {
+              paths = asyncRes.paths;
+            }
+          } catch (asyncErr) {
+            logDiag('playback', 'Failed to read async dropped file paths', asyncErr);
           }
-        } catch {
-          // Ignore
         }
-      }
 
-      if (!paths || paths.length === 0) return;
+        const validPaths = (paths ?? []).filter(
+          (p): p is string => typeof p === 'string' && p.trim().length > 0,
+        );
+        if (validPaths.length === 0) return;
 
-      if (e.shiftKey) {
-        const res = await fb.queue.addPaths(paths);
-        if (res.success) {
-          showToast(`Queued ${paths.length} dropped item${paths.length > 1 ? 's' : ''}`);
+        if (queueMode) {
+          const res = await fb.queue.addPaths(validPaths);
+          if (res.success) {
+            showToast(
+              `Queued ${validPaths.length} dropped item${validPaths.length > 1 ? 's' : ''}`,
+            );
+          } else {
+            logDiag('playback', 'Queue dropped paths returned unsuccessful response');
+            showToast('Failed to queue dropped items');
+          }
+        } else {
+          const res = await fb.player.playPaths(validPaths, { startIndex: 0, replace: false });
+          if (res.success) {
+            showToast(
+              `Playing ${validPaths.length} dropped item${validPaths.length > 1 ? 's' : ''}`,
+            );
+          } else {
+            logDiag('playback', 'Play dropped paths returned unsuccessful response');
+            showToast('Failed to play dropped items');
+          }
         }
-      } else {
-        const res = await fb.player.playPaths(paths, { startIndex: 0, replace: false });
-        if (res.success) {
-          showToast(`Playing ${paths.length} dropped item${paths.length > 1 ? 's' : ''}`);
-        }
+      } catch (err) {
+        logDiag('playback', 'Dropped files action failed', err);
+        showToast(queueMode ? 'Failed to queue dropped items' : 'Failed to play dropped items');
       }
     },
     [showToast],

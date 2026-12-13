@@ -508,7 +508,7 @@ describe('useLibrary', () => {
     expect(fbMock.library.getAll).toHaveBeenCalledTimes(3);
     okRun.unmount();
 
-    // Case B: Page 2 fails twice -> error set, toast fired, diagLog populated, cursor not advanced
+    // Case B: Page 2 fails twice -> error set, toast fired, diagLog populated, cursor captured pre-fetch is NOT committed
     const onToast = vi.fn();
     clearDiagLog();
     fbMock.library.getChanges.mockClear();
@@ -526,7 +526,9 @@ describe('useLibrary', () => {
     expect(onToast).toHaveBeenCalledWith(
       'Library load incomplete — some tracks could not be fetched',
     );
-    expect(fbMock.library.getChanges).not.toHaveBeenCalled();
+    // Initial cursor probe ran before pagination, without advancing since cursor on failed load
+    expect(fbMock.library.getChanges).toHaveBeenCalledTimes(1);
+    expect(fbMock.library.getChanges).toHaveBeenCalledWith();
     expect(
       getDiagEntries().some(
         (e) => e.scope === 'library' && e.level === 'error' && e.detail === 'IPC timeout',
@@ -747,5 +749,128 @@ describe('useLibrary', () => {
     expect(fbMock.library.getAll).toHaveBeenCalledTimes(1);
     expect(toast2).toHaveBeenCalledWith('Library rescanned & cache refreshed');
     expect(toast1).not.toHaveBeenCalled();
+  });
+
+  it('commits probed bit depths per 250-album chunk so cancelling between chunk 1 and 2 preserves chunk 1 and finishes chunk 2', async () => {
+    const tracks520 = Array.from({ length: 520 }, (_, i) =>
+      makeTrack({
+        handle: `h-alb-${i}`,
+        path: `C:\\Music\\Alb${i}\\01.flac`,
+        absolutePath: `C:\\Music\\Alb${i}\\01.flac`,
+        album: `Album ${String(i).padStart(3, '0')}`,
+        artist: `Artist ${i}`,
+        albumArtist: `Artist ${i}`,
+      }),
+    );
+
+    const chunk2Deferred = createDeferred<{
+      success: boolean;
+      results: Array<{ path: string; success: boolean; bps: string }>;
+    }>();
+
+    let batchCall = 0;
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 520 });
+    fbMock.library.getAll.mockResolvedValue({ success: true, tracks: tracks520 });
+    fbMock.titleformat.evalFieldsBatch.mockImplementation((paths: string[]) => {
+      batchCall++;
+      if (batchCall === 2) {
+        return chunk2Deferred.promise;
+      }
+      return Promise.resolve({
+        success: true,
+        results: paths.map((p) => ({ path: p, success: true, bps: '24' })),
+      });
+    });
+
+    const { result } = renderHook(() => useLibrary());
+
+    // Chunk 1 (250 albums) commits immediately even while chunk 2 is still pending
+    await waitFor(() => {
+      expect(fbMock.titleformat.evalFieldsBatch).toHaveBeenCalledTimes(2);
+      const probedCount = result.current.albums.filter((a) => a.bitDepth === 24).length;
+      expect(probedCount).toBe(250);
+    });
+
+    // Trigger effect cleanup (cancelling chunk 2 mid-flight) via clearCaches() -> bumps cacheVersion
+    act(() => {
+      result.current.clearCaches();
+    });
+
+    // Resolve stale chunk 2 after cancellation
+    chunk2Deferred.resolve({
+      success: true,
+      results: tracks520.slice(250, 500).map((t) => ({ path: t.path, success: true, bps: '16' })),
+    });
+
+    // Next effect run skips the 250 already-committed chunk 1 albums and probes remaining 270 (250 + 20)
+    await waitFor(() => {
+      const probedCount = result.current.albums.filter((a) => a.bitDepth === 24).length;
+      expect(probedCount).toBe(520);
+    });
+
+    // Call 1 (250) + cancelled Call 2 (250) + resumed Call 3 (250) + Call 4 (20) = 4 batch calls total
+    expect(fbMock.titleformat.evalFieldsBatch).toHaveBeenCalledTimes(4);
+    expect(fbMock.titleformat.evalFieldsBatch.mock.calls[2][0]).toHaveLength(250);
+    expect(fbMock.titleformat.evalFieldsBatch.mock.calls[3][0]).toHaveLength(20);
+  });
+
+  it('captures initial sync cursor before downloading pages and drains library:items* events arriving during reloadLibrary', async () => {
+    vi.useFakeTimers();
+    const callOrder: string[] = [];
+    const t1 = makeTrack({ handle: 'h-1', title: 'Initial' });
+    const t2 = makeTrack({ handle: 'h-2', title: 'Added During Reload' });
+
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 1 });
+    fbMock.library.getChanges.mockImplementation(
+      async (params?: { epoch?: string; since?: number }) => {
+        callOrder.push(params ? `getChanges:since:${params.since}` : 'getChanges:init');
+        if (!params) {
+          return {
+            success: true,
+            epoch: 'ep-1',
+            revision: 10,
+            resync: false,
+            changed: [],
+            removed: [],
+          };
+        }
+        return {
+          success: true,
+          epoch: 'ep-1',
+          revision: 11,
+          resync: false,
+          changed: ['h-2'],
+          removed: [],
+        };
+      },
+    );
+    fbMock.library.getAll.mockImplementation(async () => {
+      callOrder.push('getAll');
+      return { success: true, tracks: [t1] };
+    });
+    fbMock.library.getTracks.mockResolvedValue({ success: true, tracks: [t2] });
+
+    const { result } = renderHook(() => useLibrary());
+    await flushMicrotasks(8);
+
+    // Cursor MUST be captured BEFORE getAll downloads tracks
+    expect(callOrder.slice(0, 2)).toEqual(['getChanges:init', 'getAll']);
+
+    // Emit library:itemsAdded WHILE reloadLibrary() is active -> must drain automatically in finally
+    await act(async () => {
+      const p = result.current.reloadLibrary();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      fbMock.emit('library:itemsAdded');
+      vi.advanceTimersByTime(400);
+      await p;
+    });
+    await flushMicrotasks(12);
+
+    expect(fbMock.library.getTracks).toHaveBeenCalledTimes(1);
+    expect(result.current.tracks.map((t) => t.handle)).toEqual(['h-1', 'h-2']);
   });
 });

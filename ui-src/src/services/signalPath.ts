@@ -1,6 +1,7 @@
 import fb from 'foo-webview-sdk';
 import type { ReplayGainTrackInfo } from 'foo-webview-sdk';
-import type { PlaybackSnapshot, Track } from '@/types/models';
+import type { PlaybackSnapshot, Track, VolumeSnapshot } from '@/types/models';
+import { isUnityVolume } from '@/services/volumeStore';
 import type { OutputDeviceState } from '@/hooks/usePlayback';
 import {
   INITIAL_AUDIO_ENGINE,
@@ -82,6 +83,7 @@ export function isExclusiveBackend(kind: OutputBackendKind): boolean {
 export function deriveQuickSignalVerdict(
   playback: PlaybackSnapshot,
   outputState: OutputDeviceState,
+  volumeState?: VolumeSnapshot,
 ): SignalVerdictKind {
   const track = playback.track;
   if (!track) return 'idle';
@@ -107,8 +109,8 @@ export function deriveQuickSignalVerdict(
     return 'enhanced';
   }
 
-  const isUnity =
-    !playback.isMuted && (playback.volume >= 100 || Math.abs(playback.volumeDb) < 0.05);
+  const vol = volumeState ?? playback;
+  const isUnity = isUnityVolume(vol);
   const effectiveDither = outputState.useDither && !isNativeDsdQuick;
   return isUnity && !outputState.useFades && !effectiveDither ? 'bit-perfect' : 'enhanced';
 }
@@ -312,6 +314,7 @@ export function buildSignalPathReport(
   playback: PlaybackSnapshot,
   outputState: OutputDeviceState,
   hostData: SignalPathHostData = EMPTY_SIGNAL_HOST_DATA,
+  volumeState?: VolumeSnapshot,
 ): SignalPathReport {
   const track = playback.track;
   if (!track) {
@@ -362,8 +365,8 @@ export function buildSignalPathReport(
   const isExclusive = isExclusiveBackend(backendKind);
   const hasActiveDsps = dsps.length > 0;
   const isNativeDsdRate = sampleRate >= 2_000_000;
-  const isUnityVol =
-    !playback.isMuted && (playback.volume >= 100 || Math.abs(playback.volumeDb) < 0.05);
+  const vol = volumeState ?? playback;
+  const isUnityVol = isUnityVolume(vol);
 
   // Pre-evaluate ReplayGain so DSD native transport checks reflect real software scaling
   const isShuffled = playback.order.startsWith('shuffle') || playback.order === 'random';
@@ -582,10 +585,10 @@ export function buildSignalPathReport(
   }
 
   // 5. Volume & Output Fades stage
-  if (playback.isMuted) {
+  if (vol.isMuted) {
     reasonsEnhanced.push('Muted');
   } else if (!isUnityVol) {
-    reasonsEnhanced.push(`Vol ${formatSignedDb(playback.volumeDb)}`);
+    reasonsEnhanced.push(`Vol ${formatSignedDb(vol.volumeDb)}`);
   }
   if (useFades) {
     reasonsEnhanced.push('Output Fades');
@@ -595,16 +598,16 @@ export function buildSignalPathReport(
     id: 'volume',
     icon: 'volume',
     label: 'Volume & Fades',
-    subtitle: playback.isMuted
+    subtitle: vol.isMuted
       ? 'Output muted'
       : isUnityVol
         ? useFades
           ? 'Unity gain · Output fades on'
           : 'Unity gain · Fades off'
         : `Software scaling · ${useFades ? 'Fades on' : 'Fades off'}`,
-    badge: playback.isMuted ? 'Muted' : isUnityVol ? '0.00 dB' : formatSignedDb(playback.volumeDb),
+    badge: vol.isMuted ? 'Muted' : isUnityVol ? '0.00 dB' : formatSignedDb(vol.volumeDb),
     tone: isUnityVol && !useFades ? 'pure' : 'enhanced',
-    action: !isUnityVol || playback.isMuted ? 'lock-volume' : undefined,
+    action: !isUnityVol || vol.isMuted ? 'lock-volume' : undefined,
   });
 
   // 6. Bit-Depth Quantization & Dither stage
@@ -749,10 +752,11 @@ export function buildSignalPathReport(
 export async function inspectSignalPath(
   playback: PlaybackSnapshot,
   outputState: OutputDeviceState,
+  volumeState?: VolumeSnapshot,
 ): Promise<SignalPathReport> {
   if (!playback.track) {
-    return buildSignalPathReport(playback, outputState, EMPTY_SIGNAL_HOST_DATA);
+    return buildSignalPathReport(playback, outputState, EMPTY_SIGNAL_HOST_DATA, volumeState);
   }
   const { hostData } = await fetchAudioConsoleSnapshot(playback.track, outputState, false);
-  return buildSignalPathReport(playback, outputState, hostData);
+  return buildSignalPathReport(playback, outputState, hostData, volumeState);
 }

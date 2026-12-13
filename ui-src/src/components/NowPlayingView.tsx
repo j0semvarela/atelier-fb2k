@@ -10,12 +10,8 @@ import { PlaybackScrubber } from '@/components/PlaybackScrubber';
 import { OutputDevicePopover } from '@/components/OutputDevicePopover';
 import { SignalPathPopover } from '@/components/SignalPathPopover';
 import { TransportControls } from '@/components/TransportControls';
-import {
-  isUnityVolume,
-  stepVolume,
-  VolumeIcon,
-  VolumePopoverContent,
-} from '@/components/VolumeControls';
+import { VolumeIcon, VolumePopoverContent } from '@/components/VolumeControls';
+import { isUnityVolume, stepVolume, useVolumeState } from '@/services/volumeStore';
 import {
   computeBackdropStageStyle,
   NowPlayingBackdrop,
@@ -55,6 +51,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
     onToast,
   }) => {
     const { playback, coverUrl, outputState, refreshOutputDevices, selectOutputDevice } = player;
+    const volumeState = useVolumeState();
     const showRatings = useShowRatings();
 
     const [sidePanel, setSidePanel] = useState<'none' | 'queue' | 'lyrics'>('none');
@@ -153,7 +150,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
 
     // Show transient Volume HUD pill whenever foobar2000 volume changes (skip initial mount)
     useEffect(() => {
-      const sig = `${Math.round(playback.volume)}:${playback.isMuted ? 1 : 0}`;
+      const sig = `${Math.round(volumeState.volume)}:${volumeState.isMuted ? 1 : 0}`;
       if (lastVolSigRef.current === null) {
         lastVolSigRef.current = sig;
         return;
@@ -168,7 +165,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
         volHudTimerRef.current = null;
         setVolHudVisible(false);
       }, 1500);
-    }, [playback.volume, playback.isMuted, volOpen]);
+    }, [volumeState.volume, volumeState.isMuted, volOpen]);
 
     useEffect(() => {
       return () => {
@@ -269,10 +266,10 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
     };
 
     const handleVolumeWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-      stepVolume(playback, player.setVolume, e.deltaY < 0 ? 2 : -2);
+      stepVolume(volumeState, player.setVolume, e.deltaY < 0 ? 2 : -2);
     };
 
-    const isBitPerfectVol = isUnityVolume(playback);
+    const isBitPerfectVol = isUnityVolume(volumeState);
     const releaseYear = track?.date ? String(track.date).match(/\d{4}/)?.[0] || '' : '';
     const stageStyle = computeBackdropStageStyle(ambientBackdrop);
 
@@ -285,19 +282,19 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
           className={`np-volume-hud ${volHudVisible ? 'is-visible' : ''}`}
           aria-hidden={!volHudVisible}
         >
-          <VolumeIcon isMuted={playback.isMuted} volume={playback.volume} size={14} />
+          <VolumeIcon isMuted={volumeState.isMuted} volume={volumeState.volume} size={14} />
           <div className="np-volume-hud-bar">
             <div
               className="np-volume-hud-fill"
-              style={{ width: `${playback.isMuted ? 0 : Math.round(playback.volume)}%` }}
+              style={{ width: `${volumeState.isMuted ? 0 : Math.round(volumeState.volume)}%` }}
             />
           </div>
           <span className="np-volume-hud-val">
-            {playback.isMuted
+            {volumeState.isMuted
               ? 'Muted'
               : isBitPerfectVol
                 ? '0.00 dB'
-                : `${playback.volumeDb.toFixed(1)} dB`}
+                : `${volumeState.volumeDb.toFixed(1)} dB`}
           </span>
         </div>
 
@@ -467,13 +464,13 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                           title={
                             isBitPerfectVol
                               ? 'Volume: 0.00 dB (Bit-Perfect) · Click or scroll wheel'
-                              : `Volume: ${playback.isMuted ? 'Muted' : `${playback.volumeDb.toFixed(1)} dB`} · Click or scroll wheel`
+                              : `Volume: ${volumeState.isMuted ? 'Muted' : `${volumeState.volumeDb.toFixed(1)} dB`} · Click or scroll wheel`
                           }
                           aria-label="Volume control"
                         >
                           <VolumeIcon
-                            isMuted={playback.isMuted}
-                            volume={playback.volume}
+                            isMuted={volumeState.isMuted}
+                            volume={volumeState.volume}
                             size={18}
                             strokeWidth={1.65}
                           />

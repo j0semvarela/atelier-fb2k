@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { useState } from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import React, { useState } from 'react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
@@ -32,6 +32,17 @@ import { AudioConsole, type AudioConsoleTab } from '@/components/AudioConsole';
 import { usePlayback } from '@/hooks/usePlayback';
 import { artworkCache } from '@/services/artworkCache';
 import { clearDiagLog } from '@/services/diagLog';
+import { resetVolumeState, useVolumeState } from '@/services/volumeStore';
+
+function VolumeReadout() {
+  const volumeState = useVolumeState();
+  return (
+    <>
+      <span data-testid="live-volume">{volumeState.volume}</span>
+      <span data-testid="live-volume-db">{volumeState.volumeDb}</span>
+    </>
+  );
+}
 
 function PlaybackConsoleHarness({
   initialTab = 'signal',
@@ -45,8 +56,7 @@ function PlaybackConsoleHarness({
 
   return (
     <div>
-      <span data-testid="live-volume">{player.playback.volume}</span>
-      <span data-testid="live-volume-db">{player.playback.volumeDb}</span>
+      <VolumeReadout />
       <AudioConsole
         isOpen
         variant="docked"
@@ -70,6 +80,7 @@ describe('usePlayback <-> AudioConsole real integration', () => {
 
   beforeEach(() => {
     resetMockFbSdk(fbMock);
+    resetVolumeState();
     artworkCache.clear(false, false);
     clearDiagLog();
 
@@ -171,7 +182,15 @@ describe('usePlayback <-> AudioConsole real integration', () => {
     render(<PlaybackConsoleHarness initialTab="signal" onToast={onToast} />);
 
     const lockBtn = await screen.findByRole('button', { name: /Lock 0 dB/i });
-    expect(screen.getByText('Enhanced Signal Path')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(fbMock.config.getOutputDevices).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('Enhanced Signal Path')).toBeInTheDocument();
+    });
+    // Flush any pending post-output-hydration refresh before measuring Lock 0 dB delta
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     const dspCallsBefore = fbMock.dsp.getChain.mock.calls.length;
 
     await user.click(lockBtn);
@@ -234,5 +253,71 @@ describe('usePlayback <-> AudioConsole real integration', () => {
       expect(onToast).toHaveBeenCalledWith('Failed to apply full Bit-Perfect mode');
     });
     expect(screen.getByTestId('live-volume')).toHaveTextContent('75');
+  });
+
+  it('causes 0 re-renders in App-like root, LibraryView, and Sidebar across 20 setVolume / volumeChanged events', async () => {
+    let appRenders = 0;
+    let libraryRenders = 0;
+    let sidebarRenders = 0;
+    let latestSetVolume: ((percent: number) => Promise<void>) | null = null;
+
+    const MockLibraryView = React.memo(({ trackPath }: { trackPath?: string }) => {
+      libraryRenders++;
+      return <div data-testid="mock-library">{trackPath || 'none'}</div>;
+    });
+    const MockSidebar = React.memo(({ isPlaying }: { isPlaying: boolean }) => {
+      sidebarRenders++;
+      return <div data-testid="mock-sidebar">{isPlaying ? 'playing' : 'idle'}</div>;
+    });
+
+    function AppShellProbe() {
+      appRenders++;
+      const player = usePlayback(0);
+      latestSetVolume = player.setVolume;
+      return (
+        <div>
+          <MockSidebar isPlaying={player.playback.state === 'playing'} />
+          <MockLibraryView trackPath={player.playback.track?.path} />
+          <VolumeReadout />
+          <AudioConsole
+            isOpen
+            variant="docked"
+            activeTab="signal"
+            onTabChange={vi.fn()}
+            playback={player.playback}
+            outputState={player.outputState}
+            onClose={vi.fn()}
+            onLockBitPerfectVolume={player.setBitPerfectVolume}
+          />
+        </div>
+      );
+    }
+
+    render(<AppShellProbe />);
+    await screen.findByText('Enhanced Signal Path');
+    expect(screen.getByTestId('live-volume')).toHaveTextContent('75');
+
+    const appBefore = appRenders;
+    const libraryBefore = libraryRenders;
+    const sidebarBefore = sidebarRenders;
+
+    act(() => {
+      for (let i = 0; i < 10; i++) {
+        void latestSetVolume?.(40 + i * 3);
+      }
+      for (let i = 0; i < 10; i++) {
+        const vol = 50 + i * 5;
+        fbMock.emit('playback:volumeChanged', {
+          volume: vol,
+          volumeDb: vol === 100 ? 0 : -10 + i,
+          muted: false,
+        });
+      }
+    });
+
+    expect(appRenders).toBe(appBefore);
+    expect(libraryRenders).toBe(libraryBefore);
+    expect(sidebarRenders).toBe(sidebarBefore);
+    expect(screen.getByTestId('live-volume')).toHaveTextContent('67');
   });
 });

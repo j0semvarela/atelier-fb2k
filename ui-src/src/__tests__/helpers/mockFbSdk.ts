@@ -27,6 +27,11 @@ export interface MockFbSdk {
     toggleMute: ReturnType<typeof vi.fn>;
     setOrder: ReturnType<typeof vi.fn>;
     toggleStopAfterCurrent: ReturnType<typeof vi.fn>;
+    playPaths: ReturnType<typeof vi.fn>;
+  };
+  dnd: {
+    getPaths: ReturnType<typeof vi.fn>;
+    getPathsAsync: ReturnType<typeof vi.fn>;
   };
   library: {
     getStatus: ReturnType<typeof vi.fn>;
@@ -198,6 +203,11 @@ export function createMockFbSdk(): MockFbSdk {
       toggleMute: vi.fn(async () => ({ success: true })),
       setOrder: vi.fn(async (orderName: string) => ({ success: true, orderName })),
       toggleStopAfterCurrent: vi.fn(async () => ({ success: true, enabled: true })),
+      playPaths: vi.fn(async () => ({ success: true })),
+    },
+    dnd: {
+      getPaths: vi.fn(() => []),
+      getPathsAsync: vi.fn(async () => ({ success: true, paths: [] })),
     },
     library: {
       getStatus: vi.fn(async () => ({ success: true, enabled: true, count: 0, itemCount: 0 })),
@@ -352,6 +362,9 @@ export function resetMockFbSdk(sdk: MockFbSdk = mockFbSdk): void {
     .mockReset()
     .mockImplementation(async (orderName: string) => ({ success: true, orderName }));
   sdk.player.toggleStopAfterCurrent.mockReset().mockResolvedValue({ success: true, enabled: true });
+  sdk.player.playPaths.mockReset().mockResolvedValue({ success: true });
+  sdk.dnd.getPaths.mockReset().mockReturnValue([]);
+  sdk.dnd.getPathsAsync.mockReset().mockResolvedValue({ success: true, paths: [] });
 
   sdk.library.getStatus
     .mockReset()

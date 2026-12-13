@@ -10,12 +10,8 @@ import { PlaybackScrubber } from '@/components/PlaybackScrubber';
 import { OutputDevicePopover } from '@/components/OutputDevicePopover';
 import { SignalPathPopover } from '@/components/SignalPathPopover';
 import { TransportControls } from '@/components/TransportControls';
-import {
-  isUnityVolume,
-  stepVolume,
-  VolumeIcon,
-  VolumePopoverContent,
-} from '@/components/VolumeControls';
+import { VolumeIcon, VolumePopoverContent } from '@/components/VolumeControls';
+import { isUnityVolume, stepVolume, useVolumeState } from '@/services/volumeStore';
 import { formatDuration, trackKey } from '@/utils/format';
 import {
   openPreferences,
@@ -48,6 +44,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
     onToast,
   }) => {
     const { playback, coverUrl, outputState, refreshOutputDevices, selectOutputDevice } = player;
+    const volumeState = useVolumeState();
     const [outputOpen, setOutputOpen] = useState(false);
     const [queueOpen, setQueueOpen] = useState(false);
     const [volumeOpen, setVolumeOpen] = useState(false);
@@ -84,10 +81,10 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
     }, [outputPopoverRequest, handleOutputOpenChange, onConsumeOutputPopoverRequest]);
 
     const handleVolumeWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-      stepVolume(playback, player.setVolume, e.deltaY < 0 ? 2 : -2);
+      stepVolume(volumeState, player.setVolume, e.deltaY < 0 ? 2 : -2);
     };
 
-    const isBitPerfectVol = isUnityVolume(playback);
+    const isBitPerfectVol = isUnityVolume(volumeState);
 
     const handleClearQueue = async () => {
       try {
@@ -95,6 +92,14 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
         onToast?.('Playback queue cleared');
       } catch {
         onToast?.('Failed to clear playback queue');
+      }
+    };
+
+    const handleRemoveQueueItem = async (queueIndex: number) => {
+      try {
+        await removeQueueItem(queueIndex);
+      } catch {
+        onToast?.('Failed to remove item from queue');
       }
     };
 
@@ -163,10 +168,10 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
                 setOutputOpen(false);
                 setVolumeOpen((v) => !v);
               }}
-              title={`Volume: ${playback.isMuted ? 'Muted' : `${Math.round(playback.volume)}% (${isBitPerfectVol ? '0.00' : playback.volumeDb.toFixed(1)} dB)`} · Scroll to adjust`}
+              title={`Volume: ${volumeState.isMuted ? 'Muted' : `${Math.round(volumeState.volume)}% (${isBitPerfectVol ? '0.00' : volumeState.volumeDb.toFixed(1)} dB)`} · Scroll to adjust`}
               aria-label="Volume"
             >
-              <VolumeIcon isMuted={playback.isMuted} volume={playback.volume} size={15} />
+              <VolumeIcon isMuted={volumeState.isMuted} volume={volumeState.volume} size={15} />
             </button>
 
             {volumeOpen && (
@@ -305,7 +310,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
                             onMouseDown={(e) => e.preventDefault()}
                             onClick={(e) => {
                               e.stopPropagation();
-                              void removeQueueItem(item.queueIndex);
+                              void handleRemoveQueueItem(item.queueIndex);
                             }}
                           >
                             <X size={13} />

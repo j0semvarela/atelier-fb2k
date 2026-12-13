@@ -27,6 +27,7 @@ import { DEFAULT_PALETTE } from '@/utils/colorExtract';
 import { artworkCache } from '@/services/artworkCache';
 import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
 import { playbackClock } from '@/services/playbackClock';
+import { getVolumeSnapshot, resetVolumeState } from '@/services/volumeStore';
 import { usePlayback } from '@/hooks/usePlayback';
 
 function makeTrack(overrides: Partial<Track> = {}): Track {
@@ -70,6 +71,7 @@ describe('usePlayback', () => {
 
   beforeEach(() => {
     resetMockFbSdk(fbMock);
+    resetVolumeState();
     artworkCache.clear(false, false);
     clearDiagLog();
     playbackClock.sync({ position: 0, duration: 0, playing: false });
@@ -149,8 +151,8 @@ describe('usePlayback', () => {
 
     expect(result.current.playback.state).toBe('playing');
     expect(result.current.playback.track?.title).toBe('Give Life Back to Music');
-    expect(result.current.playback.volume).toBe(85);
-    expect(result.current.playback.volumeDb).toBe(-3.5);
+    expect(getVolumeSnapshot().volume).toBe(85);
+    expect(getVolumeSnapshot().volumeDb).toBe(-3.5);
     expect(result.current.playback.order).toBe('repeat-playlist');
     expect(result.current.playback.stopAfterCurrent).toBe(true);
     expect(result.current.playback.tech?.bitDepth).toBe(24);
@@ -181,8 +183,8 @@ describe('usePlayback', () => {
       fbMock.emit('playback:volumeChanged', { volume: 55, volumeDb: -13.0, muted: false });
     });
 
-    expect(result.current.playback.volume).toBe(72);
-    expect(result.current.playback.isMuted).toBe(false);
+    expect(getVolumeSnapshot().volume).toBe(72);
+    expect(getVolumeSnapshot().isMuted).toBe(false);
     expect(fbMock.player.setVolume).not.toHaveBeenCalled();
 
     // Flush coalesced 45ms timer -> single IPC send with 72
@@ -197,21 +199,21 @@ describe('usePlayback', () => {
     act(() => {
       fbMock.emit('playback:volumeChanged', { volume: 55, volumeDb: -13.0, muted: false });
     });
-    expect(result.current.playback.volume).toBe(72);
+    expect(getVolumeSnapshot().volume).toBe(72);
 
     // Matching host echo adopts exact host volumeDb (-6.8) and closes hold window
     act(() => {
       fbMock.emit('playback:volumeChanged', { volume: 72, volumeDb: -6.8, muted: false });
     });
-    expect(result.current.playback.volume).toBe(72);
-    expect(result.current.playback.volumeDb).toBe(-6.8);
+    expect(getVolumeSnapshot().volume).toBe(72);
+    expect(getVolumeSnapshot().volumeDb).toBe(-6.8);
 
     // Subsequent external host volume change updates UI immediately
     act(() => {
       fbMock.emit('playback:volumeChanged', { volume: 35, volumeDb: -22.5, muted: false });
     });
-    expect(result.current.playback.volume).toBe(35);
-    expect(result.current.playback.volumeDb).toBe(-22.5);
+    expect(getVolumeSnapshot().volume).toBe(35);
+    expect(getVolumeSnapshot().volumeDb).toBe(-22.5);
 
     // Queue a volume change then immediately lock Bit-Perfect volume
     fbMock.player.setVolume.mockClear();
@@ -225,8 +227,8 @@ describe('usePlayback', () => {
     });
 
     expect(lockOk).toBe(true);
-    expect(result.current.playback.volume).toBe(100);
-    expect(result.current.playback.volumeDb).toBe(0);
+    expect(getVolumeSnapshot().volume).toBe(100);
+    expect(getVolumeSnapshot().volumeDb).toBe(0);
     expect(fbMock.player.mute).toHaveBeenCalledWith(false);
     expect(fbMock.player.setVolume).toHaveBeenCalledTimes(1);
     expect(fbMock.player.setVolume).toHaveBeenCalledWith(100);
@@ -262,15 +264,15 @@ describe('usePlayback', () => {
     act(() => {
       void result.current.setVolume(25);
     });
-    expect(result.current.playback.volume).toBe(25);
+    expect(getVolumeSnapshot().volume).toBe(25);
 
     await act(async () => {
       vi.advanceTimersByTime(50);
     });
     await flushMicrotasks(6);
 
-    expect(result.current.playback.volume).toBe(64);
-    expect(result.current.playback.volumeDb).toBe(-9.7);
+    expect(getVolumeSnapshot().volume).toBe(64);
+    expect(getVolumeSnapshot().volumeDb).toBe(-9.7);
 
     // 2) Slow reconciliation from a failed setVolume must NOT overwrite a newer user drag
     const slowReconcile = createDeferred<{
@@ -294,11 +296,11 @@ describe('usePlayback', () => {
     act(() => {
       void result.current.setVolume(88);
     });
-    expect(result.current.playback.volume).toBe(88);
+    expect(getVolumeSnapshot().volume).toBe(88);
 
     slowReconcile.resolve({ success: true, volume: 64, volumeDb: -9.7, isMuted: false });
     await flushMicrotasks(4);
-    expect(result.current.playback.volume).toBe(88);
+    expect(getVolumeSnapshot().volume).toBe(88);
 
     // 3) setBitPerfectVolume returns false and reconciles when host rejects
     fbMock.player.mute.mockResolvedValueOnce({ success: true });
@@ -315,8 +317,8 @@ describe('usePlayback', () => {
       ok = await result.current.setBitPerfectVolume();
     });
     expect(ok).toBe(false);
-    expect(result.current.playback.volume).toBe(74);
-    expect(result.current.playback.volumeDb).toBe(-6.5);
+    expect(getVolumeSnapshot().volume).toBe(74);
+    expect(getVolumeSnapshot().volumeDb).toBe(-6.5);
   });
 
   it('preserves coverUrl with zero artwork IPC when switching tracks within the same album', async () => {
@@ -598,8 +600,8 @@ describe('usePlayback', () => {
     });
 
     expect(result.current.playback.state).toBe('paused');
-    expect(result.current.playback.volume).toBe(65);
-    expect(result.current.playback.volumeDb).toBe(-9.5);
+    expect(getVolumeSnapshot().volume).toBe(65);
+    expect(getVolumeSnapshot().volumeDb).toBe(-9.5);
     expect(result.current.playback.stopAfterCurrent).toBe(true);
 
     act(() => {
@@ -667,5 +669,108 @@ describe('usePlayback', () => {
     expect(result.current.playback.stopAfterCurrent).toBe(true);
     expect(result.current.outputState.bufferLength).toBe(500);
     expect(result.current.outputState.currentOutputModule).toBe('ASIO');
+  });
+
+  it('upgrades 720px instant preview to 1400px on track 2 of the same album after track 1 hi-res fetch is superseded', async () => {
+    const track1 = makeTrack({
+      handle: 'C:\\Music\\RAM\\01 Give Life.flac',
+      path: 'C:\\Music\\RAM\\01 Give Life.flac',
+      absolutePath: 'C:\\Music\\RAM\\01 Give Life.flac',
+      title: 'Give Life Back to Music',
+    });
+    const track2 = makeTrack({
+      handle: 'C:\\Music\\RAM\\02 The Game of Love.flac',
+      path: 'C:\\Music\\RAM\\02 The Game of Love.flac',
+      absolutePath: 'C:\\Music\\RAM\\02 The Game of Love.flac',
+      title: 'The Game of Love',
+      trackNumber: 2,
+    });
+    const track3 = makeTrack({
+      handle: 'C:\\Music\\RAM\\03 Giorgio.flac',
+      path: 'C:\\Music\\RAM\\03 Giorgio.flac',
+      absolutePath: 'C:\\Music\\RAM\\03 Giorgio.flac',
+      title: 'Giorgio by Moroder',
+      trackNumber: 3,
+    });
+
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:thumb-720');
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/webp' }),
+    } as Response);
+
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.artwork.getFb2kUrlByPathBatch.mockResolvedValue({
+      success: true,
+      artworks: [{ path: track1.path, available: true, dataUrl: 'http://fb2k/art/ram-720.jpg' }],
+    });
+
+    artworkCache.registerAlbumAliases([
+      {
+        title: 'Random Access Memories',
+        coverTrackPath: track1.path,
+        tracks: [track1, track2, track3],
+      },
+    ]);
+
+    // Pre-seed 720px canonical cover in session memCache (NOT hiResCache)
+    const seeded720 = await new Promise<string | null>((resolve) => {
+      artworkCache.request(track1.path, resolve);
+    });
+    expect(seeded720).toBe('blob:thumb-720');
+
+    // Track 1 starts playing while its 1400px hi-res lookup is still pending
+    const track1HiRes = createDeferred<{
+      success: boolean;
+      available: boolean;
+      dataUrl?: string;
+    }>();
+    fbMock.player.getState.mockResolvedValue({ success: true, state: 'playing' });
+    fbMock.player.getCurrentTrack.mockResolvedValue({ success: true, found: true, track: track1 });
+    fbMock.artwork.getFb2kUrlByPath.mockReturnValueOnce(track1HiRes.promise).mockResolvedValueOnce({
+      success: true,
+      available: true,
+      dataUrl: 'http://fb2k/art/ram-1400.jpg',
+    });
+
+    const { result } = renderHook(() => usePlayback(0));
+    await waitFor(() => {
+      expect(result.current.coverUrl).toBe('blob:thumb-720');
+      expect(fbMock.artwork.getFb2kUrlByPath).toHaveBeenCalledTimes(1);
+    });
+
+    // Skip to Track 2 of the SAME album BEFORE Track 1's 1400px resolves
+    fbMock.player.getCurrentTrack.mockResolvedValue({ success: true, found: true, track: track2 });
+    act(() => {
+      fbMock.emit('playback:trackChanged');
+    });
+
+    // Track 2 must NOT treat the 720px preview as confirmed hi-res; it must upgrade to 1400px
+    await waitFor(() => {
+      expect(result.current.playback.track?.title).toBe('The Game of Love');
+      expect(result.current.coverUrl).toBe('http://fb2k/art/ram-1400.jpg');
+    });
+    expect(fbMock.artwork.getFb2kUrlByPath).toHaveBeenCalledTimes(2);
+
+    // Resolve stale Track 1 promise -> ignored
+    track1HiRes.resolve({
+      success: true,
+      available: true,
+      dataUrl: 'http://fb2k/art/ram-stale.jpg',
+    });
+    await flushMicrotasks(4);
+    expect(result.current.coverUrl).toBe('http://fb2k/art/ram-1400.jpg');
+
+    // Track 3 of the SAME album now hits confirmed hi-res sameAlbumActive -> 0 extra artwork IPC
+    fbMock.player.getCurrentTrack.mockResolvedValue({ success: true, found: true, track: track3 });
+    act(() => {
+      fbMock.emit('playback:trackChanged');
+    });
+    await waitFor(() => {
+      expect(result.current.playback.track?.title).toBe('Giorgio by Moroder');
+    });
+    expect(result.current.coverUrl).toBe('http://fb2k/art/ram-1400.jpg');
+    expect(fbMock.artwork.getFb2kUrlByPath).toHaveBeenCalledTimes(2);
   });
 });

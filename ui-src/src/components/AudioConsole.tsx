@@ -12,7 +12,7 @@ import {
 import type { PlaybackOrder, PlaybackSnapshot } from '@/types/models';
 import type { OutputDeviceState, ToggleStopAfterResult } from '@/hooks/usePlayback';
 import { useDismissable } from '@/hooks/useDismissable';
-import { isUnityVolume } from '@/components/VolumeControls';
+import { isUnityVolume, useVolumeState } from '@/services/volumeStore';
 import { SignalPathTab } from '@/components/signal-path/SignalPathTab';
 import {
   AudioEngineTab,
@@ -103,6 +103,7 @@ export const AudioConsole: React.FC<AudioConsoleProps> = React.memo(
     const [mutating, setMutating] = useState(false);
     const [showAddDsp, setShowAddDsp] = useState(false);
     const [bypassSnapshot, setBypassSnapshot] = useState<SavedBypassState | null>(null);
+    const volumeState = useVolumeState();
 
     const drawerRef = useRef<HTMLElement>(null);
     const mountedRef = useRef(true);
@@ -165,8 +166,10 @@ export const AudioConsole: React.FC<AudioConsoleProps> = React.memo(
 
     const report = useMemo(
       () =>
-        isOpen && hasFetchedHost ? buildSignalPathReport(playback, outputState, hostData) : null,
-      [isOpen, hasFetchedHost, playback, outputState, hostData],
+        isOpen && hasFetchedHost
+          ? buildSignalPathReport(playback, outputState, hostData, volumeState)
+          : null,
+      [isOpen, hasFetchedHost, playback, outputState, hostData, volumeState],
     );
 
     useEffect(() => {
@@ -466,10 +469,10 @@ export const AudioConsole: React.FC<AudioConsoleProps> = React.memo(
     const currentBufferMs = normalizeBufferMs(outputState.bufferLength) || 1000;
 
     const hasTrack = Boolean(playback.track);
-    const isUnityQuick = isUnityVolume(playback);
+    const isUnityQuick = isUnityVolume(volumeState);
     const quickTone: SignalVerdictKind = report
       ? report.verdict
-      : deriveQuickSignalVerdict(playback, outputState);
+      : deriveQuickSignalVerdict(playback, outputState, volumeState);
 
     const rgStage = report?.stages.find((s) => s.id === 'replaygain');
     const rgAlteringSignal = rgStage ? rgStage.tone === 'enhanced' : engine.rgSourceMode !== 'none';
@@ -571,6 +574,7 @@ export const AudioConsole: React.FC<AudioConsoleProps> = React.memo(
             <SignalPathTab
               report={report}
               playback={playback}
+              volumeState={volumeState}
               outputState={outputState}
               quickTone={quickTone}
               loading={loading}

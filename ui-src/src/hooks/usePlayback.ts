@@ -12,6 +12,7 @@ import { fetchTrackTechInfo } from '@/services/fbActions';
 import { setOutputBufferMs as applyOutputBufferMs } from '@/services/audioEngine';
 import { logDiag } from '@/services/diagLog';
 import { playbackClock } from '@/services/playbackClock';
+import { syncVolumeState } from '@/services/volumeStore';
 import { getParentDir } from '@/utils/format';
 import { clamp } from '@/utils/math';
 
@@ -134,6 +135,7 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
   const currentTrackRef = useRef<Track | null>(null);
   const coverUrlRef = useRef<string | null>(null);
   const lastAlbumKeyRef = useRef<string | null>(null);
+  const coverIsHiResRef = useRef(false);
   const orderRef = useRef<PlaybackOrder>('default');
   const trackReqSeqRef = useRef(0);
   const trackChangeSeqRef = useRef(0);
@@ -183,12 +185,11 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
       const actualVol = await fb.player.getVolume();
       if (!mountedRef.current || volumeSeqRef.current !== expectedSeq) return;
       if (actualVol.success) {
-        setPlayback((prev) => ({
-          ...prev,
+        syncVolumeState({
           volume: actualVol.volume,
           volumeDb: actualVol.volumeDb,
           isMuted: actualVol.isMuted,
-        }));
+        });
       }
     } catch (reconcileErr) {
       logDiag('playback', 'Failed to reconcile volume from host', reconcileErr);
@@ -211,6 +212,7 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
 
       if (!track) {
         lastAlbumKeyRef.current = null;
+        coverIsHiResRef.current = false;
         retainCoverPath(null);
         if (!mountedRef.current) return;
         setCoverUrl(null);
@@ -221,10 +223,13 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
 
       const nextAlbumKey = albumContinuityKey(track);
       const sameAlbumActive =
-        !forceArtwork && Boolean(coverUrlRef.current) && lastAlbumKeyRef.current === nextAlbumKey;
+        !forceArtwork &&
+        Boolean(coverUrlRef.current) &&
+        lastAlbumKeyRef.current === nextAlbumKey &&
+        coverIsHiResRef.current === true;
 
       if (sameAlbumActive) {
-        // Same album & folder: keep the decoded 1400px cover & palette untouched (0 IPC, 0 flicker)
+        // Same album & folder with confirmed hi-res cover: keep cover & palette untouched (0 IPC, 0 flicker)
         try {
           const tech = await fetchTrackTechInfo(track);
           if (!mountedRef.current || reqSeq !== trackReqSeqRef.current) return;
@@ -239,6 +244,10 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
         return;
       }
 
+      if (forceArtwork) {
+        coverIsHiResRef.current = false;
+      }
+
       // 0ms instant preview from session cache (preferring 1400px hi-res cache, then 720px canonical)
       const instantHiRes = !forceArtwork ? artworkCache.getCachedHighRes(track.path) : undefined;
       const instantCover =
@@ -247,15 +256,18 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
         retainCoverPath(track.path);
         setCoverUrl(instantCover);
         lastAlbumKeyRef.current = nextAlbumKey;
+        coverIsHiResRef.current = Boolean(instantHiRes);
       }
       const instantPalette = getCachedPaletteForPath(track.path);
       if (instantPalette && mountedRef.current) setPalette(instantPalette);
 
       try {
-        const [artUrl, tech] = await Promise.all([
+        const [artInfo, tech] = await Promise.all([
           instantHiRes
-            ? Promise.resolve(instantHiRes)
-            : artworkCache.getCurrentHighRes(track.path, NOW_PLAYING_COVER_SIZE).catch(() => null),
+            ? Promise.resolve({ url: instantHiRes, isHiRes: true })
+            : artworkCache
+                .getCurrentHighResInfo(track.path, NOW_PLAYING_COVER_SIZE)
+                .catch(() => ({ url: null, isHiRes: false })),
           fetchTrackTechInfo(track),
         ]);
 
@@ -267,19 +279,21 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
           return { ...prev, tech };
         });
 
-        if (artUrl) {
+        if (artInfo.url) {
           // Pre-decode offscreen BEFORE swapping coverUrl so CoverArt upgrades seamlessly with 0 flicker
-          await preloadAndDecode(artUrl);
+          await preloadAndDecode(artInfo.url);
           if (!mountedRef.current || reqSeq !== trackReqSeqRef.current) return;
           lastAlbumKeyRef.current = nextAlbumKey;
+          coverIsHiResRef.current = artInfo.isHiRes;
           retainCoverPath(track.path);
-          setCoverUrl((prev) => (prev === artUrl ? prev : artUrl));
-          const extracted = await extractPaletteFromUrl(artUrl, track.path);
+          setCoverUrl((prev) => (prev === artInfo.url ? prev : artInfo.url));
+          const extracted = await extractPaletteFromUrl(artInfo.url, track.path);
           if (mountedRef.current && reqSeq === trackReqSeqRef.current) {
             setPalette(extracted);
           }
         } else {
           lastAlbumKeyRef.current = null;
+          coverIsHiResRef.current = false;
           retainCoverPath(null);
           setCoverUrl(null);
           setPalette(DEFAULT_PALETTE);
@@ -352,15 +366,13 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
         duration,
         playing: state === 'playing',
       });
+      syncVolumeState({ volume, volumeDb, isMuted });
 
       setPlayback((prev) => ({
         ...prev,
         state,
         track,
         duration,
-        volume,
-        volumeDb,
-        isMuted,
         order,
         stopAfterCurrent,
       }));
@@ -486,14 +498,10 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
           }
         }
 
-        setPlayback((prev) => {
-          const nextVol = vol ?? prev.volume;
-          const nextDb = db ?? prev.volumeDb;
-          const nextMuted = muted ?? prev.isMuted;
-          if (prev.volume === nextVol && prev.volumeDb === nextDb && prev.isMuted === nextMuted) {
-            return prev;
-          }
-          return { ...prev, volume: nextVol, volumeDb: nextDb, isMuted: nextMuted };
+        syncVolumeState({
+          ...(vol !== undefined ? { volume: vol } : {}),
+          ...(db !== undefined ? { volumeDb: db } : {}),
+          ...(muted !== undefined ? { isMuted: muted } : {}),
         });
       }),
 
@@ -608,12 +616,11 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
   const setVolume = useCallback(
     async (percent: number) => {
       const clamped = clamp(Math.round(percent), 0, 100);
-      setPlayback((prev) => ({
-        ...prev,
+      syncVolumeState({
         volume: clamped,
         volumeDb: percentToApproxDb(clamped),
         isMuted: clamped === 0,
-      }));
+      });
       if (!fb.isAvailable()) return;
 
       volumeSeqRef.current++;
@@ -667,7 +674,7 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
   const setBitPerfectVolume = useCallback(async (): Promise<boolean> => {
     clearVolumeDragState(true);
     const opSeq = volumeSeqRef.current;
-    setPlayback((prev) => ({ ...prev, volume: 100, volumeDb: 0, isMuted: false }));
+    syncVolumeState({ volume: 100, volumeDb: 0, isMuted: false });
     if (!fb.isAvailable()) return false;
     try {
       const muteRes = await fb.player.mute(false);

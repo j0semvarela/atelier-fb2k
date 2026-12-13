@@ -101,6 +101,7 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
   const onToastRef = useRef(onToast);
   onToastRef.current = onToast;
   const probedBitDepthKeysRef = useRef<Set<string>>(new Set());
+  const bitDepthGenRef = useRef(0);
 
   tracksRef.current = tracks;
 
@@ -115,17 +116,28 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
     };
   }, []);
 
-  const captureSyncCursor = useCallback(async (expectedEpoch: number) => {
-    if (!fb.isAvailable()) return;
+  const fetchSyncCursor = useCallback(async (expectedEpoch: number): Promise<SyncCursor | null> => {
+    if (!fb.isAvailable()) return null;
     try {
       const ch = await fb.library.getChanges();
       if (mountedRef.current && expectedEpoch === libraryEpochRef.current && ch.success) {
-        syncCursorRef.current = { epoch: ch.epoch, revision: ch.revision };
+        return { epoch: ch.epoch, revision: ch.revision };
       }
     } catch (err) {
       logDiag('library', 'Failed to capture library sync cursor', err);
     }
+    return null;
   }, []);
+
+  const captureSyncCursor = useCallback(
+    async (expectedEpoch: number) => {
+      const cursor = await fetchSyncCursor(expectedEpoch);
+      if (cursor && mountedRef.current && expectedEpoch === libraryEpochRef.current) {
+        syncCursorRef.current = cursor;
+      }
+    },
+    [fetchSyncCursor],
+  );
 
   const loadAllTracks = useCallback(
     async (forceFresh: boolean) => {
@@ -165,6 +177,10 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
             void captureSyncCursor(runEpoch);
             return;
           }
+
+          // Capture sync cursor BEFORE downloading pages so mutations occurring mid-fetch are never skipped
+          const preFetchCursor = await fetchSyncCursor(runEpoch);
+          if (isStale()) return;
 
           if (total <= FAST_SINGLE_FETCH_LIMIT) {
             // Fast path for libraries up to 4,000 tracks: single cached/async IPC call
@@ -260,7 +276,11 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
 
           if (isStale()) return;
           setLibraryRevision((r) => r + 1);
-          await captureSyncCursor(runEpoch);
+          if (preFetchCursor) {
+            syncCursorRef.current = preFetchCursor;
+          } else {
+            await captureSyncCursor(runEpoch);
+          }
         } else {
           const msg = status.error || 'Unable to query media library';
           logDiag('library', 'Library status query failed', msg, 'error');
@@ -294,7 +314,7 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
         }
       }
     },
-    [captureSyncCursor],
+    [captureSyncCursor, fetchSyncCursor],
   );
 
   /**
@@ -330,6 +350,7 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
         if (isStale()) return;
 
         if (!diff.success || diff.resync) {
+          bitDepthGenRef.current++;
           probedBitDepthKeysRef.current.clear();
           setBitDepthMap(new Map());
           if (hadModifiedEvent) {
@@ -495,6 +516,7 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
       clearPaletteCache();
       clearWaveformCache();
       clearAlbumExtraMetaCache();
+      bitDepthGenRef.current++;
       probedBitDepthKeysRef.current.clear();
       setBitDepthMap(new Map());
       syncCursorRef.current = null;
@@ -535,6 +557,17 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
       if (mountedRef.current) {
         setIsReloading(false);
       }
+      if (
+        mountedRef.current &&
+        pendingSyncRef.current &&
+        activeLoadEpochRef.current === null &&
+        activeSyncIdRef.current === null
+      ) {
+        pendingSyncRef.current = false;
+        const hadMod = pendingModifiedFlagRef.current;
+        pendingModifiedFlagRef.current = false;
+        void syncIncrementalRef.current?.(hadMod);
+      }
     }
   }, [loadAllTracks]);
 
@@ -548,12 +581,20 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
 
     const scheduleIncrementalSync = (isModified: boolean) => {
       if (isModified) pendingModifiedFlagRef.current = true;
+      if (reloadingRef.current) {
+        pendingSyncRef.current = true;
+        return;
+      }
       if (refreshTimerRef.current !== null) {
         window.clearTimeout(refreshTimerRef.current);
       }
       refreshTimerRef.current = window.setTimeout(() => {
         refreshTimerRef.current = null;
-        if (!mountedRef.current || reloadingRef.current) return;
+        if (!mountedRef.current) return;
+        if (reloadingRef.current) {
+          pendingSyncRef.current = true;
+          return;
+        }
         if (activeLoadEpochRef.current !== null || activeSyncIdRef.current !== null) {
           // Defer cleanly until active load or incremental sync finishes — zero recursive timer polling
           pendingSyncRef.current = true;
@@ -601,39 +642,44 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
     }
     if (missingKeys.length === 0) return;
 
+    const probeGen = bitDepthGenRef.current;
     void (async () => {
-      const fetched = new Map<string, number>();
       const CHUNK = 250;
       for (let i = 0; i < missingKeys.length; i += CHUNK) {
-        if (!active) return;
+        if (!active || !mountedRef.current || probeGen !== bitDepthGenRef.current) return;
         const slice = missingKeys.slice(i, i + CHUNK);
         try {
           const res = await fb.titleformat.evalFieldsBatch(slice, { bps: '$info(bitspersample)' });
-          if (!active) return;
+          if (!active || !mountedRef.current || probeGen !== bitDepthGenRef.current) return;
           if (res.success && Array.isArray(res.results)) {
+            const chunkFetched = new Map<string, number>();
+            const chunkProbed: string[] = [];
             for (let j = 0; j < res.results.length; j++) {
               const row = res.results[j];
               const key = slice[j] || row.path;
               if (!row.success) continue;
-              probedBitDepthKeysRef.current.add(key);
+              chunkProbed.push(key);
               const bps = parseInt(row.bps || '', 10);
               if (Number.isFinite(bps) && bps > 0) {
-                fetched.set(key, bps);
+                chunkFetched.set(key, bps);
               }
+            }
+            for (let k = 0; k < chunkProbed.length; k++) {
+              probedBitDepthKeysRef.current.add(chunkProbed[k]);
+            }
+            if (chunkFetched.size > 0) {
+              setBitDepthMap((prev) => {
+                const merged = new Map(prev);
+                for (const [k, v] of chunkFetched.entries()) {
+                  merged.set(k, v);
+                }
+                return merged;
+              });
             }
           }
         } catch (err) {
           logDiag('library', 'Bit-depth metadata probe batch failed', err);
         }
-      }
-      if (active && fetched.size > 0) {
-        setBitDepthMap((prev) => {
-          const merged = new Map(prev);
-          for (const [k, v] of fetched.entries()) {
-            merged.set(k, v);
-          }
-          return merged;
-        });
       }
     })();
 

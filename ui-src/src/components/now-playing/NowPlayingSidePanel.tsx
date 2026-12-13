@@ -144,7 +144,15 @@ export const NowPlayingSidePanel: React.FC<NowPlayingSidePanelProps> = React.mem
           <div className="np-side-header">
             <span>Playing Next</span>
             {queueItems.length > 0 && (
-              <button type="button" className="np-text-btn" onClick={() => void onClearQueue()}>
+              <button
+                type="button"
+                className="np-text-btn"
+                onClick={() => {
+                  void Promise.resolve(onClearQueue()).catch(() => {
+                    onToast?.('Failed to clear playback queue');
+                  });
+                }}
+              >
                 <Trash2 size={12} />
                 <span>Clear ({queueItems.length})</span>
               </button>

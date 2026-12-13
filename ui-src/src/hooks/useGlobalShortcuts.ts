@@ -5,7 +5,7 @@ import type { SidebarFilter, ViewTab } from '@/types/models';
 import type { PlaybackHookResult } from '@/hooks/usePlayback';
 import { openMiniPlayerPopup } from '@/services/windowsIntegration';
 import { playbackClock } from '@/services/playbackClock';
-import { stepVolume } from '@/components/VolumeControls';
+import { getVolumeSnapshot, stepVolume } from '@/services/volumeStore';
 
 interface GlobalShortcutsOptions {
   player: PlaybackHookResult;
@@ -130,12 +130,12 @@ export function useGlobalShortcuts({
         }
         if (e.key === 'ArrowUp') {
           e.preventDefault();
-          stepVolume(p.playback, p.setVolume, 2);
+          stepVolume(getVolumeSnapshot(), p.setVolume, 2);
           return;
         }
         if (e.key === 'ArrowDown') {
           e.preventDefault();
-          stepVolume(p.playback, p.setVolume, -2);
+          stepVolume(getVolumeSnapshot(), p.setVolume, -2);
           return;
         }
         if (e.key.toLowerCase() === 'm') {

@@ -13,7 +13,8 @@ import {
 import { usePlayback } from '@/hooks/usePlayback';
 import { usePlaybackTime } from '@/services/playbackClock';
 import { CoverArt } from '@/components/CoverArt';
-import { stepVolume, VolumeIcon } from '@/components/VolumeControls';
+import { VolumeIcon } from '@/components/VolumeControls';
+import { stepVolume, useVolumeState } from '@/services/volumeStore';
 import {
   getStoredMiniMode,
   MINI_MIN_SIZE,
@@ -29,6 +30,7 @@ export const MiniPlayerView: React.FC = () => {
   const player = usePlayback(0);
   const { position, duration } = usePlaybackTime();
   const { playback, coverUrl } = player;
+  const volumeState = useVolumeState();
 
   const [mode, setMode] = useState<MiniMode>(getStoredMiniMode);
   const [volToast, setVolToast] = useState<string | null>(null);
@@ -84,7 +86,7 @@ export const MiniPlayerView: React.FC = () => {
   };
 
   const handleWheelVolume = (e: React.WheelEvent<HTMLDivElement>) => {
-    const next = stepVolume(playback, player.setVolume, e.deltaY < 0 ? 2 : -2);
+    const next = stepVolume(volumeState, player.setVolume, e.deltaY < 0 ? 2 : -2);
 
     setVolToast(next === 0 ? 'Muted' : next >= 100 ? '0.00 dB' : `${next}%`);
     if (volTimerRef.current !== null) window.clearTimeout(volTimerRef.current);
@@ -165,7 +167,7 @@ export const MiniPlayerView: React.FC = () => {
     <div aria-live="polite">
       {volToast && (
         <div className="mini-vol-toast">
-          <VolumeIcon isMuted={playback.isMuted} volume={playback.volume} size={12} />
+          <VolumeIcon isMuted={volumeState.isMuted} volume={volumeState.volume} size={12} />
           <span>{volToast}</span>
         </div>
       )}

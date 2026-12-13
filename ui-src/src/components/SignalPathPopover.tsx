@@ -4,6 +4,7 @@ import type { PlaybackSnapshot } from '@/types/models';
 import type { OutputDeviceState } from '@/hooks/usePlayback';
 import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
 import { deriveQuickSignalVerdict } from '@/services/signalPath';
+import { useVolumeState } from '@/services/volumeStore';
 
 interface SignalPathPopoverProps {
   variant: 'now-playing' | 'bar';
@@ -17,8 +18,9 @@ interface SignalPathPopoverProps {
 
 export const SignalPathPopover: React.FC<SignalPathPopoverProps> = React.memo(
   ({ variant, playback, outputState, pillLabel, pillMeta, isOpen, onToggle }) => {
+    const volumeState = useVolumeState();
     const hasTrack = Boolean(playback.track);
-    const quickTone = deriveQuickSignalVerdict(playback, outputState);
+    const quickTone = deriveQuickSignalVerdict(playback, outputState, volumeState);
 
     if (variant === 'now-playing') {
       return (

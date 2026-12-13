@@ -80,6 +80,12 @@ export interface AlbumExtraMeta {
   catalogNumber: string;
 }
 
+export interface VolumeSnapshot {
+  volume: number;
+  volumeDb: number;
+  isMuted: boolean;
+}
+
 export interface PlaybackSnapshot {
   state: 'playing' | 'paused' | 'stopped';
   track: Track | null;
