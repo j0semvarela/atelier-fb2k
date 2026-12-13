@@ -327,6 +327,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                 >
                   <CoverArt
                     src={coverUrl}
+                    cacheVersion={cacheVersion}
                     alt={track?.album || 'Now Playing'}
                     className="np-cover-art"
                     iconSize={88}

@@ -56,6 +56,20 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(
     const committedUrl =
       committed && committed.cacheVersion === cacheVersion ? committed.url : null;
 
+    // Retain committedUrl by URL so `.cover-art-prev` and active frames cannot be revoked
+    // across `clear()`, LRU eviction, or album alias remapping in BOTH `path` and `src` modes.
+    useEffect(() => {
+      if (!committedUrl) return;
+      return artworkCache.retainUrl(committedUrl);
+    }, [committedUrl]);
+
+    // In `src` mode, also retain the active incoming URL while it loads before committing
+    const retainedActiveSrc = src !== undefined && url && url !== committedUrl ? url : null;
+    useEffect(() => {
+      if (!retainedActiveSrc) return;
+      return artworkCache.retainUrl(retainedActiveSrc);
+    }, [retainedActiveSrc]);
+
     // Keep previous album's path retained while .cover-art-prev is mounted during crossfade
     const retainedPrevPath =
       activePath !== undefined &&

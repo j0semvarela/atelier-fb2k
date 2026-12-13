@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import fb from 'foo-webview-sdk';
+import { logDiag } from '@/services/diagLog';
 import { readJson, readStorage, writeJson } from '@/utils/storage';
 
 import type { ViewTab } from '@/types/models';
@@ -54,6 +55,7 @@ function readLocalPrefs(): UiPreferences {
 }
 
 let currentPrefs: UiPreferences = readLocalPrefs();
+let localMutationEpoch = 0;
 
 function applyThemeToDomAndHost(mode: ThemeMode): void {
   if (typeof document !== 'undefined') {
@@ -73,12 +75,16 @@ function applyThemeToDomAndHost(mode: ThemeMode): void {
 function persistPrefs(next: UiPreferences): void {
   writeJson(STORAGE_KEY, next);
   if (fb.isAvailable()) {
-    void fb.config.set(HOST_CONFIG_KEY, {
-      themeMode: next.themeMode,
-      startupView: next.startupView,
-      showRatings: next.showRatings,
-      taskbarProgress: next.taskbarProgress,
-    });
+    void fb.config
+      .set(HOST_CONFIG_KEY, {
+        themeMode: next.themeMode,
+        startupView: next.startupView,
+        showRatings: next.showRatings,
+        taskbarProgress: next.taskbarProgress,
+      })
+      .catch((err) => {
+        logDiag('settings', 'Failed to persist UI preferences to host config', err);
+      });
   }
 }
 
@@ -90,9 +96,11 @@ function emit(): void {
 applyThemeToDomAndHost(currentPrefs.themeMode);
 
 if (typeof window !== 'undefined' && fb.isAvailable()) {
+  const bootEpoch = localMutationEpoch;
   void fb.config
     .get(HOST_CONFIG_KEY)
     .then((res) => {
+      if (localMutationEpoch !== bootEpoch) return;
       if (!res.success || !res.found || !res.value || typeof res.value !== 'object') return;
       const hydrated = sanitizePrefs(res.value as Partial<UiPreferences>);
       if (
@@ -107,8 +115,8 @@ if (typeof window !== 'undefined' && fb.isAvailable()) {
         emit();
       }
     })
-    .catch(() => {
-      // Non-fatal
+    .catch((err) => {
+      logDiag('settings', 'Failed to hydrate UI preferences from host config', err);
     });
 }
 
@@ -122,6 +130,7 @@ export function updateUiPrefs(patch: Partial<UiPreferences>): void {
   ) {
     return;
   }
+  localMutationEpoch++;
   const themeChanged = next.themeMode !== currentPrefs.themeMode;
   currentPrefs = next;
   if (themeChanged) {

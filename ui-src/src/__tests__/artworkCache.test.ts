@@ -259,8 +259,10 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
     expect(artworkCache.getCached(track)).toBeUndefined();
     expect(revokedUrls).not.toContain('blob:mock-1');
 
-    // Releasing the last holder flushes deferred revocation cleanly
+    // Releasing the last holder defers revocation by one microtask grace window, then revokes cleanly
     artworkCache.release(track);
+    expect(revokedUrls).not.toContain('blob:mock-1');
+    await Promise.resolve();
     expect(revokedUrls).toContain('blob:mock-1');
   });
 
@@ -298,8 +300,9 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
     releaseFirst();
     expect(revokedUrls).not.toContain('blob:mock-1');
 
-    // Releasing the second handle drops the original key's refCount to 0 and revokes cleanly
+    // Releasing the second handle drops the original key's refCount to 0 and revokes after microtask grace
     releaseSecond();
+    await Promise.resolve();
     expect(revokedUrls).toContain('blob:mock-1');
   });
 
@@ -333,8 +336,9 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
     expect(revokedUrls).toContain(unretainedUrl);
     expect(revokedUrls).not.toContain(retainedUrl);
 
-    // Once the component re-renders on cacheVersion bump and releases old handle, blob is revoked cleanly
+    // Once the component re-renders on cacheVersion bump and releases old handle, blob is revoked after microtask grace
     releaseRetained();
+    await Promise.resolve();
     expect(revokedUrls).toContain(retainedUrl);
   });
 
@@ -390,5 +394,182 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
     } finally {
       vi.stubGlobal('Image', origImage);
     }
+  });
+
+  it('keeps getCached() pure without mutating LRU eviction order', async () => {
+    const paths = Array.from(
+      { length: 601 },
+      (_, i) => `C:\\Music\\PureLru\\${String(i).padStart(4, '0')}.flac`,
+    );
+    fbMock.artwork.getFb2kUrlByPathBatch.mockImplementation(
+      async (items: Array<{ path: string }>) => ({
+        success: true,
+        artworks: items.map((it) => ({
+          path: it.path,
+          available: true,
+          dataUrl: `http://fb2k/art/${encodeURIComponent(it.path)}`,
+        })),
+      }),
+    );
+
+    // Fill exact 600 entries (0000..0599)
+    for (let i = 0; i < 600; i++) {
+      artworkCache.request(paths[i], () => {});
+    }
+    await vi.runAllTimersAsync();
+
+    // Pure read of entry 0000 must NOT promote it in LRU
+    expect(artworkCache.getCached(paths[0])).toBeDefined();
+
+    // Insert 601st entry -> entry 0000 is still the oldest and gets evicted
+    artworkCache.request(paths[600], () => {});
+    await vi.runAllTimersAsync();
+
+    expect(artworkCache.getCached(paths[0])).toBeUndefined();
+    expect(artworkCache.getCached(paths[1])).toBeDefined();
+    expect(artworkCache.getCached(paths[600])).toBeDefined();
+  });
+
+  it('deduplicates concurrent requests arriving while a batch IPC is already in flight', async () => {
+    const track = 'C:\\Music\\InFlight\\01.flac';
+    let resolveBatch!: (val: unknown) => void;
+    fbMock.artwork.getFb2kUrlByPathBatch.mockImplementationOnce(
+      () =>
+        new Promise((res) => {
+          resolveBatch = res;
+        }),
+    );
+
+    const listener1 = vi.fn();
+    const listener2 = vi.fn();
+    artworkCache.request(track, listener1);
+    // Advance past BATCH_DELAY_MS so flushPending() starts and clears this.pending
+    await vi.advanceTimersByTimeAsync(30);
+    expect(fbMock.artwork.getFb2kUrlByPathBatch).toHaveBeenCalledTimes(1);
+
+    // Second request arrives while batch is still awaiting host response
+    artworkCache.request(track, listener2);
+    await vi.advanceTimersByTimeAsync(30);
+    expect(fbMock.artwork.getFb2kUrlByPathBatch).toHaveBeenCalledTimes(1);
+
+    resolveBatch({
+      success: true,
+      artworks: [{ path: track, available: true, dataUrl: 'http://fb2k/art/inflight.jpg' }],
+    });
+    await vi.runAllTimersAsync();
+
+    expect(fbMock.artwork.getFb2kUrlByPathBatch).toHaveBeenCalledTimes(1);
+    expect(listener1).toHaveBeenCalledWith('blob:mock-1');
+    expect(listener2).toHaveBeenCalledWith('blob:mock-1');
+  });
+
+  it('revokes replaced blob URL and clears decodedUrls when touchLru overwrites an existing key', async () => {
+    const raceTrack = 'C:\\Music\\Overwrite\\02.flac';
+
+    // 1) Seed persistedKeys with raceTrack via a normal request, then clear RAM only
+    fbMock.artwork.getFb2kUrlByPathBatch.mockResolvedValueOnce({
+      success: true,
+      artworks: [{ path: raceTrack, available: true, dataUrl: 'http://fb2k/art/seed.jpg' }],
+    });
+    artworkCache.request(raceTrack, () => {});
+    await vi.runAllTimersAsync();
+    artworkCache.clear(false, false);
+    revokedUrls.length = 0;
+
+    // 2) Start a new request: first IDB read returns null -> host batch runs and hangs on fetch
+    let resolveRaceFetch!: (val: { ok: boolean; blob: () => Promise<Blob> }) => void;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        () =>
+          new Promise((res) => {
+            resolveRaceFetch = res;
+          }),
+      ),
+    );
+    idbMock.idbGetArtworkBlob.mockResolvedValueOnce(null);
+    fbMock.artwork.getFb2kUrlByPathBatch.mockResolvedValueOnce({
+      success: true,
+      artworks: [{ path: raceTrack, available: true, dataUrl: 'http://fb2k/art/race.jpg' }],
+    });
+    artworkCache.request(raceTrack, () => {});
+    await vi.advanceTimersByTimeAsync(30);
+
+    // 3) While host fetch is pending, getCurrentHighResInfo falls back to IDB and populates memCache with blob:mock-2
+    idbMock.idbGetArtworkBlob.mockResolvedValueOnce(
+      new Blob([new Uint8Array([3, 4])], { type: 'image/webp' }),
+    );
+    fbMock.artwork.getFb2kUrlByPath.mockResolvedValueOnce({ success: false, available: false });
+    const fallbackInfo = await artworkCache.getCurrentHighResInfo(raceTrack, 1400);
+    expect(fallbackInfo.isHiRes).toBe(false);
+    expect(fallbackInfo.url).toBe('blob:mock-2');
+    artworkCache.markDecoded('blob:mock-2');
+    expect(artworkCache.isDecoded('blob:mock-2')).toBe(true);
+
+    // 4) Host fetch now completes and overwrites the same key with blob:mock-3 -> blob:mock-2 must be revoked & unmarked
+    resolveRaceFetch({
+      ok: true,
+      blob: async () => new Blob([new Uint8Array([5, 6])], { type: 'image/webp' }),
+    });
+    await vi.runAllTimersAsync();
+
+    expect(artworkCache.getCached(raceTrack)).toBe('blob:mock-3');
+    expect(artworkCache.isDecoded('blob:mock-2')).toBe(false);
+    expect(revokedUrls).toContain('blob:mock-2');
+  });
+
+  it('scales canvas fallback proportionally so 1440x900 encodes at 720x450', async () => {
+    const track = 'C:\\Music\\Aspect\\01.flac';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new Error('CORS blocked');
+      }),
+    );
+
+    class AspectImage {
+      crossOrigin = '';
+      naturalWidth = 1440;
+      naturalHeight = 900;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_val: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    vi.stubGlobal('Image', AspectImage);
+
+    let createdCanvas: { width: number; height: number } | null = null;
+    const drawImage = vi.fn();
+    const origCreateElement = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+      if (tagName === 'canvas') {
+        const fakeCanvas = {
+          width: 0,
+          height: 0,
+          getContext: () => ({ drawImage }),
+          toBlob: (cb: (b: Blob | null) => void) =>
+            cb(new Blob([new Uint8Array([7, 8])], { type: 'image/webp' })),
+        };
+        createdCanvas = fakeCanvas;
+        return fakeCanvas as unknown as HTMLCanvasElement;
+      }
+      return origCreateElement(tagName);
+    });
+
+    fbMock.artwork.getFb2kUrlByPathBatch.mockResolvedValueOnce({
+      success: true,
+      artworks: [{ path: track, available: true, dataUrl: 'http://fb2k/art/wide.jpg' }],
+    });
+
+    const onResult = vi.fn();
+    artworkCache.request(track, onResult);
+    await vi.runAllTimersAsync();
+
+    expect(createdCanvas).not.toBeNull();
+    expect(createdCanvas!.width).toBe(720);
+    expect(createdCanvas!.height).toBe(450);
+    expect(drawImage).toHaveBeenCalledWith(expect.any(AspectImage), 0, 0, 720, 450);
+    expect(onResult).toHaveBeenCalledWith('blob:mock-1');
   });
 });

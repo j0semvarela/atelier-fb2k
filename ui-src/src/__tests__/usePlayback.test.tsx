@@ -429,9 +429,11 @@ describe('usePlayback', () => {
     artworkCache.clear(false, false);
     expect(revokeSpy).not.toHaveBeenCalledWith('blob:retained-cover-1');
 
-    // Unmounting releases retention and flushes deferred revocation
+    // Unmounting releases retention and flushes deferred revocation after microtask grace
     unmount();
-    expect(revokeSpy).toHaveBeenCalledWith('blob:retained-cover-1');
+    await waitFor(() => {
+      expect(revokeSpy).toHaveBeenCalledWith('blob:retained-cover-1');
+    });
   });
 
   it('guards against out-of-order dynamicInfo, trackChanged, and orderChanged async races', async () => {

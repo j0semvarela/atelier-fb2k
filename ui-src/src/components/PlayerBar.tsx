@@ -116,6 +116,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
           >
             <CoverArt
               src={coverUrl}
+              cacheVersion={cacheVersion}
               alt={playback.track?.album || 'No Track'}
               className="pb-cover"
               iconSize={20}

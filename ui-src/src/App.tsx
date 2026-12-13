@@ -531,6 +531,7 @@ export const App: React.FC = () => {
                 isOpen={metadataOpen}
                 track={player.playback.track}
                 coverUrl={player.coverUrl}
+                cacheVersion={library.cacheVersion}
                 onClose={handleCloseMetadata}
                 onToast={showToast}
               />

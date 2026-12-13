@@ -29,6 +29,11 @@ const PREWARM_CHUNK_SIZE = 10;
 const PREWARM_INTERVAL_MS = 320;
 const MAX_PREWARM_PER_SESSION = 180;
 
+export interface HighResArtworkResult {
+  url: string | null;
+  isHiRes: boolean;
+}
+
 interface PendingRequest {
   path: string;
   key: string;
@@ -56,8 +61,11 @@ async function fetchUrlAsBlob(url: string): Promise<Blob | null> {
     img.crossOrigin = 'anonymous';
     img.onload = () => {
       try {
-        const w = Math.min(img.naturalWidth || CANONICAL_COVER_SIZE, CANONICAL_COVER_SIZE);
-        const h = Math.min(img.naturalHeight || CANONICAL_COVER_SIZE, CANONICAL_COVER_SIZE);
+        const natW = img.naturalWidth || CANONICAL_COVER_SIZE;
+        const natH = img.naturalHeight || CANONICAL_COVER_SIZE;
+        const scale = Math.min(1, CANONICAL_COVER_SIZE / Math.max(natW, natH));
+        const w = Math.max(1, Math.round(natW * scale));
+        const h = Math.max(1, Math.round(natH * scale));
         const canvas = document.createElement('canvas');
         canvas.width = w;
         canvas.height = h;
@@ -79,8 +87,13 @@ class ArtworkCacheService {
   private memCache = new Map<string, string | null>();
   private hiResCache = new Map<string, string>();
   private refCounts = new Map<string, number>();
+  private urlRefCounts = new Map<string, number>();
   private objectUrls = new Set<string>();
   private deferredRevocations = new Map<string, Set<string>>();
+  private deferredUrlRevocations = new Set<string>();
+  private pendingRevokeUrls = new Set<string>();
+  private revokeScheduled = false;
+  private evictScheduled = false;
   private decodedUrls = new Set<string>();
 
   // Album track-path alias map so every track of a known album hits the same cached cover at 0ms
@@ -94,8 +107,9 @@ class ArtworkCacheService {
   private blobFetchInFlight = new Map<string, Promise<string | null>>();
   private pruneScheduled = false;
 
-  // Pending host IPC fetches
+  // Pending & in-flight host IPC fetches
   private pending = new Map<string, PendingRequest>();
+  private inFlightRequests = new Map<string, PendingRequest>();
   private flushTimer: number | null = null;
   private prewarmTimer: number | null = null;
   private generation = 0;
@@ -132,10 +146,15 @@ class ArtworkCacheService {
   }
 
   private touchLru(key: string, value: string | null): void {
+    const prevUrl = this.memCache.get(key);
     if (this.memCache.has(key)) {
       this.memCache.delete(key);
     }
     this.memCache.set(key, value);
+    if (prevUrl && prevUrl !== value) {
+      this.decodedUrls.delete(prevUrl);
+      this.revokeOrDefer(key, prevUrl);
+    }
     this.evictIfNeeded();
   }
 
@@ -144,10 +163,11 @@ class ArtworkCacheService {
     for (const [key, url] of this.memCache.entries()) {
       if (this.memCache.size <= MAX_MEM_ENTRIES) break;
       if ((this.refCounts.get(key) ?? 0) > 0) continue;
+      if (url && (this.urlRefCounts.get(url) ?? 0) > 0) continue;
       this.memCache.delete(key);
       if (url) {
         this.decodedUrls.delete(url);
-        this.revokeUrlNow(url);
+        this.revokeOrDefer(key, url);
       }
     }
   }
@@ -190,10 +210,15 @@ class ArtworkCacheService {
   }
 
   private touchHiResLru(key: string, url: string): void {
+    const prevUrl = this.hiResCache.get(key);
     if (this.hiResCache.has(key)) {
       this.hiResCache.delete(key);
     }
     this.hiResCache.set(key, url);
+    if (prevUrl && prevUrl !== url) {
+      this.decodedUrls.delete(prevUrl);
+      this.revokeOrDefer(key, prevUrl);
+    }
     while (this.hiResCache.size > MAX_HIRES_MEM_ENTRIES) {
       const oldestKey = this.hiResCache.keys().next().value;
       if (oldestKey === undefined) break;
@@ -238,22 +263,102 @@ class ArtworkCacheService {
     };
   }
 
+  /**
+   * Retains a specific rendered artwork URL (e.g. a crossfade `.cover-art-prev` frame
+   * in either `path` or `src` mode) so it cannot be revoked while still mounted in DOM.
+   */
+  retainUrl(url: string | null | undefined): () => void {
+    if (!url) return () => {};
+    this.urlRefCounts.set(url, (this.urlRefCounts.get(url) ?? 0) + 1);
+    if (this.pendingRevokeUrls.delete(url) && this.objectUrls.has(url)) {
+      this.deferredUrlRevocations.add(url);
+    }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.releaseUrl(url);
+    };
+  }
+
+  private releaseUrl(url: string): void {
+    const next = (this.urlRefCounts.get(url) ?? 0) - 1;
+    if (next <= 0) {
+      this.urlRefCounts.delete(url);
+      const needsRevoke = this.deferredUrlRevocations.delete(url);
+      if (needsRevoke && this.objectUrls.has(url)) {
+        this.pendingRevokeUrls.add(url);
+        this.scheduleDeferredCleanup(this.memCache.size > MAX_MEM_ENTRIES);
+      } else if (this.memCache.size > MAX_MEM_ENTRIES) {
+        this.scheduleDeferredCleanup(true);
+      }
+    } else {
+      this.urlRefCounts.set(url, next);
+    }
+  }
+
   private releaseKey(key: string): void {
     const next = (this.refCounts.get(key) ?? 0) - 1;
     if (next <= 0) {
       this.refCounts.delete(key);
       this.flushDeferredRevocations(key);
       if (this.memCache.size > MAX_MEM_ENTRIES) {
-        this.evictIfNeeded();
+        this.scheduleDeferredCleanup(true);
       }
     } else {
       this.refCounts.set(key, next);
     }
   }
 
+  private isUrlPinnedByDeferredKey(url: string): boolean {
+    for (const [key, bucket] of this.deferredRevocations.entries()) {
+      if (bucket.has(url) && (this.refCounts.get(key) ?? 0) > 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private scheduleDeferredCleanup(withEvict: boolean): void {
+    if (withEvict) {
+      this.evictScheduled = true;
+    }
+    if (this.revokeScheduled) return;
+    this.revokeScheduled = true;
+    const run = () => {
+      this.revokeScheduled = false;
+      const urls = Array.from(this.pendingRevokeUrls);
+      this.pendingRevokeUrls.clear();
+      for (let i = 0; i < urls.length; i++) {
+        const url = urls[i];
+        if ((this.urlRefCounts.get(url) ?? 0) > 0) {
+          if (this.objectUrls.has(url)) {
+            this.deferredUrlRevocations.add(url);
+          }
+          continue;
+        }
+        if (this.isUrlPinnedByDeferredKey(url)) {
+          continue;
+        }
+        this.revokeUrlNow(url);
+      }
+      if (this.evictScheduled) {
+        this.evictScheduled = false;
+        this.evictIfNeeded();
+      }
+    };
+    if (typeof queueMicrotask === 'function') {
+      queueMicrotask(run);
+    } else {
+      void Promise.resolve().then(run);
+    }
+  }
+
   private revokeUrlNow(url: string): void {
     if (!this.objectUrls.has(url)) return;
     this.objectUrls.delete(url);
+    this.deferredUrlRevocations.delete(url);
+    this.pendingRevokeUrls.delete(url);
     invalidateAmbientThumb(url);
     try {
       URL.revokeObjectURL(url);
@@ -264,24 +369,43 @@ class ArtworkCacheService {
 
   private revokeOrDefer(key: string, url: string): void {
     if (!this.objectUrls.has(url)) return;
-    if ((this.refCounts.get(key) ?? 0) > 0) {
+    const keyHeld = (this.refCounts.get(key) ?? 0) > 0;
+    const urlHeld = (this.urlRefCounts.get(url) ?? 0) > 0;
+    if (keyHeld) {
       let bucket = this.deferredRevocations.get(key);
       if (!bucket) {
         bucket = new Set<string>();
         this.deferredRevocations.set(key, bucket);
       }
       bucket.add(url);
-      return;
     }
-    this.revokeUrlNow(url);
+    if (urlHeld) {
+      this.deferredUrlRevocations.add(url);
+    }
+    if (!keyHeld && !urlHeld) {
+      this.revokeUrlNow(url);
+    }
   }
 
   private flushDeferredRevocations(key: string): void {
     const bucket = this.deferredRevocations.get(key);
     if (!bucket) return;
     this.deferredRevocations.delete(key);
+    let queued = false;
     for (const url of bucket) {
-      this.revokeUrlNow(url);
+      if ((this.urlRefCounts.get(url) ?? 0) > 0) {
+        if (this.objectUrls.has(url)) {
+          this.deferredUrlRevocations.add(url);
+        }
+        continue;
+      }
+      if (this.objectUrls.has(url)) {
+        this.pendingRevokeUrls.add(url);
+        queued = true;
+      }
+    }
+    if (queued) {
+      this.scheduleDeferredCleanup(false);
     }
   }
 
@@ -298,15 +422,15 @@ class ArtworkCacheService {
     this.decodedUrls.add(url);
   }
 
+  /**
+   * Pure read of session memory cache without mutating LRU order (safe during React render).
+   * LRU recency is refreshed in `retain()` / `request()`.
+   */
   getCached(path: string | undefined): string | null | undefined {
     if (!path) return undefined;
     const key = this.resolveCanonicalKey(path);
     if (!this.memCache.has(key)) return undefined;
-    const val = this.memCache.get(key) ?? null;
-    // Refresh recency on hit
-    this.memCache.delete(key);
-    this.memCache.set(key, val);
-    return val;
+    return this.memCache.get(key) ?? null;
   }
 
   request(path: string, onResult: ArtworkListener): () => void {
@@ -352,7 +476,14 @@ class ArtworkCacheService {
         return;
       }
 
-      // 2) Cache miss -> batch-fetch from foobar2000 host once, create Blob URL & persist to IDB
+      // 2) Coalesce onto an already in-flight host batch request if one exists
+      const inFlight = this.inFlightRequests.get(key);
+      if (inFlight) {
+        inFlight.listeners.add(deliver);
+        return;
+      }
+
+      // 3) Cache miss -> batch-fetch from foobar2000 host once, create Blob URL & persist to IDB
       let req = this.pending.get(key);
       if (!req) {
         req = { path: canonicalPath, key, listeners: new Set() };
@@ -376,6 +507,10 @@ class ArtworkCacheService {
         if (existing.listeners.size === 0) {
           this.pending.delete(key);
         }
+      }
+      const inFlight = this.inFlightRequests.get(key);
+      if (inFlight) {
+        inFlight.listeners.delete(deliver);
       }
     };
   }
@@ -468,57 +603,79 @@ class ArtworkCacheService {
 
     const currentGen = this.generation;
     const entries = Array.from(this.pending.values()).filter((r) => r.listeners.size > 0);
+    for (let i = 0; i < entries.length; i++) {
+      this.inFlightRequests.set(entries[i].key, entries[i]);
+    }
     this.pending.clear();
 
-    for (let i = 0; i < entries.length; i += BATCH_CHUNK_SIZE) {
-      const chunk = entries.slice(i, i + BATCH_CHUNK_SIZE).filter((r) => r.listeners.size > 0);
-      if (chunk.length === 0) continue;
+    try {
+      for (let i = 0; i < entries.length; i += BATCH_CHUNK_SIZE) {
+        const chunk = entries.slice(i, i + BATCH_CHUNK_SIZE).filter((r) => r.listeners.size > 0);
+        if (chunk.length === 0) continue;
 
-      const items = chunk.map((req) => ({
-        path: req.path,
-        type: 'front' as const,
-        maxSize: CANONICAL_COVER_SIZE,
-      }));
-
-      try {
-        const res = await fb.artwork.getFb2kUrlByPathBatch(items, {
-          type: 'front',
+        const items = chunk.map((req) => ({
+          path: req.path,
+          type: 'front' as const,
           maxSize: CANONICAL_COVER_SIZE,
-        });
+        }));
 
-        if (currentGen !== this.generation) return;
-
-        if (res.success && Array.isArray(res.artworks)) {
-          const byKey = new Map<string, string | null>();
-          for (const row of res.artworks) {
-            byKey.set(
-              normalizeArtworkKey(row.path),
-              row.available && row.dataUrl ? row.dataUrl : null,
-            );
-          }
-
-          await this.runWithConcurrency(chunk, MAX_CONCURRENT_BLOB_FETCHES, async (req) => {
-            if (currentGen !== this.generation) return;
-            const hostUrl = byKey.get(req.key) ?? null;
-            if (!hostUrl) {
-              this.touchLru(req.key, null);
-              for (const listener of req.listeners) listener(null);
-              return;
-            }
-            const resolved = await this.resolveAndPersistOnce(req.key, hostUrl, currentGen);
-            if (currentGen !== this.generation) return;
-            for (const listener of req.listeners) listener(resolved);
+        try {
+          const res = await fb.artwork.getFb2kUrlByPathBatch(items, {
+            type: 'front',
+            maxSize: CANONICAL_COVER_SIZE,
           });
-        } else {
-          logDiag('artwork', 'Batch artwork host query returned unsuccessful response');
+
+          if (currentGen !== this.generation) return;
+
+          if (res.success && Array.isArray(res.artworks)) {
+            const byKey = new Map<string, string | null>();
+            for (const row of res.artworks) {
+              byKey.set(
+                normalizeArtworkKey(row.path),
+                row.available && row.dataUrl ? row.dataUrl : null,
+              );
+            }
+
+            await this.runWithConcurrency(chunk, MAX_CONCURRENT_BLOB_FETCHES, async (req) => {
+              if (currentGen !== this.generation || this.inFlightRequests.get(req.key) !== req) {
+                return;
+              }
+              const hostUrl = byKey.get(req.key) ?? null;
+              if (!hostUrl) {
+                this.touchLru(req.key, null);
+                for (const listener of req.listeners) listener(null);
+                return;
+              }
+              const resolved = await this.resolveAndPersistOnce(req.key, hostUrl, currentGen);
+              if (currentGen !== this.generation || this.inFlightRequests.get(req.key) !== req) {
+                return;
+              }
+              for (const listener of req.listeners) listener(resolved);
+            });
+          } else {
+            logDiag('artwork', 'Batch artwork host query returned unsuccessful response');
+            for (const req of chunk) {
+              for (const listener of req.listeners) listener(null);
+            }
+          }
+        } catch (err) {
+          logDiag('artwork', 'Batch artwork host query failed', err);
           for (const req of chunk) {
             for (const listener of req.listeners) listener(null);
           }
+        } finally {
+          for (const req of chunk) {
+            if (this.inFlightRequests.get(req.key) === req) {
+              this.inFlightRequests.delete(req.key);
+            }
+          }
         }
-      } catch (err) {
-        logDiag('artwork', 'Batch artwork host query failed', err);
-        for (const req of chunk) {
-          for (const listener of req.listeners) listener(null);
+      }
+    } finally {
+      for (let i = 0; i < entries.length; i++) {
+        const req = entries[i];
+        if (this.inFlightRequests.get(req.key) === req) {
+          this.inFlightRequests.delete(req.key);
         }
       }
     }
@@ -620,6 +777,7 @@ class ArtworkCacheService {
     const evictedUrls: string[] = [];
     for (const key of keys) {
       this.persistedKeys.delete(key);
+      this.inFlightRequests.delete(key);
       const url = this.memCache.get(key);
       this.memCache.delete(key);
       if (url) {
@@ -645,17 +803,17 @@ class ArtworkCacheService {
     }
   }
 
-  async getCurrentHighRes(
+  async getCurrentHighResInfo(
     trackPath?: string,
     maxSize = NOW_PLAYING_COVER_SIZE,
-  ): Promise<string | null> {
+  ): Promise<HighResArtworkResult> {
     const canonKey = trackPath ? this.resolveCanonicalKey(trackPath) : null;
     if (canonKey) {
       const hiHit = this.getCachedHighRes(trackPath);
-      if (hiHit) return hiHit;
+      if (hiHit) return { url: hiHit, isHiRes: true };
     }
 
-    if (!fb.isAvailable()) return null;
+    if (!fb.isAvailable()) return { url: null, isHiRes: false };
     const gen = this.generation;
     try {
       // Use path-bound URL when trackPath is known so hiResCache entries stay permanently pinned to this album
@@ -668,16 +826,16 @@ class ArtworkCacheService {
         if (canonKey && gen === this.generation) {
           this.touchHiResLru(canonKey, res.dataUrl);
         }
-        return res.dataUrl;
+        return { url: res.dataUrl, isHiRes: true };
       }
     } catch {
       // Fallback below
     }
     if (trackPath && canonKey) {
       const cached = this.getCached(trackPath);
-      if (cached) return cached;
+      if (cached) return { url: cached, isHiRes: false };
       const fromIdb = await this.tryReadFromIdb(canonKey);
-      if (fromIdb) return fromIdb;
+      if (fromIdb) return { url: fromIdb, isHiRes: false };
     }
     try {
       const cur = await fb.artwork.getCurrent('front');
@@ -685,12 +843,20 @@ class ArtworkCacheService {
         if (canonKey && gen === this.generation) {
           this.touchHiResLru(canonKey, cur.dataUrl);
         }
-        return cur.dataUrl;
+        return { url: cur.dataUrl, isHiRes: true };
       }
     } catch (err) {
       logDiag('artwork', 'Fallback current high-res artwork lookup failed', err);
     }
-    return null;
+    return { url: null, isHiRes: false };
+  }
+
+  async getCurrentHighRes(
+    trackPath?: string,
+    maxSize = NOW_PLAYING_COVER_SIZE,
+  ): Promise<string | null> {
+    const result = await this.getCurrentHighResInfo(trackPath, maxSize);
+    return result.url;
   }
 
   clear(clearPersistentDisk = false, includeWaveforms = true): void {
@@ -720,6 +886,17 @@ class ArtworkCacheService {
         this.flushDeferredRevocations(key);
       }
     }
+    for (const [url, count] of this.urlRefCounts.entries()) {
+      if (count > 0) {
+        protectedUrls.add(url);
+        if (this.objectUrls.has(url)) {
+          this.deferredUrlRevocations.add(url);
+        }
+      }
+    }
+    for (const url of this.pendingRevokeUrls) {
+      protectedUrls.add(url);
+    }
 
     for (const u of Array.from(this.objectUrls)) {
       if (!protectedUrls.has(u)) {
@@ -731,6 +908,7 @@ class ArtworkCacheService {
     this.hiResCache.clear();
     this.decodedUrls.clear();
     this.pending.clear();
+    this.inFlightRequests.clear();
     this.idbReadInFlight.clear();
     this.blobFetchInFlight.clear();
     clearAmbientThumbCache();

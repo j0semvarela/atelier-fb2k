@@ -145,8 +145,10 @@ describe('CoverArt — double-buffered rendering & deterministic error recovery'
     });
     rerender(<CoverArt path={trackPath} cacheVersion={1} alt="Refresh Album" />);
 
-    // Old blob:cover-1 is revoked when useArtwork releases previous hold
-    expect(revokedUrls).toContain('blob:cover-1');
+    // Old blob:cover-1 is revoked after microtask grace when useArtwork releases previous hold
+    await waitFor(() => {
+      expect(revokedUrls).toContain('blob:cover-1');
+    });
 
     // 3) New blob:cover-2 arrives -> .cover-art-prev MUST NOT mount revoked blob:cover-1
     await waitFor(() => {
@@ -206,5 +208,131 @@ describe('CoverArt — double-buffered rendering & deterministic error recovery'
     // Defensive guard: if .cover-art-prev fires onError, it clears cleanly
     fireEvent.error(container.querySelector('.cover-art-prev')!);
     expect(container.querySelector('.cover-art-prev')).toBeNull();
+  });
+
+  it('does not revoke blobA while .cover-art-prev is mounted after clear() in path mode', async () => {
+    const pathA = 'C:\\Music\\GracePath\\A.flac';
+    const pathB = 'C:\\Music\\GracePath\\B.flac';
+    let blobSeq = 0;
+    const revokedUrls: string[] = [];
+
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.artwork.getFb2kUrlByPathBatch.mockImplementation(
+      async (items: Array<{ path: string }>) => ({
+        success: true,
+        artworks: items.map((it) => ({
+          path: it.path,
+          available: true,
+          dataUrl: `http://fb2k/art/${encodeURIComponent(it.path)}`,
+        })),
+      }),
+    );
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:grace-path-${++blobSeq}`);
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation((u) => {
+      revokedUrls.push(u);
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        blob: async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/webp' }),
+      })),
+    );
+
+    const { container, rerender } = render(<CoverArt path={pathA} alt="Album A" />);
+    await waitFor(() => {
+      expect(container.querySelector('img[alt="Album A"]')?.getAttribute('src')).toBe(
+        'blob:grace-path-1',
+      );
+    });
+    fireEvent.load(container.querySelector('img[alt="Album A"]')!);
+
+    // Clear cache while blobA is committed, then switch to pathB (keep same cacheVersion so crossfade mounts .cover-art-prev)
+    act(() => {
+      artworkCache.clear(false, false);
+    });
+    rerender(<CoverArt path={pathB} alt="Album B" />);
+
+    // Wait for pathB's blob to arrive while .cover-art-prev still displays blobA
+    await waitFor(() => {
+      expect(container.querySelector('.cover-art-prev')?.getAttribute('src')).toBe(
+        'blob:grace-path-1',
+      );
+      expect(container.querySelector('img[alt="Album B"]')?.getAttribute('src')).toBe(
+        'blob:grace-path-2',
+      );
+    });
+    // Flush microtasks — blobA must remain alive while .cover-art-prev is mounted
+    await Promise.resolve();
+    expect(revokedUrls).not.toContain('blob:grace-path-1');
+
+    // Once Album B finishes loading, .cover-art-prev unmounts and blobA is cleanly revoked
+    fireEvent.load(container.querySelector('img[alt="Album B"]')!);
+    expect(container.querySelector('.cover-art-prev')).toBeNull();
+    await waitFor(() => {
+      expect(revokedUrls).toContain('blob:grace-path-1');
+    });
+  });
+
+  it('does not revoke blobA while .cover-art-prev is mounted after clear() in src mode', async () => {
+    const pathA = 'C:\\Music\\GraceSrc\\A.flac';
+    const pathB = 'C:\\Music\\GraceSrc\\B.flac';
+    let blobSeq = 0;
+    const revokedUrls: string[] = [];
+
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.artwork.getFb2kUrlByPathBatch.mockImplementation(
+      async (items: Array<{ path: string }>) => ({
+        success: true,
+        artworks: items.map((it) => ({
+          path: it.path,
+          available: true,
+          dataUrl: `http://fb2k/art/${encodeURIComponent(it.path)}`,
+        })),
+      }),
+    );
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:grace-src-${++blobSeq}`);
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation((u) => {
+      revokedUrls.push(u);
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        blob: async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/webp' }),
+      })),
+    );
+
+    // Obtain two real objectUrls managed by artworkCache
+    const blobA = await new Promise<string | null>((res) => artworkCache.request(pathA, res));
+    const blobB = await new Promise<string | null>((res) => artworkCache.request(pathB, res));
+    expect(blobA).toBe('blob:grace-src-1');
+    expect(blobB).toBe('blob:grace-src-2');
+
+    // Render CoverArt in src mode (no path prop)
+    const { container, rerender } = render(<CoverArt src={blobA} alt="Src A" />);
+    fireEvent.load(container.querySelector('img[alt="Src A"]')!);
+
+    // Clear cache while CoverArt displays blobA -> retainUrl keeps blobA alive
+    act(() => {
+      artworkCache.clear(false, false);
+    });
+    await Promise.resolve();
+    expect(revokedUrls).not.toContain('blob:grace-src-1');
+
+    // Switch to blobB -> .cover-art-prev holds blobA during crossfade, must STILL not be revoked
+    rerender(<CoverArt src={blobB} alt="Src B" />);
+    expect(container.querySelector('.cover-art-prev')?.getAttribute('src')).toBe(
+      'blob:grace-src-1',
+    );
+    await Promise.resolve();
+    expect(revokedUrls).not.toContain('blob:grace-src-1');
+
+    // Once Src B loads, .cover-art-prev unmounts and blobA is revoked
+    fireEvent.load(container.querySelector('img[alt="Src B"]')!);
+    expect(container.querySelector('.cover-art-prev')).toBeNull();
+    await waitFor(() => {
+      expect(revokedUrls).toContain('blob:grace-src-1');
+    });
   });
 });

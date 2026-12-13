@@ -16,6 +16,7 @@ interface MetadataModalProps {
   isOpen: boolean;
   track: Track | null;
   coverUrl?: string | null;
+  cacheVersion?: number;
   onClose: () => void;
   onToast?: (msg: string) => void;
 }
@@ -51,7 +52,7 @@ function formatBytes(bytes: number | undefined): string {
 }
 
 export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
-  ({ isOpen, track, coverUrl, onClose, onToast }) => {
+  ({ isOpen, track, coverUrl, cacheVersion = 0, onClose, onToast }) => {
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
     const [copiedPath, setCopiedPath] = useState(false);
@@ -221,6 +222,7 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
           <CoverArt
             src={coverUrl}
             path={track.path}
+            cacheVersion={cacheVersion}
             alt={track.album || track.title}
             className="metadata-cover"
             iconSize={18}

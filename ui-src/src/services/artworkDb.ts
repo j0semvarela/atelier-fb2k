@@ -30,7 +30,26 @@ function openDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
   if (dbPromise) return dbPromise;
 
-  dbPromise = new Promise((resolve) => {
+  let thisPromise: Promise<IDBDatabase | null> | null = null;
+  let failedSync = false;
+  const resetIfCurrent = () => {
+    if (dbPromise === thisPromise) {
+      dbPromise = null;
+    }
+  };
+
+  thisPromise = new Promise((resolve) => {
+    let settled = false;
+    const settle = (value: IDBDatabase | null) => {
+      if (settled) return;
+      settled = true;
+      if (!value) {
+        failedSync = true;
+        resetIfCurrent();
+      }
+      resolve(value);
+    };
+
     try {
       const req = indexedDB.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = (event) => {
@@ -53,14 +72,64 @@ function openDb(): Promise<IDBDatabase | null> {
           db.createObjectStore(STORE_WAVEFORMS, { keyPath: 'key' });
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => {
+          resetIfCurrent();
+          try {
+            db.close();
+          } catch {
+            // Ignore close errors
+          }
+        };
+        db.onclose = () => {
+          resetIfCurrent();
+        };
+        settle(db);
+      };
+      req.onerror = () => settle(null);
+      req.onblocked = () => settle(null);
     } catch {
-      resolve(null);
+      settle(null);
     }
   });
 
-  return dbPromise;
+  if (!failedSync) {
+    dbPromise = thisPromise;
+  }
+
+  return thisPromise;
+}
+
+function deleteWaveformPrefixFromStore(waveStore: IDBObjectStore, exactKey: string): void {
+  waveStore.delete(exactKey);
+  const subPrefix = `${exactKey}|subsong:`;
+  if (typeof IDBKeyRange !== 'undefined' && typeof IDBKeyRange.bound === 'function') {
+    const range = IDBKeyRange.bound(subPrefix, `${subPrefix}\uffff`, false, false);
+    if (typeof waveStore.openCursor === 'function') {
+      const req = waveStore.openCursor(range);
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (cursor) {
+          cursor.delete();
+          cursor.continue();
+        }
+      };
+    } else {
+      waveStore.delete(range);
+    }
+  } else if (typeof waveStore.openCursor === 'function') {
+    const req = waveStore.openCursor();
+    req.onsuccess = () => {
+      const cursor = req.result;
+      if (cursor) {
+        if (String(cursor.key).startsWith(subPrefix)) {
+          cursor.delete();
+        }
+        cursor.continue();
+      }
+    };
+  }
 }
 
 export async function idbGetArtworkKeys(): Promise<Set<string>> {
@@ -75,6 +144,8 @@ export async function idbGetArtworkKeys(): Promise<Set<string>> {
         resolve(new Set(keys));
       };
       req.onerror = () => resolve(new Set());
+      tx.onerror = () => resolve(new Set());
+      tx.onabort = () => resolve(new Set());
     } catch {
       resolve(new Set());
     }
@@ -93,6 +164,8 @@ export async function idbGetArtworkBlob(key: string): Promise<Blob | null> {
         resolve(rec?.blob instanceof Blob ? rec.blob : null);
       };
       req.onerror = () => resolve(null);
+      tx.onerror = () => resolve(null);
+      tx.onabort = () => resolve(null);
     } catch {
       resolve(null);
     }
@@ -108,6 +181,7 @@ export async function idbPutArtworkBlob(key: string, blob: Blob): Promise<void> 
       tx.objectStore(STORE_ARTWORK).put({ key, blob, ts: Date.now() } satisfies ArtworkRecord);
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
     } catch {
       resolve();
     }
@@ -132,6 +206,8 @@ export async function idbGetAllPalettes(): Promise<Map<string, DynamicPalette>> 
         resolve(map);
       };
       req.onerror = () => resolve(new Map());
+      tx.onerror = () => resolve(new Map());
+      tx.onabort = () => resolve(new Map());
     } catch {
       resolve(new Map());
     }
@@ -147,6 +223,7 @@ export async function idbPutPalette(key: string, palette: DynamicPalette): Promi
       tx.objectStore(STORE_PALETTES).put({ key, palette, ts: Date.now() } satisfies PaletteRecord);
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
     } catch {
       resolve();
     }
@@ -165,6 +242,8 @@ export async function idbGetWaveform(key: string): Promise<number[] | null> {
         resolve(Array.isArray(rec?.peaks) && rec.peaks.length > 0 ? rec.peaks : null);
       };
       req.onerror = () => resolve(null);
+      tx.onerror = () => resolve(null);
+      tx.onabort = () => resolve(null);
     } catch {
       resolve(null);
     }
@@ -180,6 +259,45 @@ export async function idbPutWaveform(key: string, peaks: number[]): Promise<void
       tx.objectStore(STORE_WAVEFORMS).put({ key, peaks, ts: Date.now() } satisfies WaveformRecord);
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+export async function idbDeleteWaveformPrefixes(prefixes: string[]): Promise<void> {
+  if (prefixes.length === 0) return;
+  const db = await openDb();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_WAVEFORMS, 'readwrite');
+      const waveStore = tx.objectStore(STORE_WAVEFORMS);
+      for (let i = 0; i < prefixes.length; i++) {
+        const prefix = prefixes[i];
+        if (!prefix) continue;
+        deleteWaveformPrefixFromStore(waveStore, prefix);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+export async function idbClearWaveforms(): Promise<void> {
+  const db = await openDb();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_WAVEFORMS, 'readwrite');
+      tx.objectStore(STORE_WAVEFORMS).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
     } catch {
       resolve();
     }
@@ -200,10 +318,11 @@ export async function idbDeleteKeys(keys: string[]): Promise<void> {
         const k = keys[i];
         artStore.delete(k);
         palStore.delete(k);
-        waveStore.delete(`rms600:${k}`);
+        deleteWaveformPrefixFromStore(waveStore, `rms600:${k}`);
       }
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
     } catch {
       resolve();
     }
@@ -249,11 +368,16 @@ async function pruneStoreByTimestamp(
             }
             delTx.oncomplete = () => resolve(victimKeys);
             delTx.onerror = () => resolve([]);
+            delTx.onabort = () => resolve([]);
           }
         };
         cursorReq.onerror = () => resolve([]);
+        readTx.onerror = () => resolve([]);
+        readTx.onabort = () => resolve([]);
       };
       countReq.onerror = () => resolve([]);
+      countTx.onerror = () => resolve([]);
+      countTx.onabort = () => resolve([]);
     } catch {
       resolve([]);
     }
@@ -295,6 +419,7 @@ export async function idbClearAll(includeWaveforms = true): Promise<void> {
       }
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
+      tx.onabort = () => resolve();
     } catch {
       resolve();
     }
