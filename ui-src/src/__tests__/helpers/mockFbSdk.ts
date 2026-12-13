@@ -117,6 +117,8 @@ export interface MockFbSdk {
   };
   audio: {
     decodePcm: ReturnType<typeof vi.fn>;
+    subscribeSpectrum: ReturnType<typeof vi.fn>;
+    subscribeStream: ReturnType<typeof vi.fn>;
   };
   artwork: {
     getFb2kUrlByPathBatch: ReturnType<typeof vi.fn>;
@@ -157,6 +159,26 @@ function attachEventBus(sdk: MockFbSdk): void {
 
 async function* emptyTrackGenerator(): AsyncGenerator<{ tracks: unknown[] }> {
   // Default empty generator for library.enumerateTracks
+}
+
+function createDefaultSpectrumSub() {
+  const stop = Object.assign(vi.fn(), {
+    ready: Promise.resolve({ ok: true as const, output: 'bins' as const }),
+  });
+  return stop;
+}
+
+function createDefaultPcmStream() {
+  return {
+    subscriptionId: 'stream-1',
+    ready: Promise.resolve({ ok: true as const, subscriptionId: 'stream-1' }),
+    format: { sampleRate: 48000, channels: 2, capacityFrames: 16384, epoch: 1 },
+    ended: false,
+    onFormat: vi.fn(() => () => {}),
+    onEnded: vi.fn(() => () => {}),
+    read: vi.fn(() => null),
+    unsubscribe: vi.fn(),
+  };
 }
 
 export function createMockFbSdk(): MockFbSdk {
@@ -313,6 +335,8 @@ export function createMockFbSdk(): MockFbSdk {
       decodePcm: vi.fn(async () => {
         throw new Error('decodePcm mock not configured');
       }),
+      subscribeSpectrum: vi.fn(() => createDefaultSpectrumSub()),
+      subscribeStream: vi.fn(() => createDefaultPcmStream()),
     },
     artwork: {
       getFb2kUrlByPathBatch: vi.fn(async () => ({ success: true, artworks: [] })),
@@ -455,6 +479,8 @@ export function resetMockFbSdk(sdk: MockFbSdk = mockFbSdk): void {
   sdk.titleformat.eval.mockReset().mockResolvedValue({ success: true, result: '' });
   sdk.titleformat.evalFieldsBatch.mockReset().mockResolvedValue({ success: true, results: [] });
   sdk.audio.decodePcm.mockReset().mockRejectedValue(new Error('decodePcm mock not configured'));
+  sdk.audio.subscribeSpectrum.mockReset().mockImplementation(() => createDefaultSpectrumSub());
+  sdk.audio.subscribeStream.mockReset().mockImplementation(() => createDefaultPcmStream());
   sdk.artwork.getFb2kUrlByPathBatch.mockReset().mockResolvedValue({ success: true, artworks: [] });
   sdk.artwork.getFb2kUrlByPath.mockReset().mockResolvedValue({ success: false, available: false });
   sdk.artwork.getFb2kUrl.mockReset().mockResolvedValue({ success: false, available: false });

@@ -38,6 +38,7 @@ interface SignalPathTabProps {
   outputState: OutputDeviceState;
   quickTone: SignalVerdictKind;
   loading: boolean;
+  refreshError?: string | null;
   mutating: boolean;
   pendingPureSteps: string[];
   onPureBitPerfect: () => void;
@@ -99,6 +100,7 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
     outputState,
     quickTone,
     loading,
+    refreshError,
     mutating,
     pendingPureSteps,
     onPureBitPerfect,
@@ -165,7 +167,10 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
             <span>Signal Path</span>
           </div>
 
-          <h2 className="signal-hero-title">{report?.verdictTitle || 'Inspecting Signal Path…'}</h2>
+          <h2 className="signal-hero-title">
+            {report?.verdictTitle ||
+              (refreshError ? 'Telemetry Unavailable' : 'Inspecting Signal Path…')}
+          </h2>
 
           {report?.verdictSubtitle && <p className="signal-hero-sub">{report.verdictSubtitle}</p>}
 
@@ -202,10 +207,14 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
 
         <div className="signal-rows">
           {!report || pipelineStages.length === 0 ? (
-            <div className="output-empty">
+            <div className="output-empty" role={refreshError ? 'alert' : undefined}>
               {loading
                 ? 'Analyzing audio pipeline…'
-                : 'Start playing a track to inspect Signal Path'}
+                : refreshError
+                  ? refreshError
+                  : track
+                    ? 'Waiting for audio pipeline telemetry…'
+                    : 'Start playing a track to inspect Signal Path'}
             </div>
           ) : (
             pipelineStages.map((stage, idx) => {

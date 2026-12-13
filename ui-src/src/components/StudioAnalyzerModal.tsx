@@ -17,6 +17,7 @@ import {
 import {
   AUDIT_RESPONSE_PAD,
   AUDIT_SPEC_PAD,
+  clearAuditDrawCaches,
   drawAuditCanvas,
   type AuditFreqScale,
   type AuditHoverPoint,
@@ -71,6 +72,8 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
     const hoverRafRef = useRef<number | null>(null);
     const abortRef = useRef<AbortController | null>(null);
     const exportTimerRef = useRef<number | null>(null);
+    const mountedRef = useRef(true);
+    const wasOpenRef = useRef(isOpen);
 
     const track = playback.track;
     const tech = playback.tech;
@@ -118,12 +121,18 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
     }, [trackKeyStr]);
 
     useEffect(() => {
-      if (!isOpen && abortRef.current) {
-        abortRef.current.abort();
-        abortRef.current = null;
-        setAuditing(false);
-        setAuditProgress(null);
+      if (!isOpen) {
+        if (abortRef.current) {
+          abortRef.current.abort();
+          abortRef.current = null;
+          setAuditing(false);
+          setAuditProgress(null);
+        }
+        if (wasOpenRef.current) {
+          clearAuditDrawCaches();
+        }
       }
+      wasOpenRef.current = isOpen;
     }, [isOpen]);
 
     // Capture Escape before App's global listener
@@ -166,7 +175,9 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
     }, [specPalette]);
 
     useEffect(() => {
+      mountedRef.current = true;
       return () => {
+        mountedRef.current = false;
         abortRef.current?.abort();
         if (hoverRafRef.current !== null) {
           window.cancelAnimationFrame(hoverRafRef.current);
@@ -175,6 +186,7 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
         if (exportTimerRef.current !== null) {
           window.clearTimeout(exportTimerRef.current);
         }
+        clearAuditDrawCaches();
       };
     }, []);
 
@@ -199,7 +211,7 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
           if (tech === null) {
             try {
               const fetchedTech = await fetchTrackTechInfo(track);
-              if (ctrl.signal.aborted) return;
+              if (ctrl.signal.aborted || !mountedRef.current) return;
               if (fetchedTech) {
                 resolvedBitDepth = fetchedTech.bitDepth ?? undefined;
                 resolvedSampleRate = fetchedTech.sampleRate || resolvedSampleRate;
@@ -224,25 +236,25 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
               signal: ctrl.signal,
               bypassCache,
               onProgress: (prog) => {
-                if (!ctrl.signal.aborted) {
+                if (!ctrl.signal.aborted && mountedRef.current) {
                   setAuditProgress(prog);
                 }
               },
             },
           );
-          if (!ctrl.signal.aborted) {
+          if (!ctrl.signal.aborted && mountedRef.current) {
             setAuditReport(report);
             setAuditedPathKey(trackKeyStr);
           }
         } catch (err) {
-          if (!ctrl.signal.aborted) {
+          if (!ctrl.signal.aborted && mountedRef.current) {
             logDiag('spectral-audit', 'Spectral audit failed', err, 'error');
             setAuditError(
               err instanceof Error ? err.message : 'Unable to decode track PCM for spectral audit.',
             );
           }
         } finally {
-          if (!ctrl.signal.aborted) {
+          if (!ctrl.signal.aborted && mountedRef.current) {
             setAuditing(false);
             setAuditProgress(null);
           }
@@ -410,32 +422,37 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
       .filter(Boolean)
       .join(' · ');
 
-    const handleExportPng = useCallback(async () => {
+    const handleExportPng = useCallback(() => {
       if (!auditReport || exportState === 'saving') return;
       setExportState('saving');
-      try {
-        await exportAuditReportPng({
-          report: auditReport,
-          vizMode: auditVizMode,
-          freqScale,
-          specPalette,
-          title: track?.title || 'Untitled Track',
-          artist: track?.artist || 'Unknown Artist',
-          album: track?.album || undefined,
-          specSummary,
-          coverUrl,
-        });
-        setExportState('saved');
-        if (exportTimerRef.current !== null) window.clearTimeout(exportTimerRef.current);
-        exportTimerRef.current = window.setTimeout(() => {
-          setExportState('idle');
-          exportTimerRef.current = null;
-        }, 1800);
-      } catch (err) {
-        logDiag('spectral-audit', 'Failed to export PNG forensic report', err);
-        setExportState('idle');
-        showToast('Failed to export PNG report');
-      }
+      void (async () => {
+        try {
+          await exportAuditReportPng({
+            report: auditReport,
+            vizMode: auditVizMode,
+            freqScale,
+            specPalette,
+            title: track?.title || 'Untitled Track',
+            artist: track?.artist || 'Unknown Artist',
+            album: track?.album || undefined,
+            specSummary,
+            coverUrl,
+          });
+          if (!mountedRef.current) return;
+          setExportState('saved');
+          if (exportTimerRef.current !== null) window.clearTimeout(exportTimerRef.current);
+          exportTimerRef.current = window.setTimeout(() => {
+            if (mountedRef.current) setExportState('idle');
+            exportTimerRef.current = null;
+          }, 1800);
+        } catch (err) {
+          logDiag('spectral-audit', 'Failed to export PNG forensic report', err);
+          if (mountedRef.current) {
+            setExportState('idle');
+            showToast('Failed to export PNG report');
+          }
+        }
+      })();
     }, [
       auditReport,
       auditVizMode,
@@ -540,7 +557,7 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
                 onSwitchAuditMode={handleSwitchAuditMode}
                 onCancelAudit={handleCancelAudit}
                 onReaudit={handleRetryOrReaudit}
-                onExportPng={() => void handleExportPng()}
+                onExportPng={handleExportPng}
               />
 
               <section className="studio-viz-stage">

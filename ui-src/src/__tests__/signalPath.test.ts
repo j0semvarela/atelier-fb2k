@@ -11,6 +11,7 @@ import type { OutputDeviceState } from '@/hooks/usePlayback';
 import {
   classifyOutputBackend,
   deriveQuickSignalVerdict,
+  fetchAudioConsoleSnapshot,
   formatBackendLabel,
   formatBackendShortBadge,
   inspectSignalPath,
@@ -675,6 +676,79 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
     expect(report.verdictTitle).toBe('Bit-Depth Truncated');
     expect(report.telemetryChips.some((c) => c.label === '24→16-bit' && c.warn)).toBe(true);
     expect(report.telemetryChips.some((c) => c.label.startsWith('DR'))).toBe(false);
-    expect(report.stages.find((s) => s.id === 'dsp')?.badge).toBe('Bypassed');
+    expect(report.stages.find((s) => s.id === 'dsp')?.badge).toBe('Unavailable');
+  });
+
+  it('requires >= 24-bit output for WASAPI Exclusive DSD DoP (16-bit -> enhanced DSD->PCM, 24/32-bit -> bit-perfect DoP)', async () => {
+    const dsdTrack = makeTrack({ codec: 'DSD', sampleRate: 2_822_400, bitrate: 5644 });
+    const dsdPlayback = makePlayback({
+      track: dsdTrack,
+      tech: {
+        codec: 'DSD',
+        bitDepth: 1,
+        sampleRate: 2_822_400,
+        bitrate: 5644,
+        channels: 2,
+        encoding: 'lossless',
+        profile: '',
+      },
+    });
+
+    // 16-bit WASAPI Exclusive cannot carry 24-bit DoP
+    fbMock.config.getOutputConfig.mockResolvedValueOnce({
+      success: true,
+      outputName: 'WASAPI (exclusive)',
+      deviceName: 'Topping E30 II',
+      bitDepth: 16,
+      bufferLength: 250,
+      useDither: false,
+      useFades: false,
+    });
+    const out16 = makeOutput({ currentOutputModule: 'WASAPI (exclusive)', bitDepth: 16 });
+    expect(deriveQuickSignalVerdict(dsdPlayback, out16)).toBe('enhanced');
+
+    const report16 = await inspectSignalPath(dsdPlayback, out16);
+    expect(report16.verdict).toBe('enhanced');
+    expect(report16.telemetryChips.some((c) => c.label === 'DSD→PCM')).toBe(true);
+    expect(report16.stages.find((s) => s.id === 'decoder')?.badge).toBe('DSD→PCM');
+    expect(report16.stages.find((s) => s.id === 'decoder')?.subtitle).toContain('16-bit');
+
+    // 24-bit and 32-bit WASAPI Exclusive carry DoP Bit-Perfect
+    for (const depth of [24, 32]) {
+      fbMock.config.getOutputConfig.mockResolvedValueOnce({
+        success: true,
+        outputName: 'WASAPI (exclusive)',
+        deviceName: 'Topping E30 II',
+        bitDepth: depth,
+        bufferLength: 250,
+        useDither: false,
+        useFades: false,
+      });
+      const outOk = makeOutput({ currentOutputModule: 'WASAPI (exclusive)', bitDepth: depth });
+      expect(deriveQuickSignalVerdict(dsdPlayback, outOk)).toBe('bit-perfect');
+
+      const reportOk = await inspectSignalPath(dsdPlayback, outOk);
+      expect(reportOk.verdict).toBe('bit-perfect');
+      expect(reportOk.telemetryChips.some((c) => c.label === 'DSD DoP')).toBe(true);
+      expect(reportOk.stages.find((s) => s.id === 'decoder')?.badge).toBe('DSD DoP');
+    }
+  });
+
+  it('refuses to declare Bit-Perfect and reports failedDomains when dsp.getChain or replaygain.getSettings fails', async () => {
+    fbMock.dsp.getChain.mockRejectedValueOnce(new Error('DSP IPC down'));
+    const snapDspFail = await fetchAudioConsoleSnapshot(makeTrack(), makeOutput(), false);
+    expect(snapDspFail.failedDomains).toContain('dsp');
+
+    fbMock.dsp.getChain.mockRejectedValueOnce(new Error('DSP IPC down'));
+    const dspFailReport = await inspectSignalPath(makePlayback(), makeOutput());
+    expect(dspFailReport.verdict).not.toBe('bit-perfect');
+    expect(dspFailReport.verdictTitle).toBe('Telemetry Incomplete');
+    expect(dspFailReport.stages.find((s) => s.id === 'dsp')?.badge).toBe('Unavailable');
+
+    fbMock.replaygain.getSettings.mockResolvedValueOnce({ success: false });
+    const rgFailReport = await inspectSignalPath(makePlayback(), makeOutput());
+    expect(rgFailReport.verdict).not.toBe('bit-perfect');
+    expect(rgFailReport.verdictTitle).toBe('Telemetry Incomplete');
+    expect(rgFailReport.stages.find((s) => s.id === 'replaygain')?.badge).toBe('Unavailable');
   });
 });

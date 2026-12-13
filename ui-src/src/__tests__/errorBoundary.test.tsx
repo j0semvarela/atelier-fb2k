@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
 
 function Boom({ getShouldThrow }: { getShouldThrow: () => boolean }) {
   if (getShouldThrow()) {
@@ -13,6 +14,7 @@ function Boom({ getShouldThrow }: { getShouldThrow: () => boolean }) {
 
 describe('ErrorBoundary', () => {
   beforeEach(() => {
+    clearDiagLog();
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });
 
@@ -59,6 +61,35 @@ describe('ErrorBoundary', () => {
         <Boom getShouldThrow={() => shouldThrow} />
       </ErrorBoundary>,
     );
+    expect(screen.getByTestId('healthy')).toHaveTextContent('Recovered UI');
+  });
+
+  it('clears state.error inside Close handler without unmounting and logs crash to diagLog', async () => {
+    const user = userEvent.setup();
+    let shouldThrow = true;
+    const onDismiss = vi.fn(() => {
+      shouldThrow = false;
+    });
+
+    render(
+      <ErrorBoundary label="Audio Console" onDismiss={onDismiss}>
+        <Boom getShouldThrow={() => shouldThrow} />
+      </ErrorBoundary>,
+    );
+
+    expect(screen.getByText(/Audio Console encountered an unexpected error/i)).toBeInTheDocument();
+    expect(
+      getDiagEntries().some(
+        (e) =>
+          e.scope === 'audio-console' &&
+          e.level === 'error' &&
+          e.detail === 'Synthetic rendering explosion',
+      ),
+    ).toBe(true);
+
+    // Closing clears state.error without unmounting the boundary so healthy content renders directly
+    await user.click(screen.getByRole('button', { name: /Close/i }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('healthy')).toHaveTextContent('Recovered UI');
   });
 });

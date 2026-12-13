@@ -1,5 +1,15 @@
 import React from 'react';
 import { AlertTriangle, RefreshCw, X } from 'lucide-react';
+import { logDiag, type DiagScope } from '@/services/diagLog';
+
+function resolveBoundaryScope(label?: string): DiagScope {
+  const normalized = (label || '').toLowerCase();
+  if (normalized.includes('audio console')) return 'audio-console';
+  if (normalized.includes('spectral')) return 'spectral-audit';
+  if (normalized.includes('now playing')) return 'playback';
+  if (normalized.includes('playlist')) return 'library';
+  return 'settings';
+}
 
 export interface ErrorBoundaryProps {
   children: React.ReactNode;
@@ -21,7 +31,14 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
   }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
-    console.error(`[Atelier] View error in ${this.props.label || 'component'}:`, error, info);
+    const scopeLabel = this.props.label || 'component';
+    logDiag(
+      resolveBoundaryScope(this.props.label),
+      `Render error in ${scopeLabel}`,
+      error,
+      'error',
+    );
+    console.error(`[Atelier] View error in ${scopeLabel}:`, error, info);
   }
 
   componentDidUpdate(prevProps: ErrorBoundaryProps): void {
@@ -32,6 +49,11 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
 
   private readonly handleReset = () => {
     this.setState({ error: null });
+  };
+
+  private readonly handleDismiss = () => {
+    this.setState({ error: null });
+    this.props.onDismiss?.();
   };
 
   render(): React.ReactNode {
@@ -63,7 +85,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
               <span>Retry</span>
             </button>
             {onDismiss && (
-              <button type="button" className="error-boundary-btn" onClick={onDismiss}>
+              <button type="button" className="error-boundary-btn" onClick={this.handleDismiss}>
                 <X size={13} />
                 <span>Close</span>
               </button>

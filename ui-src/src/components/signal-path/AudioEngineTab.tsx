@@ -354,7 +354,9 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
 
           {engine.dsps.length === 0 ? (
             <div className="engine-empty-note">
-              Bypassed — signal passes directly without DSP processing
+              {engine.failedDomains.includes('dsp')
+                ? 'Unable to read active DSP chain from foobar2000'
+                : 'Bypassed — signal passes directly without DSP processing'}
             </div>
           ) : (
             <div className="engine-dsp-rack">
@@ -429,7 +431,11 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
               )}
               <div className="engine-add-list">
                 {engine.availableDsps.length === 0 ? (
-                  <div className="engine-empty-note">Loading installed DSP processors…</div>
+                  <div className="engine-empty-note">
+                    {engine.failedDomains.includes('dsp-available')
+                      ? 'Unable to load installed DSP processors'
+                      : 'Loading installed DSP processors…'}
+                  </div>
                 ) : filteredAvailableDsps.length === 0 ? (
                   <div className="engine-empty-note">No DSP matching “{dspQuery}”</div>
                 ) : (

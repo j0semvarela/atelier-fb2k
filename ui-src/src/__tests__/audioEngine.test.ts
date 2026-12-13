@@ -162,4 +162,34 @@ describe('audioEngine service', () => {
     expect(byId.get('sox')?.installed).toBe(true);
     expect(byId.get('convolver')?.installed).toBe(false);
   });
+
+  it('reports failedDomains in fetchAudioEngineSnapshot and never caches failed getComponents responses', async () => {
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.dsp.getChain.mockRejectedValueOnce(new Error('DSP timeout'));
+    fbMock.replaygain.getSettings.mockResolvedValueOnce({ success: false });
+
+    const degraded = await fetchAudioEngineSnapshot(false);
+    expect(degraded.failedDomains).toEqual(expect.arrayContaining(['dsp', 'replaygain']));
+
+    // 1) Unsuccessful getComponents response must reject and NOT populate cache
+    fbMock.config.getComponents.mockResolvedValueOnce({ success: false, components: [] });
+    await expect(fetchAudiophileComponents()).rejects.toThrow(/components/i);
+
+    // 2) Rejected getComponents must reject and NOT populate cache
+    fbMock.config.getComponents.mockRejectedValueOnce(new Error('Host busy'));
+    await expect(fetchAudiophileComponents()).rejects.toThrow('Host busy');
+
+    // 3) Subsequent healthy call succeeds and caches properly
+    fbMock.config.getComponents.mockResolvedValueOnce({
+      success: true,
+      components: [{ filename: 'foo_out_asio.dll', name: 'ASIO Output', version: '2.3.0' }],
+    });
+    const loaded = await fetchAudiophileComponents();
+    expect(loaded.find((c) => c.id === 'asio')?.installed).toBe(true);
+    expect(fbMock.config.getComponents).toHaveBeenCalledTimes(3);
+
+    const cached = await fetchAudiophileComponents();
+    expect(cached).toBe(loaded);
+    expect(fbMock.config.getComponents).toHaveBeenCalledTimes(3);
+  });
 });

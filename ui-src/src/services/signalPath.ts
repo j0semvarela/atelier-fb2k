@@ -9,6 +9,7 @@ import {
   type RgProcessingMode,
   type RgSourceMode,
 } from '@/services/audioEngine';
+import { logDiag } from '@/services/diagLog';
 import {
   formatBitrate,
   formatChannels,
@@ -104,7 +105,9 @@ export function deriveQuickSignalVerdict(
   }
 
   const sampleRate = playback.tech?.sampleRate || track.sampleRate || 0;
-  const isNativeDsdQuick = isDsd && sampleRate >= 2_000_000;
+  const canCarryDop =
+    backend !== 'wasapi-exclusive' || outputState.bitDepth === 0 || outputState.bitDepth >= 24;
+  const isNativeDsdQuick = isDsd && sampleRate >= 2_000_000 && canCarryDop;
   if (isDsd && !isNativeDsdQuick) {
     return 'enhanced';
   }
@@ -175,6 +178,7 @@ export interface SignalPathHostData {
   rgPreampWithout: number;
   rgTrackInfo: ReplayGainTrackInfo | null;
   dynamicRange: string;
+  failedDomains?: string[];
 }
 
 export const EMPTY_SIGNAL_HOST_DATA: SignalPathHostData = {
@@ -186,11 +190,13 @@ export const EMPTY_SIGNAL_HOST_DATA: SignalPathHostData = {
   rgPreampWithout: 0,
   rgTrackInfo: null,
   dynamicRange: '',
+  failedDomains: [],
 };
 
 export interface AudioConsoleSnapshot {
   hostData: SignalPathHostData;
   engine: AudioEngineSnapshot;
+  failedDomains: string[];
 }
 
 const DR_TITLEFORMAT_EXPR =
@@ -222,6 +228,7 @@ export async function fetchAudioConsoleSnapshot(
     return {
       hostData: EMPTY_SIGNAL_HOST_DATA,
       engine: INITIAL_AUDIO_ENGINE,
+      failedDomains: [],
     };
   }
 
@@ -237,12 +244,19 @@ export async function fetchAudioConsoleSnapshot(
       includeAvailableDsps ? fb.dsp.getAvailable() : Promise.resolve(null),
     ]);
 
-  const hostData: SignalPathHostData = { ...EMPTY_SIGNAL_HOST_DATA, dsps: [] };
+  const failedDomains: string[] = [];
+  const engineFailedDomains: string[] = [];
+  const hostData: SignalPathHostData = {
+    ...EMPTY_SIGNAL_HOST_DATA,
+    dsps: [],
+    failedDomains,
+  };
   const engine: AudioEngineSnapshot = {
     ...INITIAL_AUDIO_ENGINE,
     dsps: [],
     presets: [],
     availableDsps: [],
+    failedDomains: engineFailedDomains,
   };
 
   if (outCfgRes.status === 'fulfilled' && outCfgRes.value.success) {
@@ -258,6 +272,13 @@ export async function fetchAudioConsoleSnapshot(
       cfg.outputName ||
       outputState.currentOutputName ||
       'Default Output';
+  } else {
+    failedDomains.push('output');
+    logDiag(
+      'audio-console',
+      'Failed to read output config telemetry',
+      outCfgRes.status === 'rejected' ? outCfgRes.reason : 'success=false',
+    );
   }
 
   if (dspRes.status === 'fulfilled' && dspRes.value.success) {
@@ -269,10 +290,26 @@ export async function fetchAudioConsoleSnapshot(
     engine.activePreset = activePreset;
     engine.activePresetIndex =
       typeof dspRes.value.activePresetIndex === 'number' ? dspRes.value.activePresetIndex : -1;
+  } else {
+    failedDomains.push('dsp');
+    engineFailedDomains.push('dsp');
+    logDiag(
+      'audio-console',
+      'Failed to read active DSP chain',
+      dspRes.status === 'rejected' ? dspRes.reason : 'success=false',
+    );
   }
 
   if (presetsRes.status === 'fulfilled' && presetsRes.value.success) {
     engine.presets = Array.isArray(presetsRes.value.presets) ? presetsRes.value.presets : [];
+  } else {
+    failedDomains.push('dsp-presets');
+    engineFailedDomains.push('dsp-presets');
+    logDiag(
+      'audio-console',
+      'Failed to read DSP presets',
+      presetsRes.status === 'rejected' ? presetsRes.reason : 'success=false',
+    );
   }
 
   if (rgSetRes.status === 'fulfilled' && rgSetRes.value.success) {
@@ -288,22 +325,56 @@ export async function fetchAudioConsoleSnapshot(
     engine.rgProcessingMode = rgSetRes.value.processingMode;
     engine.preampWithRg = withRg;
     engine.preampWithoutRg = withoutRg;
+  } else {
+    failedDomains.push('replaygain');
+    engineFailedDomains.push('replaygain');
+    logDiag(
+      'audio-console',
+      'Failed to read ReplayGain settings',
+      rgSetRes.status === 'rejected' ? rgSetRes.reason : 'success=false',
+    );
   }
 
-  if (rgTrackRes.status === 'fulfilled' && rgTrackRes.value && rgTrackRes.value.success) {
-    const row = rgTrackRes.value.results?.[0];
-    if (row && row.success) hostData.rgTrackInfo = row;
+  if (key) {
+    if (rgTrackRes.status === 'fulfilled' && rgTrackRes.value && rgTrackRes.value.success) {
+      const row = rgTrackRes.value.results?.[0];
+      if (row && row.success) hostData.rgTrackInfo = row;
+    } else {
+      failedDomains.push('replaygain-track');
+      logDiag(
+        'audio-console',
+        'Failed to read track ReplayGain tags',
+        rgTrackRes.status === 'rejected' ? rgTrackRes.reason : 'success=false',
+      );
+    }
+
+    if (extraTfRes.status === 'fulfilled' && extraTfRes.value && extraTfRes.value.success) {
+      hostData.dynamicRange = parseDynamicRangeTag(extraTfRes.value.result);
+    } else {
+      failedDomains.push('dynamic-range');
+      logDiag(
+        'audio-console',
+        'Failed to evaluate Dynamic Range tag',
+        extraTfRes.status === 'rejected' ? extraTfRes.reason : 'success=false',
+      );
+    }
   }
 
-  if (extraTfRes.status === 'fulfilled' && extraTfRes.value && extraTfRes.value.success) {
-    hostData.dynamicRange = parseDynamicRangeTag(extraTfRes.value.result);
+  if (includeAvailableDsps) {
+    if (availRes.status === 'fulfilled' && availRes.value && availRes.value.success) {
+      engine.availableDsps = Array.isArray(availRes.value.dsps) ? availRes.value.dsps : [];
+    } else {
+      failedDomains.push('dsp-available');
+      engineFailedDomains.push('dsp-available');
+      logDiag(
+        'audio-console',
+        'Failed to read available DSP processors',
+        availRes.status === 'rejected' ? availRes.reason : 'success=false',
+      );
+    }
   }
 
-  if (availRes.status === 'fulfilled' && availRes.value && availRes.value.success) {
-    engine.availableDsps = Array.isArray(availRes.value.dsps) ? availRes.value.dsps : [];
-  }
-
-  return { hostData, engine };
+  return { hostData, engine, failedDomains };
 }
 
 /**
@@ -356,6 +427,10 @@ export function buildSignalPathReport(
   const rgPreampWithout = hostData.rgPreampWithout;
   const rgTrackInfo = hostData.rgTrackInfo;
   const dynamicRange = hostData.dynamicRange;
+  const failedDomains = hostData.failedDomains ?? [];
+  const dspFailed = failedDomains.includes('dsp');
+  const rgFailed = failedDomains.includes('replaygain');
+  const telemetryIncomplete = dspFailed || rgFailed;
 
   const stages: SignalPathStage[] = [];
   const reasonsEnhanced: string[] = [];
@@ -422,9 +497,12 @@ export function buildSignalPathReport(
     rgSubtitle = `Bypassed (${parts.join(' · ')})`;
   }
 
+  const canCarryDop =
+    backendKind !== 'wasapi-exclusive' || outputBitDepth === 0 || outputBitDepth >= 24;
   const isNativeDsdTransport =
     isDsd &&
     isExclusive &&
+    canCarryDop &&
     !hasActiveDsps &&
     isNativeDsdRate &&
     isUnityVol &&
@@ -505,15 +583,17 @@ export function buildSignalPathReport(
   } else if (isDsd) {
     const dsdConvertReason = !isExclusive
       ? 'Windows Shared Mixer converts DSD to PCM'
-      : hasActiveDsps
-        ? 'DSD decoded to 64-bit PCM for DSP chain'
-        : !isNativeDsdRate
-          ? 'SACD decoder outputting PCM stream'
-          : rgApplied
-            ? 'DSD converted to PCM for ReplayGain scaling'
-            : !isUnityVol
-              ? 'DSD converted to PCM for software volume'
-              : 'DSD converted to PCM for output fades';
+      : !canCarryDop
+        ? `WASAPI Exclusive ${outputBitDepth}-bit output cannot carry 24-bit DoP`
+        : hasActiveDsps
+          ? 'DSD decoded to 64-bit PCM for DSP chain'
+          : !isNativeDsdRate
+            ? 'SACD decoder outputting PCM stream'
+            : rgApplied
+              ? 'DSD converted to PCM for ReplayGain scaling'
+              : !isUnityVol
+                ? 'DSD converted to PCM for software volume'
+                : 'DSD converted to PCM for output fades';
     if (isExclusive && !hasActiveDsps && !rgApplied && isUnityVol && !useFades) {
       reasonsEnhanced.push('DSD→PCM conversion');
     }
@@ -545,21 +625,25 @@ export function buildSignalPathReport(
     id: 'replaygain',
     icon: 'replaygain',
     label: 'ReplayGain',
-    subtitle: rgSubtitle,
-    badge: rgBadge,
-    tone: rgApplied ? 'enhanced' : rgEnabled ? 'pure' : 'muted',
+    subtitle: rgFailed
+      ? rgEnabled
+        ? `${rgSubtitle} · Telemetry unverified`
+        : 'Unable to verify ReplayGain settings'
+      : rgSubtitle,
+    badge: rgFailed && !rgEnabled ? 'Unavailable' : rgBadge,
+    tone: rgFailed ? 'warn' : rgApplied ? 'enhanced' : rgEnabled ? 'pure' : 'muted',
     target: 'engine',
   });
 
-  // 4. DSP Chain (single bypassed node when empty, or one node per active DSP in execution order)
+  // 4. DSP Chain (single bypassed/unavailable node when empty, or one node per active DSP in execution order)
   if (dsps.length === 0) {
     stages.push({
       id: 'dsp',
       icon: 'dsp',
       label: 'DSP Chain',
-      subtitle: 'No active processors',
-      badge: 'Bypassed',
-      tone: 'muted',
+      subtitle: dspFailed ? 'Unable to verify active processors' : 'No active processors',
+      badge: dspFailed ? 'Unavailable' : 'Bypassed',
+      tone: dspFailed ? 'warn' : 'muted',
       target: 'engine',
     });
   } else {
@@ -729,7 +813,19 @@ export function buildSignalPathReport(
   } else if (reasonsEnhanced.length > 0) {
     verdict = 'enhanced';
     verdictTitle = 'Enhanced Signal Path';
-    verdictSubtitle = reasonsEnhanced.join(' · ');
+    const missingTelemetry = [dspFailed ? 'DSP chain' : '', rgFailed ? 'ReplayGain' : '']
+      .filter(Boolean)
+      .join(' & ');
+    verdictSubtitle = telemetryIncomplete
+      ? `${reasonsEnhanced.join(' · ')} · ${missingTelemetry} telemetry unavailable`
+      : reasonsEnhanced.join(' · ');
+  } else if (telemetryIncomplete) {
+    verdict = 'enhanced';
+    verdictTitle = 'Telemetry Incomplete';
+    const missingTelemetry = [dspFailed ? 'DSP chain' : '', rgFailed ? 'ReplayGain' : '']
+      .filter(Boolean)
+      .join(' & ');
+    verdictSubtitle = `Unable to verify ${missingTelemetry} — Bit-Perfect status unconfirmed`;
   } else {
     verdict = 'bit-perfect';
     verdictTitle = 'Bit-Perfect';

@@ -10,6 +10,7 @@ import type { HiResAuditOptions, HiResAuditReport } from '@/utils/hiresAudit';
 const runHiResAuditMock = vi.fn();
 const getCachedHiResAuditMock = vi.fn();
 const drawAuditCanvasMock = vi.fn();
+const clearAuditDrawCachesMock = vi.fn();
 const exportAuditReportPngMock = vi.fn();
 const fetchTrackTechInfoMock = vi.fn();
 
@@ -22,6 +23,7 @@ vi.mock('@/utils/analyzerDraw', () => ({
   AUDIT_RESPONSE_PAD: { left: 46, right: 16, top: 28, bottom: 26 },
   AUDIT_SPEC_PAD: { left: 46, right: 54, top: 18, bottom: 26 },
   drawAuditCanvas: (...args: unknown[]) => drawAuditCanvasMock(...args),
+  clearAuditDrawCaches: (...args: unknown[]) => clearAuditDrawCachesMock(...args),
 }));
 
 vi.mock('@/utils/auditExport', () => ({
@@ -105,6 +107,7 @@ describe('StudioAnalyzerModal', () => {
     runHiResAuditMock.mockReset();
     getCachedHiResAuditMock.mockReset().mockReturnValue(null);
     drawAuditCanvasMock.mockReset();
+    clearAuditDrawCachesMock.mockReset();
     exportAuditReportPngMock.mockReset().mockResolvedValue(undefined);
     fetchTrackTechInfoMock.mockReset().mockResolvedValue(null);
   });
@@ -233,7 +236,8 @@ describe('StudioAnalyzerModal', () => {
     expect(signals[0].aborted).toBe(true);
     expect(signals[1].aborted).toBe(false);
 
-    // Closing the modal aborts Track B's active audit too
+    // Closing the modal aborts Track B's active audit and clears offscreen draw caches
+    clearAuditDrawCachesMock.mockClear();
     rerenderWithActions(
       <StudioAnalyzerModal
         isOpen={false}
@@ -242,6 +246,7 @@ describe('StudioAnalyzerModal', () => {
       />,
     );
     expect(signals[1].aborted).toBe(true);
+    expect(clearAuditDrawCachesMock).toHaveBeenCalledTimes(1);
   });
 
   it('does not abort an in-flight audit or reset mode when tech.bitDepth hydrates on the same track', async () => {

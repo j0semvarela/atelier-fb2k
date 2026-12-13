@@ -1,4 +1,13 @@
 import fb from 'foo-webview-sdk';
+import type {
+  AudioSpectrumPayload,
+  AudioSubscribeSpectrumParams,
+  PcmStream,
+  PcmStreamOptions,
+  SpectrumBinsFrame,
+  SpectrumSubscription,
+} from 'foo-webview-sdk';
+import { logDiag } from '@/services/diagLog';
 import { clamp } from '@/utils/math';
 
 export type RgSourceMode = 'none' | 'track' | 'album' | 'auto';
@@ -40,6 +49,7 @@ export interface AudioEngineSnapshot {
   activePresetIndex: number;
   presets: DspPresetItem[];
   availableDsps: AvailableDspItem[];
+  failedDomains: string[];
 }
 
 export const INITIAL_AUDIO_ENGINE: AudioEngineSnapshot = {
@@ -52,7 +62,46 @@ export const INITIAL_AUDIO_ENGINE: AudioEngineSnapshot = {
   activePresetIndex: -1,
   presets: [],
   availableDsps: [],
+  failedDomains: [],
 };
+
+export function subscribeAudioSpectrum(
+  callback: (frame: SpectrumBinsFrame) => void,
+  options: AudioSubscribeSpectrumParams & { output: 'bins' },
+): SpectrumSubscription | null;
+export function subscribeAudioSpectrum(
+  callback: (frame: AudioSpectrumPayload) => void,
+  options?: AudioSubscribeSpectrumParams,
+): SpectrumSubscription | null;
+export function subscribeAudioSpectrum(
+  callback: ((frame: SpectrumBinsFrame) => void) | ((frame: AudioSpectrumPayload) => void),
+  options?: AudioSubscribeSpectrumParams,
+): SpectrumSubscription | null {
+  if (!fb.isAvailable()) return null;
+  if (options?.output === 'bins') {
+    return fb.audio.subscribeSpectrum(
+      callback as (frame: SpectrumBinsFrame) => void,
+      options as AudioSubscribeSpectrumParams & { output: 'bins' },
+    );
+  }
+  return fb.audio.subscribeSpectrum(callback as (frame: AudioSpectrumPayload) => void, options);
+}
+
+export function subscribeAudioStream(options?: PcmStreamOptions): PcmStream | null {
+  if (!fb.isAvailable()) return null;
+  return fb.audio.subscribeStream(options);
+}
+
+export function subscribeAudioConsoleEvents(onExternalChange: () => void): () => void {
+  if (!fb.isAvailable()) return () => {};
+  const unsubs = [
+    fb.on('audio:dspPresetChanged', onExternalChange),
+    fb.on('audio:replaygainModeChanged', onExternalChange),
+  ];
+  return () => {
+    for (const u of unsubs) u();
+  };
+}
 
 export async function fetchAudioEngineSnapshot(
   includeAvailable = false,
@@ -66,7 +115,14 @@ export async function fetchAudioEngineSnapshot(
     includeAvailable ? fb.dsp.getAvailable() : Promise.resolve(null),
   ]);
 
-  const snap: AudioEngineSnapshot = { ...INITIAL_AUDIO_ENGINE };
+  const failedDomains: string[] = [];
+  const snap: AudioEngineSnapshot = {
+    ...INITIAL_AUDIO_ENGINE,
+    dsps: [],
+    presets: [],
+    availableDsps: [],
+    failedDomains,
+  };
 
   if (rgRes.status === 'fulfilled' && rgRes.value.success) {
     snap.rgSourceMode = rgRes.value.sourceMode;
@@ -75,6 +131,13 @@ export async function fetchAudioEngineSnapshot(
     snap.preampWithoutRg = Number.isFinite(rgRes.value.preampWithoutRg)
       ? rgRes.value.preampWithoutRg
       : 0;
+  } else {
+    failedDomains.push('replaygain');
+    logDiag(
+      'audio-console',
+      'Failed to read ReplayGain settings',
+      rgRes.status === 'rejected' ? rgRes.reason : 'success=false',
+    );
   }
 
   if (chainRes.status === 'fulfilled' && chainRes.value.success) {
@@ -82,14 +145,37 @@ export async function fetchAudioEngineSnapshot(
     snap.activePreset = chainRes.value.activePreset || null;
     snap.activePresetIndex =
       typeof chainRes.value.activePresetIndex === 'number' ? chainRes.value.activePresetIndex : -1;
+  } else {
+    failedDomains.push('dsp');
+    logDiag(
+      'audio-console',
+      'Failed to read active DSP chain',
+      chainRes.status === 'rejected' ? chainRes.reason : 'success=false',
+    );
   }
 
   if (presetsRes.status === 'fulfilled' && presetsRes.value.success) {
     snap.presets = Array.isArray(presetsRes.value.presets) ? presetsRes.value.presets : [];
+  } else {
+    failedDomains.push('dsp-presets');
+    logDiag(
+      'audio-console',
+      'Failed to read DSP presets',
+      presetsRes.status === 'rejected' ? presetsRes.reason : 'success=false',
+    );
   }
 
-  if (availRes.status === 'fulfilled' && availRes.value && availRes.value.success) {
-    snap.availableDsps = Array.isArray(availRes.value.dsps) ? availRes.value.dsps : [];
+  if (includeAvailable) {
+    if (availRes.status === 'fulfilled' && availRes.value && availRes.value.success) {
+      snap.availableDsps = Array.isArray(availRes.value.dsps) ? availRes.value.dsps : [];
+    } else {
+      failedDomains.push('dsp-available');
+      logDiag(
+        'audio-console',
+        'Failed to read available DSP processors',
+        availRes.status === 'rejected' ? availRes.reason : 'success=false',
+      );
+    }
   }
 
   return snap;
@@ -110,7 +196,8 @@ export async function setReplayGainSource(
           : currentProcessing;
     const res = await fb.replaygain.setMode(sourceMode, nextProc);
     return res.success;
-  } catch {
+  } catch (err) {
+    logDiag('audio-console', 'Failed to update ReplayGain source mode', err);
     return false;
   }
 }
@@ -123,7 +210,8 @@ export async function setReplayGainProcessing(
   try {
     const res = await fb.replaygain.setMode(sourceMode, processingMode);
     return res.success;
-  } catch {
+  } catch (err) {
+    logDiag('audio-console', 'Failed to update ReplayGain processing mode', err);
     return false;
   }
 }
@@ -137,7 +225,8 @@ export async function setReplayGainPreamp(withRg?: number, withoutRg?: number): 
       withoutRg !== undefined ? snapVal(withoutRg) : undefined,
     );
     return res.success;
-  } catch {
+  } catch (err) {
+    logDiag('audio-console', 'Failed to update ReplayGain preamp', err);
     return false;
   }
 }
@@ -147,7 +236,8 @@ export async function applyDspPreset(index: number): Promise<boolean> {
   try {
     const res = await fb.dsp.applyPreset(index);
     return res.success;
-  } catch {
+  } catch (err) {
+    logDiag('audio-console', 'Failed to apply DSP preset', err);
     return false;
   }
 }
@@ -157,7 +247,8 @@ export async function clearDspChain(): Promise<boolean> {
   try {
     const res = await fb.dsp.setChain([]);
     return res.success;
-  } catch {
+  } catch (err) {
+    logDiag('audio-console', 'Failed to clear DSP chain', err);
     return false;
   }
 }
@@ -167,7 +258,8 @@ export async function restoreDspChain(guids: string[]): Promise<boolean> {
   try {
     const res = await fb.dsp.setChain(guids.map((guid) => ({ guid })));
     return res.success;
-  } catch {
+  } catch (err) {
+    logDiag('audio-console', 'Failed to restore DSP chain', err);
     return false;
   }
 }
@@ -177,7 +269,8 @@ export async function addDspToChain(guid: string): Promise<boolean> {
   try {
     const res = await fb.dsp.addDsp(guid);
     return res.success;
-  } catch {
+  } catch (err) {
+    logDiag('audio-console', 'Failed to add DSP to chain', err);
     return false;
   }
 }
@@ -187,7 +280,8 @@ export async function removeDspFromChain(index: number): Promise<boolean> {
   try {
     const res = await fb.dsp.removeDsp(index);
     return res.success;
-  } catch {
+  } catch (err) {
+    logDiag('audio-console', 'Failed to remove DSP from chain', err);
     return false;
   }
 }
@@ -197,7 +291,8 @@ export async function moveDspInChain(from: number, to: number): Promise<boolean>
   try {
     const res = await fb.dsp.moveDsp(from, to);
     return res.success;
-  } catch {
+  } catch (err) {
+    logDiag('audio-console', 'Failed to move DSP in chain', err);
     return false;
   }
 }
@@ -208,7 +303,8 @@ export async function setOutputBufferMs(ms: number): Promise<boolean> {
   try {
     const res = await fb.config.setOutputBuffer({ milliseconds: clamped });
     return res.success;
-  } catch {
+  } catch (err) {
+    logDiag('audio-console', 'Failed to set output buffer length', err);
     return false;
   }
 }
@@ -221,7 +317,8 @@ export async function scanReplayGain(
   try {
     const res = await fb.replaygain.scan(paths, { mode });
     return res.success;
-  } catch {
+  } catch (err) {
+    logDiag('audio-console', 'Failed to start ReplayGain scan', err);
     return false;
   }
 }
@@ -231,7 +328,8 @@ export async function clearReplayGain(paths: string[]): Promise<boolean> {
   try {
     const res = await fb.replaygain.clear(paths);
     return res.success;
-  } catch {
+  } catch (err) {
+    logDiag('audio-console', 'Failed to clear ReplayGain tags', err);
     return false;
   }
 }
@@ -292,30 +390,34 @@ export async function fetchAudiophileComponents(): Promise<AudiophileComponentSt
     }));
   }
 
+  let res: Awaited<ReturnType<typeof fb.config.getComponents>>;
   try {
-    const res = await fb.config.getComponents();
-    const list = res.success && Array.isArray(res.components) ? res.components : [];
-    const results = AUDIOPHILE_COMPONENT_SPECS.map((spec) => {
-      const hit = list.find((c) => {
-        const hay = `${c.filename || c.fileName || ''} ${c.name || ''}`;
-        return spec.pattern.test(hay);
-      });
-      return {
-        id: spec.id,
-        label: spec.label,
-        role: spec.role,
-        installed: Boolean(hit),
-        version: hit?.version,
-      };
-    });
-    cachedComponents = results;
-    return results;
-  } catch {
-    return AUDIOPHILE_COMPONENT_SPECS.map((s) => ({
-      id: s.id,
-      label: s.label,
-      role: s.role,
-      installed: false,
-    }));
+    res = await fb.config.getComponents();
+  } catch (err) {
+    logDiag('audio-console', 'Failed to query installed foobar2000 components', err);
+    throw err;
   }
+
+  if (!res.success || !Array.isArray(res.components)) {
+    const err = new Error('Failed to load installed foobar2000 components');
+    logDiag('audio-console', 'Host returned unsuccessful components response', err);
+    throw err;
+  }
+
+  const list = res.components;
+  const results = AUDIOPHILE_COMPONENT_SPECS.map((spec) => {
+    const hit = list.find((c) => {
+      const hay = `${c.filename || c.fileName || ''} ${c.name || ''}`;
+      return spec.pattern.test(hay);
+    });
+    return {
+      id: spec.id,
+      label: spec.label,
+      role: spec.role,
+      installed: Boolean(hit),
+      version: hit?.version,
+    };
+  });
+  cachedComponents = results;
+  return results;
 }

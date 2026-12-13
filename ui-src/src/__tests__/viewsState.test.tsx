@@ -41,6 +41,8 @@ import { LibraryView } from '@/components/LibraryView';
 import { NowPlayingView } from '@/components/NowPlayingView';
 import { PlayerBar } from '@/components/PlayerBar';
 import { Sidebar } from '@/components/Sidebar';
+import { SpectrumAnalyzer } from '@/components/SpectrumAnalyzer';
+import { SignalOutputMeter } from '@/components/signal-path/SignalOutputMeter';
 import { StudioAuditDossier } from '@/components/studio/StudioAuditDossier';
 import type { HiResAuditReport } from '@/utils/hiresAudit';
 
@@ -698,5 +700,132 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
     );
     await user.click(screen.getByRole('button', { name: 'Retry' }));
     expect(onReload).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps SpectrumAnalyzer & SignalOutputMeter IPC subscriptions stable across sampleRate changes and halts rAF when paused/hidden', async () => {
+    fbMock.isAvailable.mockReturnValue(true);
+
+    let nextRafId = 1;
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      const id = nextRafId++;
+      rafQueue.set(id, cb);
+      return id;
+    });
+    const cancelRafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+      rafQueue.delete(id);
+    });
+
+    const flushFrame = (nowMs: number) => {
+      const pending = Array.from(rafQueue.entries());
+      rafQueue.clear();
+      for (const [, cb] of pending) cb(nowMs);
+    };
+
+    const setHidden = (hidden: boolean) => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: hidden });
+      document.dispatchEvent(new Event('visibilitychange'));
+    };
+
+    try {
+      // 1) Mounted while paused -> 0 rAF ticks scheduled
+      const { rerender: rerenderSpec, unmount: unmountSpec } = render(
+        <SpectrumAnalyzer trackPath="C:\\Music\\A.flac" sampleRate={44100} isPlaying={false} />,
+      );
+      const { rerender: rerenderMeter, unmount: unmountMeter } = render(
+        <SignalOutputMeter trackPath="C:\\Music\\A.flac" sampleRate={44100} isPlaying={false} />,
+      );
+
+      expect(fbMock.audio.subscribeSpectrum).toHaveBeenCalledTimes(1);
+      expect(fbMock.audio.subscribeStream).toHaveBeenCalledTimes(2);
+      expect(rafSpy).toHaveBeenCalledTimes(0);
+
+      // 2) Changing sampleRate across tracks must NOT tear down or re-subscribe IPC streams
+      rerenderSpec(
+        <SpectrumAnalyzer trackPath="C:\\Music\\B.flac" sampleRate={96000} isPlaying={true} />,
+      );
+      rerenderSpec(
+        <SpectrumAnalyzer trackPath="C:\\Music\\C.flac" sampleRate={192000} isPlaying={true} />,
+      );
+      rerenderMeter(
+        <SignalOutputMeter trackPath="C:\\Music\\B.flac" sampleRate={96000} isPlaying={true} />,
+      );
+      rerenderMeter(
+        <SignalOutputMeter trackPath="C:\\Music\\C.flac" sampleRate={192000} isPlaying={true} />,
+      );
+
+      expect(fbMock.audio.subscribeSpectrum).toHaveBeenCalledTimes(1);
+      expect(fbMock.audio.subscribeStream).toHaveBeenCalledTimes(2);
+      expect(rafQueue.size).toBe(2);
+
+      // 3) Hiding the document cancels active rAF immediately and schedules 0 ticks while hidden
+      act(() => {
+        setHidden(true);
+      });
+      expect(cancelRafSpy).toHaveBeenCalled();
+      expect(rafQueue.size).toBe(0);
+
+      // Returning visible resumes rAF while playing
+      act(() => {
+        setHidden(false);
+      });
+      expect(rafQueue.size).toBe(2);
+
+      // 4) Pausing settles both loops to idle (0 further rAF ticks)
+      rerenderSpec(
+        <SpectrumAnalyzer trackPath="C:\\Music\\C.flac" sampleRate={192000} isPlaying={false} />,
+      );
+      rerenderMeter(
+        <SignalOutputMeter trackPath="C:\\Music\\C.flac" sampleRate={192000} isPlaying={false} />,
+      );
+
+      act(() => {
+        flushFrame(100);
+      });
+      expect(rafQueue.size).toBe(0);
+
+      const callsAfterSettled = rafSpy.mock.calls.length;
+      act(() => {
+        flushFrame(200);
+      });
+      expect(rafSpy.mock.calls.length).toBe(callsAfterSettled);
+
+      unmountSpec();
+      unmountMeter();
+
+      // 5) Multichannel 5.1 folding: signal only on Center channel (plane 2) drives SignalOutputMeter readout
+      const zeros = new Float32Array(128);
+      const hotCenter = new Float32Array(128).fill(0.5);
+      const multiStream = {
+        subscriptionId: 'stream-51',
+        ready: Promise.resolve({ ok: true as const, subscriptionId: 'stream-51' }),
+        format: { sampleRate: 48000, channels: 6, capacityFrames: 16384, epoch: 1 },
+        ended: false,
+        onFormat: vi.fn(() => () => {}),
+        onEnded: vi.fn(() => () => {}),
+        read: vi.fn(() => ({
+          planes: [zeros, zeros, hotCenter, zeros, zeros, zeros],
+          dropped: 0,
+          segments: [],
+        })),
+        unsubscribe: vi.fn(),
+      };
+      fbMock.audio.subscribeStream.mockReturnValueOnce(multiStream);
+
+      const { container, unmount: unmountMulti } = render(
+        <SignalOutputMeter trackPath="C:\\Music\\51.flac" sampleRate={48000} isPlaying={true} />,
+      );
+      await act(async () => {
+        await multiStream.ready;
+      });
+      act(() => {
+        flushFrame(120);
+      });
+      const readout = container.querySelector('.signal-meter-readout');
+      expect(readout?.textContent).not.toBe('−∞ dB');
+      unmountMulti();
+    } finally {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+    }
   });
 });

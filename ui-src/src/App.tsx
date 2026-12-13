@@ -1,5 +1,4 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import fb from 'foo-webview-sdk';
 import type {
   AlbumGroup,
   AlbumSortMode,
@@ -28,7 +27,7 @@ import { LibraryView } from '@/components/LibraryView';
 import { AlbumDetailPanel } from '@/components/AlbumDetailPanel';
 import { PlayerBar } from '@/components/PlayerBar';
 import { getInitialStartupView, useUiPrefs } from '@/services/uiPrefs';
-import { useWindowsIntegration } from '@/services/windowsIntegration';
+import { setReservedKeys, useWindowsIntegration } from '@/services/windowsIntegration';
 
 const loadNowPlayingView = () =>
   import('@/components/NowPlayingView').then((m) => ({ default: m.NowPlayingView }));
@@ -118,9 +117,7 @@ export const App: React.FC = () => {
 
   // Reserve Ctrl+F & F11 ONCE on mount + pre-warm NowPlaying chunk during idle so switching is 0ms
   useEffect(() => {
-    if (fb.isAvailable()) {
-      void fb.keyboard.setReservedKeys(['Ctrl+F', 'F11', 'Ctrl+Shift+M']);
-    }
+    void setReservedKeys(['Ctrl+F', 'F11', 'Ctrl+Shift+M']);
     const id = window.setTimeout(() => {
       void loadNowPlayingView();
     }, 1500);
@@ -431,7 +428,7 @@ export const App: React.FC = () => {
           <ErrorBoundary
             label="Audio Console"
             compact
-            resetKey={audioConsoleTab}
+            resetKey={`${audioConsoleTab}:${audioConsoleOpen}`}
             onDismiss={handleCloseAudioConsole}
           >
             <AudioConsole

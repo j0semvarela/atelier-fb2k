@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { OutputDeviceState } from '@/hooks/usePlayback';
 import { useDismissable } from '@/hooks/useDismissable';
+import { logDiag } from '@/services/diagLog';
 import { openPreferences } from '@/services/fbActions';
 import { classifyOutputBackend, isExclusiveBackend } from '@/services/signalPath';
 import {
@@ -61,8 +62,16 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
     const [refreshing, setRefreshing] = useState(false);
     const popoverRef = useRef<HTMLDivElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
+    const mountedRef = useRef(true);
     const onOpenChangeRef = useRef(onOpenChange);
     onOpenChangeRef.current = onOpenChange;
+
+    useEffect(() => {
+      mountedRef.current = true;
+      return () => {
+        mountedRef.current = false;
+      };
+    }, []);
 
     const open = isOpen !== undefined ? isOpen : internalOpen;
     const setOpen = (next: boolean) => {
@@ -85,14 +94,21 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
       setRefreshing(true);
       try {
         await refreshOutputDevices();
+      } catch (err) {
+        logDiag('audio-console', 'Failed to refresh audio output devices', err);
+        onToast?.('Failed to refresh audio output devices');
       } finally {
-        setRefreshing(false);
+        if (mountedRef.current) setRefreshing(false);
       }
-    }, [refreshing, refreshOutputDevices]);
+    }, [onToast, refreshing, refreshOutputDevices]);
 
     // Fetch devices once when opened; close on outside click or Escape
     useEffect(() => {
-      if (open) void refreshOutputDevices();
+      if (open) {
+        void refreshOutputDevices().catch((err) => {
+          logDiag('audio-console', 'Failed to refresh audio output devices', err);
+        });
+      }
     }, [open, refreshOutputDevices]);
 
     useDismissable(open, popoverRef, () => setOpen(false));
@@ -105,9 +121,15 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
         const ok = await selectOutputDevice(outputId, deviceId);
         if (ok) {
           onToast?.(`Output switched to ${displayName}`);
+        } else {
+          logDiag('audio-console', `Host rejected output switch to ${displayName}`);
+          onToast?.(`Failed to switch output to ${displayName}`);
         }
+      } catch (err) {
+        logDiag('audio-console', `Failed to switch output to ${displayName}`, err);
+        onToast?.(`Failed to switch output to ${displayName}`);
       } finally {
-        setSwitchingOutput(false);
+        if (mountedRef.current) setSwitchingOutput(false);
       }
     };
 

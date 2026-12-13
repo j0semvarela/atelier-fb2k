@@ -3,7 +3,8 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
-import { makeOutput, makePlayback } from '@/__tests__/helpers/testFixtures';
+import { createDeferred } from '@/__tests__/helpers/asyncTestUtils';
+import { makeOutput, makePlayback, makeTrack } from '@/__tests__/helpers/testFixtures';
 
 vi.mock('foo-webview-sdk', async () => {
   const { mockFbSdk } = await import('@/__tests__/helpers/mockFbSdk');
@@ -19,6 +20,8 @@ vi.mock('@/components/SpectrumAnalyzer', () => ({
 }));
 
 import { AudioConsole, type AudioConsoleTab } from '@/components/AudioConsole';
+import { OutputDevicePopover } from '@/components/OutputDevicePopover';
+import { clearAudiophileComponentsCache } from '@/services/audioEngine';
 import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
 import { resetVolumeState, syncVolumeState } from '@/services/volumeStore';
 
@@ -26,6 +29,7 @@ describe('AudioConsole', () => {
   beforeEach(() => {
     resetMockFbSdk(fbMock);
     resetVolumeState();
+    clearAudiophileComponentsCache();
     clearDiagLog();
     fbMock.isAvailable.mockReturnValue(true);
     fbMock.config.getOutputConfig.mockResolvedValue({
@@ -633,5 +637,266 @@ describe('AudioConsole', () => {
         ),
       ).toBe(true);
     });
+  });
+
+  it('purges previous track DR and ReplayGain immediately on track switch while new IPC is pending', async () => {
+    const trackA = makeTrack({
+      handle: 't-a',
+      path: 'C:\\Music\\A.flac',
+      title: 'Track A',
+    });
+    const trackB = makeTrack({
+      handle: 't-b',
+      path: 'C:\\Music\\B.flac',
+      title: 'Track B',
+    });
+
+    fbMock.replaygain.getSettings.mockResolvedValue({
+      success: true,
+      sourceMode: 'album',
+      processingMode: 'gain_and_peak',
+      preampWithRg: 0,
+      preampWithoutRg: 0,
+    });
+    fbMock.replaygain.get.mockResolvedValueOnce({
+      success: true,
+      results: [
+        {
+          success: true,
+          hasReplayGain: true,
+          albumGainRaw: -5.0,
+          trackPeakRaw: 0.91,
+          trackPeak: '0.910000',
+        },
+      ],
+    });
+    fbMock.titleformat.eval.mockResolvedValueOnce({ success: true, result: '14' });
+
+    const { rerender } = render(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="signal"
+        onTabChange={vi.fn()}
+        playback={makePlayback({ track: trackA })}
+        outputState={makeOutput()}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+      />,
+    );
+
+    expect(await screen.findByText('DR14')).toBeInTheDocument();
+    expect(screen.getByText('-5.00 dB')).toBeInTheDocument();
+
+    // Hold Track B's snapshot IPC pending while switching tracks
+    const pendingDr = createDeferred<{ success: boolean; result: string }>();
+    const pendingRg = createDeferred<{ success: boolean; results: unknown[] }>();
+    fbMock.titleformat.eval.mockImplementationOnce(() => pendingDr.promise);
+    fbMock.replaygain.get.mockImplementationOnce(() => pendingRg.promise);
+
+    rerender(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="signal"
+        onTabChange={vi.fn()}
+        playback={makePlayback({ track: trackB })}
+        outputState={makeOutput()}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+      />,
+    );
+
+    // Track A's DR14 and -5.00 dB must NOT leak onto Track B while Track B IPC is in flight
+    expect(screen.queryByText('DR14')).not.toBeInTheDocument();
+    expect(screen.queryByText('-5.00 dB')).not.toBeInTheDocument();
+
+    await act(async () => {
+      pendingDr.resolve({ success: true, result: '9' });
+      pendingRg.resolve({
+        success: true,
+        results: [
+          {
+            success: true,
+            hasReplayGain: true,
+            albumGainRaw: -2.5,
+            trackPeakRaw: 0.85,
+            trackPeak: '0.850000',
+          },
+        ],
+      });
+    });
+
+    expect(await screen.findByText('DR9')).toBeInTheDocument();
+    expect(screen.getByText('-2.50 dB')).toBeInTheDocument();
+  });
+
+  it('surfaces honest errors for dsp.getChain, getComponents retry, setReplayGainPreamp, and moveDspInChain', async () => {
+    const user = userEvent.setup();
+    const onToast = vi.fn();
+
+    // 1) dsp.getChain failure must NEVER declare Bit-Perfect
+    fbMock.dsp.getChain.mockRejectedValueOnce(new Error('DSP host error'));
+    const { rerender } = render(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="signal"
+        onTabChange={vi.fn()}
+        playback={makePlayback()}
+        outputState={makeOutput()}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+        onToast={onToast}
+      />,
+    );
+
+    expect(await screen.findByText('Telemetry Incomplete')).toBeInTheDocument();
+    expect(screen.queryByText('Bit-Perfect')).not.toBeInTheDocument();
+
+    // 2) Switch to Engine with getComponents failing first, then succeeding on retry
+    fbMock.config.getComponents
+      .mockResolvedValueOnce({ success: false, components: [] })
+      .mockResolvedValueOnce({
+        success: true,
+        components: [{ name: 'ASIO Output', fileName: 'foo_out_asio.dll', version: '2.2.4' }],
+      });
+    fbMock.dsp.getChain.mockResolvedValue({
+      success: true,
+      activePreset: '',
+      activePresetIndex: -1,
+      dsps: [
+        { index: 0, guid: '{eq}', name: 'Parametric EQ' },
+        { index: 1, guid: '{sox}', name: 'Resampler (SoX)' },
+      ],
+    });
+    fbMock.replaygain.getSettings.mockResolvedValue({
+      success: true,
+      sourceMode: 'album',
+      processingMode: 'gain_and_peak',
+      preampWithRg: 0,
+      preampWithoutRg: 0,
+    });
+
+    rerender(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="engine"
+        onTabChange={vi.fn()}
+        playback={makePlayback()}
+        outputState={makeOutput()}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+        onToast={onToast}
+      />,
+    );
+
+    await screen.findByText('Parametric EQ');
+    expect(fbMock.config.getComponents).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/Audiophile Components/i)).not.toBeInTheDocument();
+
+    // Clicking Refresh retries getComponents because failed load did not lock componentsLoadedRef
+    await user.click(screen.getByRole('button', { name: 'Refresh live state' }));
+    expect(await screen.findByText(/Audiophile Components/i)).toBeInTheDocument();
+    expect(fbMock.config.getComponents).toHaveBeenCalledTimes(2);
+
+    // 3) Failing preamp step emits honest error toast
+    fbMock.replaygain.setPreamp.mockResolvedValueOnce({ success: false });
+    await user.click(screen.getByRole('button', { name: 'Increase ReplayGain preamp' }));
+    await waitFor(() => {
+      expect(onToast).toHaveBeenCalledWith('Failed to update ReplayGain preamp');
+    });
+
+    // 4) Failing DSP reorder emits honest error toast
+    onToast.mockClear();
+    fbMock.dsp.moveDsp.mockResolvedValueOnce({ success: false });
+    await user.click(screen.getByRole('button', { name: 'Move Parametric EQ down' }));
+    await waitFor(() => {
+      expect(onToast).toHaveBeenCalledWith('Failed to reorder DSP chain');
+    });
+  });
+
+  it('shows error toasts in OutputDevicePopover on selectOutputDevice failure/rejection and catches refresh errors', async () => {
+    const user = userEvent.setup();
+    const onToast = vi.fn();
+    const refreshOutputDevices = vi.fn(async () => {});
+    const selectOutputDevice = vi
+      .fn<() => Promise<boolean>>()
+      .mockResolvedValueOnce(false)
+      .mockRejectedValueOnce(new Error('Exclusive mode busy'));
+
+    const output = makeOutput({
+      devices: [
+        {
+          id: 'wasapi:dac',
+          outputId: 'wasapi',
+          deviceId: 'dac',
+          name: 'Speakers (Topping E30 II) [exclusive]',
+          isCurrent: false,
+        },
+      ],
+    });
+
+    render(
+      <OutputDevicePopover
+        variant="bar"
+        outputState={output}
+        refreshOutputDevices={refreshOutputDevices}
+        selectOutputDevice={selectOutputDevice}
+        onToast={onToast}
+      />,
+    );
+
+    // 1) selectOutputDevice returns false -> error toast
+    await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
+    await user.click(screen.getByRole('option', { name: /Speakers/i }));
+    await waitFor(() => {
+      expect(onToast).toHaveBeenCalledWith('Failed to switch output to Speakers (Topping E30 II)');
+    });
+
+    // 2) selectOutputDevice rejects -> error toast & logged without unhandled rejection
+    onToast.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
+    await user.click(screen.getByRole('option', { name: /Speakers/i }));
+    await waitFor(() => {
+      expect(onToast).toHaveBeenCalledWith('Failed to switch output to Speakers (Topping E30 II)');
+    });
+
+    // 3) refreshOutputDevices rejects on manual refresh -> caught & emits toast
+    onToast.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
+    refreshOutputDevices.mockRejectedValueOnce(new Error('Device enumeration failed'));
+    await user.click(screen.getByRole('button', { name: 'Refresh audio devices' }));
+    await waitFor(() => {
+      expect(onToast).toHaveBeenCalledWith('Failed to refresh audio output devices');
+    });
+  });
+
+  it('distinguishes initial IPC refresh failure from no-track idle state in SignalPathTab', async () => {
+    fbMock.config.getOutputConfig.mockImplementationOnce(() => {
+      throw new Error('Bridge disconnected');
+    });
+
+    render(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="signal"
+        onTabChange={vi.fn()}
+        playback={makePlayback()}
+        outputState={makeOutput()}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+      />,
+    );
+
+    expect(await screen.findByText('Telemetry Unavailable')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Unable to read audio pipeline telemetry from foobar2000.',
+    );
+    expect(
+      screen.queryByText('Start playing a track to inspect Signal Path'),
+    ).not.toBeInTheDocument();
   });
 });
