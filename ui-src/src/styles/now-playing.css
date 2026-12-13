@@ -248,8 +248,8 @@
 }
 
 .np-content.has-side .np-cover-frame {
-  width: min(46vh, 30vw, 520px);
-  height: min(46vh, 30vw, 520px);
+  width: min(46vh, 30vw, 520px, max(160px, calc(100vh - 390px)));
+  height: min(46vh, 30vw, 520px, max(160px, calc(100vh - 390px)));
 }
 
 @media (min-width: 1520px) {
@@ -368,8 +368,8 @@
   }
 
   .np-content.has-side .np-cover-frame {
-    width: min(36vh, 32vw, 320px);
-    height: min(36vh, 32vw, 320px);
+    width: min(36vh, 32vw, 320px, max(148px, calc(100vh - 360px)));
+    height: min(36vh, 32vw, 320px, max(148px, calc(100vh - 360px)));
   }
 }
 
@@ -409,6 +409,36 @@
   .np-content.has-side .np-cover-frame {
     width: min(160px, 22vh, 42vw);
     height: min(160px, 22vh, 42vw);
+  }
+}
+
+@media (max-height: 700px) {
+  .np-content.has-side {
+    padding-top: 24px;
+    padding-bottom: 18px;
+  }
+
+  .np-content.has-side .np-player-column {
+    gap: 12px;
+  }
+
+  .np-content.has-side .np-controls-stage {
+    gap: 12px;
+  }
+}
+
+@media (max-height: 580px) {
+  .np-content.has-side {
+    padding-top: 16px;
+    padding-bottom: 12px;
+  }
+
+  .np-content.has-side .np-player-column {
+    gap: 8px;
+  }
+
+  .np-content.has-side .np-controls-stage {
+    gap: 8px;
   }
 }
 
@@ -757,6 +787,7 @@
 
 .np-side-panel.is-frameless-lyrics {
   border-radius: 0;
+  border: none;
   background: transparent;
   box-shadow: none;
   overflow: visible;

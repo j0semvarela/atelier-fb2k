@@ -240,7 +240,11 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
 
             <div ref={recentRailRef} className="lib-recent-rail" onMouseLeave={onRailMouseLeave}>
               {recentAlbums.map((album) => (
-                <div key={`recent-${album.id}`} className="lib-recent-item">
+                <div
+                  key={`recent-${album.id}`}
+                  className="lib-recent-item"
+                  style={{ width: shelfCardSize }}
+                >
                   <AlbumCard
                     album={album}
                     cardWidth={shelfCardSize}

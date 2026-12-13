@@ -38,6 +38,7 @@ export const AlbumCard: React.FC<AlbumCardProps> = React.memo(
     return (
       <article
         className={`album-card ${isSelected ? 'is-selected' : ''} ${isCurrAlbum ? 'is-playing' : ''} ${hovered ? 'is-spotlight' : ''} ${pureArt ? 'is-pure-art' : ''}`}
+        style={{ width: cardWidth }}
         role="button"
         tabIndex={0}
         aria-label={`Open album ${album.title} by ${album.artist}`}

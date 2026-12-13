@@ -853,21 +853,21 @@
   overflow-x: auto;
   overflow-y: visible;
   scrollbar-width: none;
-  padding: 8px 40px 18px;
+  padding: 8px 58px 18px 40px;
   scroll-behavior: smooth;
   -webkit-mask-image: linear-gradient(
     90deg,
     transparent 0%,
     #000 32px,
-    #000 calc(100% - 36px),
-    transparent 100%
+    #000 calc(100% - 58px),
+    transparent calc(100% - 26px)
   );
   mask-image: linear-gradient(
     90deg,
     transparent 0%,
     #000 32px,
-    #000 calc(100% - 36px),
-    transparent 100%
+    #000 calc(100% - 58px),
+    transparent calc(100% - 26px)
   );
 }
 
@@ -877,6 +877,7 @@
 
 .lib-recent-item {
   flex-shrink: 0;
+  min-width: 0;
 }
 
 /* ==================== Custom Thin Slider ==================== */
@@ -983,6 +984,8 @@
 .album-card {
   display: flex;
   flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
   border-radius: 12px;
   cursor: pointer;
   transition: opacity 0.24s ease;
@@ -1154,6 +1157,7 @@
 .album-card-meta {
   position: relative;
   z-index: 2;
+  min-width: 0;
   padding: 10px 2px 0;
   transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
 }

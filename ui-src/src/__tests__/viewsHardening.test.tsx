@@ -2343,3 +2343,86 @@ describe('Phase 4 surgical hardening regressions (C1)', () => {
     );
   });
 });
+
+describe('Micro-Fix 8.2-B layout and inline favicon regressions', () => {
+  it('clamps .lib-recent-item and .album-card widths in Recently Added and enforces min-width: 0 truncation CSS', () => {
+    const longTitle = 'Si mañana me muero me voy contento';
+    const albums = Array.from({ length: 4 }, (_, i) =>
+      makeAlbum(`recent-clamp-${i}`, [
+        makeTrack({
+          path: `C:\\Music\\Recent\\${i}.flac`,
+          album: i === 0 ? longTitle : `Short Album ${i}`,
+          artist: `Artist ${i}`,
+        }),
+      ]),
+    );
+
+    const { container } = render(
+      <LibraryHeroStage
+        heroAlbum={albums[0]}
+        isHeroPlaying={false}
+        canShuffleHero
+        recentAlbums={albums}
+        showRecentShelf
+        cardWidth={200}
+        cacheVersion={0}
+        selectedAlbumId={null}
+        playingAlbumKey={null}
+        isPlaying={false}
+        pureArt={false}
+        onSelectAlbum={vi.fn()}
+        onShuffleHeroPick={vi.fn()}
+        onCardHoverStart={vi.fn()}
+        onRailMouseLeave={vi.fn()}
+      />,
+    );
+
+    // shelfCardSize = clamp(Math.round(200 * 0.92), 176, 220) = 184
+    const recentItems = container.querySelectorAll<HTMLElement>('.lib-recent-item');
+    expect(recentItems).toHaveLength(4);
+    for (const item of recentItems) {
+      expect(item.style.width).toBe('184px');
+      const card = item.querySelector<HTMLElement>('.album-card');
+      expect(card).not.toBeNull();
+      expect(card!.style.width).toBe('184px');
+    }
+
+    const longTitleEl = container.querySelector<HTMLElement>('.lib-recent-item .album-card-title');
+    expect(longTitleEl).toHaveTextContent(longTitle);
+
+    const libraryCss = readStyleSheet('library.css');
+    expect(libraryCss).toMatch(/\.lib-recent-item\s*\{[^}]*min-width:\s*0;/s);
+    expect(libraryCss).toMatch(/\.album-card\s*\{[^}]*min-width:\s*0;/s);
+    expect(libraryCss).toMatch(/\.album-card-meta\s*\{[^}]*min-width:\s*0;/s);
+    expect(libraryCss).toMatch(/\.lib-recent-rail\s*\{[^}]*padding:\s*8px 58px 18px 40px;/s);
+  });
+
+  it('removes the frameless lyrics border and clamps Now Playing vertical layout across compact heights', () => {
+    const nowPlayingCss = readStyleSheet('now-playing.css');
+
+    expect(nowPlayingCss).toMatch(/\.np-side-panel\s*\{[^}]*min-width:\s*0;/s);
+    expect(nowPlayingCss).toMatch(/\.np-side-panel\.is-frameless-lyrics\s*\{[^}]*border:\s*none;/s);
+
+    expect(nowPlayingCss).toMatch(
+      /\.np-content\.has-side \.np-cover-frame\s*\{[^}]*calc\(100vh - 390px\)/s,
+    );
+    expect(nowPlayingCss).toMatch(
+      /@media \(max-width:\s*960px\)[\s\S]*?\.np-content\.has-side \.np-cover-frame\s*\{[^}]*calc\(100vh - 360px\)/s,
+    );
+    expect(nowPlayingCss).toMatch(/@media \(max-width:\s*720px\)[\s\S]*?\.np-content\.has-side/);
+
+    expect(nowPlayingCss).toMatch(
+      /@media \(max-height:\s*700px\)\s*\{[\s\S]*?\.np-content\.has-side\s*\{[^}]*padding-top:[^}]*padding-bottom:[^}]*\}[\s\S]*?\.np-content\.has-side \.np-player-column\s*\{[^}]*gap:[^}]*\}[\s\S]*?\.np-content\.has-side \.np-controls-stage\s*\{[^}]*gap:[^}]*\}/s,
+    );
+    expect(nowPlayingCss).toMatch(
+      /@media \(max-height:\s*580px\)\s*\{[\s\S]*?\.np-content\.has-side\s*\{[^}]*padding-top:[^}]*padding-bottom:[^}]*\}[\s\S]*?\.np-content\.has-side \.np-player-column\s*\{[^}]*gap:[^}]*\}[\s\S]*?\.np-content\.has-side \.np-controls-stage\s*\{[^}]*gap:[^}]*\}/s,
+    );
+  });
+
+  it('declares an inline data URI favicon in ui-src/index.html to prevent WebView2 favicon 404s', () => {
+    const indexHtml = readFileSync(path.resolve(__dirname, '../../index.html'), 'utf8');
+    const headMatch = indexHtml.match(/<head>([\s\S]*?)<\/head>/i);
+    expect(headMatch).not.toBeNull();
+    expect(headMatch![1]).toContain('<link rel="icon" href="data:," />');
+  });
+});
