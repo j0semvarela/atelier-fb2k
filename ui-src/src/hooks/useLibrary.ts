@@ -28,6 +28,7 @@ export interface LibraryHookResult {
 const FAST_SINGLE_FETCH_LIMIT = 4000;
 const LIBRARY_PAGE_SIZE = 2500;
 const GET_TRACKS_CHUNK_SIZE = 2500;
+const INIT_WAIT_TIMEOUT_MS = 5000;
 
 interface SyncCursor {
   epoch: string;
@@ -94,9 +95,11 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
   const reloadingRef = useRef(false);
   const refreshTimerRef = useRef<number | null>(null);
   const reloadTimerRef = useRef<number | null>(null);
+  const initWaitTimerRef = useRef<number | null>(null);
   const syncCursorRef = useRef<SyncCursor | null>(null);
   const pendingModifiedFlagRef = useRef(false);
   const pendingSyncRef = useRef(false);
+  const loadAllTracksRef = useRef<((forceFresh: boolean) => Promise<void>) | null>(null);
   const syncIncrementalRef = useRef<((hadModified: boolean) => Promise<void>) | null>(null);
   const onToastRef = useRef(onToast);
   onToastRef.current = onToast;
@@ -104,6 +107,13 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
   const bitDepthGenRef = useRef(0);
 
   tracksRef.current = tracks;
+
+  const clearInitWaitTimer = useCallback(() => {
+    if (initWaitTimerRef.current !== null) {
+      window.clearTimeout(initWaitTimerRef.current);
+      initWaitTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -113,8 +123,9 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
         window.clearTimeout(reloadTimerRef.current);
         reloadTimerRef.current = null;
       }
+      clearInitWaitTimer();
     };
-  }, []);
+  }, [clearInitWaitTimer]);
 
   const fetchSyncCursor = useCallback(async (expectedEpoch: number): Promise<SyncCursor | null> => {
     if (!fb.isAvailable()) return null;
@@ -142,9 +153,11 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
   const loadAllTracks = useCallback(
     async (forceFresh: boolean) => {
       if (activeLoadEpochRef.current !== null && !forceFresh) return;
+      clearInitWaitTimer();
       const runEpoch = ++libraryEpochRef.current;
       activeLoadEpochRef.current = runEpoch;
       const isStale = () => !mountedRef.current || runEpoch !== libraryEpochRef.current;
+      let waitingForInit = false;
       setError(null);
 
       try {
@@ -170,6 +183,52 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
         if (status.success) {
           setLibraryEnabled(status.enabled);
           const total = status.count ?? status.itemCount ?? 0;
+          if (status.enabled && status.initialized === false && total === 0) {
+            waitingForInit = true;
+            initWaitTimerRef.current = window.setTimeout(() => {
+              initWaitTimerRef.current = null;
+              if (!mountedRef.current || runEpoch !== libraryEpochRef.current) return;
+              void (async () => {
+                try {
+                  const retryStatus = await fb.library.getStatus();
+                  if (!mountedRef.current || runEpoch !== libraryEpochRef.current) return;
+                  if (retryStatus.success) {
+                    setLibraryEnabled(retryStatus.enabled);
+                    const retryTotal = retryStatus.count ?? retryStatus.itemCount ?? 0;
+                    if (retryStatus.enabled && retryTotal > 0) {
+                      await loadAllTracksRef.current?.(true);
+                      return;
+                    }
+                    setTracks([]);
+                    setLibraryRevision((r) => r + 1);
+                    setIsLoading(false);
+                    void captureSyncCursor(runEpoch);
+                    return;
+                  }
+                  const msg = retryStatus.error || 'Unable to query media library';
+                  logDiag(
+                    'library',
+                    'Library status re-query after init wait failed',
+                    msg,
+                    'error',
+                  );
+                  setError(msg);
+                  setIsLoading(false);
+                } catch (retryErr) {
+                  if (!mountedRef.current || runEpoch !== libraryEpochRef.current) return;
+                  logDiag(
+                    'library',
+                    'Library status re-query after init wait threw',
+                    retryErr,
+                    'error',
+                  );
+                  setError(retryErr instanceof Error ? retryErr.message : 'Failed to load library');
+                  setIsLoading(false);
+                }
+              })();
+            }, INIT_WAIT_TIMEOUT_MS);
+            return;
+          }
           if (!status.enabled || total === 0) {
             setTracks([]);
             setLibraryRevision((r) => r + 1);
@@ -298,9 +357,12 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
           }
           if (mountedRef.current) {
             setIsHydratingPages(false);
-            setIsLoading(false);
+            if (!waitingForInit) {
+              setIsLoading(false);
+            }
           }
           if (
+            !waitingForInit &&
             mountedRef.current &&
             pendingSyncRef.current &&
             activeSyncIdRef.current === null &&
@@ -314,8 +376,9 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
         }
       }
     },
-    [captureSyncCursor, fetchSyncCursor],
+    [captureSyncCursor, clearInitWaitTimer, fetchSyncCursor],
   );
+  loadAllTracksRef.current = loadAllTracks;
 
   /**
    * Incremental sync via `library.getChanges()` + `library.getTracks()` so editing tags
@@ -505,6 +568,7 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
     setIsReloading(true);
     try {
       // Invalidate any in-flight initial load or incremental sync immediately
+      clearInitWaitTimer();
       libraryEpochRef.current++;
       activeLoadEpochRef.current = null;
       activeSyncIdRef.current = null;
@@ -569,7 +633,7 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
         void syncIncrementalRef.current?.(hadMod);
       }
     }
-  }, [loadAllTracks]);
+  }, [clearInitWaitTimer, loadAllTracks]);
 
   useEffect(() => {
     void loadAllTracks(false);
@@ -608,6 +672,7 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
 
     const unsubs = [
       fb.on('library:initialized', () => {
+        clearInitWaitTimer();
         if (reloadingRef.current) return;
         libraryEpochRef.current++;
         activeLoadEpochRef.current = null;
@@ -624,7 +689,7 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
       if (refreshTimerRef.current !== null) window.clearTimeout(refreshTimerRef.current);
       for (const u of unsubs) u();
     };
-  }, [loadAllTracks, syncIncrementalChanges]);
+  }, [clearInitWaitTimer, loadAllTracks, syncIncrementalChanges]);
 
   const baseAlbums = useMemo(() => buildAlbumGroups(tracks), [tracks]);
 

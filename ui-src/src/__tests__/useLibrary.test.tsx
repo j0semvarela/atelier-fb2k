@@ -854,4 +854,136 @@ describe('useLibrary', () => {
     expect(fbMock.library.getTracks).toHaveBeenCalledTimes(1);
     expect(result.current.tracks.map((t) => t.handle)).toEqual(['h-1', 'h-2']);
   });
+
+  it('keeps isLoading true on cold start when initialized === false and itemCount === 0 until library:initialized arrives', async () => {
+    vi.useFakeTimers();
+    const t1 = makeTrack({ handle: 'h-cold-1', title: 'Cold Track 1' });
+    const t2 = makeTrack({ handle: 'h-cold-2', title: 'Cold Track 2' });
+
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.library.getStatus
+      .mockResolvedValueOnce({
+        success: true,
+        enabled: true,
+        initialized: false,
+        itemCount: 0,
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        enabled: true,
+        initialized: true,
+        itemCount: 2,
+      });
+    fbMock.library.getAll.mockResolvedValueOnce({ success: true, tracks: [t1, t2] });
+
+    const { result } = renderHook(() => useLibrary());
+    await flushAct();
+
+    expect(result.current.isLoading).toBe(true);
+    expect(result.current.tracks).toHaveLength(0);
+    expect(fbMock.library.getAll).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await advanceTimersAndFlush(2000);
+    });
+    expect(result.current.isLoading).toBe(true);
+    expect(fbMock.library.getStatus).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      fbMock.emit('library:initialized');
+    });
+    await flushAct();
+
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.tracks.map((t) => t.handle)).toEqual(['h-cold-1', 'h-cold-2']);
+    expect(fbMock.library.getStatus).toHaveBeenCalledTimes(2);
+
+    // Safety timer was cleared when library:initialized arrived
+    await act(async () => {
+      await advanceTimersAndFlush(5500);
+    });
+    expect(fbMock.library.getStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it('releases isLoading via the 5s safety timer when library:initialized never fires', async () => {
+    vi.useFakeTimers();
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.library.getStatus.mockResolvedValue({
+      success: true,
+      enabled: true,
+      initialized: false,
+      itemCount: 0,
+    });
+
+    const { result, unmount } = renderHook(() => useLibrary());
+    await flushAct();
+
+    expect(result.current.isLoading).toBe(true);
+    expect(fbMock.library.getStatus).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await advanceTimersAndFlush(4999);
+    });
+    expect(result.current.isLoading).toBe(true);
+    expect(fbMock.library.getStatus).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await advanceTimersAndFlush(1);
+    });
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.tracks).toHaveLength(0);
+    expect(fbMock.library.getStatus).toHaveBeenCalledTimes(2);
+    unmount();
+
+    // If tracks became available before the 5s fallback fired, the re-query loads them
+    const recoveredTrack = makeTrack({ handle: 'h-fallback-1', title: 'Recovered Track' });
+    fbMock.library.getStatus
+      .mockResolvedValueOnce({
+        success: true,
+        enabled: true,
+        initialized: false,
+        itemCount: 0,
+      })
+      .mockResolvedValue({
+        success: true,
+        enabled: true,
+        initialized: true,
+        itemCount: 1,
+      });
+    fbMock.library.getAll.mockResolvedValueOnce({ success: true, tracks: [recoveredTrack] });
+
+    const second = renderHook(() => useLibrary());
+    await flushAct();
+    expect(second.result.current.isLoading).toBe(true);
+
+    await act(async () => {
+      await advanceTimersAndFlush(5000);
+    });
+    expect(second.result.current.isLoading).toBe(false);
+    expect(second.result.current.tracks.map((t) => t.handle)).toEqual(['h-fallback-1']);
+  });
+
+  it('finishes with isLoading false when library is initialized and genuinely empty', async () => {
+    vi.useFakeTimers();
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.library.getStatus.mockResolvedValue({
+      success: true,
+      enabled: true,
+      initialized: true,
+      itemCount: 0,
+    });
+
+    const { result } = renderHook(() => useLibrary());
+    await flushAct();
+
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.tracks).toHaveLength(0);
+    expect(fbMock.library.getAll).not.toHaveBeenCalled();
+
+    // No safety timer scheduled when initialized === true
+    await act(async () => {
+      await advanceTimersAndFlush(5500);
+    });
+    expect(fbMock.library.getStatus).toHaveBeenCalledTimes(1);
+  });
 });

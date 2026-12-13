@@ -19,6 +19,8 @@ interface PlaylistHeroProps {
   playlist: PlaylistInfo;
   isLibAuto: boolean;
   trackCount: number;
+  totalTrackCount?: number;
+  activeSearchQuery?: string;
   totalSec: number;
   collagePaths: string[];
   leadCoverUrl: string | null;
@@ -37,6 +39,8 @@ export const PlaylistHero: React.FC<PlaylistHeroProps> = React.memo(
     playlist,
     isLibAuto,
     trackCount,
+    totalTrackCount,
+    activeSearchQuery = '',
     totalSec,
     collagePaths,
     leadCoverUrl,
@@ -53,6 +57,8 @@ export const PlaylistHero: React.FC<PlaylistHeroProps> = React.memo(
     const [renameValue, setRenameValue] = useState('');
     const [actionsMenuOpen, setActionsMenuOpen] = useState(false);
     const actionsMenuRef = useRef<HTMLDivElement>(null);
+    const resolvedTotalTrackCount = totalTrackCount ?? trackCount;
+    const trimmedSearchQuery = activeSearchQuery.trim();
 
     useDismissable(actionsMenuOpen, actionsMenuRef, () => setActionsMenuOpen(false));
 
@@ -63,7 +69,7 @@ export const PlaylistHero: React.FC<PlaylistHeroProps> = React.memo(
 
     useEffect(() => {
       onLayoutChange?.();
-    }, [isRenaming, onLayoutChange]);
+    }, [isRenaming, trimmedSearchQuery, trackCount, resolvedTotalTrackCount, onLayoutChange]);
 
     const handleCommitRename = async () => {
       const trimmed = renameValue.trim();
@@ -152,9 +158,19 @@ export const PlaylistHero: React.FC<PlaylistHeroProps> = React.memo(
           )}
 
           <div className="pl-hero-stats">
-            <span>
-              {trackCount.toLocaleString()} {trackCount === 1 ? 'track' : 'tracks'}
-            </span>
+            {trimmedSearchQuery ? (
+              <>
+                <span>
+                  {trackCount.toLocaleString()} of {resolvedTotalTrackCount.toLocaleString()} tracks
+                </span>
+                <span className="pl-hero-dot">·</span>
+                <span>Filtered by &quot;{trimmedSearchQuery}&quot;</span>
+              </>
+            ) : (
+              <span>
+                {trackCount.toLocaleString()} {trackCount === 1 ? 'track' : 'tracks'}
+              </span>
+            )}
             {totalSec > 0 && (
               <>
                 <span className="pl-hero-dot">·</span>

@@ -205,14 +205,15 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
       };
     }, [loadPlaylists, refreshSequenced]);
 
+    const activeSearchQuery = searchQuery.trim();
     const filteredTracks = useMemo(() => {
-      const q = searchQuery.trim().toLowerCase();
+      const q = activeSearchQuery.toLowerCase();
       if (!q) return tracks;
       return tracks.filter((t) => {
         const hay = `${t.title || ''} ${t.artist || ''} ${t.album || ''}`.toLowerCase();
         return hay.includes(q);
       });
-    }, [tracks, searchQuery]);
+    }, [tracks, activeSearchQuery]);
 
     const playlistStats = useMemo(() => {
       let totalSec = 0;
@@ -258,7 +259,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
       selectedPlaylist &&
       !selectedPlaylist.isLocked &&
       !selectedPlaylist.isAutoplaylist &&
-      !searchQuery.trim(),
+      !activeSearchQuery,
     );
     const currentKey = currentTrack ? trackKey(currentTrack) : null;
 
@@ -275,6 +276,8 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
       collagePaths.length,
       loadingTracks,
       filteredTracks.length,
+      tracks.length,
+      activeSearchQuery,
       playlistsError,
       tracksError,
       measureTracksOffset,
@@ -507,6 +510,8 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
                 playlist={selectedPlaylist}
                 isLibAuto={isLibAuto}
                 trackCount={filteredTracks.length}
+                totalTrackCount={tracks.length}
+                activeSearchQuery={activeSearchQuery}
                 totalSec={playlistStats.totalSec}
                 collagePaths={collagePaths}
                 leadCoverUrl={leadCoverUrl}

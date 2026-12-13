@@ -359,6 +359,69 @@ describe('Bloque 5 hardening regressions', () => {
         vi.stubGlobal('ResizeObserver', OrigRO);
       }
     });
+
+    it('shows filtered track count against total and active query in PlaylistHero when searchQuery is set', async () => {
+      const pl = makePlaylist({ name: 'Latin & Jazz', trackCount: 3 });
+      const tracks = [
+        makePlaylistTrack({
+          index: 0,
+          path: 'C:\\Music\\Jazz\\01 So What.flac',
+          title: 'So What',
+          artist: 'Miles Davis',
+          album: 'Kind of Blue',
+          duration: 562,
+        }),
+        makePlaylistTrack({
+          index: 1,
+          path: 'C:\\Music\\Latin\\02 Lagrimas Negras.flac',
+          title: 'Lagrimas Negras',
+          artist: 'Diego el Cigala',
+          album: 'Lagrimas Negras',
+          duration: 315,
+        }),
+        makePlaylistTrack({
+          index: 2,
+          path: 'C:\\Music\\Jazz\\03 Blue in Green.flac',
+          title: 'Blue in Green',
+          artist: 'Miles Davis',
+          album: 'Kind of Blue',
+          duration: 337,
+        }),
+      ];
+
+      fbMock.playlist.getAll.mockResolvedValue({ success: true, playlists: [pl] });
+      fbMock.playlist.getCount.mockResolvedValue({ success: true, count: tracks.length });
+      fbMock.playlist.getTracks.mockResolvedValue({ success: true, tracks });
+
+      const { container, rerender } = render(
+        <PlaylistsView
+          currentTrack={null}
+          isPlaying={false}
+          cacheVersion={0}
+          searchQuery="diego"
+        />,
+      );
+
+      await screen.findByRole('heading', { name: 'Latin & Jazz' });
+      await waitFor(() => {
+        expect(screen.getByText('1 of 3 tracks')).toBeInTheDocument();
+      });
+
+      const statsEl = container.querySelector('.pl-hero-stats');
+      expect(statsEl).not.toBeNull();
+      expect(statsEl).toHaveTextContent('1 of 3 tracks');
+      expect(statsEl).toHaveTextContent('Filtered by "diego"');
+
+      // Clearing search restores the default unfiltered stats format
+      rerender(
+        <PlaylistsView currentTrack={null} isPlaying={false} cacheVersion={0} searchQuery="" />,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText('3 tracks')).toBeInTheDocument();
+      });
+      expect(statsEl).not.toHaveTextContent('Filtered by');
+    });
   });
 
   // (b) MetadataModal
