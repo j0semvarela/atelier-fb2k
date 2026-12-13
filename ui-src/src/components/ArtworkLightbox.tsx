@@ -1,8 +1,20 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import fb from 'foo-webview-sdk';
+import type { AlbumArtType } from 'foo-webview-sdk';
 import { ChevronLeft, ChevronRight, X } from 'lucide-react';
-import { getModalPortalTarget, useDragSafeBackdrop } from '@/components/ModalShell';
+import {
+  getModalPortalTarget,
+  useDragSafeBackdrop,
+  useModalFocusTrap,
+} from '@/components/ModalShell';
+import { logDiag } from '@/services/diagLog';
+import {
+  getAlbumFolderImages,
+  getArtworkUrlByPath,
+  getAvailableTrackArtwork,
+  isHostAvailable,
+  readBinaryFileBase64,
+} from '@/services/fbActions';
 import { getParentDir } from '@/utils/format';
 
 interface ArtworkLightboxProps {
@@ -61,20 +73,36 @@ function base64ToBlobUrl(b64: string, mime: string): string {
   return URL.createObjectURL(new Blob([bytes], { type: mime }));
 }
 
-function storeFolderObjectUrl(path: string, url: string): void {
+function storeFolderObjectUrl(path: string, url: string): string | null {
+  let evictedUrl: string | null = null;
   if (folderObjectUrlCache.has(path)) {
     const old = folderObjectUrlCache.get(path);
-    if (old && old !== url) URL.revokeObjectURL(old);
+    if (old && old !== url) {
+      evictedUrl = old;
+      URL.revokeObjectURL(old);
+    }
     folderObjectUrlCache.delete(path);
   } else if (folderObjectUrlCache.size >= MAX_FOLDER_IMAGE_CACHE) {
     const oldestKey = folderObjectUrlCache.keys().next().value;
     if (oldestKey !== undefined) {
       const oldestUrl = folderObjectUrlCache.get(oldestKey);
-      if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+      if (oldestUrl) {
+        evictedUrl = oldestUrl;
+        URL.revokeObjectURL(oldestUrl);
+      }
       folderObjectUrlCache.delete(oldestKey);
     }
   }
   folderObjectUrlCache.set(path, url);
+  return evictedUrl;
+}
+
+function getCachedFolderObjectUrl(path: string): string | null {
+  const existing = folderObjectUrlCache.get(path);
+  if (!existing) return null;
+  folderObjectUrlCache.delete(path);
+  folderObjectUrlCache.set(path, existing);
+  return existing;
 }
 
 export const ArtworkLightbox: React.FC<ArtworkLightboxProps> = React.memo(
@@ -82,6 +110,14 @@ export const ArtworkLightbox: React.FC<ArtworkLightboxProps> = React.memo(
     const [items, setItems] = useState<GalleryItem[]>([]);
     const [activeIdx, setActiveIdx] = useState(0);
     const [loadingActive, setLoadingActive] = useState(false);
+
+    const stageRef = useRef<HTMLDivElement>(null);
+    const initialCoverUrlRef = useRef(initialCoverUrl);
+    initialCoverUrlRef.current = initialCoverUrl;
+    const onCloseRef = useRef(onClose);
+    onCloseRef.current = onClose;
+
+    useModalFocusTrap(isOpen, stageRef);
 
     // Discover embedded artwork types + folder/booklet images ONLY when opened
     useEffect(() => {
@@ -92,88 +128,70 @@ export const ArtworkLightbox: React.FC<ArtworkLightboxProps> = React.memo(
       }
 
       let active = true;
-      const baseList: GalleryItem[] = initialCoverUrl
-        ? [{ id: 'embedded-front', label: 'Front Cover', url: initialCoverUrl }]
+      const seedCover = initialCoverUrlRef.current;
+      const baseList: GalleryItem[] = seedCover
+        ? [{ id: 'embedded-front', label: 'Front Cover', url: seedCover }]
         : [];
       setItems(baseList);
       setActiveIdx(0);
 
-      if (!fb.isAvailable()) return;
+      if (!isHostAvailable()) return;
 
       void (async () => {
         const collected: GalleryItem[] = [];
         const seenIds = new Set<string>();
 
         // 1) Original uncompressed front cover (maxSize: 0 keeps original resolution)
-        try {
-          const frontRes = await fb.artwork.getFb2kUrlByPath(trackPath, 'front', { maxSize: 0 });
-          if (frontRes.success && frontRes.available && frontRes.dataUrl) {
-            collected.push({ id: 'embedded-front', label: 'Front Cover', url: frontRes.dataUrl });
-            seenIds.add('front');
-          } else if (initialCoverUrl) {
-            collected.push({ id: 'embedded-front', label: 'Front Cover', url: initialCoverUrl });
-            seenIds.add('front');
-          }
-        } catch {
-          if (initialCoverUrl) {
-            collected.push({ id: 'embedded-front', label: 'Front Cover', url: initialCoverUrl });
-            seenIds.add('front');
-          }
+        const frontUrl = await getArtworkUrlByPath(trackPath, 'front', 0);
+        if (!active) return;
+        const fallbackSeed = initialCoverUrlRef.current;
+        if (frontUrl) {
+          collected.push({ id: 'embedded-front', label: 'Front Cover', url: frontUrl });
+          seenIds.add('front');
+        } else if (fallbackSeed) {
+          collected.push({ id: 'embedded-front', label: 'Front Cover', url: fallbackSeed });
+          seenIds.add('front');
         }
 
         // 2) Probe other embedded types (back, disc, artist, etc.)
-        try {
-          const avail = await fb.artwork.getAvailableArtwork(trackPath);
-          if (active && avail.success && Array.isArray(avail.artworks)) {
-            for (const entry of avail.artworks) {
-              const t = entry.type.toLowerCase();
-              if (t === 'front' || t === 'cover_front' || seenIds.has(t)) continue;
-              const urlRes = await fb.artwork.getFb2kUrlByPath(
-                trackPath,
-                entry.type as 'back' | 'disc' | 'artist' | 'icon',
-                { maxSize: 0 },
-              );
-              if (!active) return;
-              if (urlRes.success && urlRes.available && urlRes.dataUrl) {
-                seenIds.add(t);
-                collected.push({
-                  id: `embedded-${t}`,
-                  label: TYPE_LABELS[t] || entry.type,
-                  url: urlRes.dataUrl,
-                });
-              }
-            }
+        const avail = await getAvailableTrackArtwork(trackPath);
+        if (!active) return;
+        for (const entry of avail) {
+          const t = entry.type.toLowerCase();
+          if (t === 'front' || t === 'cover_front' || seenIds.has(t)) continue;
+          const url = await getArtworkUrlByPath(trackPath, entry.type as AlbumArtType, 0);
+          if (!active) return;
+          if (url) {
+            seenIds.add(t);
+            collected.push({
+              id: `embedded-${t}`,
+              label: TYPE_LABELS[t] || entry.type,
+              url,
+            });
           }
-        } catch {
-          // Non-fatal
         }
 
         // 3) Discover folder scans / booklet / back / disc images next to the album files
         const dir = getParentDir(absolutePath || trackPath);
         if (dir) {
-          try {
-            const folderRes = await fb.artwork.getFolderImages(dir);
-            if (active && folderRes.success && Array.isArray(folderRes.images)) {
-              for (const img of folderRes.images) {
-                // Skip huge >12MB raw BMPs and skip duplicating the primary cover.jpg if it's the only image
-                if (img.size > 12_000_000) continue;
-                const lowerName = img.name.toLowerCase();
-                const isDefaultCoverName = /^(?:cover|folder|front)\.(?:jpe?g|png|webp)$/i.test(
-                  lowerName,
-                );
-                if (isDefaultCoverName && collected.length > 0) continue;
+          const folderImgs = await getAlbumFolderImages(dir);
+          if (!active) return;
+          for (const img of folderImgs) {
+            // Skip huge >12MB raw BMPs and skip duplicating the primary cover.jpg if it's the only image
+            if (img.size > 12_000_000) continue;
+            const lowerName = img.name.toLowerCase();
+            const isDefaultCoverName = /^(?:cover|folder|front)\.(?:jpe?g|png|webp)$/i.test(
+              lowerName,
+            );
+            if (isDefaultCoverName && collected.length > 0) continue;
 
-                collected.push({
-                  id: `folder-${img.path.toLowerCase()}`,
-                  label: cleanFileLabel(img.name) || img.name,
-                  url: folderObjectUrlCache.get(img.path) ?? null,
-                  folderFilePath: img.path,
-                  mimeType: guessMime(img.name),
-                });
-              }
-            }
-          } catch {
-            // Non-fatal
+            collected.push({
+              id: `folder-${img.path.toLowerCase()}`,
+              label: cleanFileLabel(img.name) || img.name,
+              url: getCachedFolderObjectUrl(img.path),
+              folderFilePath: img.path,
+              mimeType: guessMime(img.name),
+            });
           }
         }
 
@@ -185,47 +203,67 @@ export const ArtworkLightbox: React.FC<ArtworkLightboxProps> = React.memo(
       return () => {
         active = false;
       };
-    }, [isOpen, trackPath, absolutePath, initialCoverUrl]);
+    }, [isOpen, trackPath, absolutePath]);
 
     // Lazy-load folder image binary data ONLY when selected
     const currentItem = items[activeIdx];
+    const currentItemId = currentItem?.id;
+    const currentItemUrl = currentItem?.url ?? null;
+    const currentItemFolderPath = currentItem?.folderFilePath;
+    const currentItemMime = currentItem?.mimeType;
+
     useEffect(() => {
       if (
         !isOpen ||
-        !currentItem ||
-        currentItem.url ||
-        !currentItem.folderFilePath ||
-        !fb.isAvailable()
+        !currentItemId ||
+        currentItemUrl ||
+        !currentItemFolderPath ||
+        !isHostAvailable()
       ) {
         setLoadingActive(false);
         return;
       }
 
+      const cached = getCachedFolderObjectUrl(currentItemFolderPath);
+      if (cached) {
+        setItems((prev) =>
+          prev.map((it) => (it.id === currentItemId ? { ...it, url: cached } : it)),
+        );
+        setLoadingActive(false);
+        return;
+      }
+
       let active = true;
-      const targetPath = currentItem.folderFilePath;
-      const mime = currentItem.mimeType || 'image/jpeg';
+      const targetPath = currentItemFolderPath;
+      const mime = currentItemMime || 'image/jpeg';
       setLoadingActive(true);
 
-      void fb.file
-        .read(targetPath, { encoding: 'binary' })
-        .then((res) => {
+      void (async () => {
+        try {
+          const res = await readBinaryFileBase64(targetPath);
           if (!active) return;
           if (res.success && res.content) {
             const blobUrl = base64ToBlobUrl(res.content, mime);
-            storeFolderObjectUrl(targetPath, blobUrl);
+            const evictedUrl = storeFolderObjectUrl(targetPath, blobUrl);
             setItems((prev) =>
-              prev.map((it) => (it.id === currentItem.id ? { ...it, url: blobUrl } : it)),
+              prev.map((it) => {
+                if (it.id === currentItemId) return { ...it, url: blobUrl };
+                if (evictedUrl && it.url === evictedUrl) return { ...it, url: null };
+                return it;
+              }),
             );
           }
-        })
-        .finally(() => {
+        } catch (err) {
+          logDiag('artwork', `Failed to decode lightbox image: ${targetPath}`, err);
+        } finally {
           if (active) setLoadingActive(false);
-        });
+        }
+      })();
 
       return () => {
         active = false;
       };
-    }, [isOpen, currentItem]);
+    }, [isOpen, currentItemId, currentItemUrl, currentItemFolderPath, currentItemMime]);
 
     const goPrev = useCallback(() => {
       setActiveIdx((i) => (items.length > 1 ? (i - 1 + items.length) % items.length : 0));
@@ -242,7 +280,7 @@ export const ArtworkLightbox: React.FC<ArtworkLightboxProps> = React.memo(
         if (e.key === 'Escape') {
           e.preventDefault();
           e.stopImmediatePropagation();
-          onClose();
+          onCloseRef.current();
         } else if (e.key === 'ArrowLeft') {
           e.preventDefault();
           goPrev();
@@ -253,7 +291,7 @@ export const ArtworkLightbox: React.FC<ArtworkLightboxProps> = React.memo(
       };
       window.addEventListener('keydown', onKeyDown, true);
       return () => window.removeEventListener('keydown', onKeyDown, true);
-    }, [isOpen, onClose, goPrev, goNext]);
+    }, [isOpen, goPrev, goNext]);
 
     const backdropHandlers = useDragSafeBackdrop(onClose);
     if (!isOpen) return null;
@@ -269,7 +307,12 @@ export const ArtworkLightbox: React.FC<ArtworkLightboxProps> = React.memo(
         aria-label={`Artwork viewer: ${albumTitle}`}
         {...backdropHandlers}
       >
-        <div className="lightbox-stage" onClick={(e) => e.stopPropagation()}>
+        <div
+          ref={stageRef}
+          tabIndex={-1}
+          className="lightbox-stage"
+          onClick={(e) => e.stopPropagation()}
+        >
           <div className="lightbox-topbar">
             <div className="lightbox-titles">
               <span className="lightbox-album">{albumTitle}</span>

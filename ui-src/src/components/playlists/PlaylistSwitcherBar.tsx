@@ -33,13 +33,23 @@ const SMART_PRESETS: Array<{ label: string; name: string; query: string; sort: s
 interface PlaylistSwitcherBarProps {
   playlists: PlaylistInfo[];
   selectedIndex: number;
+  selectedGuid?: string | null;
+  hasError?: boolean;
   onSelectPlaylist: (pl: PlaylistInfo) => void;
   onCreateNormal: (name: string) => Promise<void>;
   onCreateSmart: (name: string, query: string, sort: string) => Promise<void>;
 }
 
 export const PlaylistSwitcherBar: React.FC<PlaylistSwitcherBarProps> = React.memo(
-  ({ playlists, selectedIndex, onSelectPlaylist, onCreateNormal, onCreateSmart }) => {
+  ({
+    playlists,
+    selectedIndex,
+    selectedGuid,
+    hasError = false,
+    onSelectPlaylist,
+    onCreateNormal,
+    onCreateSmart,
+  }) => {
     const [createMode, setCreateMode] = useState<'none' | 'normal' | 'smart'>('none');
     const [newName, setNewName] = useState('');
     const [smartQuery, setSmartQuery] = useState('');
@@ -73,28 +83,27 @@ export const PlaylistSwitcherBar: React.FC<PlaylistSwitcherBarProps> = React.mem
     return (
       <div className="pl-switcher-bar">
         <div className="pl-switcher-rail" role="tablist" aria-label="Playlists">
-          {playlists.length === 0 ? (
-            <span className="pl-switcher-empty">No playlists yet</span>
-          ) : (
-            playlists.map((pl) => {
-              const isSelected = pl.index === selectedIndex;
-              return (
-                <button
-                  key={pl.guid || pl.index}
-                  type="button"
-                  role="tab"
-                  aria-selected={isSelected}
-                  className={`pl-tab-pill ${isSelected ? 'is-selected' : ''} ${pl.isPlaying ? 'is-playing' : ''}`}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => onSelectPlaylist(pl)}
-                >
-                  {pl.isAutoplaylist && <Sparkles size={12} className="pl-tab-icon" />}
-                  <span className="pl-tab-name">{pl.name}</span>
-                  {pl.isPlaying && <span className="pl-tab-dot" aria-label="Playing" />}
-                </button>
-              );
-            })
-          )}
+          {playlists.length === 0
+            ? !hasError && <span className="pl-switcher-empty">No playlists yet</span>
+            : playlists.map((pl) => {
+                const isSelected =
+                  selectedGuid && pl.guid ? pl.guid === selectedGuid : pl.index === selectedIndex;
+                return (
+                  <button
+                    key={pl.guid || pl.index}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    className={`pl-tab-pill ${isSelected ? 'is-selected' : ''} ${pl.isPlaying ? 'is-playing' : ''}`}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => onSelectPlaylist(pl)}
+                  >
+                    {pl.isAutoplaylist && <Sparkles size={12} className="pl-tab-icon" />}
+                    <span className="pl-tab-name">{pl.name}</span>
+                    {pl.isPlaying && <span className="pl-tab-dot" aria-label="Playing" />}
+                  </button>
+                );
+              })}
         </div>
 
         <div className="pl-switcher-actions" ref={createPopoverRef}>

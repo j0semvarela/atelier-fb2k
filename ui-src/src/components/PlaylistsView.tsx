@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import fb from 'foo-webview-sdk';
 import type { PlaylistInfo, PlaylistTrackPartial, Track } from 'foo-webview-sdk';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ArrowDown, ArrowUp, X } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowUp, RefreshCw, X } from 'lucide-react';
 import { CoverArt } from '@/components/CoverArt';
 import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
 import { PlaylistSwitcherBar } from '@/components/playlists/PlaylistSwitcherBar';
@@ -16,9 +15,24 @@ import {
   trackKey,
 } from '@/utils/format';
 import {
+  createManagedAutoplaylist,
+  createPlaylist,
+  duplicatePlaylist,
+  getAllPlaylists,
+  getPlaylistTrackCount,
+  getPlaylistTracks,
+  isHostAvailable,
   isInternalPlaylist,
   LIBRARY_PLAYBACK_PLAYLIST,
+  movePlaylistTracks,
+  playPlaylistShuffled,
+  playPlaylistTrack,
+  removePlaylist,
+  removePlaylistTracks,
+  renamePlaylist,
+  setActivePlaylist,
   showNativeContextMenu,
+  subscribePlaylistEvents,
 } from '@/services/fbActions';
 
 interface PlaylistsViewProps {
@@ -29,106 +43,166 @@ interface PlaylistsViewProps {
   onToast?: (msg: string) => void;
 }
 
+interface PreferredSelection {
+  guid?: string | null;
+  index?: number;
+}
+
 export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
   ({ currentTrack, isPlaying, cacheVersion, searchQuery, onToast }) => {
     const [playlists, setPlaylists] = useState<PlaylistInfo[]>([]);
+    const [selectedGuid, setSelectedGuid] = useState<string | null>(null);
     const [selectedIndex, setSelectedIndex] = useState<number>(0);
     const [tracks, setTracks] = useState<PlaylistTrackPartial[]>([]);
     const [loadingTracks, setLoadingTracks] = useState(false);
+    const [playlistsError, setPlaylistsError] = useState<string | null>(null);
+    const [tracksError, setTracksError] = useState<string | null>(null);
     const [tracksOffsetTop, setTracksOffsetTop] = useState(0);
 
     const scrollRef = useRef<HTMLDivElement>(null);
+    const heroRef = useRef<HTMLElement>(null);
     const tracksCanvasRef = useRef<HTMLDivElement>(null);
-    const loadSeqRef = useRef(0);
+    const mountedRef = useRef(true);
+    const playlistsSeqRef = useRef(0);
+    const tracksSeqRef = useRef(0);
     const refreshTimerRef = useRef<number | null>(null);
+    const selectedGuidRef = useRef<string | null>(null);
+    const selectedIndexRef = useRef<number>(-1);
 
-    const loadPlaylists = useCallback(async () => {
-      if (!fb.isAvailable()) return;
-      const res = await fb.playlist.getAll();
-      if (res.success) {
+    const loadPlaylists = useCallback(
+      async (
+        preferred?: PreferredSelection,
+      ): Promise<{ ok: boolean; playlist: PlaylistInfo | null }> => {
+        if (!isHostAvailable()) return { ok: false, playlist: null };
+        const seq = ++playlistsSeqRef.current;
+        const res = await getAllPlaylists();
+        if (!mountedRef.current || seq !== playlistsSeqRef.current) {
+          return { ok: false, playlist: null };
+        }
+        if (!res.success) {
+          setPlaylistsError(res.error || 'Failed to load playlists');
+          return { ok: false, playlist: null };
+        }
+
+        setPlaylistsError(null);
         const visible = res.playlists.filter((p) => !isInternalPlaylist(p.name));
         setPlaylists(visible);
-        const active = visible.find((p) => p.isActive);
-        if (active) {
-          setSelectedIndex((prev) => (visible.some((p) => p.index === prev) ? prev : active.index));
-        } else if (visible.length > 0) {
-          setSelectedIndex((prev) =>
-            visible.some((p) => p.index === prev) ? prev : visible[0].index,
-          );
-        }
-      }
-    }, []);
 
-    const loadPlaylistTracks = useCallback(async (playlistIdx: number) => {
-      if (!fb.isAvailable()) return;
-      const seq = ++loadSeqRef.current;
+        let resolved: PlaylistInfo | null = null;
+        if (preferred?.guid) {
+          resolved = visible.find((p) => p.guid === preferred.guid) ?? null;
+        }
+        if (!resolved && typeof preferred?.index === 'number') {
+          resolved = visible.find((p) => p.index === preferred.index) ?? null;
+        }
+        if (!resolved && selectedGuidRef.current) {
+          resolved = visible.find((p) => p.guid && p.guid === selectedGuidRef.current) ?? null;
+        }
+        if (!resolved && selectedIndexRef.current >= 0) {
+          resolved = visible.find((p) => p.index === selectedIndexRef.current) ?? null;
+        }
+        if (!resolved) {
+          resolved = visible.find((p) => p.isActive) ?? visible[0] ?? null;
+        }
+
+        selectedGuidRef.current = resolved?.guid || null;
+        selectedIndexRef.current = resolved ? resolved.index : -1;
+        setSelectedGuid(resolved?.guid || null);
+        setSelectedIndex(resolved?.index ?? 0);
+        return { ok: true, playlist: resolved };
+      },
+      [],
+    );
+
+    const loadPlaylistTracks = useCallback(async (playlist: PlaylistInfo | null) => {
+      const seq = ++tracksSeqRef.current;
+      if (!playlist || !isHostAvailable()) {
+        if (mountedRef.current) {
+          setTracks([]);
+          setTracksError(null);
+          setLoadingTracks(false);
+        }
+        return;
+      }
+
+      const targetId = playlist.guid || playlist.index;
       setLoadingTracks(true);
+      setTracksError(null);
       try {
-        const countRes = await fb.playlist.getCount(playlistIdx);
-        if (seq !== loadSeqRef.current) return;
-        const total = countRes.success ? countRes.count : 0;
+        const countRes = await getPlaylistTrackCount(targetId);
+        if (!mountedRef.current || seq !== tracksSeqRef.current) return;
+        if (!countRes.success) {
+          setTracks([]);
+          setTracksError(countRes.error || 'Failed to load playlist tracks');
+          return;
+        }
+        const total = countRes.count;
         if (total <= 0) {
           setTracks([]);
+          setTracksError(null);
           return;
         }
         const collected: PlaylistTrackPartial[] = [];
         const pageSize = 1500;
         for (let start = 0; start < total; start += pageSize) {
-          const res = await fb.playlist.getTracks(playlistIdx, start, pageSize);
-          if (seq !== loadSeqRef.current) return;
-          if (res.success && Array.isArray(res.tracks)) {
-            collected.push(...res.tracks);
-          } else {
-            break;
+          const res = await getPlaylistTracks(targetId, start, pageSize);
+          if (!mountedRef.current || seq !== tracksSeqRef.current) return;
+          if (!res.success) {
+            setTracks(collected);
+            setTracksError(res.error || 'Failed to load playlist tracks');
+            return;
           }
+          collected.push(...res.tracks);
         }
-        if (seq === loadSeqRef.current) {
+        if (mountedRef.current && seq === tracksSeqRef.current) {
           setTracks(collected);
+          setTracksError(null);
         }
       } finally {
-        if (seq === loadSeqRef.current) {
+        if (mountedRef.current && seq === tracksSeqRef.current) {
           setLoadingTracks(false);
         }
       }
     }, []);
 
-    useEffect(() => {
-      void loadPlaylists();
-    }, [loadPlaylists]);
+    const refreshSequenced = useCallback(
+      async (preferred?: PreferredSelection) => {
+        const result = await loadPlaylists(preferred);
+        if (!mountedRef.current || !result.ok) return;
+        await loadPlaylistTracks(result.playlist);
+      },
+      [loadPlaylists, loadPlaylistTracks],
+    );
 
     useEffect(() => {
-      if (playlists.length > 0) {
-        void loadPlaylistTracks(selectedIndex);
-      } else {
-        setTracks([]);
-      }
-    }, [playlists.length, selectedIndex, loadPlaylistTracks]);
+      mountedRef.current = true;
+      void refreshSequenced();
+      return () => {
+        mountedRef.current = false;
+      };
+    }, [refreshSequenced]);
 
     useEffect(() => {
-      if (!fb.isAvailable()) return;
+      if (!isHostAvailable()) return;
       const scheduleRefresh = () => {
         if (refreshTimerRef.current !== null) window.clearTimeout(refreshTimerRef.current);
         refreshTimerRef.current = window.setTimeout(() => {
           refreshTimerRef.current = null;
-          void loadPlaylists();
-          void loadPlaylistTracks(selectedIndex);
+          void refreshSequenced();
         }, 150);
       };
-      const unsubs = [
-        fb.on('playlist:created', scheduleRefresh),
-        fb.on('playlist:removed', scheduleRefresh),
-        fb.on('playlist:renamed', scheduleRefresh),
-        fb.on('playlist:itemsAdded', scheduleRefresh),
-        fb.on('playlist:itemsRemoved', scheduleRefresh),
-        fb.on('playlist:itemsReordered', scheduleRefresh),
-        fb.on('playlist:itemsReplaced', scheduleRefresh),
-        fb.on('playlist:activated', () => void loadPlaylists()),
-      ];
+      const unsub = subscribePlaylistEvents({
+        onChange: scheduleRefresh,
+        onActivated: () => void loadPlaylists(),
+      });
       return () => {
-        if (refreshTimerRef.current !== null) window.clearTimeout(refreshTimerRef.current);
-        for (const u of unsubs) u();
+        if (refreshTimerRef.current !== null) {
+          window.clearTimeout(refreshTimerRef.current);
+          refreshTimerRef.current = null;
+        }
+        unsub();
       };
-    }, [loadPlaylists, loadPlaylistTracks, selectedIndex]);
+    }, [loadPlaylists, refreshSequenced]);
 
     const filteredTracks = useMemo(() => {
       const q = searchQuery.trim().toLowerCase();
@@ -166,7 +240,14 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
     }, [tracks]);
 
     const leadCoverUrl = useArtwork(collagePaths[0], cacheVersion);
-    const selectedPlaylist = playlists.find((p) => p.index === selectedIndex) || null;
+    const selectedPlaylist = useMemo(() => {
+      if (playlists.length === 0) return null;
+      if (selectedGuid) {
+        const byGuid = playlists.find((p) => p.guid === selectedGuid);
+        if (byGuid) return byGuid;
+      }
+      return playlists.find((p) => p.index === selectedIndex) ?? null;
+    }, [playlists, selectedGuid, selectedIndex]);
     const isLibAuto = Boolean(
       selectedPlaylist &&
       selectedPlaylist.name.toLowerCase() === LIBRARY_PLAYBACK_PLAYLIST.toLowerCase(),
@@ -187,12 +268,37 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
     useLayoutEffect(() => {
       measureTracksOffset();
     }, [
+      selectedPlaylist?.guid,
       selectedPlaylist?.index,
       collagePaths.length,
       loadingTracks,
       filteredTracks.length,
+      playlistsError,
+      tracksError,
       measureTracksOffset,
     ]);
+
+    useEffect(() => {
+      if (typeof ResizeObserver === 'undefined') return;
+      const heroEl = heroRef.current;
+      if (!heroEl) return;
+
+      let rafId: number | null = null;
+      const onHeroResize = () => {
+        if (rafId !== null) return;
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null;
+          measureTracksOffset();
+        });
+      };
+
+      const ro = new ResizeObserver(onHeroResize);
+      ro.observe(heroEl);
+      return () => {
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        ro.disconnect();
+      };
+    }, [selectedPlaylist?.guid, selectedPlaylist?.index, measureTracksOffset]);
 
     const rowVirtualizer = useVirtualizer({
       count: filteredTracks.length,
@@ -206,58 +312,55 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
       rowVirtualizer.measure();
     }, [tracksOffsetTop, rowVirtualizer]);
 
-    const handleSelectPlaylist = useCallback((pl: PlaylistInfo) => {
-      setSelectedIndex(pl.index);
-      if (fb.isAvailable()) void fb.playlist.setActive(pl.guid || pl.index);
-    }, []);
+    const handleSelectPlaylist = useCallback(
+      (pl: PlaylistInfo) => {
+        selectedGuidRef.current = pl.guid || null;
+        selectedIndexRef.current = pl.index;
+        setSelectedGuid(pl.guid || null);
+        setSelectedIndex(pl.index);
+        void setActivePlaylist(pl.guid || pl.index);
+        void loadPlaylistTracks(pl);
+      },
+      [loadPlaylistTracks],
+    );
 
     const handleCreateNormal = useCallback(
       async (name: string) => {
-        if (!fb.isAvailable()) return;
-        const res = await fb.playlist.create(name);
-        if (res.success && typeof res.index === 'number') {
-          await loadPlaylists();
-          setSelectedIndex(res.index);
+        if (!isHostAvailable()) return;
+        const res = await createPlaylist(name);
+        if (res.success && (res.guid || typeof res.index === 'number')) {
+          await refreshSequenced({ guid: res.guid || null, index: res.index });
           onToast?.(`Playlist “${name}” created`);
+        } else {
+          onToast?.(`Failed to create playlist “${name}”`);
         }
       },
-      [loadPlaylists, onToast],
+      [refreshSequenced, onToast],
     );
 
     const handleCreateSmart = useCallback(
       async (name: string, query: string, sort: string) => {
-        if (!fb.isAvailable()) return;
-        const res = await fb.playlist.createManagedAutoplaylist(
-          name,
-          query,
-          sort || undefined,
-          true,
-        );
+        if (!isHostAvailable()) return;
+        const res = await createManagedAutoplaylist(name, query, sort || undefined, true);
         if (res.success) {
-          const listRes = await fb.playlist.getAll();
-          if (listRes.success) {
-            const visible = listRes.playlists.filter((p) => !isInternalPlaylist(p.name));
-            setPlaylists(visible);
-            const created = visible.find((p) => p.guid === res.playlistGuid);
-            if (created) setSelectedIndex(created.index);
-          } else {
-            await loadPlaylists();
-          }
+          await refreshSequenced(res.playlistGuid ? { guid: res.playlistGuid } : undefined);
           onToast?.(`Smart playlist “${name}” created`);
         } else {
           onToast?.('Failed to create Smart Playlist');
         }
       },
-      [loadPlaylists, onToast],
+      [refreshSequenced, onToast],
     );
 
     const handleRenamePlaylist = useCallback(
       async (pl: PlaylistInfo, nextName: string) => {
-        if (!fb.isAvailable()) return;
-        const res = await fb.playlist.rename(pl.guid || pl.index, nextName);
-        if (res.success) {
-          await loadPlaylists();
+        if (!isHostAvailable()) return;
+        const ok = await renamePlaylist(pl.guid || pl.index, nextName);
+        if (ok) {
+          await loadPlaylists({ guid: pl.guid || null, index: pl.index });
           onToast?.(`Renamed to “${nextName}”`);
+        } else {
+          onToast?.(`Failed to rename playlist “${pl.name}”`);
         }
       },
       [loadPlaylists, onToast],
@@ -265,11 +368,13 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
 
     const handleDuplicatePlaylist = useCallback(
       async (pl: PlaylistInfo) => {
-        if (!fb.isAvailable()) return;
-        const res = await fb.playlist.duplicate(pl.guid || pl.index, `${pl.name} (Copy)`);
+        if (!isHostAvailable()) return;
+        const res = await duplicatePlaylist(pl.guid || pl.index, `${pl.name} (Copy)`);
         if (res.success) {
           await loadPlaylists();
           onToast?.(`Duplicated “${pl.name}”`);
+        } else {
+          onToast?.(`Failed to duplicate playlist “${pl.name}”`);
         }
       },
       [loadPlaylists, onToast],
@@ -277,49 +382,56 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
 
     const handleDeletePlaylist = useCallback(
       async (pl: PlaylistInfo) => {
-        if (!fb.isAvailable()) return;
-        await fb.playlist.remove(pl.guid || pl.index);
-        await loadPlaylists();
-        onToast?.(`Deleted playlist “${pl.name}”`);
+        if (!isHostAvailable()) return;
+        const ok = await removePlaylist(pl.guid || pl.index);
+        if (ok) {
+          await refreshSequenced();
+          onToast?.(`Deleted playlist “${pl.name}”`);
+        } else {
+          onToast?.(`Failed to delete playlist “${pl.name}”`);
+        }
       },
-      [loadPlaylists, onToast],
+      [refreshSequenced, onToast],
     );
 
     const handlePlayFirst = useCallback(() => {
-      if (!fb.isAvailable() || !selectedPlaylist || filteredTracks.length === 0) return;
+      if (!selectedPlaylist || filteredTracks.length === 0) return;
       const first = filteredTracks[0];
       const firstIdx = typeof first?.index === 'number' ? first.index : 0;
-      void fb.playlist.playTrack(selectedPlaylist.index, firstIdx);
+      void playPlaylistTrack(selectedPlaylist.guid || selectedPlaylist.index, firstIdx);
     }, [filteredTracks, selectedPlaylist]);
 
     const handleShufflePlay = useCallback(async () => {
-      if (!fb.isAvailable() || !selectedPlaylist || filteredTracks.length === 0) return;
+      if (!selectedPlaylist || filteredTracks.length === 0) return;
       const pickIdx = Math.floor(Math.random() * filteredTracks.length);
       const chosen = filteredTracks[pickIdx];
       const targetTrackIdx = typeof chosen?.index === 'number' ? chosen.index : pickIdx;
-      await fb.player.setOrder('shuffle-tracks');
-      await fb.playlist.playTrack(selectedPlaylist.index, targetTrackIdx);
+      await playPlaylistShuffled(selectedPlaylist.guid || selectedPlaylist.index, targetTrackIdx);
     }, [filteredTracks, selectedPlaylist]);
 
     const handleMoveTrack = async (rowIndex: number, delta: number) => {
-      if (!selectedPlaylist || !fb.isAvailable()) return;
-      const res = await fb.playlist.moveTracks(
+      if (!selectedPlaylist || !isHostAvailable()) return;
+      const ok = await movePlaylistTracks(
         selectedPlaylist.guid || selectedPlaylist.index,
         [rowIndex],
         delta,
       );
-      if (res.success) {
-        await loadPlaylistTracks(selectedPlaylist.index);
+      if (ok) {
+        await loadPlaylistTracks(selectedPlaylist);
+      } else {
+        onToast?.('Failed to reorder playlist track');
       }
     };
 
     const handleRemoveTrack = async (rowIndex: number) => {
-      if (!selectedPlaylist || !fb.isAvailable()) return;
-      const res = await fb.playlist.removeTracks(selectedPlaylist.guid || selectedPlaylist.index, [
+      if (!selectedPlaylist || !isHostAvailable()) return;
+      const ok = await removePlaylistTracks(selectedPlaylist.guid || selectedPlaylist.index, [
         rowIndex,
       ]);
-      if (res.success) {
-        await loadPlaylistTracks(selectedPlaylist.index);
+      if (ok) {
+        await loadPlaylistTracks(selectedPlaylist);
+      } else {
+        onToast?.('Failed to remove track from playlist');
       }
     };
 
@@ -341,15 +453,55 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
         <div ref={scrollRef} className="pl-scroll-host">
           <PlaylistSwitcherBar
             playlists={playlists}
-            selectedIndex={selectedIndex}
+            selectedIndex={selectedPlaylist?.index ?? selectedIndex}
+            selectedGuid={selectedPlaylist?.guid ?? selectedGuid}
+            hasError={Boolean(playlistsError)}
             onSelectPlaylist={handleSelectPlaylist}
             onCreateNormal={handleCreateNormal}
             onCreateSmart={handleCreateSmart}
           />
 
+          {playlistsError && playlists.length === 0 && (
+            <div className="empty-state compact" role="alert">
+              <div className="error-boundary-icon">
+                <AlertTriangle size={20} />
+              </div>
+              <h3>Unable to load playlists</h3>
+              <p>{playlistsError}</p>
+              <div className="empty-actions">
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => void refreshSequenced()}
+                >
+                  <RefreshCw size={15} />
+                  <span>Retry</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {playlistsError && playlists.length > 0 && (
+            <div className="library-error-banner" role="alert">
+              <AlertTriangle size={14} className="library-error-banner-icon" aria-hidden="true" />
+              <span className="library-error-banner-text">
+                Playlist refresh failed — {playlistsError}
+              </span>
+              <button
+                type="button"
+                className="library-error-banner-btn"
+                onClick={() => void refreshSequenced()}
+              >
+                <RefreshCw size={12} />
+                <span>Retry</span>
+              </button>
+            </div>
+          )}
+
           {selectedPlaylist && (
             <div className="pl-content-inner">
               <PlaylistHero
+                heroRef={heroRef}
                 playlist={selectedPlaylist}
                 isLibAuto={isLibAuto}
                 trackCount={filteredTracks.length}
@@ -366,9 +518,48 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
               />
 
               <div ref={tracksCanvasRef} className="pl-tracklist-section">
+                {tracksError && filteredTracks.length > 0 && (
+                  <div className="library-error-banner" role="alert">
+                    <AlertTriangle
+                      size={14}
+                      className="library-error-banner-icon"
+                      aria-hidden="true"
+                    />
+                    <span className="library-error-banner-text">
+                      Playlist tracks load incomplete — {tracksError}
+                    </span>
+                    <button
+                      type="button"
+                      className="library-error-banner-btn"
+                      onClick={() => void loadPlaylistTracks(selectedPlaylist)}
+                    >
+                      <RefreshCw size={12} />
+                      <span>Retry</span>
+                    </button>
+                  </div>
+                )}
+
                 {loadingTracks ? (
                   <div className="empty-state compact">
                     <p>Loading playlist tracks…</p>
+                  </div>
+                ) : tracksError && filteredTracks.length === 0 ? (
+                  <div className="empty-state compact" role="alert">
+                    <div className="error-boundary-icon">
+                      <AlertTriangle size={20} />
+                    </div>
+                    <h3>Unable to load playlist tracks</h3>
+                    <p>{tracksError}</p>
+                    <div className="empty-actions">
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        onClick={() => void loadPlaylistTracks(selectedPlaylist)}
+                      >
+                        <RefreshCw size={15} />
+                        <span>Retry</span>
+                      </button>
+                    </div>
                   </div>
                 ) : filteredTracks.length === 0 ? (
                   <div className="empty-state compact">
@@ -420,8 +611,11 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
                           <div
                             className={`pl-track-row ${canEditSelectedTracks ? 'is-editable' : ''} ${isCurr ? 'is-current' : ''}`}
                             onDoubleClick={() => {
-                              if (fb.isAvailable() && selectedPlaylist) {
-                                void fb.playlist.playTrack(selectedPlaylist.index, tIndex);
+                              if (selectedPlaylist) {
+                                void playPlaylistTrack(
+                                  selectedPlaylist.guid || selectedPlaylist.index,
+                                  tIndex,
+                                );
                               }
                             }}
                             onContextMenu={(e) => {

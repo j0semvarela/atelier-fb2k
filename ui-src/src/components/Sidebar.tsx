@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import fb from 'foo-webview-sdk';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   AudioLines,
@@ -25,6 +24,7 @@ import {
   buildGenreEntries,
 } from '@/utils/sidebarTaxonomy';
 import { playAlbumTracks, showNativeContextMenu } from '@/services/fbActions';
+import { startWindowDrag, toggleMaximizeWindow } from '@/services/windowsIntegration';
 import { useShowRatings } from '@/services/uiPrefs';
 
 interface SidebarProps {
@@ -234,13 +234,13 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
       if (e.button !== 0) return;
       const target = e.target as HTMLElement;
       if (target.closest('[data-no-drag="true"]')) return;
-      if (fb.isAvailable()) void fb.ui.startDrag();
+      void startWindowDrag();
     };
 
     const handleTopDragDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
       const target = e.target as HTMLElement;
       if (target.closest('[data-no-drag="true"]')) return;
-      if (fb.isAvailable()) void fb.ui.toggleMaximize();
+      void toggleMaximizeWindow();
     };
 
     const categoryMeta: Record<
@@ -481,6 +481,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
+                            e.stopPropagation();
                             onSelectFilter(isSelected ? null : item.filter);
                           }
                         }}
@@ -552,6 +553,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
+                            e.stopPropagation();
                             onSelectFilter(
                               isSelected
                                 ? null
@@ -616,6 +618,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
+                            e.stopPropagation();
                             onSelectFilter(
                               isSelected
                                 ? null
@@ -664,6 +667,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
+                          e.stopPropagation();
                           onSelectAlbum(album);
                         }
                       }}

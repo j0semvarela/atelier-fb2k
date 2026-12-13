@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import fb from 'foo-webview-sdk';
 import {
   ChevronLeft,
   Copy,
@@ -10,7 +9,19 @@ import {
   X,
 } from 'lucide-react';
 import type { ViewTab } from '@/types/models';
-import { openMiniPlayerPopup } from '@/services/windowsIntegration';
+import { isHostAvailable } from '@/services/fbActions';
+import {
+  clearNativeTitlebarRegions,
+  closeWindow,
+  getWindowMaximized,
+  minimizeWindow,
+  openMiniPlayerPopup,
+  setWindowDarkMode,
+  startWindowDrag,
+  subscribeWindowChromeEvents,
+  syncNativeTitlebarRegions,
+  toggleMaximizeWindow,
+} from '@/services/windowsIntegration';
 
 interface TitlebarProps {
   activeTab: ViewTab;
@@ -37,7 +48,7 @@ export const Titlebar: React.FC<TitlebarProps> = React.memo(
     isBarVisibleRef.current = isBarVisible;
 
     const syncTitlebarRegions = useCallback(() => {
-      if (!fb.isAvailable() || !barRef.current) return;
+      if (!isHostAvailable() || !barRef.current) return;
       if (syncRafRef.current !== null) return;
 
       syncRafRef.current = window.requestAnimationFrame(() => {
@@ -49,9 +60,7 @@ export const Titlebar: React.FC<TitlebarProps> = React.memo(
         if (isNowPlayingRef.current && !isBarVisibleRef.current) {
           if (lastRegionSigRef.current === 'HIDDEN') return;
           lastRegionSigRef.current = 'HIDDEN';
-          void fb.ui.clearDragRegions().catch(() => {});
-          void fb.ui.clearNoDragRegions().catch(() => {});
-          void fb.ui.setTitlebarHeight(0).catch(() => {});
+          void clearNativeTitlebarRegions();
           return;
         }
 
@@ -102,31 +111,31 @@ export const Titlebar: React.FC<TitlebarProps> = React.memo(
         if (sig === lastRegionSigRef.current) return;
         lastRegionSigRef.current = sig;
 
-        void fb.ui.setTitlebarHeight(dragRect.height).catch(() => {});
-        void fb.ui.setDragRegions([dragRect]).catch(() => {});
-        void fb.ui.setNoDragRegions(noDragRects).catch(() => {});
-        if (maxRect) void fb.ui.setMaximizeButtonRegion(maxRect).catch(() => {});
+        void syncNativeTitlebarRegions({
+          titlebarHeight: dragRect.height,
+          dragRegions: [dragRect],
+          noDragRegions: noDragRects,
+          maximizeButtonRegion: maxRect,
+        });
       });
     }, []);
 
     // Mount-only host setup & window event listeners
     useEffect(() => {
-      if (!fb.isAvailable()) return;
+      if (!isHostAvailable()) return;
+      let active = true;
 
-      void fb.ui.setDarkMode(true).catch(() => {});
-      void fb.ui
-        .isMaximized()
-        .then((res) => {
-          if (res.success) setIsMaximized(Boolean(res.isMaximized));
-        })
-        .catch(() => {});
-
-      const unsubState = fb.on('window:stateChanged', (data) => {
-        if (typeof data?.isMaximized === 'boolean') setIsMaximized(data.isMaximized);
+      void setWindowDarkMode(true);
+      void getWindowMaximized().then((maximized) => {
+        if (active && maximized !== null) setIsMaximized(maximized);
       });
-      const unsubDpi = fb.on('window:dpiChanged', () => {
-        lastRegionSigRef.current = '';
-        syncTitlebarRegions();
+
+      const unsubChrome = subscribeWindowChromeEvents({
+        onStateChanged: (maximized) => setIsMaximized(maximized),
+        onDpiChanged: () => {
+          lastRegionSigRef.current = '';
+          syncTitlebarRegions();
+        },
       });
 
       const ro = new ResizeObserver(() => syncTitlebarRegions());
@@ -134,13 +143,13 @@ export const Titlebar: React.FC<TitlebarProps> = React.memo(
       syncTitlebarRegions();
 
       return () => {
+        active = false;
         if (syncRafRef.current !== null) {
           window.cancelAnimationFrame(syncRafRef.current);
           syncRafRef.current = null;
         }
         ro.disconnect();
-        unsubState();
-        unsubDpi();
+        unsubChrome();
       };
     }, [syncTitlebarRegions]);
 
@@ -209,17 +218,13 @@ export const Titlebar: React.FC<TitlebarProps> = React.memo(
       if (e.button !== 0) return;
       const target = e.target as HTMLElement;
       if (target.closest('[data-no-drag="true"]:not(.is-np-quiet)')) return;
-      if (fb.isAvailable()) {
-        void fb.ui.startDrag();
-      }
+      void startWindowDrag();
     };
 
     const handleDoubleClick = (e: React.MouseEvent<HTMLElement>) => {
       const target = e.target as HTMLElement;
       if (target.closest('[data-no-drag="true"]:not(.is-np-quiet)')) return;
-      if (fb.isAvailable()) {
-        void fb.ui.toggleMaximize();
-      }
+      void toggleMaximizeWindow();
     };
 
     return (
@@ -281,7 +286,7 @@ export const Titlebar: React.FC<TitlebarProps> = React.memo(
             <button
               type="button"
               className="win-btn"
-              onClick={() => fb.isAvailable() && void fb.ui.minimize()}
+              onClick={() => void minimizeWindow()}
               title="Minimize"
               aria-label="Minimize"
             >
@@ -291,7 +296,7 @@ export const Titlebar: React.FC<TitlebarProps> = React.memo(
               ref={maxBtnRef}
               type="button"
               className="win-btn"
-              onClick={() => fb.isAvailable() && void fb.ui.toggleMaximize()}
+              onClick={() => void toggleMaximizeWindow()}
               title={isMaximized ? 'Restore' : 'Maximize'}
               aria-label={isMaximized ? 'Restore' : 'Maximize'}
             >
@@ -300,7 +305,7 @@ export const Titlebar: React.FC<TitlebarProps> = React.memo(
             <button
               type="button"
               className="win-btn win-btn-close"
-              onClick={() => fb.isAvailable() && void fb.ui.close()}
+              onClick={() => void closeWindow()}
               title="Close"
               aria-label="Close"
             >

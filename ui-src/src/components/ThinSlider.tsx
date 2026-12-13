@@ -45,7 +45,10 @@ export const ThinSlider: React.FC<ThinSliderProps> = React.memo(
         aria-valuemax={max}
         aria-valuenow={Math.round(clamped)}
         onPointerDown={(e) => {
-          e.currentTarget.setPointerCapture(e.pointerId);
+          if (e.button !== 0) return;
+          if (typeof e.currentTarget.setPointerCapture === 'function') {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }
           setDragging(true);
           updateFromPointer(e.clientX);
         }}
@@ -53,8 +56,25 @@ export const ThinSlider: React.FC<ThinSliderProps> = React.memo(
           if (!dragging) return;
           updateFromPointer(e.clientX);
         }}
-        onPointerUp={() => setDragging(false)}
-        onPointerCancel={() => setDragging(false)}
+        onPointerUp={(e) => {
+          if (
+            typeof e.currentTarget.hasPointerCapture === 'function' &&
+            e.currentTarget.hasPointerCapture(e.pointerId)
+          ) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+          setDragging(false);
+        }}
+        onPointerCancel={(e) => {
+          if (
+            typeof e.currentTarget.hasPointerCapture === 'function' &&
+            e.currentTarget.hasPointerCapture(e.pointerId)
+          ) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+          setDragging(false);
+        }}
+        onLostPointerCapture={() => setDragging(false)}
         onKeyDown={(e) => {
           if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
             e.preventDefault();

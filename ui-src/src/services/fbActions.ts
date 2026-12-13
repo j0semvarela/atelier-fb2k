@@ -928,6 +928,7 @@ const MAX_ALBUM_META_CACHE = 500;
 const MAX_TRACK_EXPLICIT_CACHE = 2000;
 let albumMetaGen = 0;
 const albumMetaCache = new Map<string, AlbumExtraMeta>();
+const albumMetaTrackPaths = new Map<string, Set<string>>();
 const albumMetaInFlight = new Map<string, Promise<AlbumExtraMeta>>();
 const trackExplicitCache = new Map<string, boolean>();
 
@@ -944,6 +945,7 @@ function setTrackExplicitCached(key: string, val: boolean): void {
 export function clearAlbumExtraMetaCache(): void {
   albumMetaGen++;
   albumMetaCache.clear();
+  albumMetaTrackPaths.clear();
   albumMetaInFlight.clear();
   trackExplicitCache.clear();
 }
@@ -960,6 +962,15 @@ export function invalidateAlbumExtraMetaPaths(paths: string[]): void {
   }
   // Album extra meta is cheap to re-evaluate lazily when opened; drop any cache entry whose tracks changed
   for (const [albumId, meta] of albumMetaCache.entries()) {
+    const trackedPaths = albumMetaTrackPaths.get(albumId);
+    const matchesTracked = trackedPaths
+      ? Array.from(pathSet).some((p) => trackedPaths.has(p))
+      : false;
+    if (matchesTracked) {
+      albumMetaCache.delete(albumId);
+      albumMetaTrackPaths.delete(albumId);
+      continue;
+    }
     const metaKeys = [
       ...Object.keys(meta.explicitByPath),
       ...Object.keys(meta.bitDepthByPath),
@@ -967,6 +978,7 @@ export function invalidateAlbumExtraMetaPaths(paths: string[]): void {
     ];
     if (metaKeys.some((k) => pathSet.has(k.split('|subsong:')[0].trim().toLowerCase()))) {
       albumMetaCache.delete(albumId);
+      albumMetaTrackPaths.delete(albumId);
     }
   }
 }
@@ -1110,9 +1122,16 @@ export async function fetchAlbumExtraMeta(
       if (gen === albumMetaGen) {
         if (albumMetaCache.size >= MAX_ALBUM_META_CACHE) {
           const oldest = albumMetaCache.keys().next().value;
-          if (oldest !== undefined) albumMetaCache.delete(oldest);
+          if (oldest !== undefined) {
+            albumMetaCache.delete(oldest);
+            albumMetaTrackPaths.delete(oldest);
+          }
         }
         albumMetaCache.set(albumId, meta);
+        albumMetaTrackPaths.set(
+          albumId,
+          new Set(tracks.map((t) => t.path.trim().toLowerCase()).filter(Boolean)),
+        );
       }
       return meta;
     } catch (err) {

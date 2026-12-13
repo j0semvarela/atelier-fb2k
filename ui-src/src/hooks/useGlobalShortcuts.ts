@@ -1,11 +1,27 @@
 import { useEffect, useRef } from 'react';
 import type React from 'react';
-import fb from 'foo-webview-sdk';
 import type { SidebarFilter, ViewTab } from '@/types/models';
 import type { PlaybackHookResult } from '@/hooks/usePlayback';
-import { openMiniPlayerPopup } from '@/services/windowsIntegration';
+import { openMiniPlayerPopup, toggleFullscreen } from '@/services/windowsIntegration';
 import { playbackClock } from '@/services/playbackClock';
 import { getVolumeSnapshot, stepVolume } from '@/services/volumeStore';
+
+const INTERACTIVE_SPACE_ROLES = new Set(['button', 'switch', 'tab', 'checkbox', 'radio', 'option']);
+
+function isInteractiveSpaceTarget(target: HTMLElement | null): boolean {
+  if (!target || typeof target.getAttribute !== 'function') return false;
+  if (target.tagName === 'BUTTON' || target.tagName === 'A') return true;
+  const role = target.getAttribute('role')?.toLowerCase();
+  if (role && INTERACTIVE_SPACE_ROLES.has(role)) return true;
+  return (
+    typeof target.closest === 'function' &&
+    Boolean(
+      target.closest(
+        'button, a, [role="button"], [role="switch"], [role="tab"], [role="checkbox"], [role="radio"], [role="option"]',
+      ),
+    )
+  );
+}
 
 interface GlobalShortcutsOptions {
   player: PlaybackHookResult;
@@ -53,9 +69,10 @@ export function useGlobalShortcuts({
         target?.tagName === 'TEXTAREA' ||
         target?.tagName === 'SELECT' ||
         target?.isContentEditable;
-      const isSliderFocused = target?.getAttribute('role') === 'slider';
+      const isSliderFocused =
+        typeof target?.getAttribute === 'function' && target.getAttribute('role') === 'slider';
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+      if (!anyModalOpen && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         if (activeTab === 'now-playing') setActiveTab('library');
         setSidebarOpen(true);
@@ -71,7 +88,7 @@ export function useGlobalShortcuts({
 
       if (e.key === 'F11') {
         e.preventDefault();
-        if (fb.isAvailable()) void fb.ui.toggleFullscreen();
+        void toggleFullscreen();
         return;
       }
 
@@ -98,6 +115,7 @@ export function useGlobalShortcuts({
       const p = playerRef.current;
 
       if (e.code === 'Space') {
+        if (e.ctrlKey || e.altKey || e.metaKey || isInteractiveSpaceTarget(target)) return;
         e.preventDefault();
         void p.togglePlayPause();
         return;

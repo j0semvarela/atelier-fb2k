@@ -219,9 +219,11 @@ export const AlbumShowcaseCarousel: React.FC<AlbumShowcaseCarouselProps> = React
     );
 
     const handleScrubPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-      if (albums.length <= 1) return;
+      if (e.button !== 0 || albums.length <= 1) return;
       e.preventDefault();
-      e.currentTarget.setPointerCapture(e.pointerId);
+      if (typeof e.currentTarget.setPointerCapture === 'function') {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }
       setIsScrubbing(true);
       updateIndexFromClientX(e.clientX);
     };
@@ -233,9 +235,16 @@ export const AlbumShowcaseCarousel: React.FC<AlbumShowcaseCarouselProps> = React
 
     const handleScrubPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
       if (!isScrubbing) return;
-      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      if (
+        typeof e.currentTarget.hasPointerCapture === 'function' &&
+        e.currentTarget.hasPointerCapture(e.pointerId)
+      ) {
         e.currentTarget.releasePointerCapture(e.pointerId);
       }
+      setIsScrubbing(false);
+    };
+
+    const handleScrubLostPointerCapture = () => {
       setIsScrubbing(false);
     };
 
@@ -503,6 +512,7 @@ export const AlbumShowcaseCarousel: React.FC<AlbumShowcaseCarouselProps> = React
               onPointerMove={handleScrubPointerMove}
               onPointerUp={handleScrubPointerUp}
               onPointerCancel={handleScrubPointerUp}
+              onLostPointerCapture={handleScrubLostPointerCapture}
               title="Click or drag to glide across your library"
             >
               <div className="showcase-scrub-fill" style={{ width: `${progressPct.toFixed(2)}%` }}>

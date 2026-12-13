@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { formatDuration } from '@/utils/format';
 import { prepareHiDpiCanvas } from '@/utils/canvasCurves';
 import { clamp01 } from '@/utils/math';
@@ -120,10 +120,28 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = React.memo(
     const baseCanvasRef = useRef<HTMLCanvasElement>(null);
     const playedCanvasRef = useRef<HTMLCanvasElement>(null);
     const prevPosRef = useRef<number>(position);
+    const activePointerIdRef = useRef<number | null>(null);
 
     const isWaveMode = scrubberMode === 'waveform';
     const hasWaveform = isWaveMode && Boolean(peaks && peaks.length > 0);
     const canvasHeight = variant === 'now-playing' ? 32 : 20;
+
+    // Cancel any active scrub / hover overlay immediately when the track changes
+    useEffect(() => {
+      setIsScrubbing(false);
+      setHoverRatio(null);
+      const pointerId = activePointerIdRef.current;
+      activePointerIdRef.current = null;
+      const el = progressRef.current;
+      if (
+        pointerId !== null &&
+        el &&
+        typeof el.hasPointerCapture === 'function' &&
+        el.hasPointerCapture(pointerId)
+      ) {
+        el.releasePointerCapture(pointerId);
+      }
+    }, [trackPath, trackSubsong]);
 
     // Fetch / hydrate real 600-point RMS waveform (cached in RAM + IndexedDB forever after first play)
     useEffect(() => {
@@ -185,7 +203,10 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = React.memo(
     // Smooth GPU linear glide during continuous playback; instant snap on seek/scrub/track reset
     const posDelta = displayPos - prevPosRef.current;
     const shouldGlide = !isScrubbing && posDelta >= 0 && posDelta < 0.8;
-    prevPosRef.current = displayPos;
+
+    useLayoutEffect(() => {
+      prevPosRef.current = displayPos;
+    }, [displayPos]);
 
     const computeRatioFromPointer = (clientX: number): number => {
       const el = progressRef.current;
@@ -212,10 +233,22 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = React.memo(
       }
     };
 
+    const releaseCaptureIfHeld = (el: HTMLDivElement, pointerId: number) => {
+      if (typeof el.hasPointerCapture === 'function' && el.hasPointerCapture(pointerId)) {
+        el.releasePointerCapture(pointerId);
+      }
+      if (activePointerIdRef.current === pointerId) {
+        activePointerIdRef.current = null;
+      }
+    };
+
     const sliderHandlers = {
       onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => {
         if (e.button !== 0 || duration <= 0) return;
-        e.currentTarget.setPointerCapture(e.pointerId);
+        if (typeof e.currentTarget.setPointerCapture === 'function') {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }
+        activePointerIdRef.current = e.pointerId;
         const r = computeRatioFromPointer(e.clientX);
         setIsScrubbing(true);
         setScrubPos(r * duration);
@@ -230,11 +263,18 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = React.memo(
       },
       onPointerUp: (e: React.PointerEvent<HTMLDivElement>) => {
         if (!isScrubbing) return;
+        releaseCaptureIfHeld(e.currentTarget, e.pointerId);
         const r = computeRatioFromPointer(e.clientX);
         setIsScrubbing(false);
         void onSeek(r * duration);
       },
-      onPointerCancel: () => {
+      onPointerCancel: (e: React.PointerEvent<HTMLDivElement>) => {
+        releaseCaptureIfHeld(e.currentTarget, e.pointerId);
+        setIsScrubbing(false);
+        setHoverRatio(null);
+      },
+      onLostPointerCapture: () => {
+        activePointerIdRef.current = null;
         setIsScrubbing(false);
         setHoverRatio(null);
       },

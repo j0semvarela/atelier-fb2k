@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import fb from 'foo-webview-sdk';
 import type { Track } from 'foo-webview-sdk';
 import { ListOrdered, Play, Settings, Trash2, X } from 'lucide-react';
 import type { PlaybackHookResult } from '@/hooks/usePlayback';
@@ -15,6 +14,8 @@ import { isUnityVolume, stepVolume, useVolumeState } from '@/services/volumeStor
 import { formatDuration, trackKey } from '@/utils/format';
 import {
   openPreferences,
+  playPlaylistTrack,
+  playQueueItemNow,
   showNativeContextMenu,
   showNowPlayingContextMenu,
 } from '@/services/fbActions';
@@ -269,9 +270,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
                         <div
                           key={`pq-${item.queueIndex}-${item.path}`}
                           className="queue-pop-row"
-                          onDoubleClick={() =>
-                            fb.isAvailable() && void fb.queue.playNow(item.queueIndex)
-                          }
+                          onDoubleClick={() => void playQueueItemNow(item.queueIndex)}
                           onContextMenu={(e) => {
                             e.preventDefault();
                             void showNativeContextMenu([item]);
@@ -281,9 +280,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
                             type="button"
                             className="queue-thumb-play"
                             onMouseDown={(e) => e.preventDefault()}
-                            onClick={() =>
-                              fb.isAvailable() && void fb.queue.playNow(item.queueIndex)
-                            }
+                            onClick={() => void playQueueItemNow(item.queueIndex)}
                             title={`Play ${item.title}`}
                             aria-label={`Play ${item.title}`}
                           >
@@ -331,9 +328,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
                           ? trackKey({ path: tr.path, subsong: tr.subsong ?? 0 })
                           : `${idx}`;
                         const playRow = () => {
-                          if (fb.isAvailable()) {
-                            void fb.playlist.playTrack(playingPlaylistIdx, rowIdx);
-                          }
+                          void playPlaylistTrack(playingPlaylistIdx, rowIdx);
                         };
                         return (
                           <div

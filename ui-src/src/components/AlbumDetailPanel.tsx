@@ -1,5 +1,4 @@
 import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
-import fb from 'foo-webview-sdk';
 import type { PlaylistInfo } from 'foo-webview-sdk';
 import {
   Check,
@@ -42,11 +41,14 @@ import {
   addTracksToPlaylist,
   createPlaylistWithTracks,
   fetchAlbumExtraMeta,
+  getAllPlaylists,
+  isHostAvailable,
   isInternalPlaylist,
   LIBRARY_PLAYBACK_PLAYLIST,
   playAlbumTracks,
   playTracksNext,
   queueTracks,
+  setTrackRating,
   showNativeContextMenu,
 } from '@/services/fbActions';
 import { useShowRatings } from '@/services/uiPrefs';
@@ -91,9 +93,17 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
     const plMenuRef = useRef<HTMLDivElement>(null);
     const queuedTimerRef = useRef<number | null>(null);
     const playNextTimerRef = useRef<number | null>(null);
+    const mountedRef = useRef(true);
+    const ratingSeqByKeyRef = useRef<Map<string, number>>(new Map());
+    const activeAlbumIdRef = useRef<string | null>(album?.id ?? null);
+    activeAlbumIdRef.current = album?.id ?? null;
 
     useEffect(() => {
+      mountedRef.current = true;
+      const ratingSeqMap = ratingSeqByKeyRef.current;
       return () => {
+        mountedRef.current = false;
+        ratingSeqMap.clear();
         if (queuedTimerRef.current !== null) window.clearTimeout(queuedTimerRef.current);
         if (playNextTimerRef.current !== null) window.clearTimeout(playNextTimerRef.current);
       };
@@ -101,6 +111,7 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
 
     // Reset scroll, sticky bar, popovers & lightbox when navigating from Album A -> Album B
     useEffect(() => {
+      ratingSeqByKeyRef.current.clear();
       setLightboxOpen(false);
       setPlMenuOpen(false);
       setLocalRatings({});
@@ -124,9 +135,9 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
 
     // Load user playlists when "Add to Playlist" popover opens
     useEffect(() => {
-      if (!plMenuOpen || !fb.isAvailable()) return;
+      if (!plMenuOpen || !isHostAvailable()) return;
       let active = true;
-      void fb.playlist.getAll().then((res) => {
+      void getAllPlaylists().then((res) => {
         if (!active) return;
         if (res.success && Array.isArray(res.playlists)) {
           setUserPlaylists(
@@ -268,23 +279,24 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
     };
 
     const handleRateRow = async (track: Track, star: number, currentRating: number) => {
-      if (!fb.isAvailable()) return;
+      if (!isHostAvailable()) return;
       const key = trackKey(track);
+      const reqAlbumId = album.id;
       const next = currentRating === star ? 0 : star;
+      const nextSeq = (ratingSeqByKeyRef.current.get(key) ?? 0) + 1;
+      ratingSeqByKeyRef.current.set(key, nextSeq);
       setLocalRatings((prev) => ({ ...prev, [key]: next }));
-      try {
-        const res = await fb.rating.set(
-          track.path,
-          next,
-          track.subsong ? { cueIndex: track.subsong } : undefined,
-        );
-        if (res.success) {
-          onToast?.(next > 0 ? `Rated “${track.title}” ${next} ★` : 'Rating cleared');
-        } else {
-          setLocalRatings((prev) => ({ ...prev, [key]: currentRating }));
-          onToast?.('Failed to update track rating');
-        }
-      } catch {
+      const ok = await setTrackRating(track.path, next, track.subsong);
+      if (
+        !mountedRef.current ||
+        activeAlbumIdRef.current !== reqAlbumId ||
+        ratingSeqByKeyRef.current.get(key) !== nextSeq
+      ) {
+        return;
+      }
+      if (ok) {
+        onToast?.(next > 0 ? `Rated “${track.title}” ${next} ★` : 'Rating cleared');
+      } else {
         setLocalRatings((prev) => ({ ...prev, [key]: currentRating }));
         onToast?.('Failed to update track rating');
       }

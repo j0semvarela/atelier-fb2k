@@ -28,6 +28,7 @@ interface PlaylistHeroProps {
   onDuplicate: (pl: PlaylistInfo) => Promise<void>;
   onDelete: (pl: PlaylistInfo) => Promise<void>;
   onLayoutChange?: () => void;
+  heroRef?: React.RefObject<HTMLElement | null>;
 }
 
 export const PlaylistHero: React.FC<PlaylistHeroProps> = React.memo(
@@ -45,6 +46,7 @@ export const PlaylistHero: React.FC<PlaylistHeroProps> = React.memo(
     onDuplicate,
     onDelete,
     onLayoutChange,
+    heroRef,
   }) => {
     const [isRenaming, setIsRenaming] = useState(false);
     const [renameValue, setRenameValue] = useState('');
@@ -73,7 +75,7 @@ export const PlaylistHero: React.FC<PlaylistHeroProps> = React.memo(
     const isMosaic = collagePaths.length >= 4;
 
     return (
-      <header className="pl-hero">
+      <header ref={heroRef} className="pl-hero">
         <div className="pl-hero-art-wrap">
           {leadCoverUrl && (
             <img src={leadCoverUrl} alt="" className="pl-hero-art-glow" aria-hidden="true" />

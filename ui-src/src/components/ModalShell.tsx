@@ -26,6 +26,70 @@ export function useDragSafeBackdrop(onClose: () => void) {
   };
 }
 
+const FOCUSABLE_SELECTOR =
+  'a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function getFocusableElements(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) => {
+    if (el.hasAttribute('disabled')) return false;
+    if (el.getAttribute('aria-hidden') === 'true') return false;
+    if (el.closest('[hidden], [inert]')) return false;
+    if (el.style.display === 'none' || el.style.visibility === 'hidden') return false;
+    return true;
+  });
+}
+
+/**
+ * Traps cyclic Tab / Shift+Tab keyboard focus inside an open modal container,
+ * moves initial focus into the container once on open, and restores focus to the
+ * previous element on close only if it is still connected in the DOM.
+ */
+export function useModalFocusTrap(
+  isOpen: boolean,
+  containerRef: React.RefObject<HTMLElement | null>,
+): void {
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevFocus = document.activeElement as HTMLElement | null;
+    const container = containerRef.current;
+    if (container && (!prevFocus || !container.contains(prevFocus))) {
+      container.focus({ preventScroll: true });
+    }
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab') return;
+      const host = containerRef.current;
+      if (!host) return;
+      const focusables = getFocusableElements(host);
+      if (focusables.length === 0) {
+        e.preventDefault();
+        host.focus({ preventScroll: true });
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+      if (e.shiftKey) {
+        if (!active || !host.contains(active) || active === first || active === host) {
+          e.preventDefault();
+          last.focus({ preventScroll: true });
+        }
+      } else if (!active || !host.contains(active) || active === last) {
+        e.preventDefault();
+        first.focus({ preventScroll: true });
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+      if (prevFocus && prevFocus.isConnected && typeof prevFocus.focus === 'function') {
+        prevFocus.focus({ preventScroll: true });
+      }
+    };
+  }, [isOpen, containerRef]);
+}
+
 interface ModalShellProps {
   isOpen: boolean;
   onClose: () => void;
@@ -58,28 +122,27 @@ export const ModalShell: React.FC<ModalShellProps> = ({
   children,
 }) => {
   const cardRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const backdropHandlers = useDragSafeBackdrop(onClose);
+
+  useModalFocusTrap(isOpen, cardRef);
 
   useEffect(() => {
     if (!isOpen) return;
-    const prevFocus = document.activeElement as HTMLElement | null;
-    cardRef.current?.focus({ preventScroll: true });
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopImmediatePropagation();
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener('keydown', onKey, true);
     return () => {
       window.removeEventListener('keydown', onKey, true);
-      if (prevFocus && typeof prevFocus.focus === 'function') {
-        prevFocus.focus({ preventScroll: true });
-      }
     };
-  }, [isOpen, onClose]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 

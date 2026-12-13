@@ -64,12 +64,35 @@ export interface MockFbSdk {
     getTracks: ReturnType<typeof vi.fn>;
     getTracksAt: ReturnType<typeof vi.fn>;
     create: ReturnType<typeof vi.fn>;
+    createManagedAutoplaylist: ReturnType<typeof vi.fn>;
+    rename: ReturnType<typeof vi.fn>;
+    duplicate: ReturnType<typeof vi.fn>;
+    remove: ReturnType<typeof vi.fn>;
+    moveTracks: ReturnType<typeof vi.fn>;
+    removeTracks: ReturnType<typeof vi.fn>;
     clear: ReturnType<typeof vi.fn>;
     addHandles: ReturnType<typeof vi.fn>;
     add: ReturnType<typeof vi.fn>;
     setActive: ReturnType<typeof vi.fn>;
     playTrack: ReturnType<typeof vi.fn>;
     replaceAllAndPlay: ReturnType<typeof vi.fn>;
+  };
+  metadata: {
+    read: ReturnType<typeof vi.fn>;
+    write: ReturnType<typeof vi.fn>;
+  };
+  shell: {
+    showInExplorer: ReturnType<typeof vi.fn>;
+  };
+  file: {
+    read: ReturnType<typeof vi.fn>;
+  };
+  lyrics: {
+    get: ReturnType<typeof vi.fn>;
+    save: ReturnType<typeof vi.fn>;
+  };
+  http: {
+    get: ReturnType<typeof vi.fn>;
   };
   menu: {
     showNativePopup: ReturnType<typeof vi.fn>;
@@ -125,6 +148,9 @@ export interface MockFbSdk {
     getFb2kUrlByPath: ReturnType<typeof vi.fn>;
     getFb2kUrl: ReturnType<typeof vi.fn>;
     getCurrent: ReturnType<typeof vi.fn>;
+    getAvailableArtwork: ReturnType<typeof vi.fn>;
+    getFolderImages: ReturnType<typeof vi.fn>;
+    getLyrics: ReturnType<typeof vi.fn>;
   };
 }
 
@@ -269,12 +295,35 @@ export function createMockFbSdk(): MockFbSdk {
       getTracks: vi.fn(async () => ({ success: true, tracks: [] })),
       getTracksAt: vi.fn(async () => ({ success: true, tracks: [] })),
       create: vi.fn(async () => ({ success: true, index: 0, guid: 'pl-1' })),
+      createManagedAutoplaylist: vi.fn(async () => ({ success: true, playlistGuid: 'pl-auto-1' })),
+      rename: vi.fn(async () => ({ success: true })),
+      duplicate: vi.fn(async () => ({ success: true, index: 1, guid: 'pl-copy-1' })),
+      remove: vi.fn(async () => ({ success: true })),
+      moveTracks: vi.fn(async () => ({ success: true })),
+      removeTracks: vi.fn(async () => ({ success: true })),
       clear: vi.fn(async () => ({ success: true })),
       addHandles: vi.fn(async () => ({ success: true, addedCount: 0, countBefore: 0 })),
       add: vi.fn(async () => ({ success: true })),
       setActive: vi.fn(async () => ({ success: true })),
       playTrack: vi.fn(async () => ({ success: true })),
       replaceAllAndPlay: vi.fn(async () => ({ success: true })),
+    },
+    metadata: {
+      read: vi.fn(async () => ({ success: true, tags: {}, info: {} })),
+      write: vi.fn(async () => ({ success: true })),
+    },
+    shell: {
+      showInExplorer: vi.fn(async () => ({ success: true })),
+    },
+    file: {
+      read: vi.fn(async () => ({ success: false, error: 'Not found' })),
+    },
+    lyrics: {
+      get: vi.fn(async () => ({ success: true, available: false, lyrics: '' })),
+      save: vi.fn(async () => ({ success: true })),
+    },
+    http: {
+      get: vi.fn(async () => ({ success: false, status: 404, body: '' })),
     },
     menu: {
       showNativePopup: vi.fn(async () => ({ success: true })),
@@ -343,6 +392,9 @@ export function createMockFbSdk(): MockFbSdk {
       getFb2kUrlByPath: vi.fn(async () => ({ success: false, available: false })),
       getFb2kUrl: vi.fn(async () => ({ success: false, available: false })),
       getCurrent: vi.fn(async () => ({ success: false, available: false })),
+      getAvailableArtwork: vi.fn(async () => ({ success: true, artworks: [] })),
+      getFolderImages: vi.fn(async () => ({ success: true, images: [] })),
+      getLyrics: vi.fn(async () => ({ success: true, available: false, lyrics: '' })),
     },
   };
 
@@ -426,6 +478,16 @@ export function resetMockFbSdk(sdk: MockFbSdk = mockFbSdk): void {
   sdk.playlist.getTracks.mockReset().mockResolvedValue({ success: true, tracks: [] });
   sdk.playlist.getTracksAt.mockReset().mockResolvedValue({ success: true, tracks: [] });
   sdk.playlist.create.mockReset().mockResolvedValue({ success: true, index: 0, guid: 'pl-1' });
+  sdk.playlist.createManagedAutoplaylist
+    .mockReset()
+    .mockResolvedValue({ success: true, playlistGuid: 'pl-auto-1' });
+  sdk.playlist.rename.mockReset().mockResolvedValue({ success: true });
+  sdk.playlist.duplicate
+    .mockReset()
+    .mockResolvedValue({ success: true, index: 1, guid: 'pl-copy-1' });
+  sdk.playlist.remove.mockReset().mockResolvedValue({ success: true });
+  sdk.playlist.moveTracks.mockReset().mockResolvedValue({ success: true });
+  sdk.playlist.removeTracks.mockReset().mockResolvedValue({ success: true });
   sdk.playlist.clear.mockReset().mockResolvedValue({ success: true });
   sdk.playlist.addHandles
     .mockReset()
@@ -434,6 +496,14 @@ export function resetMockFbSdk(sdk: MockFbSdk = mockFbSdk): void {
   sdk.playlist.setActive.mockReset().mockResolvedValue({ success: true });
   sdk.playlist.playTrack.mockReset().mockResolvedValue({ success: true });
   sdk.playlist.replaceAllAndPlay.mockReset().mockResolvedValue({ success: true });
+
+  sdk.metadata.read.mockReset().mockResolvedValue({ success: true, tags: {}, info: {} });
+  sdk.metadata.write.mockReset().mockResolvedValue({ success: true });
+  sdk.shell.showInExplorer.mockReset().mockResolvedValue({ success: true });
+  sdk.file.read.mockReset().mockResolvedValue({ success: false, error: 'Not found' });
+  sdk.lyrics.get.mockReset().mockResolvedValue({ success: true, available: false, lyrics: '' });
+  sdk.lyrics.save.mockReset().mockResolvedValue({ success: true });
+  sdk.http.get.mockReset().mockResolvedValue({ success: false, status: 404, body: '' });
 
   sdk.menu.showNativePopup.mockReset().mockResolvedValue({ success: true });
   sdk.misc.showPreferences.mockReset().mockResolvedValue({ success: true });
@@ -485,4 +555,9 @@ export function resetMockFbSdk(sdk: MockFbSdk = mockFbSdk): void {
   sdk.artwork.getFb2kUrlByPath.mockReset().mockResolvedValue({ success: false, available: false });
   sdk.artwork.getFb2kUrl.mockReset().mockResolvedValue({ success: false, available: false });
   sdk.artwork.getCurrent.mockReset().mockResolvedValue({ success: false, available: false });
+  sdk.artwork.getAvailableArtwork.mockReset().mockResolvedValue({ success: true, artworks: [] });
+  sdk.artwork.getFolderImages.mockReset().mockResolvedValue({ success: true, images: [] });
+  sdk.artwork.getLyrics
+    .mockReset()
+    .mockResolvedValue({ success: true, available: false, lyrics: '' });
 }

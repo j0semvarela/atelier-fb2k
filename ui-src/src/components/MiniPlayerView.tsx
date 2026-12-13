@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import fb from 'foo-webview-sdk';
 import {
   Maximize2,
   Pause,
@@ -12,6 +11,16 @@ import {
 } from 'lucide-react';
 import { usePlayback } from '@/hooks/usePlayback';
 import { usePlaybackTime } from '@/services/playbackClock';
+import { isHostAvailable } from '@/services/fbActions';
+import {
+  closeWindow,
+  focusWindow,
+  setWindowCornerPreference,
+  setWindowDarkMode,
+  setWindowMinSize,
+  setWindowSize,
+  startWindowDrag,
+} from '@/services/windowsIntegration';
 import { CoverArt } from '@/components/CoverArt';
 import { VolumeIcon } from '@/components/VolumeControls';
 import { stepVolume, useVolumeState } from '@/services/volumeStore';
@@ -38,28 +47,24 @@ export const MiniPlayerView: React.FC = () => {
   const resizeSeqRef = useRef(0);
 
   const applyWindowSizeForMode = useCallback(async (targetMode: MiniMode) => {
-    if (!fb.isAvailable()) return;
+    if (!isHostAvailable()) return;
     const seq = ++resizeSeqRef.current;
     const scale = await resolveHostDpiScale();
     if (seq !== resizeSeqRef.current) return;
 
     const { w, h } = MINI_MODE_DIMS[targetMode];
-    try {
-      await fb.ui.setMinSize(
-        Math.round(MINI_MIN_SIZE.w * scale),
-        Math.round(MINI_MIN_SIZE.h * scale),
-      );
-      if (seq !== resizeSeqRef.current) return;
-      await fb.ui.setSize(Math.round(w * scale), Math.round(h * scale));
-    } catch {
-      // Non-fatal
-    }
+    await setWindowMinSize(
+      Math.round(MINI_MIN_SIZE.w * scale),
+      Math.round(MINI_MIN_SIZE.h * scale),
+    );
+    if (seq !== resizeSeqRef.current) return;
+    await setWindowSize(Math.round(w * scale), Math.round(h * scale));
   }, []);
 
   useEffect(() => {
-    if (!fb.isAvailable()) return;
-    void fb.ui.setDarkMode(true).catch(() => {});
-    void fb.ui.setCornerPreference('round').catch(() => {});
+    if (!isHostAvailable()) return;
+    void setWindowDarkMode(true);
+    void setWindowCornerPreference('round');
     void applyWindowSizeForMode(mode);
   }, [applyWindowSizeForMode, mode]);
 
@@ -82,7 +87,7 @@ export const MiniPlayerView: React.FC = () => {
     if (e.button !== 0) return;
     const target = e.target as HTMLElement;
     if (target.closest('button') || target.closest('[data-no-drag="true"]')) return;
-    if (fb.isAvailable()) void fb.ui.startDrag();
+    void startWindowDrag();
   };
 
   const handleWheelVolume = (e: React.WheelEvent<HTMLDivElement>) => {
@@ -144,7 +149,7 @@ export const MiniPlayerView: React.FC = () => {
         type="button"
         className="mini-icon-btn"
         onMouseDown={(e) => e.preventDefault()}
-        onClick={() => fb.isAvailable() && void fb.ui.focus('main')}
+        onClick={() => void focusWindow('main')}
         title="Return to main window"
         aria-label="Open main window"
       >
@@ -154,7 +159,7 @@ export const MiniPlayerView: React.FC = () => {
         type="button"
         className="mini-icon-btn is-close"
         onMouseDown={(e) => e.preventDefault()}
-        onClick={() => fb.isAvailable() && void fb.ui.close()}
+        onClick={() => void closeWindow()}
         title="Close Mini Player"
         aria-label="Close Mini Player"
       >
@@ -286,7 +291,7 @@ export const MiniPlayerView: React.FC = () => {
           className="mini-cover-btn"
           data-no-drag="true"
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => fb.isAvailable() && void fb.ui.focus('main')}
+          onClick={() => void focusWindow('main')}
           title="Open main window"
         >
           <CoverArt

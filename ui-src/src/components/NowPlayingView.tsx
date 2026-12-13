@@ -1,5 +1,4 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
-import fb from 'foo-webview-sdk';
 import type { Track } from 'foo-webview-sdk';
 import { Disc3, ListMusic, MessageSquareQuote, MoreHorizontal, Star } from 'lucide-react';
 import type { PlaybackHookResult } from '@/hooks/usePlayback';
@@ -19,7 +18,13 @@ import {
 } from '@/components/now-playing/NowPlayingBackdrop';
 import { NowPlayingSidePanel } from '@/components/now-playing/NowPlayingSidePanel';
 import { formatSampleRate, isDsdCodec, isLosslessCodec, trackKey } from '@/utils/format';
-import { fetchTrackExplicit, showNowPlayingContextMenu } from '@/services/fbActions';
+import {
+  fetchTrackExplicit,
+  getTrackRating,
+  isHostAvailable,
+  setTrackRating as persistTrackRating,
+  showNowPlayingContextMenu,
+} from '@/services/fbActions';
 import { useShowRatings } from '@/services/uiPrefs';
 
 const ArtworkLightbox = lazy(() =>
@@ -69,11 +74,15 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
     const lastZenResetRef = useRef(0);
     const isZenIdleRef = useRef(false);
     const lastVolSigRef = useRef<string | null>(null);
+    const mountedRef = useRef(true);
+    const ratingSeqRef = useRef(0);
 
     isZenIdleRef.current = isZenIdle;
 
     const ambientBackdrop = useAmbientBackdrop(coverUrl);
     const trackSig = playback.track ? trackKey(playback.track) : '';
+    const activeTrackSigRef = useRef(trackSig);
+    activeTrackSigRef.current = trackSig;
     const {
       queueItems,
       playlistTracks: playingListTracks,
@@ -168,7 +177,9 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
     }, [volumeState.volume, volumeState.isMuted, volOpen]);
 
     useEffect(() => {
+      mountedRef.current = true;
       return () => {
+        mountedRef.current = false;
         if (volHudTimerRef.current !== null) window.clearTimeout(volHudTimerRef.current);
       };
     }, []);
@@ -180,7 +191,8 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
 
     useEffect(() => {
       let active = true;
-      if (!trackPath || !fb.isAvailable()) {
+      const reqSeq = ++ratingSeqRef.current;
+      if (!trackPath || !isHostAvailable()) {
         setIsExplicit(false);
         setTrackRating(trackInitialRating);
         return;
@@ -190,16 +202,11 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
         if (active) setIsExplicit(ex);
       });
       if (showRatings) {
-        void fb.rating
-          .get(trackPath, trackSubsong ? { cueIndex: trackSubsong } : undefined)
-          .then((res) => {
-            if (active && res.success) {
-              setTrackRating(res.rating || 0);
-            }
-          })
-          .catch(() => {
-            // Non-fatal
-          });
+        void getTrackRating(trackPath, trackSubsong).then((res) => {
+          if (active && reqSeq === ratingSeqRef.current && res.success) {
+            setTrackRating(res.rating || 0);
+          }
+        });
       }
       return () => {
         active = false;
@@ -243,23 +250,23 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
     };
 
     const handleRateTrack = async (star: number) => {
-      if (!track?.path || !fb.isAvailable()) return;
+      if (!track?.path || !isHostAvailable()) return;
+      const reqSig = trackKey(track);
       const prevRating = trackRating;
       const next = prevRating === star ? 0 : star;
+      const seq = ++ratingSeqRef.current;
       setTrackRating(next);
-      try {
-        const res = await fb.rating.set(
-          track.path,
-          next,
-          track.subsong ? { cueIndex: track.subsong } : undefined,
-        );
-        if (res.success) {
-          onToast?.(next > 0 ? `Rated ${next} ★` : 'Rating cleared');
-        } else {
-          setTrackRating(prevRating);
-          onToast?.('Failed to update track rating');
-        }
-      } catch {
+      const ok = await persistTrackRating(track.path, next, track.subsong);
+      if (
+        !mountedRef.current ||
+        activeTrackSigRef.current !== reqSig ||
+        ratingSeqRef.current !== seq
+      ) {
+        return;
+      }
+      if (ok) {
+        onToast?.(next > 0 ? `Rated ${next} ★` : 'Rating cleared');
+      } else {
         setTrackRating(prevRating);
         onToast?.('Failed to update track rating');
       }

@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import fb from 'foo-webview-sdk';
 import {
   Check,
   ChevronRight,
@@ -26,7 +25,7 @@ import {
   type ThemeMode,
 } from '@/services/uiPrefs';
 import { setScrubberMode, useScrubberMode } from '@/services/scrubberPrefs';
-import { openPreferences } from '@/services/fbActions';
+import { isHostAvailable, openPreferences } from '@/services/fbActions';
 import { openMiniPlayerPopup } from '@/services/windowsIntegration';
 import { artworkCache } from '@/services/artworkCache';
 import { formatDiagReport, logDiag, useDiagEntries } from '@/services/diagLog';
@@ -141,7 +140,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
       onToast?.('Artwork, palette & waveform caches cleared');
     };
 
-    const hostConnected = fb.isAvailable();
+    const hostConnected = isHostAvailable();
 
     const handleCopyDiagLog = async () => {
       const report = formatDiagReport({

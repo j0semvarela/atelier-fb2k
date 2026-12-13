@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import fb from 'foo-webview-sdk';
 import { Check, Copy, FolderOpen, RefreshCw, RotateCcw, Save, Tag } from 'lucide-react';
 import type { Track } from '@/types/models';
 import {
@@ -9,6 +8,12 @@ import {
   formatSampleRate,
   trackKey,
 } from '@/utils/format';
+import {
+  isHostAvailable,
+  readTrackMetadata,
+  showFileInExplorer,
+  writeTrackMetadata,
+} from '@/services/fbActions';
 import { CoverArt } from '@/components/CoverArt';
 import { ModalShell } from '@/components/ModalShell';
 
@@ -61,20 +66,42 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
     const [techLine, setTechLine] = useState<string>('');
     const trackRef = useRef(track);
     trackRef.current = track;
+    const mountedRef = useRef(true);
+    const copyTimerRef = useRef<number | null>(null);
 
     const currentTrackKey = track?.path ? trackKey(track) : '';
+    const activeKeyRef = useRef<string>(isOpen ? currentTrackKey : '');
+    activeKeyRef.current = isOpen ? currentTrackKey : '';
+
+    useEffect(() => {
+      mountedRef.current = true;
+      return () => {
+        mountedRef.current = false;
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+          copyTimerRef.current = null;
+        }
+      };
+    }, []);
 
     useEffect(() => {
       const tr = trackRef.current;
+      setInitialValues({});
+      setValues({});
+      setTechLine('');
+      setSaving(false);
+      setCopiedPath(false);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+
       if (!isOpen || !tr?.path) {
         setLoading(false);
-        setCopiedPath(false);
         return;
       }
       let active = true;
       setLoading(true);
-      setCopiedPath(false);
-      setTechLine('');
 
       const fallback: Record<string, string> = {
         TITLE: tr.title || '',
@@ -100,7 +127,7 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
         .filter(Boolean)
         .join(' · ');
 
-      if (!fb.isAvailable()) {
+      if (!isHostAvailable()) {
         setInitialValues(fallback);
         setValues(fallback);
         setTechLine(fallbackTech);
@@ -108,8 +135,7 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
         return;
       }
 
-      void fb.metadata
-        .read(currentTrackKey)
+      void readTrackMetadata(currentTrackKey)
         .then((res) => {
           if (!active) return;
           if (res.success && res.tags) {
@@ -157,9 +183,11 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
     if (!isOpen || !track) return null;
 
     const dirtyEntries: Record<string, string> = {};
-    for (const f of EDITABLE_FIELDS) {
-      if ((values[f.key] ?? '') !== (initialValues[f.key] ?? '')) {
-        dirtyEntries[f.key] = values[f.key] ?? '';
+    if (!loading) {
+      for (const f of EDITABLE_FIELDS) {
+        if ((values[f.key] ?? '') !== (initialValues[f.key] ?? '')) {
+          dirtyEntries[f.key] = values[f.key] ?? '';
+        }
       }
     }
     const dirtyCount = Object.keys(dirtyEntries).length;
@@ -170,9 +198,16 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
       void navigator.clipboard
         .writeText(filePath)
         .then(() => {
+          if (!mountedRef.current) return;
           setCopiedPath(true);
           onToast?.('File path copied to clipboard');
-          window.setTimeout(() => setCopiedPath(false), 1800);
+          if (copyTimerRef.current !== null) {
+            window.clearTimeout(copyTimerRef.current);
+          }
+          copyTimerRef.current = window.setTimeout(() => {
+            copyTimerRef.current = null;
+            if (mountedRef.current) setCopiedPath(false);
+          }, 1800);
         })
         .catch(() => {
           // Ignore clipboard denial
@@ -180,30 +215,37 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
     };
 
     const handleRevert = () => {
+      if (loading || saving) return;
       setValues({ ...initialValues });
     };
 
     const handleSave = async (e: React.FormEvent) => {
       e.preventDefault();
-      if (dirtyCount === 0 || saving || !fb.isAvailable()) return;
+      if (loading || dirtyCount === 0 || saving || !isHostAvailable()) return;
+      const saveKey = currentTrackKey;
+      const saveValues = { ...values };
+      const saveDirtyCount = dirtyCount;
+      const savePath = track.path;
+      const saveSubsong = track.subsong;
       setSaving(true);
       try {
-        const res = await fb.metadata.write(
-          track.path,
-          dirtyEntries,
-          track.subsong ? { cueIndex: track.subsong } : undefined,
-        );
+        const res = await writeTrackMetadata(savePath, dirtyEntries, saveSubsong);
+        if (!mountedRef.current || activeKeyRef.current !== saveKey) return;
         if (res.success) {
-          setInitialValues({ ...values });
-          onToast?.(`Updated ${dirtyCount} metadata tag${dirtyCount > 1 ? 's' : ''}`);
+          setInitialValues(saveValues);
+          onToast?.(`Updated ${saveDirtyCount} metadata tag${saveDirtyCount > 1 ? 's' : ''}`);
           onClose();
         } else {
           onToast?.(`Tag write failed: ${res.error || 'Unknown error'}`);
         }
       } catch {
-        onToast?.('Tag write failed');
+        if (mountedRef.current && activeKeyRef.current === saveKey) {
+          onToast?.('Tag write failed');
+        }
       } finally {
-        setSaving(false);
+        if (mountedRef.current && activeKeyRef.current === saveKey) {
+          setSaving(false);
+        }
       }
     };
 
@@ -233,7 +275,7 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
             type="button"
             className="engine-mini-btn"
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => fb.isAvailable() && void fb.shell.showInExplorer(filePath)}
+            onClick={() => void showFileInExplorer(filePath)}
             title="Show file in Windows Explorer"
           >
             <FolderOpen size={12} />
@@ -296,6 +338,7 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
                 <button
                   type="button"
                   className="btn-ghost-sm"
+                  disabled={loading || saving}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={handleRevert}
                   title="Discard unsaved edits"
@@ -315,7 +358,7 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
               <button
                 type="submit"
                 className="btn-primary-sm"
-                disabled={dirtyCount === 0 || saving}
+                disabled={loading || dirtyCount === 0 || saving}
               >
                 <Save size={12} />
                 <span>{saving ? 'Writing…' : 'Write Tags'}</span>
