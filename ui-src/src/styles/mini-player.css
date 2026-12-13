@@ -124,7 +124,9 @@
   opacity: 0;
   transform: translateY(-2px);
   pointer-events: none;
-  transition: opacity 0.18s ease, transform 0.18s ease;
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
 }
 
 .mini-player-shell:hover .mini-win-actions,
@@ -145,7 +147,9 @@
   background: rgba(255, 255, 255, 0.08);
   color: rgba(255, 255, 255, 0.72);
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .mini-icon-btn:hover {
@@ -181,7 +185,10 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.86);
   cursor: pointer;
-  transition: transform 0.13s ease, color 0.14s ease, background-color 0.14s ease;
+  transition:
+    transform 0.13s ease,
+    color 0.14s ease,
+    background-color 0.14s ease;
 }
 
 .mini-trans-btn {

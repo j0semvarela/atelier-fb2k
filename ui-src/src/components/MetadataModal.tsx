@@ -259,9 +259,7 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
                       className={`metadata-input ${isDirty ? 'is-dirty' : ''}`}
                       value={values[f.key] ?? ''}
                       placeholder={f.placeholder}
-                      onChange={(e) =>
-                        setValues((prev) => ({ ...prev, [f.key]: e.target.value }))
-                      }
+                      onChange={(e) => setValues((prev) => ({ ...prev, [f.key]: e.target.value }))}
                     />
                   </label>
                 );

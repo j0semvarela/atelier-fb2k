@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  findActiveLyricIndex,
-  findActiveWordIndex,
-  parseLyricsText,
-} from '@/utils/lrcParser';
+import { findActiveLyricIndex, findActiveWordIndex, parseLyricsText } from '@/utils/lrcParser';
 
 describe('parseLyricsText', () => {
   it('parses standard synced LRC with offset and multi-timestamp chorus lines', () => {

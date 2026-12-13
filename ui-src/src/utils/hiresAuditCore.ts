@@ -1,21 +1,24 @@
 import { isDsdCodec, isLosslessCodec as checkLosslessCodec } from '@/utils/format';
 import {
-  AUDIT_FFT_MAG_SCALE,
   AUDIT_FFT_SIZE,
-  AUDIT_HALF_FFT,
   DrBlockStream,
+  EbuR128LoudnessStream,
   accumulateBitDepthStats,
-  blackmanHarrisWindow,
+  chooseAuditFftSize,
   classifyEffectiveBitDepth,
   computeDynamicRange,
+  computeStereoRealFftPower,
   computeTonalBalance,
   createBitDepthStats,
   createTruePeakState,
   extractDrBlocks,
   fftInPlace,
+  getAuditFftPlan,
   linearToDbTp,
   measureChannelTruePeak,
   measureChannelTruePeakStreaming,
+  type AuditFftPlan,
+  type AuditFftSize,
   type DrBlock,
   type TonalBandMetric,
   type TruePeakChannelState,
@@ -78,6 +81,8 @@ export interface HiResAuditReport {
   channels: number;
   durationSec: number;
   nyquist: number;
+  /** Adaptive FFT window size selected for this track's sample rate (4096 / 8192 / 16384) */
+  fftSize: AuditFftSize;
   codec: string;
   ceilingHz: number;
   /** Near-ultrasonic (22.5–30 kHz) broadband mean energy in dB (-120 when not Hi-Res) */
@@ -87,6 +92,12 @@ export interface HiResAuditReport {
   midBandDb: number;
   noiseFloorDb: number;
   truePeakDb: number;
+  /** ITU-R BS.1770-4 / EBU R128 gated Integrated Loudness in LUFS, or null for silence */
+  integratedLufs: number | null;
+  /** EBU Tech 3342 Loudness Range (LRA) in LU, or null when insufficient 3 s blocks exist */
+  loudnessRangeLu: number | null;
+  /** True when Loudness was estimated from sampled Quick passages rather than a Full Track scan */
+  loudnessIsEstimated: boolean;
   estimatedDr: number;
   drExact: number;
   /** True when DR was estimated from sampled Quick passages rather than a continuous Full Track scan */
@@ -125,7 +136,6 @@ export const FULL_TRACK_TARGET_COLS = 420;
 export const MAX_FULL_CHUNK_BYTES = 20_000_000; // Strict <= 20 MiB per shared-memory decode
 
 const MIN_DB = -120;
-const MAG_SCALE_SQ = AUDIT_FFT_MAG_SCALE * AUDIT_FFT_MAG_SCALE;
 
 // ============================================================================
 // Pure Spectral / Forensic Helpers
@@ -403,12 +413,13 @@ export class AuditAccumulator {
   private readonly specData: Float32Array;
   private readonly passages: AuditPassageMeta[] = [];
 
-  private readonly re = new Float64Array(AUDIT_FFT_SIZE);
-  private readonly im = new Float64Array(AUDIT_FFT_SIZE);
-  private readonly frameMeanPwr = new Float64Array(AUDIT_HALF_FFT);
-  private readonly framePeakPwr = new Float64Array(AUDIT_HALF_FFT);
-  private readonly fullPeakBinsDb = new Float32Array(AUDIT_HALF_FFT).fill(MIN_DB);
-  private readonly avgBinsLin = new Float64Array(AUDIT_HALF_FFT);
+  private fftPlan: AuditFftPlan | null = null;
+  private re: Float64Array | null = null;
+  private im: Float64Array | null = null;
+  private frameMeanPwr: Float64Array | null = null;
+  private framePeakPwr: Float64Array | null = null;
+  private fullPeakBinsDb: Float32Array | null = null;
+  private avgBinsLin: Float64Array | null = null;
   private readonly bitDepthStats = createBitDepthStats();
 
   private sampleRate = 44100;
@@ -418,6 +429,7 @@ export class AuditAccumulator {
   private perChannelDrBlocks: DrBlock[][] = [];
   private perChannelDrStreams: DrBlockStream[] = [];
   private perChannelTpStates: TruePeakChannelState[] = [];
+  private loudnessStream: EbuR128LoudnessStream | null = null;
   private specColCursor = 0;
 
   constructor(opts: AuditAccumulatorOptions) {
@@ -431,15 +443,45 @@ export class AuditAccumulator {
     this.specData = new Float32Array(opts.totalSpecCols * SPEC_ROWS).fill(MIN_DB);
   }
 
+  private ensureFftPlan(sampleRate: number, availableFrames: number): AuditFftPlan {
+    if (this.fftPlan) return this.fftPlan;
+    const preferred = chooseAuditFftSize(sampleRate);
+    let chosen: AuditFftSize = AUDIT_FFT_SIZE;
+    if (preferred === 16384 && availableFrames >= 16384) {
+      chosen = 16384;
+    } else if (preferred >= 8192 && availableFrames >= 8192) {
+      chosen = 8192;
+    }
+    const plan = getAuditFftPlan(chosen);
+    this.fftPlan = plan;
+    this.re = new Float64Array(plan.size);
+    this.im = new Float64Array(plan.size);
+    this.frameMeanPwr = new Float64Array(plan.halfSize);
+    this.framePeakPwr = new Float64Array(plan.halfSize);
+    this.fullPeakBinsDb = new Float32Array(plan.halfSize).fill(MIN_DB);
+    this.avgBinsLin = new Float64Array(plan.halfSize);
+    return plan;
+  }
+
   addWindow(win: PcmAuditWindow, numCols: number): void {
     const chans = win.channels;
     if (chans.length === 0) return;
 
     this.sampleRate = win.sampleRate || this.sampleRate;
     const isContinuous = this.mode === 'full';
+    const frames = chans[0].length;
+    const plan = this.ensureFftPlan(this.sampleRate, frames);
+    const { size: fftSize, halfSize, window: fftWindow, magScaleSq } = plan;
+    const re = this.re!;
+    const im = this.im!;
+    const frameMeanPwr = this.frameMeanPwr!;
+    const framePeakPwr = this.framePeakPwr!;
+    const fullPeakBinsDb = this.fullPeakBinsDb!;
+    const avgBinsLin = this.avgBinsLin!;
 
     if (this.perChannelDrBlocks.length === 0 && this.perChannelDrStreams.length === 0) {
       this.channelCount = Math.max(1, chans.length);
+      this.loudnessStream = new EbuR128LoudnessStream(this.sampleRate, this.channelCount);
       if (isContinuous) {
         this.perChannelDrStreams = Array.from(
           { length: this.channelCount },
@@ -451,13 +493,18 @@ export class AuditAccumulator {
       } else {
         this.perChannelDrBlocks = Array.from({ length: this.channelCount }, () => []);
       }
+    } else if (!isContinuous && this.loudnessStream) {
+      // Non-contiguous Quick passages must not smear across 400 ms / 3 s EBU R128 windows
+      this.loudnessStream.breakContiguity();
     }
 
-    const frames = chans[0].length;
     const oversample: 2 | 4 = this.sampleRate >= 176400 ? 2 : 4;
     const startCol = this.specColCursor;
 
-    // 1. Per-channel True Peak (4× FIR with seam overlap-save in full mode), TT-DR, Effective Bit Depth
+    // 1. EBU R128 / BS.1770-4 K-weighted Loudness + LRA across all active channels
+    this.loudnessStream?.push(chans);
+
+    // 2. Per-channel True Peak (4× FIR with seam overlap-save in full mode), TT-DR, Effective Bit Depth
     for (let c = 0; c < chans.length; c++) {
       const ch = chans[c];
       const chTp = isContinuous
@@ -482,58 +529,64 @@ export class AuditAccumulator {
       }
     }
 
-    // 2. Power-summed stereo Float64 FFT across `numCols` columns
-    const chUsedForFft = Math.min(chans.length, 2);
-    const maxStart = Math.max(0, frames - AUDIT_FFT_SIZE);
+    // 3. Adaptive-resolution Float64 FFT across `numCols` columns (single-pass L+jR for stereo+)
+    const hasStereoPair = chans.length >= 2;
+    const maxStart = Math.max(0, frames - fftSize);
     const step = numCols > 1 ? maxStart / (numCols - 1) : 0;
 
     let lastOffset = -1;
     for (let col = 0; col < numCols; col++) {
-      const offset = Math.min(maxStart, Math.floor(col * step));
-      if (offset + AUDIT_FFT_SIZE > frames) {
+      const offset =
+        numCols === 1 ? Math.floor(maxStart * 0.5) : Math.min(maxStart, Math.floor(col * step));
+      if (offset + fftSize > frames) {
         this.specColCursor++;
         continue;
       }
 
       if (offset !== lastOffset) {
         lastOffset = offset;
-        this.frameMeanPwr.fill(0);
-        this.framePeakPwr.fill(0);
-
-        for (let c = 0; c < chUsedForFft; c++) {
-          const ch = chans[c];
-          for (let i = 0; i < AUDIT_FFT_SIZE; i++) {
-            this.re[i] = ch[offset + i] * blackmanHarrisWindow[i];
-            this.im[i] = 0;
+        if (hasStereoPair) {
+          computeStereoRealFftPower(
+            chans[0],
+            chans[1],
+            offset,
+            plan,
+            re,
+            im,
+            frameMeanPwr,
+            framePeakPwr,
+          );
+        } else {
+          const ch0 = chans[0];
+          for (let i = 0; i < fftSize; i++) {
+            re[i] = ch0[offset + i] * fftWindow[i];
+            im[i] = 0;
           }
-
-          fftInPlace(this.re, this.im);
-
-          for (let b = 0; b < AUDIT_HALF_FFT; b++) {
-            const pwr = (this.re[b] * this.re[b] + this.im[b] * this.im[b]) * MAG_SCALE_SQ;
-            this.frameMeanPwr[b] += pwr;
-            if (pwr > this.framePeakPwr[b]) this.framePeakPwr[b] = pwr;
+          fftInPlace(re, im, plan);
+          for (let b = 0; b < halfSize; b++) {
+            const pwr = (re[b] * re[b] + im[b] * im[b]) * magScaleSq;
+            frameMeanPwr[b] = pwr;
+            framePeakPwr[b] = pwr;
           }
         }
       }
 
-      const invCh = 1 / chUsedForFft;
       this.totalFramesAnalyzed++;
       const colBase = this.specColCursor * SPEC_ROWS;
 
       for (let r = 0; r < SPEC_ROWS; r++) {
-        const b0 = Math.floor((r / SPEC_ROWS) * AUDIT_HALF_FFT);
-        const b1 = Math.max(b0 + 1, Math.floor(((r + 1) / SPEC_ROWS) * AUDIT_HALF_FFT));
+        const b0 = Math.floor((r / SPEC_ROWS) * halfSize);
+        const b1 = Math.max(b0 + 1, Math.floor(((r + 1) / SPEC_ROWS) * halfSize));
         let rowMaxDb = MIN_DB;
 
-        for (let b = b0; b < b1 && b < AUDIT_HALF_FFT; b++) {
-          const meanP = this.frameMeanPwr[b] * invCh;
-          const peakP = this.framePeakPwr[b];
-          this.avgBinsLin[b] += meanP;
+        for (let b = b0; b < b1 && b < halfSize; b++) {
+          const meanP = frameMeanPwr[b];
+          const peakP = framePeakPwr[b];
+          avgBinsLin[b] += meanP;
 
           const peakDb = peakP > 1e-12 ? 10 * Math.log10(peakP) : MIN_DB;
           if (peakDb > rowMaxDb) rowMaxDb = peakDb;
-          if (peakDb > this.fullPeakBinsDb[b]) this.fullPeakBinsDb[b] = peakDb;
+          if (peakDb > fullPeakBinsDb[b]) fullPeakBinsDb[b] = peakDb;
         }
 
         this.specData[colBase + r] = Math.max(MIN_DB, Math.min(0, rowMaxDb));
@@ -554,13 +607,17 @@ export class AuditAccumulator {
   finalize(durationSec: number): HiResAuditReport {
     const sampleRate = this.sampleRate;
     const nyquist = sampleRate / 2;
-    const binHz = sampleRate / AUDIT_FFT_SIZE;
+    const plan = this.ensureFftPlan(sampleRate, AUDIT_FFT_SIZE);
+    const { size: fftSize, halfSize } = plan;
+    const fullPeakBinsDb = this.fullPeakBinsDb!;
+    const avgBinsLin = this.avgBinsLin!;
+    const binHz = sampleRate / fftSize;
     const invFrames = this.totalFramesAnalyzed > 0 ? 1 / this.totalFramesAnalyzed : 1;
 
-    const meanMagSq = new Float64Array(AUDIT_HALF_FFT);
-    const fullAvgBinsDb = new Float32Array(AUDIT_HALF_FFT);
-    for (let b = 0; b < AUDIT_HALF_FFT; b++) {
-      const p = this.avgBinsLin[b] * invFrames;
+    const meanMagSq = new Float64Array(halfSize);
+    const fullAvgBinsDb = new Float32Array(halfSize);
+    for (let b = 0; b < halfSize; b++) {
+      const p = avgBinsLin[b] * invFrames;
       meanMagSq[b] = p;
       fullAvgBinsDb[b] = p > 1e-12 ? 10 * Math.log10(p) : MIN_DB;
     }
@@ -568,13 +625,13 @@ export class AuditAccumulator {
     const peakEnvelopeDb = new Float32Array(SPEC_ROWS);
     const avgEnvelopeDb = new Float32Array(SPEC_ROWS);
     for (let r = 0; r < SPEC_ROWS; r++) {
-      const b0 = Math.floor((r / SPEC_ROWS) * AUDIT_HALF_FFT);
-      const b1 = Math.max(b0 + 1, Math.floor(((r + 1) / SPEC_ROWS) * AUDIT_HALF_FFT));
+      const b0 = Math.floor((r / SPEC_ROWS) * halfSize);
+      const b1 = Math.max(b0 + 1, Math.floor(((r + 1) / SPEC_ROWS) * halfSize));
       let pkMax = MIN_DB;
       let avgPwrSum = 0;
       let cnt = 0;
-      for (let b = b0; b < b1 && b < AUDIT_HALF_FFT; b++) {
-        if (this.fullPeakBinsDb[b] > pkMax) pkMax = this.fullPeakBinsDb[b];
+      for (let b = b0; b < b1 && b < halfSize; b++) {
+        if (fullPeakBinsDb[b] > pkMax) pkMax = fullPeakBinsDb[b];
         avgPwrSum += meanMagSq[b];
         cnt++;
       }
@@ -584,16 +641,16 @@ export class AuditAccumulator {
     }
 
     const midBandDb = robustBandDb(fullAvgBinsDb, binHz, 1000, 10000, 0.05);
-    const midBandPeakDb = robustBandDb(this.fullPeakBinsDb, binHz, 1000, 10000, 0.05);
+    const midBandPeakDb = robustBandDb(fullPeakBinsDb, binHz, 1000, 10000, 0.05);
     const noiseFloorDb = estimateNoiseFloorDb(fullAvgBinsDb, binHz, nyquist);
-    const peakFloorDb = estimateNoiseFloorDb(this.fullPeakBinsDb, binHz, nyquist, -86);
+    const peakFloorDb = estimateNoiseFloorDb(fullPeakBinsDb, binHz, nyquist, -86);
     const isHiResContainer = nyquist > 24500;
 
     const ultrasonicDb = isHiResContainer
       ? robustBandDb(fullAvgBinsDb, binHz, 22500, Math.min(nyquist * 0.94, 30000), 0.16)
       : MIN_DB;
     const ultrasonicPeakDb = isHiResContainer
-      ? robustBandDb(this.fullPeakBinsDb, binHz, 22500, Math.min(nyquist * 0.94, 30000), 0.16)
+      ? robustBandDb(fullPeakBinsDb, binHz, 22500, Math.min(nyquist * 0.94, 30000), 0.16)
       : MIN_DB;
     const farUltrasonicDb =
       nyquist > 35000
@@ -602,7 +659,7 @@ export class AuditAccumulator {
 
     const spuriousToneHz = detectSpuriousUltrasonicTone(fullAvgBinsDb, binHz, nyquist);
     const ceilingHz = detectBroadbandCeilingHz(
-      this.fullPeakBinsDb,
+      fullPeakBinsDb,
       fullAvgBinsDb,
       binHz,
       nyquist,
@@ -610,7 +667,7 @@ export class AuditAccumulator {
       noiseFloorDb,
     );
     const brickwall = detectBrickwallCutoff(
-      this.fullPeakBinsDb,
+      fullPeakBinsDb,
       fullAvgBinsDb,
       binHz,
       nyquist,
@@ -632,12 +689,22 @@ export class AuditAccumulator {
         : this.perChannelDrBlocks;
     const drResult = computeDynamicRange(drChannelBlocks);
 
+    const loudnessResult = this.loudnessStream
+      ? this.loudnessStream.finish()
+      : {
+          integratedLufs: null,
+          loudnessRangeLu: null,
+          momentaryBlocksUsed: 0,
+          shortTermBlocksUsed: 0,
+        };
+
     const analyzedSec = this.passages.reduce(
       (sum, p) => sum + Math.max(0, p.endSec - p.startSec),
       0,
     );
     const drIsEstimated =
       this.mode === 'quick' && (this.passages.length > 1 || analyzedSec < durationSec * 0.85);
+    const loudnessIsEstimated = drIsEstimated;
 
     const bitDepthResult = classifyEffectiveBitDepth(this.bitDepthStats, this.containerBitDepth);
     const tonalBands = computeTonalBalance(meanMagSq, binHz, nyquist);
@@ -649,9 +716,7 @@ export class AuditAccumulator {
 
     const fmtKhz = (hz: number) => `${(hz / 1000).toFixed(1)}\u00A0kHz`;
     const spuriousNote =
-      spuriousToneHz !== null
-        ? ` Isolated ${fmtKhz(spuriousToneHz)} hardware tone ignored.`
-        : '';
+      spuriousToneHz !== null ? ` Isolated ${fmtKhz(spuriousToneHz)} hardware tone ignored.` : '';
 
     if (!this.isLossless) {
       verdict = 'lossy-source';
@@ -673,7 +738,9 @@ export class AuditAccumulator {
         verdictDetail = `Sharp ${fmtKhz(brickwall.cutoffHz ?? 22050)} brickwall inside a ${fmtKhz(sampleRate)} container (likely ${srcRate} source).${spuriousNote}`;
       } else if (
         ceilingHz >= 23200 &&
-        (ultrasonicDb > noiseFloorDb + 3.5 || ultrasonicPeakDb > peakFloorDb + 7 || ultrasonicDb > -98)
+        (ultrasonicDb > noiseFloorDb + 3.5 ||
+          ultrasonicPeakDb > peakFloorDb + 7 ||
+          ultrasonicDb > -98)
       ) {
         verdict = 'authentic-hires';
         verdictTitle = 'Authentic Hi-Res';
@@ -705,6 +772,7 @@ export class AuditAccumulator {
       channels: this.channelCount,
       durationSec,
       nyquist,
+      fftSize,
       codec: this.codec,
       ceilingHz,
       ultrasonicDb,
@@ -712,6 +780,9 @@ export class AuditAccumulator {
       midBandDb,
       noiseFloorDb,
       truePeakDb,
+      integratedLufs: loudnessResult.integratedLufs,
+      loudnessRangeLu: loudnessResult.loudnessRangeLu,
+      loudnessIsEstimated,
       estimatedDr: drResult.dr,
       drExact: drResult.drExact,
       drIsEstimated,
@@ -731,29 +802,50 @@ export class AuditAccumulator {
       specData: this.specData,
       peakEnvelopeDb,
       avgEnvelopeDb,
-      fullPeakBinsDb: this.fullPeakBinsDb,
+      fullPeakBinsDb,
       fullAvgBinsDb,
       tonalBands,
     };
   }
 }
 
+const DSD_RATE_THRESHOLD_HZ = 1_000_000;
+const DSD_DECODED_PCM_CEILING_HZ = 352800;
+
 export function allocateSpecCols(
   mode: AuditMode,
   windows: Array<{ startSec: number; endSec: number }>,
 ): number[] {
+  if (windows.length === 0) return [];
   if (mode === 'full') {
-    const totalSec = Math.max(
-      0.001,
-      windows.reduce((s, w) => s + Math.max(0.05, w.endSec - w.startSec), 0),
-    );
-    return windows.map((w) =>
-      Math.max(8, Math.round(((w.endSec - w.startSec) / totalSec) * FULL_TRACK_TARGET_COLS)),
-    );
+    if (windows.length >= FULL_TRACK_TARGET_COLS) {
+      return windows.map(() => 1);
+    }
+    const spans = windows.map((w) => Math.max(0.05, w.endSec - w.startSec));
+    const totalSec = spans.reduce((s, d) => s + d, 0);
+    const remaining = FULL_TRACK_TARGET_COLS - windows.length;
+    const cols = new Array<number>(windows.length).fill(1);
+    const remainders = new Array<{ idx: number; frac: number }>(windows.length);
+    let assigned = 0;
+
+    for (let i = 0; i < windows.length; i++) {
+      const exactExtra = (spans[i] / totalSec) * remaining;
+      const whole = Math.floor(exactExtra);
+      cols[i] += whole;
+      assigned += whole;
+      remainders[i] = { idx: i, frac: exactExtra - whole };
+    }
+
+    const leftover = remaining - assigned;
+    if (leftover > 0) {
+      remainders.sort((a, b) => b.frac - a.frac || a.idx - b.idx);
+      for (let i = 0; i < leftover; i++) {
+        cols[remainders[i].idx] += 1;
+      }
+    }
+    return cols;
   }
-  return windows.length === 1
-    ? [SINGLE_WINDOW_COLS]
-    : windows.map(() => QUICK_COLS_PER_PASSAGE);
+  return windows.length === 1 ? [SINGLE_WINDOW_COLS] : windows.map(() => QUICK_COLS_PER_PASSAGE);
 }
 
 export function buildQuickWindows(durationSec: number): ScheduledWindow[] {
@@ -788,7 +880,9 @@ export function buildQuickWindows(durationSec: number): ScheduledWindow[] {
 
 /**
  * Plans contiguous full-track PCM decode segments strictly bounded to `<= 20 MiB` per chunk
- * based on the track's actual `sampleRate` and `channels`, aligned to exact 3 s TT-DR multiples.
+ * based on the track's actual decoded PCM `sampleRate` and `channels`, aligned to exact 3 s
+ * TT-DR multiples. 1-bit DSD stream rates (>= 1 MHz) are planned against the conservative
+ * 352.8 kHz DXD PCM decode ceiling so DSD tracks do not fragment into 1 s IPC bursts.
  */
 export function buildFullTrackWindows(
   durationSec: number,
@@ -796,7 +890,9 @@ export function buildFullTrackWindows(
   channels = 2,
 ): ScheduledWindow[] {
   const dur = Math.max(1, durationSec || 60);
-  const safeSr = Math.max(44100, sampleRate || 96000);
+  const rawSr = sampleRate || 96000;
+  const effectiveSr = rawSr >= DSD_RATE_THRESHOLD_HZ ? DSD_DECODED_PCM_CEILING_HZ : rawSr;
+  const safeSr = Math.max(44100, effectiveSr);
   const safeCh = Math.max(1, channels || 2);
   const bytesPerSec = safeSr * safeCh * 4;
   const rawMaxSec = Math.floor(MAX_FULL_CHUNK_BYTES / bytesPerSec);

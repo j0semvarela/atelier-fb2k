@@ -43,7 +43,10 @@ function guessMime(filename: string): string {
 }
 
 function cleanFileLabel(name: string): string {
-  return name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+  return name
+    .replace(/\.[^.]+$/, '')
+    .replace(/[_-]+/g, ' ')
+    .trim();
 }
 
 const MAX_FOLDER_IMAGE_CACHE = 12;
@@ -155,7 +158,9 @@ export const ArtworkLightbox: React.FC<ArtworkLightboxProps> = React.memo(
                 // Skip huge >12MB raw BMPs and skip duplicating the primary cover.jpg if it's the only image
                 if (img.size > 12_000_000) continue;
                 const lowerName = img.name.toLowerCase();
-                const isDefaultCoverName = /^(?:cover|folder|front)\.(?:jpe?g|png|webp)$/i.test(lowerName);
+                const isDefaultCoverName = /^(?:cover|folder|front)\.(?:jpe?g|png|webp)$/i.test(
+                  lowerName,
+                );
                 if (isDefaultCoverName && collected.length > 0) continue;
 
                 collected.push({
@@ -185,7 +190,13 @@ export const ArtworkLightbox: React.FC<ArtworkLightboxProps> = React.memo(
     // Lazy-load folder image binary data ONLY when selected
     const currentItem = items[activeIdx];
     useEffect(() => {
-      if (!isOpen || !currentItem || currentItem.url || !currentItem.folderFilePath || !fb.isAvailable()) {
+      if (
+        !isOpen ||
+        !currentItem ||
+        currentItem.url ||
+        !currentItem.folderFilePath ||
+        !fb.isAvailable()
+      ) {
         setLoadingActive(false);
         return;
       }

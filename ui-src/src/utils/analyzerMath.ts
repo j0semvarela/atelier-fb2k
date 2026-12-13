@@ -130,12 +130,7 @@ export function sampleSpecColor(
     clamped <= 0.05 ? 0 : Math.round(Math.pow(clamp01((clamped - 0.05) / 0.95), 0.78) * 255);
   const c = Math.pow(clamped, 1.18);
   if (isUltrasonic) {
-    return [
-      Math.round(20 + c * 232),
-      Math.round(16 + c * 208),
-      Math.round(10 + c * 152),
-      alpha,
-    ];
+    return [Math.round(20 + c * 232), Math.round(16 + c * 208), Math.round(10 + c * 152), alpha];
   }
   const lum = Math.round(12 + c * 236);
   return [lum, Math.min(255, lum + 1), Math.min(255, lum + 4), alpha];
@@ -197,8 +192,13 @@ export function layoutNonOverlappingAnnotations(
     const order: Array<'left' | 'right'> =
       item.preferSide === 'left' ? ['left', 'right'] : ['right', 'left'];
 
-    let chosen: { align: 'left' | 'right'; textX: number; left: number; right: number; row: number } | null =
-      null;
+    let chosen: {
+      align: 'left' | 'right';
+      textX: number;
+      left: number;
+      right: number;
+      row: number;
+    } | null = null;
 
     for (let row = 0; row < 4 && !chosen; row++) {
       for (const side of order) {
@@ -268,9 +268,7 @@ export function sampleResponseCurves(
   for (let i = 0; i < sampleCount; i++) {
     const fCenter = auditNormToFreq(i / (sampleCount - 1), nyquist, freqScale);
     const fLo =
-      i === 0
-        ? fCenter
-        : auditNormToFreq((i - 0.5) / (sampleCount - 1), nyquist, freqScale);
+      i === 0 ? fCenter : auditNormToFreq((i - 0.5) / (sampleCount - 1), nyquist, freqScale);
     const fHi =
       i === sampleCount - 1
         ? fCenter
@@ -333,8 +331,7 @@ export function resolveSpectrogramPoint(
 
   if (passages && passages.length > 0) {
     const found =
-      passages.find((p) => col >= p.startCol && col < p.endCol) ??
-      passages[passages.length - 1];
+      passages.find((p) => col >= p.startCol && col < p.endCol) ?? passages[passages.length - 1];
     const spanCols = Math.max(1, found.endCol - found.startCol - 1);
     const localFrac = clamp01((col - found.startCol) / spanCols);
     timeSec = found.startSec + localFrac * Math.max(0, found.endSec - found.startSec);

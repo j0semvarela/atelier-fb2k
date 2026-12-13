@@ -54,12 +54,15 @@ const sanitizeSidebarMode = (v: unknown): SidebarMode =>
   SIDEBAR_MODES.includes(v as SidebarMode) ? (v as SidebarMode) : 'artists';
 const sanitizeSortMode = (v: unknown): AlbumSortMode =>
   SORT_MODES.includes(v as AlbumSortMode) ? (v as AlbumSortMode) : 'album-asc';
-const sanitizeCoverSize = (v: unknown): number =>
-  clamp(typeof v === 'number' ? v : 216, 156, 284);
+const sanitizeCoverSize = (v: unknown): number => clamp(typeof v === 'number' ? v : 216, 156, 284);
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ViewTab>(() => getInitialStartupView());
-  const [sidebarOpen, setSidebarOpen] = usePersistedState('atelier.sidebarOpen', true, sanitizeBool);
+  const [sidebarOpen, setSidebarOpen] = usePersistedState(
+    'atelier.sidebarOpen',
+    true,
+    sanitizeBool,
+  );
   const [sidebarMode, setSidebarMode] = usePersistedState<SidebarMode>(
     'atelier.sidebarMode',
     'artists',
@@ -81,8 +84,8 @@ export const App: React.FC = () => {
   const [metadataOpen, setMetadataOpen] = useState(false);
   const [audioConsoleOpen, setAudioConsoleOpen] = useState(false);
   const [audioConsoleTab, setAudioConsoleTab] = useState<AudioConsoleTab>('signal');
-  const [outputPopoverSignal, setOutputPopoverSignal] = useState(0);
-  const [sidebarSearchSignal, setSidebarSearchSignal] = useState(0);
+  const [outputPopoverRequest, setOutputPopoverRequest] = useState<number | null>(null);
+  const [sidebarSearchRequest, setSidebarSearchRequest] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -124,8 +127,14 @@ export const App: React.FC = () => {
     return () => window.clearTimeout(id);
   }, []);
 
-  const triggerSidebarSearch = useCallback(() => setSidebarSearchSignal((n) => n + 1), []);
+  const triggerSidebarSearch = useCallback(() => setSidebarSearchRequest(true), []);
+  const handleConsumeSidebarSearchRequest = useCallback(() => setSidebarSearchRequest(false), []);
   const anyModalOpen = studioOpen || settingsOpen || metadataOpen;
+
+  // Discard any unconsumed output popover request whenever switching primary tabs
+  useEffect(() => {
+    setOutputPopoverRequest(null);
+  }, [activeTab]);
 
   useGlobalShortcuts({
     player,
@@ -201,7 +210,11 @@ export const App: React.FC = () => {
   const handleCloseMetadata = useCallback(() => setMetadataOpen(false), []);
   const handleToggleAudioConsole = useCallback(() => setAudioConsoleOpen((v) => !v), []);
   const handleCloseAudioConsole = useCallback(() => setAudioConsoleOpen(false), []);
-  const handleRequestOutputPopover = useCallback(() => setOutputPopoverSignal((n) => n + 1), []);
+  const handleRequestOutputPopover = useCallback(
+    () => setOutputPopoverRequest((n) => (n ?? 0) + 1),
+    [],
+  );
+  const handleConsumeOutputPopoverRequest = useCallback(() => setOutputPopoverRequest(null), []);
   const handleConsoleOpenOutputDevice = useCallback(() => {
     if (activeTab === 'now-playing') {
       setAudioConsoleOpen(false);
@@ -340,7 +353,8 @@ export const App: React.FC = () => {
             searchQuery={searchInput}
             onSearchChange={setSearchInput}
             searchInputRef={searchInputRef}
-            searchOpenSignal={sidebarSearchSignal}
+            searchOpenRequest={sidebarSearchRequest}
+            onConsumeSearchOpenRequest={handleConsumeSidebarSearchRequest}
             matchBadge={matchBadge}
             onSelectAll={handleSelectAll}
             onSelectAlbum={handleSidebarAlbumSelect}
@@ -377,6 +391,7 @@ export const App: React.FC = () => {
                     isLoading={library.isLoading}
                     isReloading={library.isReloading}
                     libraryEnabled={library.libraryEnabled}
+                    error={library.error}
                     cacheVersion={library.cacheVersion}
                     onSelectAlbum={handleSelectGridAlbum}
                     onReloadLibrary={handleReloadLibrary}
@@ -448,7 +463,8 @@ export const App: React.FC = () => {
                   cacheVersion={library.cacheVersion}
                   audioConsoleOpen={audioConsoleOpen}
                   onToggleAudioConsole={handleToggleAudioConsole}
-                  outputPopoverSignal={outputPopoverSignal}
+                  outputPopoverRequest={outputPopoverRequest}
+                  onConsumeOutputPopoverRequest={handleConsumeOutputPopoverRequest}
                   onNavigateToArtist={handleNavigateToArtist}
                   onNavigateToTrackAlbum={handleNavigateToTrackAlbum}
                   onToast={showToast}
@@ -464,7 +480,8 @@ export const App: React.FC = () => {
             cacheVersion={library.cacheVersion}
             audioConsoleOpen={audioConsoleOpen}
             onToggleAudioConsole={handleToggleAudioConsole}
-            outputPopoverSignal={outputPopoverSignal}
+            outputPopoverRequest={outputPopoverRequest}
+            onConsumeOutputPopoverRequest={handleConsumeOutputPopoverRequest}
             onOpenNowPlaying={handleOpenNowPlaying}
             onOpenSettings={handleOpenSettings}
             onToast={showToast}
@@ -496,6 +513,7 @@ export const App: React.FC = () => {
                 hasActiveTrack={Boolean(player.playback.track)}
                 onClose={handleCloseSettings}
                 onOpenMetadata={handleOpenMetadata}
+                onClearCaches={library.clearCaches}
                 onToast={showToast}
               />
             </Suspense>

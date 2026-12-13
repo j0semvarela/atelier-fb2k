@@ -162,7 +162,9 @@
   box-shadow:
     0 24px 62px rgba(0, 0, 0, 0.58),
     0 6px 18px rgba(0, 0, 0, 0.34);
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.24s ease;
+  transition:
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.24s ease;
 }
 
 .showcase-sleeve.is-center .showcase-sleeve-frame {
@@ -361,7 +363,9 @@
   font-weight: 700;
   cursor: pointer;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
-  transition: opacity 0.14s ease, transform 0.12s ease;
+  transition:
+    opacity 0.14s ease,
+    transform 0.12s ease;
 }
 
 .showcase-play-btn:hover {
@@ -383,7 +387,10 @@
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .showcase-ghost-btn:hover {
@@ -403,7 +410,10 @@
   background: rgba(255, 255, 255, 0.08);
   color: rgba(255, 255, 255, 0.8);
   cursor: pointer;
-  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .showcase-icon-action:hover {
@@ -458,7 +468,9 @@
   height: 3px;
   border-radius: 99px;
   background: rgba(255, 255, 255, 0.14);
-  transition: height 0.14s ease, background-color 0.14s ease;
+  transition:
+    height 0.14s ease,
+    background-color 0.14s ease;
 }
 
 .showcase-scrub-fill {
@@ -467,7 +479,9 @@
   height: 3px;
   border-radius: 99px;
   background: rgba(255, 255, 255, 0.82);
-  transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1), height 0.14s ease;
+  transition:
+    width 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.14s ease;
 }
 
 .showcase-scrub-track.is-dragging .showcase-scrub-fill {
@@ -485,7 +499,9 @@
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.48);
   transform: translateY(-50%) scale(0.4);
   opacity: 0;
-  transition: opacity 0.14s ease, transform 0.14s ease;
+  transition:
+    opacity 0.14s ease,
+    transform 0.14s ease;
   pointer-events: none;
 }
 
@@ -524,7 +540,9 @@
   font-size: 10.5px;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .showcase-alpha-btn:hover:not(:disabled) {

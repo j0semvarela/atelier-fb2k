@@ -10,6 +10,7 @@ import {
 } from '@/utils/colorExtract';
 import { fetchTrackTechInfo } from '@/services/fbActions';
 import { setOutputBufferMs as applyOutputBufferMs } from '@/services/audioEngine';
+import { logDiag } from '@/services/diagLog';
 import { playbackClock } from '@/services/playbackClock';
 import { getParentDir } from '@/utils/format';
 import { clamp } from '@/utils/math';
@@ -25,6 +26,8 @@ export interface OutputDeviceState {
   useFades: boolean;
 }
 
+export type ToggleStopAfterResult = { ok: true; enabled: boolean } | { ok: false };
+
 export interface PlaybackHookResult {
   playback: PlaybackSnapshot;
   coverUrl: string | null;
@@ -36,12 +39,12 @@ export interface PlaybackHookResult {
   stopPlayback: () => Promise<void>;
   seekTo: (seconds: number) => Promise<void>;
   setVolume: (percent: number) => Promise<void>;
-  setBitPerfectVolume: () => Promise<void>;
+  setBitPerfectVolume: () => Promise<boolean>;
   toggleMute: () => Promise<void>;
   toggleShuffle: () => Promise<void>;
   cycleRepeat: () => Promise<void>;
   setPlaybackOrder: (order: PlaybackOrder) => Promise<boolean>;
-  toggleStopAfterCurrent: () => Promise<boolean>;
+  toggleStopAfterCurrent: () => Promise<ToggleStopAfterResult>;
   refreshOutputDevices: () => Promise<void>;
   selectOutputDevice: (outputId: string, deviceId: string) => Promise<boolean>;
   setOutputBufferMs: (ms: number) => Promise<boolean>;
@@ -127,90 +130,166 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
   const [palette, setPalette] = useState<DynamicPalette>(DEFAULT_PALETTE);
   const [outputState, setOutputState] = useState<OutputDeviceState>(INITIAL_OUTPUT);
 
+  const mountedRef = useRef(true);
   const currentTrackRef = useRef<Track | null>(null);
   const coverUrlRef = useRef<string | null>(null);
   const lastAlbumKeyRef = useRef<string | null>(null);
   const orderRef = useRef<PlaybackOrder>('default');
   const trackReqSeqRef = useRef(0);
   const trackChangeSeqRef = useRef(0);
+  const dynamicInfoSeqRef = useRef(0);
+  const orderSeqRef = useRef(0);
   const outputRefreshInFlightRef = useRef(false);
   const outputSwitchInFlightRef = useRef(false);
   const volumeSendTimerRef = useRef<number | null>(null);
   const pendingVolumeRef = useRef<number | null>(null);
+  const volumeSeqRef = useRef(0);
+  const volumeInFlightSeqRef = useRef<number | null>(null);
+  const lastSentVolumeRef = useRef<number | null>(null);
+  const volumeHoldUntilRef = useRef(0);
+  const coverRetainReleaseRef = useRef<(() => void) | null>(null);
+  const retainedCoverKeyRef = useRef<string | null>(null);
 
   currentTrackRef.current = playback.track;
   coverUrlRef.current = coverUrl;
   orderRef.current = playback.order;
 
-  const refreshTrackExtras = useCallback(async (track: Track | null, forceArtwork = false) => {
-    const reqSeq = ++trackReqSeqRef.current;
-
-    if (!track) {
-      lastAlbumKeyRef.current = null;
-      setCoverUrl(null);
-      setPalette(DEFAULT_PALETTE);
-      setPlayback((prev) => (prev.tech === null ? prev : { ...prev, tech: null }));
-      return;
+  const clearVolumeDragState = useCallback((bumpSeq = true) => {
+    if (bumpSeq) volumeSeqRef.current++;
+    if (volumeSendTimerRef.current !== null) {
+      window.clearTimeout(volumeSendTimerRef.current);
+      volumeSendTimerRef.current = null;
     }
+    pendingVolumeRef.current = null;
+    volumeInFlightSeqRef.current = null;
+    lastSentVolumeRef.current = null;
+    volumeHoldUntilRef.current = 0;
+  }, []);
 
-    const nextAlbumKey = albumContinuityKey(track);
-    const sameAlbumActive =
-      !forceArtwork &&
-      Boolean(coverUrlRef.current) &&
-      lastAlbumKeyRef.current === nextAlbumKey;
-
-    if (sameAlbumActive) {
-      // Same album & folder: keep the decoded 1400px cover & palette untouched (0 IPC, 0 flicker)
-      const tech = await fetchTrackTechInfo(track);
-      if (reqSeq !== trackReqSeqRef.current) return;
-      setPlayback((prev) => {
-        if (prev.track?.path !== track.path || prev.track?.subsong !== track.subsong) return prev;
-        return { ...prev, tech };
-      });
-      return;
-    }
-
-    // 0ms instant preview from session cache (preferring 1400px hi-res cache, then 720px canonical)
-    const instantHiRes = !forceArtwork ? artworkCache.getCachedHighRes(track.path) : undefined;
-    const instantCover = instantHiRes || (!forceArtwork ? artworkCache.getCached(track.path) : undefined);
-    if (instantCover) {
-      setCoverUrl(instantCover);
-      lastAlbumKeyRef.current = nextAlbumKey;
-    }
-    const instantPalette = getCachedPaletteForPath(track.path);
-    if (instantPalette) setPalette(instantPalette);
-
-    const [artUrl, tech] = await Promise.all([
-      instantHiRes
-        ? Promise.resolve(instantHiRes)
-        : artworkCache.getCurrentHighRes(track.path, NOW_PLAYING_COVER_SIZE),
-      fetchTrackTechInfo(track),
-    ]);
-
-    // Cancel stale async responses when rapidly skipping tracks
-    if (reqSeq !== trackReqSeqRef.current) return;
-
-    setPlayback((prev) => {
-      if (prev.track?.path !== track.path || prev.track?.subsong !== track.subsong) return prev;
-      return { ...prev, tech };
-    });
-
-    if (artUrl) {
-      // Pre-decode offscreen BEFORE swapping coverUrl so CoverArt upgrades seamlessly with 0 flicker
-      await preloadAndDecode(artUrl);
-      if (reqSeq !== trackReqSeqRef.current) return;
-      lastAlbumKeyRef.current = nextAlbumKey;
-      setCoverUrl((prev) => (prev === artUrl ? prev : artUrl));
-      const extracted = await extractPaletteFromUrl(artUrl, track.path);
-      if (reqSeq === trackReqSeqRef.current) {
-        setPalette(extracted);
-      }
-    } else {
-      lastAlbumKeyRef.current = null;
-      setCoverUrl(null);
-      setPalette(DEFAULT_PALETTE);
+  const retainCoverPath = useCallback((path: string | null) => {
+    const nextKey = path ? artworkCache.resolveCanonicalKey(path) : null;
+    if (nextKey === retainedCoverKeyRef.current) return;
+    coverRetainReleaseRef.current?.();
+    coverRetainReleaseRef.current = null;
+    retainedCoverKeyRef.current = nextKey;
+    if (path) {
+      coverRetainReleaseRef.current = artworkCache.retain(path);
     }
   }, []);
+
+  const reconcileVolumeFromHost = useCallback(async (expectedSeq: number) => {
+    if (!fb.isAvailable()) return;
+    try {
+      const actualVol = await fb.player.getVolume();
+      if (!mountedRef.current || volumeSeqRef.current !== expectedSeq) return;
+      if (actualVol.success) {
+        setPlayback((prev) => ({
+          ...prev,
+          volume: actualVol.volume,
+          volumeDb: actualVol.volumeDb,
+          isMuted: actualVol.isMuted,
+        }));
+      }
+    } catch (reconcileErr) {
+      logDiag('playback', 'Failed to reconcile volume from host', reconcileErr);
+    }
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearVolumeDragState(true);
+      retainCoverPath(null);
+    };
+  }, [clearVolumeDragState, retainCoverPath]);
+
+  const refreshTrackExtras = useCallback(
+    async (track: Track | null, forceArtwork = false) => {
+      const reqSeq = ++trackReqSeqRef.current;
+      dynamicInfoSeqRef.current++;
+
+      if (!track) {
+        lastAlbumKeyRef.current = null;
+        retainCoverPath(null);
+        if (!mountedRef.current) return;
+        setCoverUrl(null);
+        setPalette(DEFAULT_PALETTE);
+        setPlayback((prev) => (prev.tech === null ? prev : { ...prev, tech: null }));
+        return;
+      }
+
+      const nextAlbumKey = albumContinuityKey(track);
+      const sameAlbumActive =
+        !forceArtwork && Boolean(coverUrlRef.current) && lastAlbumKeyRef.current === nextAlbumKey;
+
+      if (sameAlbumActive) {
+        // Same album & folder: keep the decoded 1400px cover & palette untouched (0 IPC, 0 flicker)
+        try {
+          const tech = await fetchTrackTechInfo(track);
+          if (!mountedRef.current || reqSeq !== trackReqSeqRef.current) return;
+          setPlayback((prev) => {
+            if (prev.track?.path !== track.path || prev.track?.subsong !== track.subsong)
+              return prev;
+            return { ...prev, tech };
+          });
+        } catch (err) {
+          logDiag('playback', 'Failed to refresh same-album track tech info', err);
+        }
+        return;
+      }
+
+      // 0ms instant preview from session cache (preferring 1400px hi-res cache, then 720px canonical)
+      const instantHiRes = !forceArtwork ? artworkCache.getCachedHighRes(track.path) : undefined;
+      const instantCover =
+        instantHiRes || (!forceArtwork ? artworkCache.getCached(track.path) : undefined);
+      if (instantCover && mountedRef.current) {
+        retainCoverPath(track.path);
+        setCoverUrl(instantCover);
+        lastAlbumKeyRef.current = nextAlbumKey;
+      }
+      const instantPalette = getCachedPaletteForPath(track.path);
+      if (instantPalette && mountedRef.current) setPalette(instantPalette);
+
+      try {
+        const [artUrl, tech] = await Promise.all([
+          instantHiRes
+            ? Promise.resolve(instantHiRes)
+            : artworkCache.getCurrentHighRes(track.path, NOW_PLAYING_COVER_SIZE).catch(() => null),
+          fetchTrackTechInfo(track),
+        ]);
+
+        // Cancel stale async responses when rapidly skipping tracks
+        if (!mountedRef.current || reqSeq !== trackReqSeqRef.current) return;
+
+        setPlayback((prev) => {
+          if (prev.track?.path !== track.path || prev.track?.subsong !== track.subsong) return prev;
+          return { ...prev, tech };
+        });
+
+        if (artUrl) {
+          // Pre-decode offscreen BEFORE swapping coverUrl so CoverArt upgrades seamlessly with 0 flicker
+          await preloadAndDecode(artUrl);
+          if (!mountedRef.current || reqSeq !== trackReqSeqRef.current) return;
+          lastAlbumKeyRef.current = nextAlbumKey;
+          retainCoverPath(track.path);
+          setCoverUrl((prev) => (prev === artUrl ? prev : artUrl));
+          const extracted = await extractPaletteFromUrl(artUrl, track.path);
+          if (mountedRef.current && reqSeq === trackReqSeqRef.current) {
+            setPalette(extracted);
+          }
+        } else {
+          lastAlbumKeyRef.current = null;
+          retainCoverPath(null);
+          setCoverUrl(null);
+          setPalette(DEFAULT_PALETTE);
+        }
+      } catch (err) {
+        logDiag('playback', 'Failed to load track artwork or tech metadata', err);
+      }
+    },
+    [retainCoverPath],
+  );
 
   const refreshOutputDevices = useCallback(async () => {
     if (!fb.isAvailable() || outputRefreshInFlightRef.current) return;
@@ -220,6 +299,7 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
         fb.config.getOutputDevices(),
         fb.config.getOutputConfig(),
       ]);
+      if (!mountedRef.current) return;
       const devices = devRes.success ? devRes.devices : [];
       const currentDev = devices.find((d) => d.isCurrent);
       setOutputState({
@@ -235,8 +315,8 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
         useDither: cfgRes.success ? Boolean(cfgRes.useDither) : false,
         useFades: cfgRes.success ? Boolean(cfgRes.useFades) : false,
       });
-    } catch {
-      // Non-fatal
+    } catch (err) {
+      logDiag('playback', 'Failed to refresh audio output devices', err);
     } finally {
       outputRefreshInFlightRef.current = false;
     }
@@ -254,12 +334,13 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
         fb.player.getOrder(),
         fb.player.getStopAfterCurrent(),
       ]);
-      if (seq !== trackChangeSeqRef.current) return;
+      if (!mountedRef.current || seq !== trackChangeSeqRef.current) return;
 
       const state = stateRes.success ? stateRes.state : 'stopped';
       const track = trackRes.success && trackRes.found && trackRes.track ? trackRes.track : null;
       const position = posRes.success ? posRes.position : 0;
-      const duration = posRes.success && posRes.duration > 0 ? posRes.duration : track?.duration || 0;
+      const duration =
+        posRes.success && posRes.duration > 0 ? posRes.duration : track?.duration || 0;
       const volume = volRes.success ? volRes.volume : 100;
       const volumeDb = volRes.success ? volRes.volumeDb : 0;
       const isMuted = volRes.success ? volRes.isMuted : false;
@@ -286,8 +367,8 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
 
       void refreshTrackExtras(track);
       void refreshOutputDevices();
-    } catch {
-      // Ignore hydration failure
+    } catch (err) {
+      logDiag('playback', 'Initial playback hydration failed', err, 'error');
     }
   }, [refreshOutputDevices, refreshTrackExtras]);
 
@@ -322,7 +403,8 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
       fb.on('playback:stateChanged', (data) => {
         const st = (data?.state as 'playing' | 'paused' | 'stopped') || 'stopped';
         const pos = typeof data?.position === 'number' ? data.position : undefined;
-        const dur = typeof data?.duration === 'number' && data.duration > 0 ? data.duration : undefined;
+        const dur =
+          typeof data?.duration === 'number' && data.duration > 0 ? data.duration : undefined;
         playbackClock.sync({ position: pos, duration: dur, playing: st === 'playing' });
         setPlayback((prev) => {
           const nextDur = dur ?? prev.duration;
@@ -345,20 +427,26 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
 
       fb.on('playback:trackChanged', async () => {
         const seq = ++trackChangeSeqRef.current;
-        const [trackRes, posRes, stateRes] = await Promise.all([
-          fb.player.getCurrentTrack(),
-          fb.player.getPosition(),
-          fb.player.getState(),
-        ]);
-        if (seq !== trackChangeSeqRef.current) return;
-        const track = trackRes.success && trackRes.found && trackRes.track ? trackRes.track : null;
-        const position = posRes.success ? posRes.position : 0;
-        const duration = posRes.success && posRes.duration > 0 ? posRes.duration : track?.duration || 0;
-        const state = stateRes.success ? stateRes.state : 'playing';
+        try {
+          const [trackRes, posRes, stateRes] = await Promise.all([
+            fb.player.getCurrentTrack(),
+            fb.player.getPosition(),
+            fb.player.getState(),
+          ]);
+          if (!mountedRef.current || seq !== trackChangeSeqRef.current) return;
+          const track =
+            trackRes.success && trackRes.found && trackRes.track ? trackRes.track : null;
+          const position = posRes.success ? posRes.position : 0;
+          const duration =
+            posRes.success && posRes.duration > 0 ? posRes.duration : track?.duration || 0;
+          const state = stateRes.success ? stateRes.state : 'playing';
 
-        playbackClock.sync({ position, duration, playing: state === 'playing' });
-        setPlayback((prev) => ({ ...prev, state, track, duration }));
-        void refreshTrackExtras(track);
+          playbackClock.sync({ position, duration, playing: state === 'playing' });
+          setPlayback((prev) => ({ ...prev, state, track, duration }));
+          void refreshTrackExtras(track);
+        } catch (err) {
+          logDiag('playback', 'Failed to handle playback:trackChanged event', err);
+        }
       }),
 
       fb.on('playback:time', (data) => {
@@ -382,6 +470,22 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
             : typeof data?.isMuted === 'boolean'
               ? data.isMuted
               : undefined;
+
+        const isDraggingOrSettling =
+          volumeSendTimerRef.current !== null ||
+          volumeInFlightSeqRef.current !== null ||
+          performance.now() < volumeHoldUntilRef.current;
+
+        if (isDraggingOrSettling && typeof vol === 'number' && lastSentVolumeRef.current !== null) {
+          if (Math.round(vol) !== lastSentVolumeRef.current) {
+            return;
+          }
+          if (volumeSendTimerRef.current === null && volumeInFlightSeqRef.current === null) {
+            volumeHoldUntilRef.current = 0;
+            lastSentVolumeRef.current = null;
+          }
+        }
+
         setPlayback((prev) => {
           const nextVol = vol ?? prev.volume;
           const nextDb = db ?? prev.volumeDb;
@@ -394,31 +498,43 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
       }),
 
       fb.on('playback:orderChanged', async (data) => {
+        const orderSeq = ++orderSeqRef.current;
         const idx = typeof data?.orderIndex === 'number' ? data.orderIndex : data?.order;
         if (typeof idx === 'number' && PLAYBACK_ORDERS[idx]) {
           const nextOrder = PLAYBACK_ORDERS[idx];
           setPlayback((prev) => (prev.order === nextOrder ? prev : { ...prev, order: nextOrder }));
           return;
         }
-        const orderRes = await fb.player.getOrder();
-        if (orderRes.success) {
-          setPlayback((prev) =>
-            prev.order === orderRes.orderName ? prev : { ...prev, order: orderRes.orderName },
-          );
+        try {
+          const orderRes = await fb.player.getOrder();
+          if (!mountedRef.current || orderSeq !== orderSeqRef.current) return;
+          if (orderRes.success) {
+            setPlayback((prev) =>
+              prev.order === orderRes.orderName ? prev : { ...prev, order: orderRes.orderName },
+            );
+          }
+        } catch (err) {
+          logDiag('playback', 'Failed to query playback order fallback', err);
         }
       }),
 
       fb.on('playback:dynamicInfo', () => {
         const activeTrack = currentTrackRef.current;
         if (!activeTrack) return;
+        const dynSeq = ++dynamicInfoSeqRef.current;
         const pathSnap = activeTrack.path;
         const subSnap = activeTrack.subsong;
-        void fetchTrackTechInfo(activeTrack).then((tech) => {
-          setPlayback((prev) => {
-            if (prev.track?.path !== pathSnap || prev.track?.subsong !== subSnap) return prev;
-            return { ...prev, tech };
+        void fetchTrackTechInfo(activeTrack)
+          .then((tech) => {
+            if (!mountedRef.current || dynSeq !== dynamicInfoSeqRef.current) return;
+            setPlayback((prev) => {
+              if (prev.track?.path !== pathSnap || prev.track?.subsong !== subSnap) return prev;
+              return { ...prev, tech };
+            });
+          })
+          .catch((err) => {
+            logDiag('playback', 'Failed to refresh dynamicInfo track metadata', err);
           });
-        });
       }),
 
       fb.on('audio:outputDeviceChanged', () => {
@@ -446,8 +562,8 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
     if (!fb.isAvailable()) return;
     try {
       await fb.player.toggle();
-    } catch {
-      // Non-fatal IPC disconnect
+    } catch (err) {
+      logDiag('playback', 'Toggle play/pause IPC failed', err);
     }
   }, []);
 
@@ -455,8 +571,8 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
     if (!fb.isAvailable()) return;
     try {
       await fb.player.next();
-    } catch {
-      // Non-fatal
+    } catch (err) {
+      logDiag('playback', 'Next track IPC failed', err);
     }
   }, []);
 
@@ -464,8 +580,8 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
     if (!fb.isAvailable()) return;
     try {
       await fb.player.prev();
-    } catch {
-      // Non-fatal
+    } catch (err) {
+      logDiag('playback', 'Previous track IPC failed', err);
     }
   }, []);
 
@@ -473,8 +589,8 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
     if (!fb.isAvailable()) return;
     try {
       await fb.player.stop();
-    } catch {
-      // Non-fatal
+    } catch (err) {
+      logDiag('playback', 'Stop playback IPC failed', err);
     }
   }, []);
 
@@ -483,73 +599,112 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
     if (!fb.isAvailable()) return;
     try {
       await fb.player.seek(seconds);
-    } catch {
-      // Non-fatal
+    } catch (err) {
+      logDiag('playback', 'Seek IPC failed', err);
     }
   }, []);
 
   // Coalesce rapid volume slider drags so we never flood C++ IPC on every pointermove pixel
-  const setVolume = useCallback(async (percent: number) => {
-    const clamped = clamp(Math.round(percent), 0, 100);
-    setPlayback((prev) => ({
-      ...prev,
-      volume: clamped,
-      volumeDb: percentToApproxDb(clamped),
-      isMuted: clamped === 0,
-    }));
-    if (!fb.isAvailable()) return;
+  const setVolume = useCallback(
+    async (percent: number) => {
+      const clamped = clamp(Math.round(percent), 0, 100);
+      setPlayback((prev) => ({
+        ...prev,
+        volume: clamped,
+        volumeDb: percentToApproxDb(clamped),
+        isMuted: clamped === 0,
+      }));
+      if (!fb.isAvailable()) return;
 
-    pendingVolumeRef.current = clamped;
-    if (volumeSendTimerRef.current !== null) return;
+      volumeSeqRef.current++;
+      lastSentVolumeRef.current = clamped;
+      pendingVolumeRef.current = clamped;
+      volumeHoldUntilRef.current = performance.now() + 220;
 
-    volumeSendTimerRef.current = window.setTimeout(() => {
-      volumeSendTimerRef.current = null;
-      const target = pendingVolumeRef.current;
-      pendingVolumeRef.current = null;
-      if (target === null) return;
-      void fb.player.setVolume(target).catch(() => {
-        // Non-fatal IPC failure; next volumeChanged event reconciles state
-      });
-    }, 45);
-  }, []);
+      if (volumeSendTimerRef.current !== null) return;
 
-  const setBitPerfectVolume = useCallback(async () => {
-    if (volumeSendTimerRef.current !== null) {
-      window.clearTimeout(volumeSendTimerRef.current);
-      volumeSendTimerRef.current = null;
-    }
-    pendingVolumeRef.current = null;
+      volumeSendTimerRef.current = window.setTimeout(() => {
+        volumeSendTimerRef.current = null;
+        if (!mountedRef.current) return;
+        const target = pendingVolumeRef.current;
+        pendingVolumeRef.current = null;
+        if (target === null) return;
+        const sentSeq = volumeSeqRef.current;
+        volumeInFlightSeqRef.current = sentSeq;
+        void fb.player
+          .setVolume(target)
+          .then((res) => {
+            if (!mountedRef.current) return;
+            if (volumeInFlightSeqRef.current === sentSeq) {
+              volumeInFlightSeqRef.current = null;
+            }
+            if (volumeSeqRef.current !== sentSeq) return;
+            if (res && !res.success) {
+              logDiag('playback', 'Set volume IPC returned unsuccessful response');
+              volumeHoldUntilRef.current = 0;
+              lastSentVolumeRef.current = null;
+              void reconcileVolumeFromHost(sentSeq);
+              return;
+            }
+            volumeHoldUntilRef.current = performance.now() + 180;
+          })
+          .catch((err) => {
+            logDiag('playback', 'Set volume IPC failed', err);
+            if (!mountedRef.current) return;
+            if (volumeInFlightSeqRef.current === sentSeq) {
+              volumeInFlightSeqRef.current = null;
+            }
+            if (volumeSeqRef.current !== sentSeq) return;
+            volumeHoldUntilRef.current = 0;
+            lastSentVolumeRef.current = null;
+            void reconcileVolumeFromHost(sentSeq);
+          });
+      }, 45);
+    },
+    [reconcileVolumeFromHost],
+  );
+
+  const setBitPerfectVolume = useCallback(async (): Promise<boolean> => {
+    clearVolumeDragState(true);
+    const opSeq = volumeSeqRef.current;
     setPlayback((prev) => ({ ...prev, volume: 100, volumeDb: 0, isMuted: false }));
-    if (!fb.isAvailable()) return;
+    if (!fb.isAvailable()) return false;
     try {
-      await fb.player.mute(false);
-      await fb.player.setVolume(100);
-    } catch {
-      // Non-fatal
+      const muteRes = await fb.player.mute(false);
+      const volRes = await fb.player.setVolume(100);
+      if (muteRes.success && volRes.success) {
+        return true;
+      }
+      logDiag('playback', 'Set Bit-Perfect unity volume returned unsuccessful response');
+    } catch (err) {
+      logDiag('playback', 'Set Bit-Perfect unity volume IPC failed', err);
     }
-  }, []);
+
+    await reconcileVolumeFromHost(opSeq);
+    return false;
+  }, [clearVolumeDragState, reconcileVolumeFromHost]);
 
   const toggleMute = useCallback(async () => {
-    if (volumeSendTimerRef.current !== null) {
-      window.clearTimeout(volumeSendTimerRef.current);
-      volumeSendTimerRef.current = null;
-    }
-    pendingVolumeRef.current = null;
+    clearVolumeDragState(true);
     if (!fb.isAvailable()) return;
     try {
       await fb.player.toggleMute();
-    } catch {
-      // Non-fatal
+    } catch (err) {
+      logDiag('playback', 'Toggle mute IPC failed', err);
     }
-  }, []);
+  }, [clearVolumeDragState]);
 
   const toggleShuffle = useCallback(async () => {
     if (!fb.isAvailable()) return;
     const isShuffled = orderRef.current.startsWith('shuffle') || orderRef.current === 'random';
     const nextOrder: PlaybackOrder = isShuffled ? 'default' : 'shuffle-tracks';
-    const res = await fb.player.setOrder(nextOrder);
-    if (res.success) {
-      setPlayback((prev) => ({ ...prev, order: res.orderName || nextOrder }));
+    try {
+      const res = await fb.player.setOrder(nextOrder);
+      if (mountedRef.current && res.success) {
+        setPlayback((prev) => ({ ...prev, order: res.orderName || nextOrder }));
+      }
+    } catch (err) {
+      logDiag('playback', 'Toggle shuffle IPC failed', err);
     }
   }, []);
 
@@ -558,39 +713,61 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
     let nextOrder: PlaybackOrder = 'repeat-playlist';
     if (orderRef.current === 'repeat-playlist') nextOrder = 'repeat-track';
     else if (orderRef.current === 'repeat-track') nextOrder = 'default';
-    const res = await fb.player.setOrder(nextOrder);
-    if (res.success) {
-      setPlayback((prev) => ({ ...prev, order: res.orderName || nextOrder }));
+    try {
+      const res = await fb.player.setOrder(nextOrder);
+      if (mountedRef.current && res.success) {
+        setPlayback((prev) => ({ ...prev, order: res.orderName || nextOrder }));
+      }
+    } catch (err) {
+      logDiag('playback', 'Cycle repeat IPC failed', err);
     }
   }, []);
 
   const setPlaybackOrder = useCallback(async (nextOrder: PlaybackOrder) => {
     if (!fb.isAvailable()) return false;
-    const res = await fb.player.setOrder(nextOrder);
-    if (res.success) {
-      setPlayback((prev) => ({ ...prev, order: res.orderName || nextOrder }));
-      return true;
+    try {
+      const res = await fb.player.setOrder(nextOrder);
+      if (mountedRef.current && res.success) {
+        setPlayback((prev) => ({ ...prev, order: res.orderName || nextOrder }));
+      }
+      return Boolean(res.success);
+    } catch (err) {
+      logDiag('playback', 'Set playback order IPC failed', err);
+      return false;
     }
-    return false;
   }, []);
 
-  const toggleStopAfterCurrent = useCallback(async () => {
-    if (!fb.isAvailable()) return false;
-    const res = await fb.player.toggleStopAfterCurrent();
-    if (res.success) {
-      setPlayback((prev) => ({ ...prev, stopAfterCurrent: Boolean(res.enabled) }));
-      return Boolean(res.enabled);
+  const toggleStopAfterCurrent = useCallback(async (): Promise<ToggleStopAfterResult> => {
+    if (!fb.isAvailable()) return { ok: false };
+    try {
+      const res = await fb.player.toggleStopAfterCurrent();
+      if (res.success) {
+        const enabled = Boolean(res.enabled);
+        if (mountedRef.current) {
+          setPlayback((prev) => ({ ...prev, stopAfterCurrent: enabled }));
+        }
+        return { ok: true, enabled };
+      }
+      logDiag('playback', 'Toggle Stop After Current returned unsuccessful response');
+      return { ok: false };
+    } catch (err) {
+      logDiag('playback', 'Toggle Stop After Current IPC failed', err);
+      return { ok: false };
     }
-    return false;
   }, []);
 
   const setOutputBufferMs = useCallback(
     async (ms: number) => {
-      const ok = await applyOutputBufferMs(ms);
-      if (ok) {
-        await refreshOutputDevices();
+      try {
+        const ok = await applyOutputBufferMs(ms);
+        if (ok && mountedRef.current) {
+          await refreshOutputDevices();
+        }
+        return ok;
+      } catch (err) {
+        logDiag('playback', 'Set output buffer length IPC failed', err);
+        return false;
       }
-      return ok;
     },
     [refreshOutputDevices],
   );
@@ -606,7 +783,8 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
           return true;
         }
         return false;
-      } catch {
+      } catch (err) {
+        logDiag('playback', 'Switch audio output device IPC failed', err);
         return false;
       } finally {
         outputSwitchInFlightRef.current = false;

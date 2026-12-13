@@ -25,6 +25,12 @@ import {
   NOW_PLAYING_COVER_SIZE,
   normalizeArtworkKey,
 } from '@/services/artworkCache';
+import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
+import {
+  buildAmbientThumb,
+  getCachedAmbientThumb,
+  invalidateAmbientThumb,
+} from '@/utils/ambientThumb';
 
 describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
   let objUrlCounter = 0;
@@ -58,6 +64,7 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
 
     artworkCache.clear(true, false);
     artworkCache.registerAlbumAliases([]);
+    clearDiagLog();
   });
 
   afterEach(() => {
@@ -138,15 +145,20 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
     artworkCache.retain(retainedPath);
 
     // Fill 602 entries via batched host fetch (> MAX_MEM_ENTRIES = 600)
-    const paths = Array.from({ length: 602 }, (_, i) => `C:\\Music\\Evict\\${String(i).padStart(4, '0')}.flac`);
-    fbMock.artwork.getFb2kUrlByPathBatch.mockImplementation(async (items: Array<{ path: string }>) => ({
-      success: true,
-      artworks: items.map((it) => ({
-        path: it.path,
-        available: true,
-        dataUrl: `http://fb2k/art/${encodeURIComponent(it.path)}`,
-      })),
-    }));
+    const paths = Array.from(
+      { length: 602 },
+      (_, i) => `C:\\Music\\Evict\\${String(i).padStart(4, '0')}.flac`,
+    );
+    fbMock.artwork.getFb2kUrlByPathBatch.mockImplementation(
+      async (items: Array<{ path: string }>) => ({
+        success: true,
+        artworks: items.map((it) => ({
+          path: it.path,
+          available: true,
+          dataUrl: `http://fb2k/art/${encodeURIComponent(it.path)}`,
+        })),
+      }),
+    );
 
     for (const p of paths) {
       artworkCache.request(p, () => {});
@@ -250,5 +262,133 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
     // Releasing the last holder flushes deferred revocation cleanly
     artworkCache.release(track);
     expect(revokedUrls).toContain('blob:mock-1');
+  });
+
+  it('pins retain() disposer to the original key across registerAlbumAliases() and stays idempotent', async () => {
+    const track1 = 'C:\\Music\\ReAlias\\01.flac';
+    const track2 = 'C:\\Music\\ReAlias\\02.flac';
+
+    fbMock.artwork.getFb2kUrlByPathBatch.mockResolvedValueOnce({
+      success: true,
+      artworks: [{ path: track2, available: true, dataUrl: 'http://fb2k/realias.jpg' }],
+    });
+
+    // Retain track2 BEFORE album aliases exist (keyed under track2's raw key)
+    const releaseFirst = artworkCache.retain(track2);
+    const releaseSecond = artworkCache.retain(track2);
+    artworkCache.request(track2, () => {});
+    await vi.runAllTimersAsync();
+    expect(artworkCache.getCached(track2)).toBe('blob:mock-1');
+
+    // Now register album aliases pointing track2 -> track1
+    artworkCache.registerAlbumAliases([
+      {
+        title: 'ReAlias Album',
+        coverTrackPath: track1,
+        tracks: [{ path: track1 }, { path: track2 }],
+      },
+    ]);
+
+    // Invalidate while still retained under track2's original key -> revocation deferred
+    artworkCache.invalidatePaths([track2]);
+    expect(revokedUrls).not.toContain('blob:mock-1');
+
+    // Calling releaseFirst twice is idempotent and must NOT decrement releaseSecond's hold
+    releaseFirst();
+    releaseFirst();
+    expect(revokedUrls).not.toContain('blob:mock-1');
+
+    // Releasing the second handle drops the original key's refCount to 0 and revokes cleanly
+    releaseSecond();
+    expect(revokedUrls).toContain('blob:mock-1');
+  });
+
+  it('defers revoking retained blob URLs during clear() while revoking unretained URLs immediately', async () => {
+    const retained = 'C:\\Music\\ClearSafe\\retained.flac';
+    const unretained = 'C:\\Music\\ClearSafe\\unretained.flac';
+
+    fbMock.artwork.getFb2kUrlByPathBatch.mockResolvedValueOnce({
+      success: true,
+      artworks: [
+        { path: retained, available: true, dataUrl: 'http://fb2k/clear-retained.jpg' },
+        { path: unretained, available: true, dataUrl: 'http://fb2k/clear-unretained.jpg' },
+      ],
+    });
+
+    const releaseRetained = artworkCache.retain(retained);
+    artworkCache.request(retained, () => {});
+    artworkCache.request(unretained, () => {});
+    await vi.runAllTimersAsync();
+
+    const retainedUrl = artworkCache.getCached(retained)!;
+    const unretainedUrl = artworkCache.getCached(unretained)!;
+    expect(retainedUrl).toMatch(/^blob:mock-/);
+    expect(unretainedUrl).toMatch(/^blob:mock-/);
+
+    artworkCache.clear(true, true);
+
+    // Cache entries are wiped immediately, unretained blob is revoked now, retained blob stays alive for mounted <img>
+    expect(artworkCache.getCached(retained)).toBeUndefined();
+    expect(artworkCache.getCached(unretained)).toBeUndefined();
+    expect(revokedUrls).toContain(unretainedUrl);
+    expect(revokedUrls).not.toContain(retainedUrl);
+
+    // Once the component re-renders on cacheVersion bump and releases old handle, blob is revoked cleanly
+    releaseRetained();
+    expect(revokedUrls).toContain(retainedUrl);
+  });
+
+  it('logs batch artwork host failures to diagLog instead of swallowing silently', async () => {
+    const track = 'C:\\Music\\Fail\\01.flac';
+    fbMock.artwork.getFb2kUrlByPathBatch.mockRejectedValueOnce(new Error('IPC broken pipe'));
+
+    const onResult = vi.fn();
+    artworkCache.request(track, onResult);
+    await vi.runAllTimersAsync();
+
+    expect(onResult).toHaveBeenCalledWith(null);
+    const entries = getDiagEntries();
+    expect(entries.some((e) => e.scope === 'artwork' && e.detail === 'IPC broken pipe')).toBe(true);
+  });
+
+  it('evicts stale ambientThumb entries on invalidatePaths(), clear(), and direct invalidateAmbientThumb()', async () => {
+    const track = 'C:\\Music\\Ambient\\01.flac';
+    const hostUrl = 'http://fb2k/art/ambient-host.jpg';
+    fbMock.artwork.getFb2kUrlByPath.mockResolvedValue({
+      success: true,
+      available: true,
+      dataUrl: hostUrl,
+    });
+
+    const loadedUrl = await artworkCache.getCurrentHighRes(track, 1400);
+    expect(loadedUrl).toBe(hostUrl);
+
+    // Seed ambientThumbCache via buildAmbientThumb in node/happy-dom fallback (no Image)
+    const origImage = globalThis.Image;
+    vi.stubGlobal('Image', undefined);
+    try {
+      await buildAmbientThumb(hostUrl);
+      expect(getCachedAmbientThumb(hostUrl)).not.toBeNull();
+
+      // Targeted path invalidation evicts the reused host URL from ambientThumbCache
+      artworkCache.invalidatePaths([track]);
+      expect(getCachedAmbientThumb(hostUrl)).toBeNull();
+
+      // Re-seed and verify artworkCache.clear() clears ambientThumbCache too
+      await buildAmbientThumb(hostUrl);
+      expect(getCachedAmbientThumb(hostUrl)).not.toBeNull();
+      artworkCache.clear(false, false);
+      expect(getCachedAmbientThumb(hostUrl)).toBeNull();
+
+      // Direct invalidateAmbientThumb removes targeted entry without touching others
+      const otherUrl = 'http://fb2k/art/keep-me.jpg';
+      await buildAmbientThumb(hostUrl);
+      await buildAmbientThumb(otherUrl);
+      invalidateAmbientThumb([hostUrl]);
+      expect(getCachedAmbientThumb(hostUrl)).toBeNull();
+      expect(getCachedAmbientThumb(otherUrl)).not.toBeNull();
+    } finally {
+      vi.stubGlobal('Image', origImage);
+    }
   });
 });

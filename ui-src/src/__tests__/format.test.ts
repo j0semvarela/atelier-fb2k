@@ -66,53 +66,64 @@ describe('formatSampleRate & formatDuration', () => {
     expect(isLosslessCodec('FLAC')).toBe(true);
     expect(isLosslessCodec('MP3')).toBe(false);
     expect(isDsdCodec('DSF')).toBe(true);
-    expect(getAlbumQualityInfo({
-      isDsd: false,
-      isHiRes: true,
-      isLossless: true,
-      bitDepth: 24,
-      maxSampleRate: 96000,
-      codecSummary: 'FLAC',
-    })).toEqual({
+    expect(
+      getAlbumQualityInfo({
+        isDsd: false,
+        isHiRes: true,
+        isLossless: true,
+        bitDepth: 24,
+        maxSampleRate: 96000,
+        codecSummary: 'FLAC',
+      }),
+    ).toEqual({
       tier: 'Hi-Res Lossless',
       spec: '24-bit/96 kHz',
       isLossless: true,
       isHiRes: true,
     });
-    expect(getAlbumQualityInfo({
-      isDsd: true,
-      isHiRes: true,
-      isLossless: true,
-      bitDepth: 1,
-      maxSampleRate: 2_822_400,
-      codecSummary: 'DSD',
-    })).toEqual({
+    expect(
+      getAlbumQualityInfo({
+        isDsd: true,
+        isHiRes: true,
+        isLossless: true,
+        bitDepth: 1,
+        maxSampleRate: 2_822_400,
+        codecSummary: 'DSD',
+      }),
+    ).toEqual({
       tier: 'DSD',
       spec: '1-bit/2.82 MHz (DSD64)',
       isLossless: true,
       isHiRes: true,
     });
-    expect(getAlbumQualityInfo({
-      isDsd: false,
-      isHiRes: false,
-      isLossless: false,
-      bitDepth: null,
-      maxSampleRate: 44100,
-      codecSummary: 'MP3',
-    })).toEqual({
+    expect(
+      getAlbumQualityInfo({
+        isDsd: false,
+        isHiRes: false,
+        isLossless: false,
+        bitDepth: null,
+        maxSampleRate: 44100,
+        codecSummary: 'MP3',
+      }),
+    ).toEqual({
       tier: 'MP3',
       spec: '44.1 kHz',
       isLossless: false,
       isHiRes: false,
     });
-    expect(getAlbumQualityInfo({
-      isDsd: false,
-      isHiRes: false,
-      isLossless: true,
-      bitDepth: null,
-      maxSampleRate: 44100,
-      codecSummary: 'FLAC',
-    }, 16)).toEqual({
+    expect(
+      getAlbumQualityInfo(
+        {
+          isDsd: false,
+          isHiRes: false,
+          isLossless: true,
+          bitDepth: null,
+          maxSampleRate: 44100,
+          codecSummary: 'FLAC',
+        },
+        16,
+      ),
+    ).toEqual({
       tier: 'Lossless',
       spec: '16-bit/44.1 kHz',
       isLossless: true,
@@ -124,8 +135,18 @@ describe('formatSampleRate & formatDuration', () => {
 describe('buildAlbumGroups & applyBitDepthsToAlbums', () => {
   it('merges multi-disc CD1/CD2 subfolders into one album', () => {
     const tracks = [
-      makeTrack({ path: 'C:\\Music\\PF\\The Wall\\CD1\\01 In The Flesh.flac', album: 'The Wall', discNumber: 1, trackNumber: 1 }),
-      makeTrack({ path: 'C:\\Music\\PF\\The Wall\\CD2\\01 Hey You.flac', album: 'The Wall', discNumber: 2, trackNumber: 1 }),
+      makeTrack({
+        path: 'C:\\Music\\PF\\The Wall\\CD1\\01 In The Flesh.flac',
+        album: 'The Wall',
+        discNumber: 1,
+        trackNumber: 1,
+      }),
+      makeTrack({
+        path: 'C:\\Music\\PF\\The Wall\\CD2\\01 Hey You.flac',
+        album: 'The Wall',
+        discNumber: 2,
+        trackNumber: 1,
+      }),
     ];
     const albums = buildAlbumGroups(tracks);
     expect(albums).toHaveLength(1);

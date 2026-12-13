@@ -1,13 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import fb from 'foo-webview-sdk';
 import type { Track } from 'foo-webview-sdk';
-import {
-  ListOrdered,
-  Play,
-  Settings,
-  Trash2,
-  X,
-} from 'lucide-react';
+import { ListOrdered, Play, Settings, Trash2, X } from 'lucide-react';
 import type { PlaybackHookResult } from '@/hooks/usePlayback';
 import { useDismissable } from '@/hooks/useDismissable';
 import { useQueueData } from '@/hooks/useQueueData';
@@ -34,320 +28,263 @@ interface PlayerBarProps {
   cacheVersion: number;
   audioConsoleOpen: boolean;
   onToggleAudioConsole: () => void;
-  outputPopoverSignal: number;
+  outputPopoverRequest: number | null;
+  onConsumeOutputPopoverRequest: () => void;
   onOpenNowPlaying: () => void;
   onOpenSettings: () => void;
   onToast?: (msg: string) => void;
 }
 
-export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
-  player,
-  cacheVersion,
-  audioConsoleOpen,
-  onToggleAudioConsole,
-  outputPopoverSignal,
-  onOpenNowPlaying,
-  onOpenSettings,
-  onToast,
-}) => {
-  const { playback, coverUrl, outputState, refreshOutputDevices, selectOutputDevice } = player;
-  const [outputOpen, setOutputOpen] = useState(false);
-  const [queueOpen, setQueueOpen] = useState(false);
-  const [volumeOpen, setVolumeOpen] = useState(false);
+export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
+  ({
+    player,
+    cacheVersion,
+    audioConsoleOpen,
+    onToggleAudioConsole,
+    outputPopoverRequest,
+    onConsumeOutputPopoverRequest,
+    onOpenNowPlaying,
+    onOpenSettings,
+    onToast,
+  }) => {
+    const { playback, coverUrl, outputState, refreshOutputDevices, selectOutputDevice } = player;
+    const [outputOpen, setOutputOpen] = useState(false);
+    const [queueOpen, setQueueOpen] = useState(false);
+    const [volumeOpen, setVolumeOpen] = useState(false);
 
-  const queuePopoverRef = useRef<HTMLDivElement>(null);
-  const volumePopoverRef = useRef<HTMLDivElement>(null);
+    const queuePopoverRef = useRef<HTMLDivElement>(null);
+    const volumePopoverRef = useRef<HTMLDivElement>(null);
 
-  const {
-    queueItems,
-    playlistTracks: upcomingTracks,
-    playingPlaylistIndex: playingPlaylistIdx,
-    removeQueueItem,
-    clearQueue,
-  } = useQueueData({
-    includePlaylist: queueOpen,
-    playlistScope: 'upcoming',
-  });
+    const {
+      queueItems,
+      playlistTracks: upcomingTracks,
+      playingPlaylistIndex: playingPlaylistIdx,
+      removeQueueItem,
+      clearQueue,
+    } = useQueueData({
+      includePlaylist: queueOpen,
+      playlistScope: 'upcoming',
+    });
 
-  useDismissable(queueOpen, queuePopoverRef, () => setQueueOpen(false));
-  useDismissable(volumeOpen, volumePopoverRef, () => setVolumeOpen(false));
+    useDismissable(queueOpen, queuePopoverRef, () => setQueueOpen(false));
+    useDismissable(volumeOpen, volumePopoverRef, () => setVolumeOpen(false));
 
-  const handleOutputOpenChange = useCallback((next: boolean) => {
-    if (next) {
-      setQueueOpen(false);
-      setVolumeOpen(false);
-    }
-    setOutputOpen(next);
-  }, []);
+    const handleOutputOpenChange = useCallback((next: boolean) => {
+      if (next) {
+        setQueueOpen(false);
+        setVolumeOpen(false);
+      }
+      setOutputOpen(next);
+    }, []);
 
-  useEffect(() => {
-    if (outputPopoverSignal > 0) {
+    useEffect(() => {
+      if (outputPopoverRequest === null) return;
       handleOutputOpenChange(true);
-    }
-  }, [outputPopoverSignal, handleOutputOpenChange]);
+      onConsumeOutputPopoverRequest();
+    }, [outputPopoverRequest, handleOutputOpenChange, onConsumeOutputPopoverRequest]);
 
-  const handleVolumeWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    stepVolume(playback, player.setVolume, e.deltaY < 0 ? 2 : -2);
-  };
+    const handleVolumeWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+      stepVolume(playback, player.setVolume, e.deltaY < 0 ? 2 : -2);
+    };
 
-  const isBitPerfectVol = isUnityVolume(playback);
+    const isBitPerfectVol = isUnityVolume(playback);
 
-  const handleClearQueue = async () => {
-    await clearQueue();
-    onToast?.('Playback queue cleared');
-  };
+    const handleClearQueue = async () => {
+      try {
+        await clearQueue();
+        onToast?.('Playback queue cleared');
+      } catch {
+        onToast?.('Failed to clear playback queue');
+      }
+    };
 
-  return (
-    <footer className="player-bar">
-      {/* Left: Now Playing summary */}
-      <div
-        className="pb-left"
-        onContextMenu={(e) => {
-          e.preventDefault();
-          void showNowPlayingContextMenu();
-        }}
-      >
-        <button
-          type="button"
-          className="pb-cover-btn"
-          onClick={onOpenNowPlaying}
-          title="Open Now Playing view"
-        >
-          <CoverArt
-            src={coverUrl}
-            alt={playback.track?.album || 'No Track'}
-            className="pb-cover"
-            iconSize={20}
-          />
-        </button>
-
-        <div className="pb-track-meta">
-          <div className="pb-track-title" title={playback.track?.title || 'Ready to play'}>
-            {playback.track?.title || 'Ready to play'}
-          </div>
-          <div
-            className="pb-track-sub"
-            title={playback.track ? playback.track.artist || 'Unknown Artist' : 'foobar2000 x64'}
-          >
-            {playback.track
-              ? `${playback.track.artist || 'Unknown Artist'}${playback.track.album ? ` — ${playback.track.album}` : ''}`
-              : 'foobar2000 Portable x64'}
-          </div>
-        </div>
-      </div>
-
-      {/* Center: Scrubber cleanly above transport controls (matches Now Playing hierarchy) */}
-      <div className="pb-center">
-        <PlaybackScrubber
-          variant="bar"
-          trackPath={playback.track?.path}
-          trackSubsong={playback.track?.subsong}
-          fallbackDuration={playback.duration || playback.track?.duration || 0}
-          onSeek={player.seekTo}
-        />
-
-        <TransportControls player={player} variant="bar" />
-      </div>
-
-      {/* Right: Collapsible Volume Popover, Up Next Queue, Signal Path, Output & Settings */}
-      <div className="pb-right">
+    return (
+      <footer className="player-bar">
+        {/* Left: Now Playing summary */}
         <div
-          className="pb-popover-wrap"
-          ref={volumePopoverRef}
-          onWheel={handleVolumeWheel}
+          className="pb-left"
+          onContextMenu={(e) => {
+            e.preventDefault();
+            void showNowPlayingContextMenu();
+          }}
         >
           <button
             type="button"
-            className={`pb-output-btn ${volumeOpen ? 'is-open' : ''}`}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              setQueueOpen(false);
-              setOutputOpen(false);
-              setVolumeOpen((v) => !v);
-            }}
-            title={`Volume: ${playback.isMuted ? 'Muted' : `${Math.round(playback.volume)}% (${isBitPerfectVol ? '0.00' : playback.volumeDb.toFixed(1)} dB)`} · Scroll to adjust`}
-            aria-label="Volume"
+            className="pb-cover-btn"
+            onClick={onOpenNowPlaying}
+            title="Open Now Playing view"
           >
-            <VolumeIcon isMuted={playback.isMuted} volume={playback.volume} size={15} />
+            <CoverArt
+              src={coverUrl}
+              alt={playback.track?.album || 'No Track'}
+              className="pb-cover"
+              iconSize={20}
+            />
           </button>
 
-          {volumeOpen && (
-            <VolumePopoverContent
-              player={player}
-              popoverClassName="pb-volume-popover"
-              muteBtnClassName="pb-ctrl-btn sm"
-              sliderClassName="pb-vol-popover-slider"
-              pillAttenuatedClass="is-attenuated"
-            />
-          )}
+          <div className="pb-track-meta">
+            <div className="pb-track-title" title={playback.track?.title || 'Ready to play'}>
+              {playback.track?.title || 'Ready to play'}
+            </div>
+            <div
+              className="pb-track-sub"
+              title={playback.track ? playback.track.artist || 'Unknown Artist' : 'foobar2000 x64'}
+            >
+              {playback.track
+                ? `${playback.track.artist || 'Unknown Artist'}${playback.track.album ? ` — ${playback.track.album}` : ''}`
+                : 'foobar2000 Portable x64'}
+            </div>
+          </div>
         </div>
 
-        {/* Up Next / Playback Queue Popover */}
-        <div className="pb-popover-wrap" ref={queuePopoverRef}>
-          <button
-            type="button"
-            className={`pb-output-btn ${queueOpen ? 'is-open' : ''}`}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              setOutputOpen(false);
-              setVolumeOpen(false);
-              setQueueOpen((v) => !v);
-            }}
-            title="Up Next & Playback Queue"
-            aria-label="Up Next & Playback Queue"
-          >
-            <ListOrdered size={15} />
-            {queueItems.length > 0 && (
-              <span className="queue-count-dot">{queueItems.length > 9 ? '9+' : queueItems.length}</span>
+        {/* Center: Scrubber cleanly above transport controls (matches Now Playing hierarchy) */}
+        <div className="pb-center">
+          <PlaybackScrubber
+            variant="bar"
+            trackPath={playback.track?.path}
+            trackSubsong={playback.track?.subsong}
+            fallbackDuration={playback.duration || playback.track?.duration || 0}
+            onSeek={player.seekTo}
+          />
+
+          <TransportControls player={player} variant="bar" />
+        </div>
+
+        {/* Right: Collapsible Volume Popover, Up Next Queue, Signal Path, Output & Settings */}
+        <div className="pb-right">
+          <div className="pb-popover-wrap" ref={volumePopoverRef} onWheel={handleVolumeWheel}>
+            <button
+              type="button"
+              className={`pb-output-btn ${volumeOpen ? 'is-open' : ''}`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setQueueOpen(false);
+                setOutputOpen(false);
+                setVolumeOpen((v) => !v);
+              }}
+              title={`Volume: ${playback.isMuted ? 'Muted' : `${Math.round(playback.volume)}% (${isBitPerfectVol ? '0.00' : playback.volumeDb.toFixed(1)} dB)`} · Scroll to adjust`}
+              aria-label="Volume"
+            >
+              <VolumeIcon isMuted={playback.isMuted} volume={playback.volume} size={15} />
+            </button>
+
+            {volumeOpen && (
+              <VolumePopoverContent
+                player={player}
+                popoverClassName="pb-volume-popover"
+                muteBtnClassName="pb-ctrl-btn sm"
+                sliderClassName="pb-vol-popover-slider"
+                pillAttenuatedClass="is-attenuated"
+              />
             )}
-          </button>
+          </div>
 
-          {queueOpen && (
-            <div className="output-popover queue-popover" role="dialog" aria-label="Up Next">
-              <div className="output-popover-header">
-                <div className="output-popover-heading">
-                  <div className="output-popover-title">Up Next</div>
-                  <div className="output-popover-sub">
-                    {queueItems.length > 0
-                      ? `${queueItems.length} queued · ${upcomingTracks.length} upcoming`
-                      : upcomingTracks.length > 0
-                        ? `${upcomingTracks.length} upcoming in playlist`
-                        : 'Playback queue'}
-                  </div>
-                </div>
-                {queueItems.length > 0 && (
-                  <button
-                    type="button"
-                    className="queue-clear-btn"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => void handleClearQueue()}
-                  >
-                    <Trash2 size={12} />
-                    <span>Clear</span>
-                  </button>
-                )}
-              </div>
+          {/* Up Next / Playback Queue Popover */}
+          <div className="pb-popover-wrap" ref={queuePopoverRef}>
+            <button
+              type="button"
+              className={`pb-output-btn ${queueOpen ? 'is-open' : ''}`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                setOutputOpen(false);
+                setVolumeOpen(false);
+                setQueueOpen((v) => !v);
+              }}
+              title="Up Next & Playback Queue"
+              aria-label="Up Next & Playback Queue"
+            >
+              <ListOrdered size={15} />
+              {queueItems.length > 0 && (
+                <span className="queue-count-dot">
+                  {queueItems.length > 9 ? '9+' : queueItems.length}
+                </span>
+              )}
+            </button>
 
-              {playback.track && (
-                <div className="queue-now-strip">
-                  <CoverArt
-                    src={coverUrl}
-                    path={playback.track.path}
-                    cacheVersion={cacheVersion}
-                    alt={playback.track.title}
-                    className="queue-pop-thumb"
-                    iconSize={13}
-                  />
-                  <div className="queue-pop-meta">
-                    <div className="queue-now-title">{playback.track.title}</div>
-                    <div className="queue-pop-sub">
-                      {playback.track.artist || 'Unknown Artist'}
+            {queueOpen && (
+              <div className="output-popover queue-popover" role="dialog" aria-label="Up Next">
+                <div className="output-popover-header">
+                  <div className="output-popover-heading">
+                    <div className="output-popover-title">Up Next</div>
+                    <div className="output-popover-sub">
+                      {queueItems.length > 0
+                        ? `${queueItems.length} queued · ${upcomingTracks.length} upcoming`
+                        : upcomingTracks.length > 0
+                          ? `${upcomingTracks.length} upcoming in playlist`
+                          : 'Playback queue'}
                     </div>
                   </div>
-                  {playback.state === 'playing' ? (
-                    <span className="eq-bars" aria-label="Playing">
-                      <i />
-                      <i />
-                      <i />
-                    </span>
-                  ) : (
-                    <span className="queue-now-state">Paused</span>
+                  {queueItems.length > 0 && (
+                    <button
+                      type="button"
+                      className="queue-clear-btn"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => void handleClearQueue()}
+                    >
+                      <Trash2 size={12} />
+                      <span>Clear</span>
+                    </button>
                   )}
                 </div>
-              )}
 
-              <div className="queue-popover-scroll">
-                {queueItems.length > 0 && (
-                  <div className="queue-popover-section">
-                    <div className="queue-section-label">Queued ({queueItems.length})</div>
-                    {queueItems.map((item) => (
-                      <div
-                        key={`pq-${item.queueIndex}-${item.path}`}
-                        className="queue-pop-row"
-                        onDoubleClick={() => fb.isAvailable() && void fb.queue.playNow(item.queueIndex)}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          void showNativeContextMenu([item]);
-                        }}
-                      >
-                        <button
-                          type="button"
-                          className="queue-thumb-play"
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => fb.isAvailable() && void fb.queue.playNow(item.queueIndex)}
-                          title={`Play ${item.title}`}
-                          aria-label={`Play ${item.title}`}
-                        >
-                          <CoverArt
-                            path={item.path}
-                            cacheVersion={cacheVersion}
-                            alt={item.title}
-                            className="queue-pop-thumb"
-                            iconSize={13}
-                          />
-                          <span className="queue-thumb-overlay" aria-hidden="true">
-                            <Play size={11} fill="currentColor" />
-                          </span>
-                        </button>
-                        <div className="queue-pop-meta">
-                          <div className="queue-pop-title">{item.title}</div>
-                          <div className="queue-pop-sub">{item.artist}</div>
-                        </div>
-                        <button
-                          type="button"
-                          className="queue-pop-remove"
-                          title="Remove from queue"
-                          aria-label={`Remove ${item.title} from queue`}
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void removeQueueItem(item.queueIndex);
-                          }}
-                        >
-                          <X size={13} />
-                        </button>
+                {playback.track && (
+                  <div className="queue-now-strip">
+                    <CoverArt
+                      src={coverUrl}
+                      path={playback.track.path}
+                      cacheVersion={cacheVersion}
+                      alt={playback.track.title}
+                      className="queue-pop-thumb"
+                      iconSize={13}
+                    />
+                    <div className="queue-pop-meta">
+                      <div className="queue-now-title">{playback.track.title}</div>
+                      <div className="queue-pop-sub">
+                        {playback.track.artist || 'Unknown Artist'}
                       </div>
-                    ))}
+                    </div>
+                    {playback.state === 'playing' ? (
+                      <span className="eq-bars" aria-label="Playing">
+                        <i />
+                        <i />
+                        <i />
+                      </span>
+                    ) : (
+                      <span className="queue-now-state">Paused</span>
+                    )}
                   </div>
                 )}
 
-                <div className="queue-popover-section">
-                  <div className="queue-section-label">Next in Playlist</div>
-                  {upcomingTracks.length === 0 ? (
-                    <div className="output-empty">No upcoming tracks in current playlist</div>
-                  ) : (
-                    upcomingTracks.map((tr, idx) => {
-                      const rowIdx = typeof tr.index === 'number' ? tr.index : idx;
-                      const key = tr.path
-                        ? trackKey({ path: tr.path, subsong: tr.subsong ?? 0 })
-                        : `${idx}`;
-                      const playRow = () => {
-                        if (fb.isAvailable()) {
-                          void fb.playlist.playTrack(playingPlaylistIdx, rowIdx);
-                        }
-                      };
-                      return (
+                <div className="queue-popover-scroll">
+                  {queueItems.length > 0 && (
+                    <div className="queue-popover-section">
+                      <div className="queue-section-label">Queued ({queueItems.length})</div>
+                      {queueItems.map((item) => (
                         <div
-                          key={`up-${key}-${rowIdx}`}
+                          key={`pq-${item.queueIndex}-${item.path}`}
                           className="queue-pop-row"
-                          onDoubleClick={playRow}
+                          onDoubleClick={() =>
+                            fb.isAvailable() && void fb.queue.playNow(item.queueIndex)
+                          }
                           onContextMenu={(e) => {
                             e.preventDefault();
-                            if (tr.path) void showNativeContextMenu([tr as Track]);
+                            void showNativeContextMenu([item]);
                           }}
                         >
                           <button
                             type="button"
                             className="queue-thumb-play"
                             onMouseDown={(e) => e.preventDefault()}
-                            onClick={playRow}
-                            title={`Play ${tr.title || tr.path}`}
-                            aria-label={`Play ${tr.title || tr.path}`}
+                            onClick={() =>
+                              fb.isAvailable() && void fb.queue.playNow(item.queueIndex)
+                            }
+                            title={`Play ${item.title}`}
+                            aria-label={`Play ${item.title}`}
                           >
                             <CoverArt
-                              path={tr.path}
+                              path={item.path}
                               cacheVersion={cacheVersion}
-                              alt={tr.title || ''}
+                              alt={item.title}
                               className="queue-pop-thumb"
                               iconSize={13}
                             />
@@ -356,64 +293,131 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(({
                             </span>
                           </button>
                           <div className="queue-pop-meta">
-                            <div className="queue-pop-title">{tr.title || tr.path}</div>
-                            <div className="queue-pop-sub">{tr.artist || 'Unknown Artist'}</div>
+                            <div className="queue-pop-title">{item.title}</div>
+                            <div className="queue-pop-sub">{item.artist}</div>
                           </div>
-                          <span className="queue-pop-dur">{formatDuration(tr.duration)}</span>
+                          <button
+                            type="button"
+                            className="queue-pop-remove"
+                            title="Remove from queue"
+                            aria-label={`Remove ${item.title} from queue`}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void removeQueueItem(item.queueIndex);
+                            }}
+                          >
+                            <X size={13} />
+                          </button>
                         </div>
-                      );
-                    })
+                      ))}
+                    </div>
                   )}
+
+                  <div className="queue-popover-section">
+                    <div className="queue-section-label">Next in Playlist</div>
+                    {upcomingTracks.length === 0 ? (
+                      <div className="output-empty">No upcoming tracks in current playlist</div>
+                    ) : (
+                      upcomingTracks.map((tr, idx) => {
+                        const rowIdx = typeof tr.index === 'number' ? tr.index : idx;
+                        const key = tr.path
+                          ? trackKey({ path: tr.path, subsong: tr.subsong ?? 0 })
+                          : `${idx}`;
+                        const playRow = () => {
+                          if (fb.isAvailable()) {
+                            void fb.playlist.playTrack(playingPlaylistIdx, rowIdx);
+                          }
+                        };
+                        return (
+                          <div
+                            key={`up-${key}-${rowIdx}`}
+                            className="queue-pop-row"
+                            onDoubleClick={playRow}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              if (tr.path) void showNativeContextMenu([tr as Track]);
+                            }}
+                          >
+                            <button
+                              type="button"
+                              className="queue-thumb-play"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={playRow}
+                              title={`Play ${tr.title || tr.path}`}
+                              aria-label={`Play ${tr.title || tr.path}`}
+                            >
+                              <CoverArt
+                                path={tr.path}
+                                cacheVersion={cacheVersion}
+                                alt={tr.title || ''}
+                                className="queue-pop-thumb"
+                                iconSize={13}
+                              />
+                              <span className="queue-thumb-overlay" aria-hidden="true">
+                                <Play size={11} fill="currentColor" />
+                              </span>
+                            </button>
+                            <div className="queue-pop-meta">
+                              <div className="queue-pop-title">{tr.title || tr.path}</div>
+                              <div className="queue-pop-sub">{tr.artist || 'Unknown Artist'}</div>
+                            </div>
+                            <span className="queue-pop-dur">{formatDuration(tr.duration)}</span>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
+
+          {/* Docked Atmospheric Audio Console Trigger */}
+          <SignalPathPopover
+            variant="bar"
+            playback={playback}
+            outputState={outputState}
+            isOpen={audioConsoleOpen}
+            onToggle={() => {
+              setQueueOpen(false);
+              setOutputOpen(false);
+              setVolumeOpen(false);
+              onToggleAudioConsole();
+            }}
+          />
+
+          {/* Shared Safe Audio Output Device Popover */}
+          <OutputDevicePopover
+            variant="bar"
+            outputState={outputState}
+            refreshOutputDevices={refreshOutputDevices}
+            selectOutputDevice={selectOutputDevice}
+            isOpen={outputOpen}
+            onOpenChange={handleOutputOpenChange}
+            onToast={onToast}
+          />
+
+          <button
+            type="button"
+            className="pb-ctrl-btn sm"
+            onClick={(e) => {
+              if (e.shiftKey) void openPreferences();
+              else onOpenSettings();
+            }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              void openPreferences();
+            }}
+            title="UI Settings & Shortcuts (Right-click or Shift+Click for native foobar2000 Preferences)"
+            aria-label="Open Settings"
+          >
+            <Settings size={15} />
+          </button>
         </div>
-
-        {/* Docked Atmospheric Audio Console Trigger */}
-        <SignalPathPopover
-          variant="bar"
-          playback={playback}
-          outputState={outputState}
-          isOpen={audioConsoleOpen}
-          onToggle={() => {
-            setQueueOpen(false);
-            setOutputOpen(false);
-            setVolumeOpen(false);
-            onToggleAudioConsole();
-          }}
-        />
-
-        {/* Shared Safe Audio Output Device Popover */}
-        <OutputDevicePopover
-          variant="bar"
-          outputState={outputState}
-          refreshOutputDevices={refreshOutputDevices}
-          selectOutputDevice={selectOutputDevice}
-          isOpen={outputOpen}
-          onOpenChange={handleOutputOpenChange}
-          onToast={onToast}
-        />
-
-        <button
-          type="button"
-          className="pb-ctrl-btn sm"
-          onClick={(e) => {
-            if (e.shiftKey) void openPreferences();
-            else onOpenSettings();
-          }}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            void openPreferences();
-          }}
-          title="UI Settings & Shortcuts (Right-click or Shift+Click for native foobar2000 Preferences)"
-          aria-label="Open Settings"
-        >
-          <Settings size={15} />
-        </button>
-      </div>
-    </footer>
-  );
-});
+      </footer>
+    );
+  },
+);
 
 PlayerBar.displayName = 'PlayerBar';

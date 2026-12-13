@@ -72,12 +72,10 @@ export async function playAlbumTracks(tracks: Track[], startIndex = 0): Promise<
         signature === lastLibrarySignature &&
         target.trackCount === tracks.length
       ) {
-        const probe = await fb.playlist.getTracksAt(
-          target.guid,
-          [clampedStart],
-          undefined,
-          ['path', 'subsong'],
-        );
+        const probe = await fb.playlist.getTracksAt(target.guid, [clampedStart], undefined, [
+          'path',
+          'subsong',
+        ]);
         const row = probe.success ? probe.tracks[0] : undefined;
         const expected = tracks[clampedStart];
         if (row && row.path === expected.path && (row.subsong ?? 0) === (expected.subsong ?? 0)) {
@@ -170,7 +168,10 @@ export async function queueTracks(tracks: Track[]): Promise<boolean> {
   try {
     const staged = await stageTracksInQueuePlaylist(tracks);
     if (staged) {
-      const qRes = await fb.queue.add({ playlistGuid: staged.playlistGuid, tracks: staged.indices });
+      const qRes = await fb.queue.add({
+        playlistGuid: staged.playlistGuid,
+        tracks: staged.indices,
+      });
       if (qRes.success) return true;
     }
   } catch {
@@ -208,10 +209,7 @@ export async function playTracksNext(tracks: Track[]): Promise<boolean> {
   }
 }
 
-export async function addTracksToPlaylist(
-  playlistGuid: string,
-  tracks: Track[],
-): Promise<boolean> {
+export async function addTracksToPlaylist(playlistGuid: string, tracks: Track[]): Promise<boolean> {
   if (!playlistGuid || !tracks.length || !fb.isAvailable()) return false;
   try {
     const res = await fb.playlist.addHandles(playlistGuid, tracks.map(trackToContextHandle));
@@ -389,19 +387,17 @@ export function invalidateAlbumExtraMetaPaths(paths: string[]): void {
   }
   // Album extra meta is cheap to re-evaluate lazily when opened; drop any cache entry whose tracks changed
   for (const [albumId, meta] of albumMetaCache.entries()) {
-    const metaKeys = [
-      ...Object.keys(meta.explicitByPath),
-      ...Object.keys(meta.bitDepthByPath),
-    ];
-    if (
-      metaKeys.some((k) => pathSet.has(k.split('|subsong:')[0].trim().toLowerCase()))
-    ) {
+    const metaKeys = [...Object.keys(meta.explicitByPath), ...Object.keys(meta.bitDepthByPath)];
+    if (metaKeys.some((k) => pathSet.has(k.split('|subsong:')[0].trim().toLowerCase()))) {
       albumMetaCache.delete(albumId);
     }
   }
 }
 
-export async function fetchAlbumExtraMeta(albumId: string, tracks: Track[]): Promise<AlbumExtraMeta> {
+export async function fetchAlbumExtraMeta(
+  albumId: string,
+  tracks: Track[],
+): Promise<AlbumExtraMeta> {
   const cached = albumMetaCache.get(albumId);
   if (cached) return cached;
 
@@ -548,9 +544,7 @@ export async function fetchAlbumExtraMeta(albumId: string, tracks: Track[]): Pro
   return promise;
 }
 
-export async function fetchTrackExplicit(
-  track: Pick<Track, 'path' | 'subsong'>,
-): Promise<boolean> {
+export async function fetchTrackExplicit(track: Pick<Track, 'path' | 'subsong'>): Promise<boolean> {
   if (!fb.isAvailable() || !track.path) return false;
   const key = trackKey(track);
   const cached = trackExplicitCache.get(key);

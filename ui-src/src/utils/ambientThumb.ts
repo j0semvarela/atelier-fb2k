@@ -27,6 +27,16 @@ export function clearAmbientThumbCache(): void {
   inFlightThumbs.clear();
 }
 
+export function invalidateAmbientThumb(urls: string | readonly string[]): void {
+  const list = typeof urls === 'string' ? [urls] : urls;
+  for (let i = 0; i < list.length; i++) {
+    const u = list[i];
+    if (!u) continue;
+    ambientThumbCache.delete(u);
+    inFlightThumbs.delete(u);
+  }
+}
+
 function storeThumb(src: string, info: AmbientThumbInfo): void {
   if (ambientThumbCache.has(src)) ambientThumbCache.delete(src);
   ambientThumbCache.set(src, info);
@@ -125,24 +135,27 @@ export function buildAmbientThumb(src: string): Promise<AmbientThumbInfo | null>
  * Returns synchronously on cache hit, and resolves asynchronously without blocking UI frames.
  */
 export function useAmbientThumbUrl(src: string | null | undefined): string | null {
-  const [thumbUrl, setThumbUrl] = useState<string | null>(
-    () => getCachedAmbientThumb(src)?.dataUrl ?? null,
+  const [entry, setEntry] = useState<{ src: string | null | undefined; dataUrl: string | null }>(
+    () => ({
+      src,
+      dataUrl: getCachedAmbientThumb(src)?.dataUrl ?? null,
+    }),
   );
 
   useEffect(() => {
     if (!src) {
-      setThumbUrl(null);
+      setEntry({ src: null, dataUrl: null });
       return;
     }
     const instant = getCachedAmbientThumb(src);
     if (instant) {
-      setThumbUrl(instant.dataUrl);
+      setEntry({ src, dataUrl: instant.dataUrl });
       return;
     }
     let active = true;
     void buildAmbientThumb(src).then((info) => {
       if (active && info) {
-        setThumbUrl(info.dataUrl);
+        setEntry({ src, dataUrl: info.dataUrl });
       }
     });
     return () => {
@@ -150,5 +163,8 @@ export function useAmbientThumbUrl(src: string | null | undefined): string | nul
     };
   }, [src]);
 
-  return thumbUrl;
+  if (!src) return null;
+  const syncHit = getCachedAmbientThumb(src);
+  if (syncHit) return syncHit.dataUrl;
+  return entry.src === src ? entry.dataUrl : null;
 }

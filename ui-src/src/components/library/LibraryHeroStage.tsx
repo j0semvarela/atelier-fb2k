@@ -142,16 +142,22 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
                     {heroQuality.isLossless && (
                       <LosslessWaveGlyph className="lib-hero-wave" width={17} height={11} />
                     )}
-                    {heroQuality.tier && <span className="lib-hero-q-tier">{heroQuality.tier}</span>}
+                    {heroQuality.tier && (
+                      <span className="lib-hero-q-tier">{heroQuality.tier}</span>
+                    )}
                     {heroQuality.tier && heroQuality.spec && (
                       <span className="lib-hero-dot">·</span>
                     )}
-                    {heroQuality.spec && <span className="lib-hero-q-spec">{heroQuality.spec}</span>}
+                    {heroQuality.spec && (
+                      <span className="lib-hero-q-spec">{heroQuality.spec}</span>
+                    )}
                   </span>
                 )}
                 <span className="lib-hero-tracks">
                   {heroAlbum.trackCount} {heroAlbum.trackCount === 1 ? 'track' : 'tracks'}
-                  {heroAlbum.totalDuration > 0 ? ` · ${formatTotalDuration(heroAlbum.totalDuration)}` : ''}
+                  {heroAlbum.totalDuration > 0
+                    ? ` · ${formatTotalDuration(heroAlbum.totalDuration)}`
+                    : ''}
                 </span>
               </div>
 
@@ -216,11 +222,7 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
               </div>
             </div>
 
-            <div
-              ref={recentRailRef}
-              className="lib-recent-rail"
-              onMouseLeave={onRailMouseLeave}
-            >
+            <div ref={recentRailRef} className="lib-recent-rail" onMouseLeave={onRailMouseLeave}>
               {recentAlbums.map((album) => (
                 <div key={`recent-${album.id}`} className="lib-recent-item">
                   <AlbumCard

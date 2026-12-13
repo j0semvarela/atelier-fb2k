@@ -1,4 +1,10 @@
-import type { Track, PlaylistInfo, ConfigOutputDevice, QueueItem, PlaybackOrder } from 'foo-webview-sdk';
+import type {
+  Track,
+  PlaylistInfo,
+  ConfigOutputDevice,
+  QueueItem,
+  PlaybackOrder,
+} from 'foo-webview-sdk';
 
 export type ViewTab = 'library' | 'playlists' | 'now-playing';
 
@@ -7,7 +13,8 @@ export type AlbumSortMode = 'album-asc' | 'artist-asc' | 'year-desc' | 'year-asc
 export type SidebarMode = 'artists' | 'albums' | 'genres' | 'audio';
 
 export interface SidebarFilter {
-  type: 'artist' | 'genre' | 'quality' | 'samplerate' | 'codec' | 'editions' | 'recent' | 'favorites';
+  type:
+    'artist' | 'genre' | 'quality' | 'samplerate' | 'codec' | 'editions' | 'recent' | 'favorites';
   value: string;
   label: string;
 }

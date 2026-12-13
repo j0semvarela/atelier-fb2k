@@ -1,0 +1,669 @@
+// @vitest-environment happy-dom
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createDeferred } from '@/__tests__/helpers/asyncTestUtils';
+import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
+import { makeTrack as makeBaseTrack } from '@/__tests__/helpers/testFixtures';
+
+vi.mock('foo-webview-sdk', async () => {
+  const { mockFbSdk } = await import('@/__tests__/helpers/mockFbSdk');
+  return { default: mockFbSdk };
+});
+
+const extractPaletteMock = vi.fn();
+const getCachedPaletteMock = vi.fn();
+
+vi.mock('@/utils/colorExtract', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/utils/colorExtract')>();
+  return {
+    ...actual,
+    extractPaletteFromUrl: (...args: unknown[]) => extractPaletteMock(...args),
+    getCachedPaletteForPath: (...args: unknown[]) => getCachedPaletteMock(...args),
+  };
+});
+
+import type { DynamicPalette, Track } from '@/types/models';
+import { DEFAULT_PALETTE } from '@/utils/colorExtract';
+import { artworkCache } from '@/services/artworkCache';
+import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
+import { playbackClock } from '@/services/playbackClock';
+import { usePlayback } from '@/hooks/usePlayback';
+
+function makeTrack(overrides: Partial<Track> = {}): Track {
+  return makeBaseTrack({
+    handle: 'C:\\Music\\RAM\\01 Give Life.flac',
+    path: 'C:\\Music\\RAM\\01 Give Life.flac',
+    absolutePath: 'C:\\Music\\RAM\\01 Give Life.flac',
+    title: 'Give Life Back to Music',
+    artist: 'Daft Punk',
+    artists: ['Daft Punk'],
+    album: 'Random Access Memories',
+    albumArtist: 'Daft Punk',
+    albumArtists: ['Daft Punk'],
+    genre: 'Electronic',
+    date: '2013',
+    duration: 274,
+    fileSize: 90_000_000,
+    bitrate: 2742,
+    sampleRate: 88200,
+    rating: 5,
+    ...overrides,
+  });
+}
+
+const WARM_PALETTE: DynamicPalette = {
+  ...DEFAULT_PALETTE,
+  accent: '#d4a35a',
+  canvasTop: '#2b2218',
+};
+
+async function flushMicrotasks(turns = 6): Promise<void> {
+  await act(async () => {
+    for (let i = 0; i < turns; i++) {
+      await Promise.resolve();
+    }
+  });
+}
+
+describe('usePlayback', () => {
+  const originalImage = globalThis.Image;
+
+  beforeEach(() => {
+    resetMockFbSdk(fbMock);
+    artworkCache.clear(false, false);
+    clearDiagLog();
+    playbackClock.sync({ position: 0, duration: 0, playing: false });
+    extractPaletteMock.mockReset().mockResolvedValue(WARM_PALETTE);
+    getCachedPaletteMock.mockReset().mockReturnValue(undefined);
+
+    class FakeImage {
+      crossOrigin = '';
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      private _src = '';
+      get src() {
+        return this._src;
+      }
+      set src(val: string) {
+        this._src = val;
+        queueMicrotask(() => {
+          this.onload?.();
+        });
+      }
+      decode(): Promise<void> {
+        return Promise.resolve();
+      }
+    }
+    vi.stubGlobal('Image', FakeImage);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.stubGlobal('Image', originalImage);
+    vi.restoreAllMocks();
+  });
+
+  it('hydrates playback, output devices, artwork, CSS palette variables, and playbackClock on mount', async () => {
+    const track = makeTrack();
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.player.getState.mockResolvedValue({ success: true, state: 'playing' });
+    fbMock.player.getCurrentTrack.mockResolvedValue({ success: true, found: true, track });
+    fbMock.player.getPosition.mockResolvedValue({ success: true, position: 42.5, duration: 274 });
+    fbMock.player.getVolume.mockResolvedValue({
+      success: true,
+      volume: 85,
+      volumeDb: -3.5,
+      isMuted: false,
+    });
+    fbMock.player.getOrder.mockResolvedValue({ success: true, orderName: 'repeat-playlist' });
+    fbMock.player.getStopAfterCurrent.mockResolvedValue({ success: true, enabled: true });
+    fbMock.titleformat.eval.mockResolvedValue({
+      success: true,
+      result: '24|lossless||2742|88200|FLAC',
+    });
+    fbMock.artwork.getFb2kUrlByPath.mockResolvedValue({
+      success: true,
+      available: true,
+      dataUrl: 'http://fb2k/art/ram.jpg',
+    });
+    fbMock.config.getOutputDevices.mockResolvedValue({
+      success: true,
+      devices: [{ outputId: 'wasapi', deviceId: 'dac-1', name: 'Topping E30 II', isCurrent: true }],
+    });
+    fbMock.config.getOutputConfig.mockResolvedValue({
+      success: true,
+      outputName: 'WASAPI (exclusive)',
+      deviceName: 'Topping E30 II',
+      bitDepth: 24,
+      bufferLength: 250,
+      useDither: false,
+      useFades: false,
+    });
+
+    const { result, unmount } = renderHook(() => usePlayback(0));
+
+    await waitFor(() => {
+      expect(result.current.palette.accent).toBe('#d4a35a');
+      expect(result.current.outputState.currentOutputModule).toBe('WASAPI (exclusive)');
+    });
+
+    expect(result.current.playback.state).toBe('playing');
+    expect(result.current.playback.track?.title).toBe('Give Life Back to Music');
+    expect(result.current.playback.volume).toBe(85);
+    expect(result.current.playback.volumeDb).toBe(-3.5);
+    expect(result.current.playback.order).toBe('repeat-playlist');
+    expect(result.current.playback.stopAfterCurrent).toBe(true);
+    expect(result.current.playback.tech?.bitDepth).toBe(24);
+    expect(result.current.coverUrl).toBe('http://fb2k/art/ram.jpg');
+    expect(document.documentElement.style.getPropertyValue('--accent')).toBe('#d4a35a');
+    expect(result.current.outputState.bitDepth).toBe(24);
+    expect(playbackClock.getSnapshot().duration).toBe(274);
+    expect(playbackClock.getSnapshot().position).toBeGreaterThanOrEqual(42.5);
+    expect(fbMock.listenerCount()).toBeGreaterThan(0);
+
+    unmount();
+    expect(fbMock.listenerCount()).toBe(0);
+  });
+
+  it('coalesces rapid volume drags, ignores delayed host echoes during drag, and adopts final host dB', async () => {
+    vi.useFakeTimers();
+    fbMock.isAvailable.mockReturnValue(true);
+
+    const { result, unmount } = renderHook(() => usePlayback(0));
+    await flushMicrotasks(4);
+
+    // Drag 40 -> 55 -> 72 while delayed host echoes (40, then 55) arrive mid-drag
+    act(() => {
+      void result.current.setVolume(40);
+      fbMock.emit('playback:volumeChanged', { volume: 40, volumeDb: -19.9, muted: false });
+      void result.current.setVolume(55);
+      void result.current.setVolume(72);
+      fbMock.emit('playback:volumeChanged', { volume: 55, volumeDb: -13.0, muted: false });
+    });
+
+    expect(result.current.playback.volume).toBe(72);
+    expect(result.current.playback.isMuted).toBe(false);
+    expect(fbMock.player.setVolume).not.toHaveBeenCalled();
+
+    // Flush coalesced 45ms timer -> single IPC send with 72
+    await act(async () => {
+      vi.advanceTimersByTime(50);
+    });
+    await flushMicrotasks(4);
+    expect(fbMock.player.setVolume).toHaveBeenCalledTimes(1);
+    expect(fbMock.player.setVolume).toHaveBeenCalledWith(72);
+
+    // Still inside settling hold window: stale 55 echo is ignored
+    act(() => {
+      fbMock.emit('playback:volumeChanged', { volume: 55, volumeDb: -13.0, muted: false });
+    });
+    expect(result.current.playback.volume).toBe(72);
+
+    // Matching host echo adopts exact host volumeDb (-6.8) and closes hold window
+    act(() => {
+      fbMock.emit('playback:volumeChanged', { volume: 72, volumeDb: -6.8, muted: false });
+    });
+    expect(result.current.playback.volume).toBe(72);
+    expect(result.current.playback.volumeDb).toBe(-6.8);
+
+    // Subsequent external host volume change updates UI immediately
+    act(() => {
+      fbMock.emit('playback:volumeChanged', { volume: 35, volumeDb: -22.5, muted: false });
+    });
+    expect(result.current.playback.volume).toBe(35);
+    expect(result.current.playback.volumeDb).toBe(-22.5);
+
+    // Queue a volume change then immediately lock Bit-Perfect volume
+    fbMock.player.setVolume.mockClear();
+    let lockOk = false;
+    await act(async () => {
+      void result.current.setVolume(30);
+      lockOk = await result.current.setBitPerfectVolume();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(100);
+    });
+
+    expect(lockOk).toBe(true);
+    expect(result.current.playback.volume).toBe(100);
+    expect(result.current.playback.volumeDb).toBe(0);
+    expect(fbMock.player.mute).toHaveBeenCalledWith(false);
+    expect(fbMock.player.setVolume).toHaveBeenCalledTimes(1);
+    expect(fbMock.player.setVolume).toHaveBeenCalledWith(100);
+
+    // Pending volume timer must not fire after unmount
+    fbMock.player.setVolume.mockClear();
+    act(() => {
+      void result.current.setVolume(60);
+    });
+    unmount();
+    await act(async () => {
+      vi.advanceTimersByTime(100);
+    });
+    expect(fbMock.player.setVolume).not.toHaveBeenCalled();
+  });
+
+  it('reconciles volume from host when setVolume or setBitPerfectVolume fails, without overwriting newer drags', async () => {
+    vi.useFakeTimers();
+    fbMock.isAvailable.mockReturnValue(true);
+
+    const { result } = renderHook(() => usePlayback(0));
+    await flushMicrotasks(4);
+
+    // 1) setVolume rejects -> reconciles with fb.player.getVolume()
+    fbMock.player.setVolume.mockRejectedValueOnce(new Error('Volume IPC failed'));
+    fbMock.player.getVolume.mockResolvedValueOnce({
+      success: true,
+      volume: 64,
+      volumeDb: -9.7,
+      isMuted: false,
+    });
+
+    act(() => {
+      void result.current.setVolume(25);
+    });
+    expect(result.current.playback.volume).toBe(25);
+
+    await act(async () => {
+      vi.advanceTimersByTime(50);
+    });
+    await flushMicrotasks(6);
+
+    expect(result.current.playback.volume).toBe(64);
+    expect(result.current.playback.volumeDb).toBe(-9.7);
+
+    // 2) Slow reconciliation from a failed setVolume must NOT overwrite a newer user drag
+    const slowReconcile = createDeferred<{
+      success: boolean;
+      volume: number;
+      volumeDb: number;
+      isMuted: boolean;
+    }>();
+    fbMock.player.setVolume.mockResolvedValueOnce({ success: false });
+    fbMock.player.getVolume.mockReturnValueOnce(slowReconcile.promise);
+
+    act(() => {
+      void result.current.setVolume(30);
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(50);
+    });
+    await flushMicrotasks(4);
+
+    // User drags to 88 before slowReconcile resolves
+    act(() => {
+      void result.current.setVolume(88);
+    });
+    expect(result.current.playback.volume).toBe(88);
+
+    slowReconcile.resolve({ success: true, volume: 64, volumeDb: -9.7, isMuted: false });
+    await flushMicrotasks(4);
+    expect(result.current.playback.volume).toBe(88);
+
+    // 3) setBitPerfectVolume returns false and reconciles when host rejects
+    fbMock.player.mute.mockResolvedValueOnce({ success: true });
+    fbMock.player.setVolume.mockRejectedValueOnce(new Error('DAC locked'));
+    fbMock.player.getVolume.mockResolvedValueOnce({
+      success: true,
+      volume: 74,
+      volumeDb: -6.5,
+      isMuted: false,
+    });
+
+    let ok = true;
+    await act(async () => {
+      ok = await result.current.setBitPerfectVolume();
+    });
+    expect(ok).toBe(false);
+    expect(result.current.playback.volume).toBe(74);
+    expect(result.current.playback.volumeDb).toBe(-6.5);
+  });
+
+  it('preserves coverUrl with zero artwork IPC when switching tracks within the same album', async () => {
+    const track1 = makeTrack({
+      path: 'C:\\Music\\RAM\\01 Give Life.flac',
+      absolutePath: 'C:\\Music\\RAM\\01 Give Life.flac',
+      title: 'Give Life Back to Music',
+    });
+    const track2 = makeTrack({
+      handle: 'C:\\Music\\RAM\\08 Get Lucky.flac',
+      path: 'C:\\Music\\RAM\\08 Get Lucky.flac',
+      absolutePath: 'C:\\Music\\RAM\\08 Get Lucky.flac',
+      title: 'Get Lucky',
+      trackNumber: 8,
+    });
+    const trackOtherAlbum = makeTrack({
+      handle: 'C:\\Music\\InRainbows\\01 15 Step.flac',
+      path: 'C:\\Music\\InRainbows\\01 15 Step.flac',
+      absolutePath: 'C:\\Music\\InRainbows\\01 15 Step.flac',
+      title: '15 Step',
+      album: 'In Rainbows',
+      artist: 'Radiohead',
+    });
+
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.player.getState.mockResolvedValue({ success: true, state: 'playing' });
+    fbMock.player.getCurrentTrack.mockResolvedValue({ success: true, found: true, track: track1 });
+    fbMock.artwork.getFb2kUrlByPath.mockResolvedValue({
+      success: true,
+      available: true,
+      dataUrl: 'http://fb2k/art/ram.jpg',
+    });
+
+    const { result } = renderHook(() => usePlayback(0));
+    await waitFor(() => {
+      expect(result.current.coverUrl).toBe('http://fb2k/art/ram.jpg');
+    });
+    expect(fbMock.artwork.getFb2kUrlByPath).toHaveBeenCalledTimes(1);
+
+    // Switch to another track in the exact same album & folder
+    fbMock.player.getCurrentTrack.mockResolvedValue({ success: true, found: true, track: track2 });
+    fbMock.titleformat.eval.mockResolvedValue({
+      success: true,
+      result: '24|lossless||2688|88200|FLAC',
+    });
+    act(() => {
+      fbMock.emit('playback:trackChanged');
+    });
+    await waitFor(() => {
+      expect(result.current.playback.track?.title).toBe('Get Lucky');
+      expect(result.current.playback.tech?.bitrate).toBe(2688);
+    });
+
+    expect(result.current.coverUrl).toBe('http://fb2k/art/ram.jpg');
+    expect(fbMock.artwork.getFb2kUrlByPath).toHaveBeenCalledTimes(1);
+
+    // Switch to a different album -> fetches new artwork
+    fbMock.player.getCurrentTrack.mockResolvedValue({
+      success: true,
+      found: true,
+      track: trackOtherAlbum,
+    });
+    fbMock.artwork.getFb2kUrlByPath.mockResolvedValue({
+      success: true,
+      available: true,
+      dataUrl: 'http://fb2k/art/in-rainbows.jpg',
+    });
+    act(() => {
+      fbMock.emit('playback:trackChanged');
+    });
+    await waitFor(() => {
+      expect(result.current.coverUrl).toBe('http://fb2k/art/in-rainbows.jpg');
+    });
+    expect(fbMock.artwork.getFb2kUrlByPath).toHaveBeenCalledTimes(2);
+  });
+
+  it('retains active coverUrl in artworkCache across clear() and releases it on unmount', async () => {
+    const track = makeTrack();
+    const retainSpy = vi.spyOn(artworkCache, 'retain');
+    const revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:retained-cover-1');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/webp' }),
+    } as Response);
+
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.player.getState.mockResolvedValue({ success: true, state: 'playing' });
+    fbMock.player.getCurrentTrack.mockResolvedValue({ success: true, found: true, track });
+    fbMock.artwork.getFb2kUrlByPathBatch.mockResolvedValue({
+      success: true,
+      artworks: [{ path: track.path, available: true, dataUrl: 'http://fb2k/art/ram.jpg' }],
+    });
+    fbMock.artwork.getFb2kUrlByPath.mockResolvedValue({ success: false, available: false });
+    fbMock.artwork.getCurrent.mockResolvedValue({ success: false, available: false });
+
+    // Seed blob URL in artworkCache session memCache
+    const seeded = await new Promise<string | null>((resolve) => {
+      artworkCache.request(track.path, resolve);
+    });
+    expect(seeded).toBe('blob:retained-cover-1');
+
+    const { result, unmount } = renderHook(() => usePlayback(0));
+    await waitFor(() => {
+      expect(result.current.coverUrl).toBe('blob:retained-cover-1');
+    });
+    expect(retainSpy).toHaveBeenCalledWith(track.path);
+
+    // Clearing cache while mounted must defer revoking the retained active blob URL
+    artworkCache.clear(false, false);
+    expect(revokeSpy).not.toHaveBeenCalledWith('blob:retained-cover-1');
+
+    // Unmounting releases retention and flushes deferred revocation
+    unmount();
+    expect(revokeSpy).toHaveBeenCalledWith('blob:retained-cover-1');
+  });
+
+  it('guards against out-of-order dynamicInfo, trackChanged, and orderChanged async races', async () => {
+    const track1 = makeTrack({ title: 'Track One' });
+    const track2 = makeTrack({
+      handle: 'C:\\Music\\Other\\02 Two.flac',
+      path: 'C:\\Music\\Other\\02 Two.flac',
+      absolutePath: 'C:\\Music\\Other\\02 Two.flac',
+      album: 'Other Album',
+      title: 'Track Two',
+    });
+
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.player.getState.mockResolvedValue({ success: true, state: 'playing' });
+    fbMock.player.getCurrentTrack.mockResolvedValue({ success: true, found: true, track: track1 });
+    fbMock.titleformat.eval.mockResolvedValue({
+      success: true,
+      result: '16|lossless||900|44100|FLAC',
+    });
+
+    const { result } = renderHook(() => usePlayback(0));
+    await waitFor(() => {
+      expect(result.current.playback.tech?.bitrate).toBe(900);
+    });
+
+    // 1) Out-of-order dynamicInfo: first eval resolves AFTER second eval
+    const dyn1 = createDeferred<{ success: boolean; result: string }>();
+    const dyn2 = createDeferred<{ success: boolean; result: string }>();
+    fbMock.titleformat.eval.mockReturnValueOnce(dyn1.promise).mockReturnValueOnce(dyn2.promise);
+
+    act(() => {
+      fbMock.emit('playback:dynamicInfo');
+      fbMock.emit('playback:dynamicInfo');
+    });
+
+    dyn2.resolve({ success: true, result: '24|lossless||3200|96000|FLAC' });
+    await waitFor(() => {
+      expect(result.current.playback.tech?.bitrate).toBe(3200);
+    });
+
+    dyn1.resolve({ success: true, result: '16|lossless||128|44100|MP3' });
+    await flushMicrotasks(4);
+    expect(result.current.playback.tech?.bitrate).toBe(3200);
+    expect(result.current.playback.tech?.codec).toBe('FLAC');
+
+    // 2) Out-of-order trackChanged: first getCurrentTrack resolves AFTER second
+    const tr1 = createDeferred<{ success: boolean; found: boolean; track: Track }>();
+    const tr2 = createDeferred<{ success: boolean; found: boolean; track: Track }>();
+    fbMock.player.getCurrentTrack.mockReturnValueOnce(tr1.promise).mockReturnValueOnce(tr2.promise);
+
+    act(() => {
+      fbMock.emit('playback:trackChanged');
+      fbMock.emit('playback:trackChanged');
+    });
+
+    tr2.resolve({ success: true, found: true, track: track2 });
+    await waitFor(() => {
+      expect(result.current.playback.track?.title).toBe('Track Two');
+    });
+
+    tr1.resolve({ success: true, found: true, track: track1 });
+    await flushMicrotasks(4);
+    expect(result.current.playback.track?.title).toBe('Track Two');
+
+    // 3) Out-of-order orderChanged: slow fallback getOrder() must not overwrite newer indexed event
+    const slowOrder = createDeferred<{ success: boolean; orderName: string }>();
+    fbMock.player.getOrder.mockReturnValueOnce(slowOrder.promise);
+
+    act(() => {
+      fbMock.emit('playback:orderChanged', {}); // triggers async getOrder()
+      fbMock.emit('playback:orderChanged', { orderIndex: 4 }); // 'shuffle-tracks'
+    });
+    expect(result.current.playback.order).toBe('shuffle-tracks');
+
+    slowOrder.resolve({ success: true, orderName: 'default' });
+    await flushMicrotasks(4);
+    expect(result.current.playback.order).toBe('shuffle-tracks');
+  });
+
+  it('handles IPC rejections and returns discriminated results for toggleStopAfterCurrent', async () => {
+    fbMock.isAvailable.mockReturnValue(true);
+
+    const { result } = renderHook(() => usePlayback(0));
+    await waitFor(() => {
+      expect(fbMock.player.getState).toHaveBeenCalledTimes(1);
+    });
+
+    // Discriminated toggleStopAfterCurrent cases: enabled=true, enabled=false, success=false, IPC rejection
+    fbMock.player.toggleStopAfterCurrent
+      .mockResolvedValueOnce({ success: true, enabled: true })
+      .mockResolvedValueOnce({ success: true, enabled: false })
+      .mockResolvedValueOnce({ success: false, enabled: false })
+      .mockRejectedValueOnce(new Error('IPC down'));
+
+    await act(async () => {
+      expect(await result.current.toggleStopAfterCurrent()).toEqual({ ok: true, enabled: true });
+      expect(await result.current.toggleStopAfterCurrent()).toEqual({ ok: true, enabled: false });
+      expect(await result.current.toggleStopAfterCurrent()).toEqual({ ok: false });
+      expect(await result.current.toggleStopAfterCurrent()).toEqual({ ok: false });
+    });
+
+    fbMock.player.toggle.mockRejectedValue(new Error('IPC down'));
+    fbMock.player.next.mockRejectedValue(new Error('IPC down'));
+    fbMock.player.prev.mockRejectedValue(new Error('IPC down'));
+    fbMock.player.stop.mockRejectedValue(new Error('IPC down'));
+    fbMock.player.seek.mockRejectedValue(new Error('IPC down'));
+    fbMock.player.toggleMute.mockRejectedValue(new Error('IPC down'));
+    fbMock.player.setOrder.mockRejectedValue(new Error('IPC down'));
+    fbMock.config.setOutputBuffer.mockRejectedValue(new Error('IPC down'));
+    fbMock.config.setOutputDevice.mockRejectedValue(new Error('IPC down'));
+    fbMock.player.getCurrentTrack.mockRejectedValue(new Error('IPC down'));
+    fbMock.player.getOrder.mockRejectedValue(new Error('IPC down'));
+
+    await act(async () => {
+      await result.current.togglePlayPause();
+      await result.current.nextTrack();
+      await result.current.prevTrack();
+      await result.current.stopPlayback();
+      await result.current.seekTo(12);
+      await result.current.toggleMute();
+      await result.current.toggleShuffle();
+      await result.current.cycleRepeat();
+      const orderOk = await result.current.setPlaybackOrder('random');
+      const bufOk = await result.current.setOutputBufferMs(500);
+      const devOk = await result.current.selectOutputDevice('out', 'dev');
+      expect(orderOk).toBe(false);
+      expect(bufOk).toBe(false);
+      expect(devOk).toBe(false);
+
+      fbMock.emit('playback:trackChanged');
+      fbMock.emit('playback:orderChanged', {});
+    });
+    await flushMicrotasks(4);
+
+    expect(playbackClock.getSnapshot().position).toBe(12);
+
+    const diag = getDiagEntries();
+    expect(diag.length).toBeGreaterThanOrEqual(10);
+    expect(diag.some((e) => e.scope === 'playback' && e.detail === 'IPC down')).toBe(true);
+  });
+
+  it('updates playbackClock on time/seeked events without mutating React playback snapshot', async () => {
+    fbMock.isAvailable.mockReturnValue(true);
+    const { result } = renderHook(() => usePlayback(0));
+    await waitFor(() => {
+      expect(fbMock.player.getState).toHaveBeenCalledTimes(1);
+    });
+
+    const beforePlaybackRef = result.current.playback;
+    act(() => {
+      fbMock.emit('playback:time', { position: 33.2 });
+      fbMock.emit('playback:seeked', { position: 50.0 });
+    });
+
+    expect(result.current.playback).toBe(beforePlaybackRef);
+    expect(playbackClock.getSnapshot().position).toBeCloseTo(50.0, 2);
+
+    act(() => {
+      fbMock.emit('playback:paused', { paused: true });
+      fbMock.emit('playback:volumeChanged', { volume: 65, volumeDb: -9.5, muted: false });
+      fbMock.emit('playback:stopAfterCurrentChanged', { enabled: true });
+    });
+
+    expect(result.current.playback.state).toBe('paused');
+    expect(result.current.playback.volume).toBe(65);
+    expect(result.current.playback.volumeDb).toBe(-9.5);
+    expect(result.current.playback.stopAfterCurrent).toBe(true);
+
+    act(() => {
+      fbMock.emit('playback:stateChanged', { state: 'playing', position: 10, duration: 200 });
+      fbMock.emit('playback:stopped');
+    });
+    expect(result.current.playback.state).toBe('stopped');
+    expect(result.current.playback.duration).toBe(200);
+  });
+
+  it('executes shuffle, repeat, order, stop-after-current, buffer, and output device actions cleanly', async () => {
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.config.getOutputConfig.mockResolvedValue({
+      success: true,
+      outputName: 'ASIO',
+      deviceName: 'Chord Mojo',
+      bitDepth: 32,
+      bufferLength: 500,
+      useDither: false,
+      useFades: false,
+    });
+
+    const { result } = renderHook(() => usePlayback(0));
+    await waitFor(() => {
+      expect(result.current.outputState.currentOutputModule).toBe('ASIO');
+    });
+
+    await act(async () => {
+      await result.current.toggleShuffle();
+    });
+    expect(result.current.playback.order).toBe('shuffle-tracks');
+
+    await act(async () => {
+      await result.current.toggleShuffle();
+    });
+    expect(result.current.playback.order).toBe('default');
+
+    await act(async () => {
+      await result.current.cycleRepeat();
+    });
+    expect(result.current.playback.order).toBe('repeat-playlist');
+
+    await act(async () => {
+      await result.current.cycleRepeat();
+    });
+    expect(result.current.playback.order).toBe('repeat-track');
+
+    await act(async () => {
+      await result.current.cycleRepeat();
+    });
+    expect(result.current.playback.order).toBe('default');
+
+    await act(async () => {
+      const okOrder = await result.current.setPlaybackOrder('shuffle-albums');
+      const resSac = await result.current.toggleStopAfterCurrent();
+      const okBuf = await result.current.setOutputBufferMs(500);
+      const okDev = await result.current.selectOutputDevice('asio', 'mojo');
+      expect(okOrder).toBe(true);
+      expect(resSac).toEqual({ ok: true, enabled: true });
+      expect(okBuf).toBe(true);
+      expect(okDev).toBe(true);
+    });
+
+    expect(result.current.playback.order).toBe('shuffle-albums');
+    expect(result.current.playback.stopAfterCurrent).toBe(true);
+    expect(result.current.outputState.bufferLength).toBe(500);
+    expect(result.current.outputState.currentOutputModule).toBe('ASIO');
+  });
+});

@@ -137,16 +137,14 @@ export const NowPlayingSidePanel: React.FC<NowPlayingSidePanelProps> = React.mem
     });
 
     return (
-      <aside className={`np-side-panel ${mode === 'lyrics' ? 'is-frameless-lyrics' : 'is-queue-panel'}`}>
+      <aside
+        className={`np-side-panel ${mode === 'lyrics' ? 'is-frameless-lyrics' : 'is-queue-panel'}`}
+      >
         {mode === 'queue' && (
           <div className="np-side-header">
             <span>Playing Next</span>
             {queueItems.length > 0 && (
-              <button
-                type="button"
-                className="np-text-btn"
-                onClick={() => void onClearQueue()}
-              >
+              <button type="button" className="np-text-btn" onClick={() => void onClearQueue()}>
                 <Trash2 size={12} />
                 <span>Clear ({queueItems.length})</span>
               </button>
@@ -166,7 +164,9 @@ export const NowPlayingSidePanel: React.FC<NowPlayingSidePanelProps> = React.mem
                     <div
                       key={`q-${item.queueIndex}-${item.path}`}
                       className="np-track-row is-queued"
-                      onDoubleClick={() => fb.isAvailable() && void fb.queue.playNow(item.queueIndex)}
+                      onDoubleClick={() =>
+                        fb.isAvailable() && void fb.queue.playNow(item.queueIndex)
+                      }
                       onContextMenu={(e) => {
                         e.preventDefault();
                         void showNativeContextMenu([item]);

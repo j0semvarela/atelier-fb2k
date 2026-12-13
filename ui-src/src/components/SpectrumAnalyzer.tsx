@@ -81,7 +81,7 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
       }));
     }, []);
 
-      // Reset all DSP meter state whenever the playing track changes
+    // Reset all DSP meter state whenever the playing track changes
     useEffect(() => {
       liveNyquistRef.current = Math.max(22050, (sampleRate || 44100) / 2);
       peakColsRef.current.fill(MIN_DB);
@@ -116,7 +116,8 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
           const bins = frame.channels === 'stereo' ? frame.left : frame.spectrum;
           if (!Array.isArray(bins) || bins.length === 0) return;
 
-          const sr = frame.sampleRate && frame.sampleRate > 0 ? frame.sampleRate : sampleRate || 44100;
+          const sr =
+            frame.sampleRate && frame.sampleRate > 0 ? frame.sampleRate : sampleRate || 44100;
           const fftSize = frame.fftSize && frame.fftSize > 0 ? frame.fftSize : 8192;
           const firstBin = frame.firstBin ?? 0;
           const nyquist = Math.max(22050, sr / 2);
@@ -295,9 +296,10 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
 
     const isHiResStream = stats.nyquist > 24500;
     const hasUltrasonic = isHiResStream && stats.ceilingHz > 22500;
-    const lufsGaugePct = Number.isFinite(stats.momentaryLufs) && stats.momentaryLufs > -68
-      ? clamp(((stats.momentaryLufs + 36) / 36) * 100, 0, 100)
-      : 0;
+    const lufsGaugePct =
+      Number.isFinite(stats.momentaryLufs) && stats.momentaryLufs > -68
+        ? clamp(((stats.momentaryLufs + 36) / 36) * 100, 0, 100)
+        : 0;
 
     return (
       <div className="spectrum-body">
@@ -354,10 +356,7 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
             className="dossier-gauge-track"
             title="Loudness scale: -36 to 0 LUFS (tick at -14 LUFS)"
           >
-            <div
-              className="dossier-gauge-fill"
-              style={{ width: `${lufsGaugePct}%` }}
-            />
+            <div className="dossier-gauge-fill" style={{ width: `${lufsGaugePct}%` }} />
             <span
               className="dossier-gauge-tick"
               style={{ left: `${((-14 + 36) / 36) * 100}%` }}

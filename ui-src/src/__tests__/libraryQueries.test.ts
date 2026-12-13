@@ -72,9 +72,27 @@ function makeAlbum(overrides: Partial<AlbumGroup>): AlbumGroup {
 describe('libraryQueries quality tiers & filtering', () => {
   const cdAlb = makeAlbum({ id: 'cd', bitDepth: 16, isLossless: true, isHiRes: false });
   const bit24Alb = makeAlbum({ id: 'b24', bitDepth: 24, isLossless: true, isHiRes: false });
-  const hiresAlb = makeAlbum({ id: 'hi', bitDepth: 24, maxSampleRate: 96000, isLossless: true, isHiRes: true });
-  const dsdAlb = makeAlbum({ id: 'dsd', codecSummary: 'DSD', isLossless: true, isHiRes: true, isDsd: true });
-  const lossyAlb = makeAlbum({ id: 'mp3', codecSummary: 'MP3', bitDepth: null, isLossless: false, isHiRes: false });
+  const hiresAlb = makeAlbum({
+    id: 'hi',
+    bitDepth: 24,
+    maxSampleRate: 96000,
+    isLossless: true,
+    isHiRes: true,
+  });
+  const dsdAlb = makeAlbum({
+    id: 'dsd',
+    codecSummary: 'DSD',
+    isLossless: true,
+    isHiRes: true,
+    isDsd: true,
+  });
+  const lossyAlb = makeAlbum({
+    id: 'mp3',
+    codecSummary: 'MP3',
+    bitDepth: null,
+    isLossless: false,
+    isHiRes: false,
+  });
 
   it('classifies mutually-exclusive quality tiers accurately', () => {
     expect(getAlbumQualityTier(cdAlb)).toBe('16bit');
@@ -101,15 +119,12 @@ describe('libraryQueries quality tiers & filtering', () => {
       ['t3', 'a'],
       ['t4', 'c'],
     ]);
-    expect(orderRecentAlbums(['t1', 't2', 't3', 't4'], trackToAlbumId, albumById).map((x) => x.id)).toEqual([
-      'b24',
-      'cd',
-      'hi',
-    ]);
-    expect(orderRecentAlbums(['t1', 't2', 't3', 't4'], trackToAlbumId, albumById, 2).map((x) => x.id)).toEqual([
-      'b24',
-      'cd',
-    ]);
+    expect(
+      orderRecentAlbums(['t1', 't2', 't3', 't4'], trackToAlbumId, albumById).map((x) => x.id),
+    ).toEqual(['b24', 'cd', 'hi']);
+    expect(
+      orderRecentAlbums(['t1', 't2', 't3', 't4'], trackToAlbumId, albumById, 2).map((x) => x.id),
+    ).toEqual(['b24', 'cd']);
   });
 
   it('filters favorites, artist, and multi-token search accurately', () => {
@@ -131,10 +146,18 @@ describe('libraryQueries quality tiers & filtering', () => {
     });
     const unrated = makeAlbum({ id: 'unrated', tracks: [makeTrack({ rating: 0 })] });
 
-    const favRes = applySidebarFilter([fav4, unrated, fav5], { type: 'favorites', value: 'favorites', label: 'Favorites' }, []);
+    const favRes = applySidebarFilter(
+      [fav4, unrated, fav5],
+      { type: 'favorites', value: 'favorites', label: 'Favorites' },
+      [],
+    );
     expect(favRes.map((a) => a.id)).toEqual(['fav5', 'fav4']);
 
-    const artistRes = applySidebarFilter([fav4, unrated, fav5], { type: 'artist', value: 'miles davis', label: 'Miles Davis' }, []);
+    const artistRes = applySidebarFilter(
+      [fav4, unrated, fav5],
+      { type: 'artist', value: 'miles davis', label: 'Miles Davis' },
+      [],
+    );
     expect(artistRes.map((a) => a.id)).toEqual(['fav5', 'fav4']);
 
     expect(searchAlbums([fav4, fav5], 'miles 1959').map((a) => a.id)).toEqual(['fav4']);
@@ -143,11 +166,18 @@ describe('libraryQueries quality tiers & filtering', () => {
   it('indexes and searches tracks with result cap', () => {
     const tracks = [
       makeTrack({ path: '1.flac', title: 'So What', artist: 'Miles Davis', album: 'Kind of Blue' }),
-      makeTrack({ path: '2.flac', title: 'Blue in Green', artist: 'Miles Davis', album: 'Kind of Blue' }),
+      makeTrack({
+        path: '2.flac',
+        title: 'Blue in Green',
+        artist: 'Miles Davis',
+        album: 'Kind of Blue',
+      }),
       makeTrack({ path: '3.flac', title: '15 Step', artist: 'Radiohead', album: 'In Rainbows' }),
     ];
     const index = buildTrackSearchIndex(tracks);
-    expect(searchTracks(tracks, index, 'miles green').map((t) => t.title)).toEqual(['Blue in Green']);
+    expect(searchTracks(tracks, index, 'miles green').map((t) => t.title)).toEqual([
+      'Blue in Green',
+    ]);
     expect(searchTracks(tracks, index, 'miles', 1)).toHaveLength(1);
   });
 

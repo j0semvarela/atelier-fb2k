@@ -125,7 +125,11 @@ export const MiniPlayerView: React.FC = () => {
         className="mini-icon-btn"
         onMouseDown={(e) => e.preventDefault()}
         onClick={toggleMode}
-        title={mode === 'horizontal' ? 'Switch to Square Cover Mode' : 'Switch to Compact Horizontal Mode'}
+        title={
+          mode === 'horizontal'
+            ? 'Switch to Square Cover Mode'
+            : 'Switch to Compact Horizontal Mode'
+        }
         aria-label="Toggle Mini Player layout"
       >
         {mode === 'horizontal' ? (
@@ -271,14 +275,7 @@ export const MiniPlayerView: React.FC = () => {
       onWheel={handleWheelVolume}
     >
       {/* Real blurred album artwork backdrop matching Now Playing */}
-      {coverUrl && (
-        <img
-          src={coverUrl}
-          alt=""
-          aria-hidden="true"
-          className="mini-bg-art"
-        />
-      )}
+      {coverUrl && <img src={coverUrl} alt="" aria-hidden="true" className="mini-bg-art" />}
       <div className="mini-bg-scrim" aria-hidden="true" />
 
       <div className="mini-horiz-inner">

@@ -113,7 +113,9 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.52);
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .modal-close-btn:hover {
@@ -197,7 +199,10 @@
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    border-color 0.14s ease;
 }
 
 .floating-seg-opt:hover:not(:disabled) {
@@ -227,7 +232,9 @@
   background: #222229;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 0.16s ease, border-color 0.16s ease;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease;
 }
 
 .floating-switch:hover:not(:disabled) {
@@ -250,7 +257,9 @@
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.72);
   transform: translateX(0);
-  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.16s ease;
+  transition:
+    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.16s ease;
 }
 
 .floating-switch.is-checked .floating-switch-thumb {
@@ -308,7 +317,9 @@
   background: var(--surface-control-track);
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.14s ease, border-color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease;
 }
 
 .theme-card:hover {
@@ -466,7 +477,9 @@
 .settings-tool-chevron {
   color: rgba(255, 255, 255, 0.3);
   flex-shrink: 0;
-  transition: transform 0.14s ease, color 0.14s ease;
+  transition:
+    transform 0.14s ease,
+    color 0.14s ease;
 }
 
 .settings-tool-row:hover:not(:disabled) .settings-tool-chevron {
@@ -604,7 +617,9 @@
   color: #ffffff;
   font-size: 12.5px;
   outline: none;
-  transition: border-color 0.14s ease, background-color 0.14s ease;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease;
 }
 
 .metadata-input.is-dirty {
@@ -650,7 +665,9 @@
   color: rgba(255, 255, 255, 0.52);
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .metadata-copy-btn:hover {
@@ -697,7 +714,9 @@
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
-  transition: background-color 0.14s ease, opacity 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    opacity 0.14s ease;
 }
 
 .btn-primary-sm:hover:not(:disabled) {
@@ -723,7 +742,10 @@
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    border-color 0.14s ease;
 }
 
 .btn-secondary-sm:hover {
@@ -746,7 +768,9 @@
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .btn-ghost-sm:hover {

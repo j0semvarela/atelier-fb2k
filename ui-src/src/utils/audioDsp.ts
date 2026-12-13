@@ -9,8 +9,22 @@
  * - Pink-noise-calibrated 5-band Tonal Balance (exact fractional-bin power integration per octave)
  */
 
-export const AUDIT_FFT_SIZE = 4096;
+export type AuditFftSize = 4096 | 8192 | 16384;
+
+export const AUDIT_FFT_SIZE: AuditFftSize = 4096;
 export const AUDIT_HALF_FFT = AUDIT_FFT_SIZE >> 1;
+
+export interface AuditFftPlan {
+  readonly size: AuditFftSize;
+  readonly halfSize: number;
+  readonly window: Float64Array;
+  readonly magScale: number;
+  readonly magScaleSq: number;
+  readonly enbw: number;
+  readonly bitRev: Uint16Array;
+  readonly cosTable: Float64Array;
+  readonly sinTable: Float64Array;
+}
 
 export interface DrBlock {
   rmsSq: number;
@@ -52,46 +66,67 @@ export interface TonalBandMetric {
   norm: number;
 }
 
+export interface BiquadCoeffs {
+  b0: number;
+  b1: number;
+  b2: number;
+  a1: number;
+  a2: number;
+}
+
+export interface EbuR128LoudnessResult {
+  /** Gated ITU-R BS.1770-4 / EBU R128 Integrated Loudness in LUFS, or null below -70 LUFS gate */
+  integratedLufs: number | null;
+  /** EBU Tech 3342 Loudness Range (LRA) in LU (10th–95th percentile of gated 3 s blocks), or null if < 2 blocks */
+  loudnessRangeLu: number | null;
+  /** Number of 400 ms blocks above the -70 LUFS absolute gate */
+  momentaryBlocksUsed: number;
+  /** Number of 3 s Short-Term blocks above the -70 LUFS absolute gate */
+  shortTermBlocksUsed: number;
+}
+
 // ============================================================================
-// 1. 4-Term Minimum Blackman-Harris Window & Radix-2 FFT
+// 1. Adaptive 4-Term Minimum Blackman-Harris Plans & Radix-2 / Dual-Real FFT
 // ============================================================================
 
-export const blackmanHarrisWindow = new Float64Array(AUDIT_FFT_SIZE);
-let windowSum = 0;
-let windowSqSum = 0;
+/**
+ * Selects an FFT window length that keeps spectral resolution near ~10–12 Hz/bin
+ * across CD (44.1/48 kHz -> 4096), 88.2/96 kHz (-> 8192), and 176.4–384 kHz (-> 16384).
+ */
+export function chooseAuditFftSize(sampleRate: number): AuditFftSize {
+  if (sampleRate > 96000) return 16384;
+  if (sampleRate > 48000) return 8192;
+  return 4096;
+}
 
-{
+const fftPlanCache = new Map<AuditFftSize, AuditFftPlan>();
+
+function buildAuditFftPlan(size: AuditFftSize): AuditFftPlan {
+  const halfSize = size >> 1;
+  const window = new Float64Array(size);
+  let windowSum = 0;
+  let windowSqSum = 0;
+
   // Harris (1978) 4-term minimum Blackman-Harris periodic (DFT-even) window (-92 dB peak sidelobe)
   const a0 = 0.35875;
   const a1 = 0.48829;
   const a2 = 0.14128;
   const a3 = 0.01168;
-  const denom = AUDIT_FFT_SIZE;
-  for (let i = 0; i < AUDIT_FFT_SIZE; i++) {
-    const t = (2 * Math.PI * i) / denom;
+  for (let i = 0; i < size; i++) {
+    const t = (2 * Math.PI * i) / size;
     const w = a0 - a1 * Math.cos(t) + a2 * Math.cos(2 * t) - a3 * Math.cos(3 * t);
-    blackmanHarrisWindow[i] = w;
+    window[i] = w;
     windowSum += w;
     windowSqSum += w * w;
   }
-}
 
-/**
- * Coherent magnitude normalization factor: multiplies one-sided FFT bin magnitude
- * so a 0 dBFS full-scale sine wave maps to exactly 1.0 (0.0 dBFS).
- */
-export const AUDIT_FFT_MAG_SCALE = 2 / windowSum;
+  const magScale = 2 / windowSum;
+  const magScaleSq = magScale * magScale;
+  const enbw = (size * windowSqSum) / (windowSum * windowSum);
 
-/**
- * Equivalent Noise Bandwidth (ENBW) in FFT bins for the 4-term Blackman-Harris window (~2.0044).
- * Exact Parseval band RMS power: sum(meanMagSq[b]) / (2 * AUDIT_WINDOW_ENBW).
- */
-export const AUDIT_WINDOW_ENBW = (AUDIT_FFT_SIZE * windowSqSum) / (windowSum * windowSum);
-
-const bitRev = new Uint16Array(AUDIT_FFT_SIZE);
-{
-  const bits = Math.log2(AUDIT_FFT_SIZE);
-  for (let i = 0; i < AUDIT_FFT_SIZE; i++) {
+  const bitRev = new Uint16Array(size);
+  const bits = Math.log2(size);
+  for (let i = 0; i < size; i++) {
     let x = i;
     let r = 0;
     for (let b = 0; b < bits; b++) {
@@ -100,22 +135,66 @@ const bitRev = new Uint16Array(AUDIT_FFT_SIZE);
     }
     bitRev[i] = r;
   }
+
+  const cosTable = new Float64Array(halfSize);
+  const sinTable = new Float64Array(halfSize);
+  for (let i = 0; i < halfSize; i++) {
+    const angle = (-2 * Math.PI * i) / size;
+    cosTable[i] = Math.cos(angle);
+    sinTable[i] = Math.sin(angle);
+  }
+
+  return {
+    size,
+    halfSize,
+    window,
+    magScale,
+    magScaleSq,
+    enbw,
+    bitRev,
+    cosTable,
+    sinTable,
+  };
 }
 
-const cosTable = new Float64Array(AUDIT_HALF_FFT);
-const sinTable = new Float64Array(AUDIT_HALF_FFT);
-for (let i = 0; i < AUDIT_HALF_FFT; i++) {
-  const angle = (-2 * Math.PI * i) / AUDIT_FFT_SIZE;
-  cosTable[i] = Math.cos(angle);
-  sinTable[i] = Math.sin(angle);
+/** Returns a lazily cached FFT plan (window, twiddle factors, bit-reversal table) for `size`. */
+export function getAuditFftPlan(size: AuditFftSize): AuditFftPlan {
+  let plan = fftPlanCache.get(size);
+  if (!plan) {
+    plan = buildAuditFftPlan(size);
+    fftPlanCache.set(size, plan);
+  }
+  return plan;
 }
 
-/** In-place radix-2 Cooley-Tukey FFT on pre-allocated `AUDIT_FFT_SIZE` Float64/Float32 buffers. */
+const DEFAULT_FFT_PLAN = getAuditFftPlan(AUDIT_FFT_SIZE);
+
+export const blackmanHarrisWindow = DEFAULT_FFT_PLAN.window;
+
+/**
+ * Coherent magnitude normalization factor: multiplies one-sided FFT bin magnitude
+ * so a 0 dBFS full-scale sine wave maps to exactly 1.0 (0.0 dBFS).
+ */
+export const AUDIT_FFT_MAG_SCALE = DEFAULT_FFT_PLAN.magScale;
+
+/**
+ * Equivalent Noise Bandwidth (ENBW) in FFT bins for the 4-term Blackman-Harris window (~2.0044).
+ * Exact Parseval band RMS power: sum(meanMagSq[b]) / (2 * AUDIT_WINDOW_ENBW).
+ */
+export const AUDIT_WINDOW_ENBW = DEFAULT_FFT_PLAN.enbw;
+
+/** In-place radix-2 Cooley-Tukey FFT on pre-allocated `Float64Array`/`Float32Array` buffers. */
 export function fftInPlace(
   re: Float64Array | Float32Array,
   im: Float64Array | Float32Array,
+  plan?: AuditFftPlan,
 ): void {
-  for (let i = 0; i < AUDIT_FFT_SIZE; i++) {
+  const activePlan =
+    plan ??
+    (re.length === AUDIT_FFT_SIZE ? DEFAULT_FFT_PLAN : getAuditFftPlan(re.length as AuditFftSize));
+  const { size: n, bitRev, cosTable, sinTable } = activePlan;
+
+  for (let i = 0; i < n; i++) {
     const j = bitRev[i];
     if (j > i) {
       const tr = re[i];
@@ -127,10 +206,10 @@ export function fftInPlace(
     }
   }
 
-  for (let size = 2; size <= AUDIT_FFT_SIZE; size <<= 1) {
+  for (let size = 2; size <= n; size <<= 1) {
     const half = size >> 1;
-    const step = AUDIT_FFT_SIZE / size;
-    for (let i = 0; i < AUDIT_FFT_SIZE; i += size) {
+    const step = n / size;
+    for (let i = 0; i < n; i += size) {
       let tableIdx = 0;
       for (let j = i; j < i + half; j++) {
         const k = j + half;
@@ -145,6 +224,57 @@ export function fftInPlace(
         tableIdx += step;
       }
     }
+  }
+}
+
+/**
+ * Computes stereo one-sided mean `(P_L + P_R) / 2` and peak `max(P_L, P_R)` bin power spectra
+ * in a SINGLE complex FFT by packing windowed real channels into `z[n] = L[n] + j·R[n]`
+ * and separating them via exact Hermitian symmetry (halving stereo FFT CPU cost).
+ */
+export function computeStereoRealFftPower(
+  left: Float32Array,
+  right: Float32Array,
+  offset: number,
+  plan: AuditFftPlan,
+  re: Float64Array,
+  im: Float64Array,
+  outMeanPwr: Float64Array,
+  outPeakPwr: Float64Array,
+): void {
+  const { size, halfSize, window, magScaleSq } = plan;
+
+  for (let i = 0; i < size; i++) {
+    const w = window[i];
+    re[i] = left[offset + i] * w;
+    im[i] = right[offset + i] * w;
+  }
+
+  fftInPlace(re, im, plan);
+
+  // DC bin (b = 0): purely real parts X_L[0] = Re(Z[0]), X_R[0] = Im(Z[0])
+  const pL0 = re[0] * re[0] * magScaleSq;
+  const pR0 = im[0] * im[0] * magScaleSq;
+  outMeanPwr[0] = 0.5 * (pL0 + pR0);
+  outPeakPwr[0] = pL0 > pR0 ? pL0 : pR0;
+
+  // Bins 1..N/2-1: Hermitian separation X_L = 0.5*(Z[b] + Z*[N-b]), X_R = (Z[b] - Z*[N-b]) / 2j
+  for (let b = 1; b < halfSize; b++) {
+    const m = size - b;
+    const zrb = re[b];
+    const zib = im[b];
+    const zrm = re[m];
+    const zim = im[m];
+
+    const reL = 0.5 * (zrb + zrm);
+    const imL = 0.5 * (zib - zim);
+    const reR = 0.5 * (zib + zim);
+    const imR = 0.5 * (zrm - zrb);
+
+    const pL = (reL * reL + imL * imL) * magScaleSq;
+    const pR = (reR * reR + imR * imR) * magScaleSq;
+    outMeanPwr[b] = 0.5 * (pL + pR);
+    outPeakPwr[b] = pL > pR ? pL : pR;
   }
 }
 
@@ -180,7 +310,8 @@ function buildSincPhaseKernel(fracOffset: number, beta = 7.0): Float32Array {
     const n = k - (TP_HALF - 1) - fracOffset;
     const sinc = Math.abs(n) < 1e-9 ? 1 : Math.sin(Math.PI * n) / (Math.PI * n);
     const u = n / halfSpan;
-    const win = Math.abs(u) <= 1 ? besselI0(beta * Math.sqrt(Math.max(0, 1 - u * u))) * invI0Beta : 0;
+    const win =
+      Math.abs(u) <= 1 ? besselI0(beta * Math.sqrt(Math.max(0, 1 - u * u))) * invI0Beta : 0;
     const tap = sinc * win;
     kernel[k] = tap;
     sum += tap;
@@ -645,7 +776,13 @@ export function computeTonalBalance(
     { label: 'Sub', range: '20–60 Hz', lo: 20, hi: 60, targetDb: STUDIO_TONAL_TARGET_DB[0] },
     { label: 'Bass', range: '60–250 Hz', lo: 60, hi: 250, targetDb: STUDIO_TONAL_TARGET_DB[1] },
     { label: 'Mid', range: '250–2 kHz', lo: 250, hi: 2000, targetDb: STUDIO_TONAL_TARGET_DB[2] },
-    { label: 'Presence', range: '2–8 kHz', lo: 2000, hi: 8000, targetDb: STUDIO_TONAL_TARGET_DB[3] },
+    {
+      label: 'Presence',
+      range: '2–8 kHz',
+      lo: 2000,
+      hi: 8000,
+      targetDb: STUDIO_TONAL_TARGET_DB[3],
+    },
     {
       label: 'Air',
       range: '8–20 kHz',
@@ -670,9 +807,7 @@ export function computeTonalBalance(
   // Anchor neutral center on active bands so deep brickwall silence in Air doesn't skew lower bands
   const active = raw.filter((r) => r.refAdjustedDb > -108);
   const meanAdjDb =
-    active.length > 0
-      ? active.reduce((acc, r) => acc + r.refAdjustedDb, 0) / active.length
-      : -60;
+    active.length > 0 ? active.reduce((acc, r) => acc + r.refAdjustedDb, 0) / active.length : -60;
 
   return raw.map((r) => {
     const tiltDb = r.refAdjustedDb > -115 ? r.refAdjustedDb - meanAdjDb : -24;
@@ -685,4 +820,276 @@ export function computeTonalBalance(
       norm,
     };
   });
+}
+
+// ============================================================================
+// 6. ITU-R BS.1770-4 / EBU R128 K-Weighting, Integrated LUFS & Loudness Range
+// ============================================================================
+
+/** Direct Form II Transposed biquad filter shared by live and offline EBU R128 meters. */
+export class BiquadFilter {
+  private z1 = 0;
+  private z2 = 0;
+  private b0 = 1;
+  private b1 = 0;
+  private b2 = 0;
+  private a1 = 0;
+  private a2 = 0;
+
+  setCoeffs(c: BiquadCoeffs): void {
+    this.b0 = c.b0;
+    this.b1 = c.b1;
+    this.b2 = c.b2;
+    this.a1 = c.a1;
+    this.a2 = c.a2;
+  }
+
+  reset(): void {
+    this.z1 = 0;
+    this.z2 = 0;
+  }
+
+  process(x: number): number {
+    const y = this.b0 * x + this.z1;
+    this.z1 = this.b1 * x - this.a1 * y + this.z2;
+    this.z2 = this.b2 * x - this.a2 * y;
+    return y;
+  }
+}
+
+/**
+ * Exact analytical ITU-R BS.1770-4 K-weighting stage 1 (acoustic high-shelf)
+ * and stage 2 (RLB high-pass) coefficients for any sample rate (22.05 kHz .. 768 kHz).
+ */
+export function computeKWeightingCoeffs(fs: number): {
+  shelf: BiquadCoeffs;
+  highpass: BiquadCoeffs;
+} {
+  const safeFs = Math.max(22050, fs || 48000);
+
+  // Stage 1: +4 dB high-shelf above ~1682 Hz
+  const f0Shelf = 1681.974450955533;
+  const gDb = 3.999843853973347;
+  const qShelf = 0.7071752369554196;
+  const k1 = Math.tan((Math.PI * f0Shelf) / safeFs);
+  const vh = Math.pow(10, gDb / 20);
+  const vb = Math.pow(vh, 0.4996667741545416);
+  const a01 = 1 + k1 / qShelf + k1 * k1;
+  const shelf: BiquadCoeffs = {
+    b0: (vh + (vb * k1) / qShelf + k1 * k1) / a01,
+    b1: (2 * (k1 * k1 - vh)) / a01,
+    b2: (vh - (vb * k1) / qShelf + k1 * k1) / a01,
+    a1: (2 * (k1 * k1 - 1)) / a01,
+    a2: (1 - k1 / qShelf + k1 * k1) / a01,
+  };
+
+  // Stage 2: RLB high-pass (~38.14 Hz)
+  const f0Hp = 38.13547087602444;
+  const qHp = 0.5003270373238773;
+  const k2 = Math.tan((Math.PI * f0Hp) / safeFs);
+  const a02 = 1 + k2 / qHp + k2 * k2;
+  const highpass: BiquadCoeffs = {
+    b0: 1 / a02,
+    b1: -2 / a02,
+    b2: 1 / a02,
+    a1: (2 * (k2 * k2 - 1)) / a02,
+    a2: (1 - k2 / qHp + k2 * k2) / a02,
+  };
+
+  return { shelf, highpass };
+}
+
+/** ITU-R BS.1770-4 channel weighting factors (WAV/FLAC order: L, R, C, LFE, Ls, Rs, ...). */
+export function bs1770ChannelWeight(channelIndex: number, totalChannels: number): number {
+  if (totalChannels <= 3) return 1.0;
+  if (totalChannels === 4) return channelIndex < 2 ? 1.0 : 1.41;
+  if (totalChannels === 5) return channelIndex < 3 ? 1.0 : 1.41;
+  // 5.1 / 7.1+: L(0), R(1), C(2) = 1.0; LFE(3) = 0.0 (excluded); surrounds(4+) = 1.41
+  if (channelIndex < 3) return 1.0;
+  if (channelIndex === 3) return 0.0;
+  return 1.41;
+}
+
+const EBU_HOP_SEC = 0.1; // 100 ms hop (75% overlap for 400 ms momentary blocks)
+const EBU_MOMENTARY_HOPS = 4; // 400 ms
+const EBU_SHORT_TERM_HOPS = 30; // 3.0 s
+// Linear weighted-mean-square threshold corresponding to -70.0 LUFS: 10^((-70 + 0.691) / 10)
+const EBU_ABS_GATE_Z = Math.pow(10, (-70 + 0.691) / 10);
+
+function sortedPercentile(sorted: number[], p: number): number {
+  const n = sorted.length;
+  if (n === 0) return 0;
+  const pos = p * (n - 1);
+  const lo = Math.floor(pos);
+  const hi = Math.min(n - 1, Math.ceil(pos));
+  if (lo === hi) return sorted[lo];
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+
+/**
+ * Streaming ITU-R BS.1770-4 / EBU R128 Integrated Loudness (LUFS) & EBU Tech 3342
+ * Loudness Range (LRA) accumulator. Supports seamless multi-chunk streaming in Full Track
+ * mode and clean segment resets (`breakContiguity()`) between sampled Quick passages.
+ */
+export class EbuR128LoudnessStream {
+  private readonly hopSamples: number;
+  private readonly shelves: BiquadFilter[];
+  private readonly highpasses: BiquadFilter[];
+  private readonly weights: Float64Array;
+  private readonly hopRing = new Float64Array(EBU_SHORT_TERM_HOPS);
+  private readonly momentaryBlocks: number[] = [];
+  private readonly shortTermBlocks: number[] = [];
+
+  private hopCursor = 0;
+  private segmentHops = 0;
+  private curHopEnergy = 0;
+  private curHopSamples = 0;
+
+  constructor(sampleRate: number, channelCount: number) {
+    const safeSr = Math.max(8000, Math.round(sampleRate || 48000));
+    const safeCh = Math.max(1, channelCount || 1);
+    this.hopSamples = Math.max(1, Math.round(safeSr * EBU_HOP_SEC));
+    const { shelf, highpass } = computeKWeightingCoeffs(safeSr);
+
+    this.shelves = [];
+    this.highpasses = [];
+    this.weights = new Float64Array(safeCh);
+
+    for (let c = 0; c < safeCh; c++) {
+      const s = new BiquadFilter();
+      s.setCoeffs(shelf);
+      const h = new BiquadFilter();
+      h.setCoeffs(highpass);
+      this.shelves.push(s);
+      this.highpasses.push(h);
+      this.weights[c] = bs1770ChannelWeight(c, safeCh);
+    }
+  }
+
+  /** Resets filter delay lines and hop ring between non-contiguous sampled passages. */
+  breakContiguity(): void {
+    for (let c = 0; c < this.shelves.length; c++) {
+      this.shelves[c].reset();
+      this.highpasses[c].reset();
+    }
+    this.hopRing.fill(0);
+    this.hopCursor = 0;
+    this.segmentHops = 0;
+    this.curHopEnergy = 0;
+    this.curHopSamples = 0;
+  }
+
+  private commitHop(): void {
+    const hopZ = this.curHopEnergy / this.curHopSamples;
+    this.hopRing[this.hopCursor] = hopZ;
+    this.hopCursor = (this.hopCursor + 1) % EBU_SHORT_TERM_HOPS;
+    this.segmentHops++;
+    this.curHopEnergy = 0;
+    this.curHopSamples = 0;
+
+    if (this.segmentHops >= EBU_MOMENTARY_HOPS) {
+      let sum400 = 0;
+      for (let k = 0; k < EBU_MOMENTARY_HOPS; k++) {
+        const idx = (this.hopCursor - 1 - k + EBU_SHORT_TERM_HOPS) % EBU_SHORT_TERM_HOPS;
+        sum400 += this.hopRing[idx];
+      }
+      const z400 = sum400 / EBU_MOMENTARY_HOPS;
+      if (z400 > EBU_ABS_GATE_Z) {
+        this.momentaryBlocks.push(z400);
+      }
+    }
+
+    if (this.segmentHops >= EBU_SHORT_TERM_HOPS) {
+      let sum3000 = 0;
+      for (let k = 0; k < EBU_SHORT_TERM_HOPS; k++) {
+        sum3000 += this.hopRing[k];
+      }
+      const z3000 = sum3000 / EBU_SHORT_TERM_HOPS;
+      if (z3000 > EBU_ABS_GATE_Z) {
+        this.shortTermBlocks.push(z3000);
+      }
+    }
+  }
+
+  push(channels: readonly Float32Array[]): void {
+    const activeCh = Math.min(channels.length, this.weights.length);
+    if (activeCh === 0) return;
+    const frames = channels[0].length;
+    if (frames === 0) return;
+
+    for (let i = 0; i < frames; i++) {
+      let sampleEnergy = 0;
+      for (let c = 0; c < activeCh; c++) {
+        const w = this.weights[c];
+        if (w <= 0) continue;
+        const y = this.highpasses[c].process(this.shelves[c].process(channels[c][i]));
+        sampleEnergy += w * y * y;
+      }
+      this.curHopEnergy += sampleEnergy;
+      this.curHopSamples++;
+      if (this.curHopSamples >= this.hopSamples) {
+        this.commitHop();
+      }
+    }
+  }
+
+  finish(): EbuR128LoudnessResult {
+    const mCount = this.momentaryBlocks.length;
+    let integratedLufs: number | null = null;
+
+    if (mCount > 0) {
+      let absSum = 0;
+      for (let i = 0; i < mCount; i++) absSum += this.momentaryBlocks[i];
+      const absMean = absSum / mCount;
+      // BS.1770-4 relative gate: -10 LU below absolute-gated mean (10^(-10/10) = 0.1)
+      const relThresh = absMean * 0.1;
+
+      let gatedSum = 0;
+      let gatedCount = 0;
+      for (let i = 0; i < mCount; i++) {
+        const z = this.momentaryBlocks[i];
+        if (z > relThresh) {
+          gatedSum += z;
+          gatedCount++;
+        }
+      }
+      const finalMean = gatedCount > 0 ? gatedSum / gatedCount : absMean;
+      if (finalMean > 1e-12) {
+        integratedLufs = -0.691 + 10 * Math.log10(finalMean);
+      }
+    }
+
+    const sCount = this.shortTermBlocks.length;
+    let loudnessRangeLu: number | null = null;
+
+    if (sCount >= 2) {
+      let stSum = 0;
+      for (let i = 0; i < sCount; i++) stSum += this.shortTermBlocks[i];
+      const stMean = stSum / sCount;
+      // EBU Tech 3342 relative gate: -20 LU below absolute-gated mean (10^(-20/10) = 0.01)
+      const stRelThresh = stMean * 0.01;
+
+      const gatedSt: number[] = [];
+      for (let i = 0; i < sCount; i++) {
+        const z = this.shortTermBlocks[i];
+        if (z > stRelThresh) gatedSt.push(z);
+      }
+
+      if (gatedSt.length >= 2) {
+        gatedSt.sort((a, b) => a - b);
+        const p10 = sortedPercentile(gatedSt, 0.1);
+        const p95 = sortedPercentile(gatedSt, 0.95);
+        loudnessRangeLu = p10 > 1e-12 && p95 >= p10 ? 10 * Math.log10(p95 / p10) : 0;
+      } else {
+        loudnessRangeLu = 0;
+      }
+    }
+
+    return {
+      integratedLufs,
+      loudnessRangeLu,
+      momentaryBlocksUsed: mCount,
+      shortTermBlocksUsed: sCount,
+    };
+  }
 }

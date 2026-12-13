@@ -12,26 +12,72 @@ interface CoverArtProps {
   iconSize?: number;
 }
 
+interface CommittedFrame {
+  url: string;
+  path?: string;
+  cacheVersion: number;
+}
+
 export const CoverArt: React.FC<CoverArtProps> = React.memo(
   ({ path, src, cacheVersion = 0, alt, className = '', iconSize = 32 }) => {
-    const fetchedUrl = useArtwork(src === undefined ? path : undefined, cacheVersion);
+    const activePath = src === undefined ? path : undefined;
+    const fetchedUrl = useArtwork(activePath, cacheVersion);
     const url = src !== undefined ? src : fetchedUrl;
     const alreadyDecoded = artworkCache.isDecoded(url);
-    const [committedUrl, setCommittedUrl] = useState<string | null>(() =>
-      alreadyDecoded && url ? url : null,
+    const [committed, setCommitted] = useState<CommittedFrame | null>(() =>
+      alreadyDecoded && url ? { url, path: activePath, cacheVersion } : null,
     );
+    const [failedUrl, setFailedUrl] = useState<string | null>(null);
 
-    // Sync immediately when switching to an already-decoded URL, or clear when artwork is explicitly absent
+    // Retry failed URLs and drop stale committed frames whenever caches are refreshed/cleared
     useEffect(() => {
-      if (url && artworkCache.isDecoded(url)) {
-        setCommittedUrl((prev) => (prev === url ? prev : url));
-      } else if (src === null || (!path && !url)) {
-        setCommittedUrl(null);
-      }
-    }, [url, src, path]);
+      setFailedUrl(null);
+      setCommitted((prev) => (prev && prev.cacheVersion !== cacheVersion ? null : prev));
+    }, [cacheVersion]);
 
-    const isCurrentReady = Boolean(url && (alreadyDecoded || committedUrl === url));
-    const hasPreviousFrame = Boolean(committedUrl && committedUrl !== url && url);
+    // Sync immediately when switching to an already-decoded URL, reset failed state on URL change,
+    // or clear frame when artwork is explicitly absent
+    useEffect(() => {
+      if (failedUrl !== null && url !== failedUrl) {
+        setFailedUrl(null);
+      }
+      if (url && artworkCache.isDecoded(url) && failedUrl !== url) {
+        setCommitted((prev) =>
+          prev && prev.url === url && prev.path === activePath && prev.cacheVersion === cacheVersion
+            ? prev
+            : { url, path: activePath, cacheVersion },
+        );
+      } else if (src === null || (!path && !url)) {
+        setCommitted(null);
+        setFailedUrl(null);
+      }
+    }, [url, src, path, activePath, cacheVersion, failedUrl]);
+
+    const committedUrl =
+      committed && committed.cacheVersion === cacheVersion ? committed.url : null;
+
+    // Keep previous album's path retained while .cover-art-prev is mounted during crossfade
+    const retainedPrevPath =
+      activePath !== undefined &&
+      committed &&
+      committed.cacheVersion === cacheVersion &&
+      committed.path &&
+      committed.path !== activePath
+        ? committed.path
+        : undefined;
+
+    useEffect(() => {
+      if (!retainedPrevPath) return;
+      return artworkCache.retain(retainedPrevPath);
+    }, [retainedPrevPath]);
+
+    const isCurrentFailed = Boolean(url && failedUrl === url);
+    const isCurrentReady = Boolean(
+      url && !isCurrentFailed && (alreadyDecoded || committedUrl === url),
+    );
+    const hasPreviousFrame = Boolean(
+      committedUrl && committedUrl !== url && url && !isCurrentFailed,
+    );
     const isBlobLike = Boolean(url && (url.startsWith('blob:') || url.startsWith('data:')));
     const showFallback = !isCurrentReady && !hasPreviousFrame;
 
@@ -50,10 +96,11 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(
             crossOrigin="anonymous"
             decoding="sync"
             draggable={false}
+            onError={() => setCommitted(null)}
             className="cover-art-img cover-art-prev is-loaded no-fade"
           />
         )}
-        {url && (
+        {url && !isCurrentFailed && (
           <img
             src={url}
             alt={alt}
@@ -63,10 +110,12 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(
             draggable={false}
             onLoad={() => {
               artworkCache.markDecoded(url);
-              setCommittedUrl(url);
+              setFailedUrl((prev) => (prev === url ? null : prev));
+              setCommitted({ url, path: activePath, cacheVersion });
             }}
             onError={() => {
-              if (committedUrl === url) setCommittedUrl(null);
+              setFailedUrl(url);
+              setCommitted(null);
             }}
             className={`cover-art-img ${isCurrentReady ? 'is-loaded' : ''} ${alreadyDecoded || hasPreviousFrame ? 'no-fade' : ''}`}
           />

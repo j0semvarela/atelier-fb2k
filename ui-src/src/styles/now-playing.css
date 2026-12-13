@@ -140,18 +140,30 @@
 }
 
 @keyframes orbFloatA {
-  0% { transform: translate3d(0, 0, 0) scale(1); }
-  100% { transform: translate3d(5%, 7%, 0) scale(1.1); }
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(5%, 7%, 0) scale(1.1);
+  }
 }
 
 @keyframes orbFloatB {
-  0% { transform: translate3d(0, 0, 0) scale(1.05); }
-  100% { transform: translate3d(-6%, -5%, 0) scale(0.95); }
+  0% {
+    transform: translate3d(0, 0, 0) scale(1.05);
+  }
+  100% {
+    transform: translate3d(-6%, -5%, 0) scale(0.95);
+  }
 }
 
 @keyframes orbFloatC {
-  0% { transform: translate3d(-4%, 4%, 0) scale(0.96); }
-  100% { transform: translate3d(4%, -4%, 0) scale(1.08); }
+  0% {
+    transform: translate3d(-4%, 4%, 0) scale(0.96);
+  }
+  100% {
+    transform: translate3d(4%, -4%, 0) scale(1.08);
+  }
 }
 
 .np-content {
@@ -287,7 +299,9 @@
   filter: blur(44px) saturate(1.85) brightness(0.95);
   opacity: 0.34;
   transform: scale(0.94);
-  transition: opacity 0.65s ease, transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    opacity 0.65s ease,
+    transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .np-cover-glow.is-playing {
@@ -309,7 +323,9 @@
   height: min(390px, 44vh, 34vw);
   border-radius: 18px;
   transform: scale(0.955);
-  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.5s ease;
+  transition:
+    transform 0.6s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.5s ease;
   box-shadow:
     0 30px 76px rgba(0, 0, 0, 0.56),
     0 6px 20px rgba(0, 0, 0, 0.32);
@@ -534,7 +550,10 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.44);
   cursor: pointer;
-  transition: color 0.14s ease, background-color 0.14s ease, opacity 0.24s ease;
+  transition:
+    color 0.14s ease,
+    background-color 0.14s ease,
+    opacity 0.24s ease;
 }
 
 .np-trans-sub:hover {
@@ -557,7 +576,10 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.86);
   cursor: pointer;
-  transition: transform 0.13s ease, color 0.14s ease, opacity 0.13s ease;
+  transition:
+    transform 0.13s ease,
+    color 0.14s ease,
+    opacity 0.13s ease;
 }
 
 .np-trans-main {
@@ -605,7 +627,9 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.42);
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 /* Zen Idle Mode: gently soften secondary chrome after inactivity so artwork dominates */

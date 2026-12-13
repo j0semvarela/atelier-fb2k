@@ -110,8 +110,7 @@ export function drawSpectrogram(
   const plotW = Math.max(60, w - padLeft - padRight);
   const plotH = Math.max(60, h - padTop - padBottom);
 
-  const freqToY = (hz: number) =>
-    padTop + (1 - auditFreqToNorm(hz, nyquist, freqScale)) * plotH;
+  const freqToY = (hz: number) => padTop + (1 - auditFreqToNorm(hz, nyquist, freqScale)) * plotH;
 
   // 1. Render cached high-resolution spectrogram bitmap
   const bitmap = getSpectrogramBitmap(report, freqScale, palette);
@@ -372,9 +371,7 @@ export function drawSpectrogram(
       Math.min(padTop + plotH - boxH - 6, preferAbove ? hy - boxH - 10 : hy + 12),
     );
     const finalX =
-      hx + 12 + boxW > padLeft + plotW - 6
-        ? Math.max(padLeft + 6, hx - boxW - 12)
-        : boxX;
+      hx + 12 + boxW > padLeft + plotW - 6 ? Math.max(padLeft + 6, hx - boxW - 12) : boxX;
 
     ctx.fillStyle = 'rgba(10, 11, 15, 0.92)';
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';

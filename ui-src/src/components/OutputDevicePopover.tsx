@@ -76,15 +76,9 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
     );
     const isExclusiveOut = isExclusiveBackend(activeBackend);
 
-    const groups = useMemo(
-      () => groupOutputDevices(outputState.devices),
-      [outputState.devices],
-    );
+    const groups = useMemo(() => groupOutputDevices(outputState.devices), [outputState.devices]);
 
-    const telemetry = useMemo(
-      () => formatOutputTelemetry(outputState),
-      [outputState],
-    );
+    const telemetry = useMemo(() => formatOutputTelemetry(outputState), [outputState]);
 
     const triggerRefresh = useCallback(async () => {
       if (refreshing) return;
@@ -103,11 +97,7 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
 
     useDismissable(open, popoverRef, () => setOpen(false));
 
-    const handleDevicePick = async (
-      outputId: string,
-      deviceId: string,
-      displayName: string,
-    ) => {
+    const handleDevicePick = async (outputId: string, deviceId: string, displayName: string) => {
       if (switchingOutput) return;
       setSwitchingOutput(true);
       setOpen(false);
@@ -240,9 +230,7 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
                           <span className="output-device-copy">
                             <span className="output-device-primary">{item.primaryLabel}</span>
                             {item.secondaryLabel && (
-                              <span className="output-device-secondary">
-                                {item.secondaryLabel}
-                              </span>
+                              <span className="output-device-secondary">{item.secondaryLabel}</span>
                             )}
                           </span>
                           <span className="output-device-tail">

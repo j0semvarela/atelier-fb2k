@@ -22,7 +22,12 @@
   z-index: 0;
   overflow: hidden;
   contain: strict;
-  -webkit-mask-image: linear-gradient(180deg, #000000 0%, rgba(0, 0, 0, 0.78) 54%, transparent 100%);
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    #000000 0%,
+    rgba(0, 0, 0, 0.78) 54%,
+    transparent 100%
+  );
   mask-image: linear-gradient(180deg, #000000 0%, rgba(0, 0, 0, 0.78) 54%, transparent 100%);
 }
 
@@ -50,7 +55,12 @@
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(ellipse 72% 80% at 24% 34%, rgba(6, 6, 10, 0.2) 0%, rgba(6, 6, 10, 0.62) 76%, rgba(6, 6, 10, 0.82) 100%),
+    radial-gradient(
+      ellipse 72% 80% at 24% 34%,
+      rgba(6, 6, 10, 0.2) 0%,
+      rgba(6, 6, 10, 0.62) 76%,
+      rgba(6, 6, 10, 0.82) 100%
+    ),
     linear-gradient(180deg, rgba(6, 6, 10, 0.16) 0%, rgba(8, 8, 12, 0.58) 100%);
 }
 
@@ -114,7 +124,9 @@
   white-space: nowrap;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .pl-tab-pill:hover {
@@ -165,7 +177,9 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.54);
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .pl-tool-btn:hover,
@@ -214,7 +228,9 @@
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .pl-preset-chip:hover {
@@ -232,7 +248,9 @@
   color: #ffffff;
   font-size: 12.5px;
   outline: none;
-  transition: border-color 0.14s ease, background-color 0.14s ease;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease;
 }
 
 .pl-matte-input:focus {
@@ -448,7 +466,9 @@
   font-weight: 700;
   cursor: pointer;
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32);
-  transition: transform 0.14s ease, opacity 0.14s ease;
+  transition:
+    transform 0.14s ease,
+    opacity 0.14s ease;
 }
 
 .pl-play-pill:hover {
@@ -471,7 +491,10 @@
   background: rgba(255, 255, 255, 0.085);
   color: rgba(255, 255, 255, 0.86);
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease, transform 0.13s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    transform 0.13s ease;
 }
 
 .pl-action-circle:hover,
@@ -520,7 +543,9 @@
   font-weight: 500;
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .pl-menu-item:hover {
@@ -689,7 +714,9 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.54);
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .pl-row-controls button:hover:not(:disabled) {

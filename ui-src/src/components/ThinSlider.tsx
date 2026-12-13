@@ -13,16 +13,7 @@ interface ThinSliderProps {
 }
 
 export const ThinSlider: React.FC<ThinSliderProps> = React.memo(
-  ({
-    min,
-    max,
-    value,
-    onChange,
-    ariaLabel,
-    className = '',
-    variant = 'default',
-    step = 1,
-  }) => {
+  ({ min, max, value, onChange, ariaLabel, className = '', variant = 'default', step = 1 }) => {
     const trackRef = useRef<HTMLDivElement>(null);
     const [dragging, setDragging] = useState(false);
 

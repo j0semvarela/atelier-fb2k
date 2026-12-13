@@ -54,7 +54,11 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
             {error.message || 'An unexpected rendering failure occurred.'}
           </p>
           <div className="error-boundary-actions">
-            <button type="button" className="error-boundary-btn is-primary" onClick={this.handleReset}>
+            <button
+              type="button"
+              className="error-boundary-btn is-primary"
+              onClick={this.handleReset}
+            >
               <RefreshCw size={13} />
               <span>Retry</span>
             </button>

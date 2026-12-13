@@ -25,12 +25,12 @@ export function useArtwork(path: string | undefined, cacheVersion = 0): string |
       return;
     }
 
-    artworkCache.retain(path);
+    const release = artworkCache.retain(path);
     const hit = artworkCache.getCached(path);
     if (hit !== undefined) {
       setEntry({ path, cacheVersion, url: hit });
       return () => {
-        artworkCache.release(path);
+        release();
       };
     }
 
@@ -44,7 +44,7 @@ export function useArtwork(path: string | undefined, cacheVersion = 0): string |
     return () => {
       active = false;
       cancel();
-      artworkCache.release(path);
+      release();
     };
   }, [path, cacheVersion]);
 

@@ -84,7 +84,11 @@ function rgbToHex(r: number, g: number, b: number): string {
   return (
     '#' +
     [r, g, b]
-      .map((x) => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, '0'))
+      .map((x) =>
+        Math.max(0, Math.min(255, Math.round(x)))
+          .toString(16)
+          .padStart(2, '0'),
+      )
       .join('')
   );
 }
@@ -165,7 +169,10 @@ export async function extractPaletteFromUrl(
         ctx.drawImage(img, 0, 0, size, size);
         const { data } = ctx.getImageData(0, 0, size, size);
 
-        const hueBins = new Map<number, { rSum: number; gSum: number; bSum: number; weight: number }>();
+        const hueBins = new Map<
+          number,
+          { rSum: number; gSum: number; bSum: number; weight: number }
+        >();
         let totalWeight = 0;
 
         for (let y = 0; y < size; y++) {
@@ -281,9 +288,21 @@ export async function extractPaletteFromUrl(
           isNeutral ? 0.92 : Math.min(0.78, accentL + 0.08),
         );
 
-        const [g1r, g1g, g1b] = hslToRgb(primary.h, isNeutral ? 0.05 : Math.min(0.8, canvasSat * 1.15), 0.34);
-        const [g2r, g2g, g2b] = hslToRgb(secondary.h, isNeutral ? 0.04 : Math.min(0.72, Math.max(0.14, secondary.s)), 0.28);
-        const [g3r, g3g, g3b] = hslToRgb(tertiary.h, isNeutral ? 0.03 : Math.min(0.65, Math.max(0.12, tertiary.s)), 0.24);
+        const [g1r, g1g, g1b] = hslToRgb(
+          primary.h,
+          isNeutral ? 0.05 : Math.min(0.8, canvasSat * 1.15),
+          0.34,
+        );
+        const [g2r, g2g, g2b] = hslToRgb(
+          secondary.h,
+          isNeutral ? 0.04 : Math.min(0.72, Math.max(0.14, secondary.s)),
+          0.28,
+        );
+        const [g3r, g3g, g3b] = hslToRgb(
+          tertiary.h,
+          isNeutral ? 0.03 : Math.min(0.65, Math.max(0.12, tertiary.s)),
+          0.24,
+        );
 
         finish({
           accent: rgbToHex(ar, ag, ab),

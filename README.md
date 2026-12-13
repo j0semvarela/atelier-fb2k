@@ -88,7 +88,7 @@ combining editorial typography, artwork-calibrated dark atmosphere, and off-main
     <td width="50%" align="center">
       <img src="./docs/screenshots/audit-frequency-response.png" alt="Atelier — Forensic Spectral Audit (Frequency Response)" />
       <br/>
-      <sub><strong>Frequency Response &amp; Mastering Dossier</strong> — 4096-pt Blackman-Harris FFT, True Peak, TT-DR &amp; Effective Bit Depth</sub>
+      <sub><strong>Frequency Response &amp; Mastering Dossier</strong> — Adaptive 4096/8192/16384-pt Blackman-Harris FFT, ITU-R BS.1770-4 LUFS/LRA, True Peak, TT-DR &amp; Effective Bit Depth</sub>
     </td>
     <td width="50%" align="center">
       <img src="./docs/screenshots/audit-thermal-spectrogram.png" alt="Atelier — Forensic Spectral Audit (Thermal Spectrogram)" />
@@ -105,7 +105,7 @@ combining editorial typography, artwork-calibrated dark atmosphere, and off-main
 - **Editorial Library & 3D Showcase** — Full-bleed *Rediscover / Now Playing* hero, *Recently Added* cinema shelf, virtualized album grid scaling smoothly across thousands of albums, CSS-driven *Pure Art* hover spotlight, 3-tier zero-flicker HiDPI artwork pipeline with cached `96×96` GPU ambient textures, and a 3D perspective *Showcase* view with drag scrubbing and A–Z jumping.
 - **Dark-Cinema Now Playing** — Luminance-calibrated blurred artwork backdrop with micro-grain, frameless synced `.lrc` lyrics (embedded tags, sidecar files, and optional [LRCLIB](https://lrclib.net) lookup), virtualized *Playing Next* queue, Zen idle mode, and full-resolution artwork/booklet lightbox.
 - **Docked Audio Console (Signal Path, Engine & Spectrum)** — Persistent side console across all views backed by deduplicated host snapshot polling (zero IPC storms during volume drags or playback-order switches), 8-stage signal chain telemetry (*Source → Core/DSD → ReplayGain → DSP → Volume → Bit-Depth → Transport → Output Endpoint*), live 60 fps stereo `L/R` meter, 1-click *Restore Bit-Perfect* lock, live ReplayGain/DSP/buffer/output switching, and Bezier FFT spectrum with EBU R128 LUFS, True Peak, and Crest Factor.
-- **Forensic Spectral Audit Lab** — Off-main-thread **Web Worker** PCM auditor (`Float64Array` 4096-pt periodic 4-term Blackman-Harris FFT with `< -90 dB` sidelobes, overlap-save ITU-R BS.1770-4 4× polyphase FIR True Peak, continuous AES17 TT-DR blocks, Effective Bit Depth detection distinguishing active 24-bit PCM from 16/20-bit zero-padded containers, brickwall/upsampling/DSD noise-shaping & hardware-tone classification, studio-calibrated 5-band Tonal Balance, `Quick (5 Passages)` with honest `~DR · Est.` vs. exact `Full Track` scan modes, `Lin / Log` scales, `Silver / Thermal` spectrograms, and 1-click `1600×900` PNG dossier export).
+- **Forensic Spectral Audit Lab** — Double-buffered host-decode + off-main-thread **Web Worker** PCM auditor (adaptive `4096 / 8192 / 16384-pt` `Float64Array` periodic 4-term Blackman-Harris FFT with `< -90 dB` sidelobes and single-pass `L + jR` Hermitian stereo FFT, overlap-save ITU-R BS.1770-4 4× polyphase FIR True Peak, ITU-R BS.1770-4 / EBU R128 Integrated LUFS & EBU Tech 3342 Loudness Range (LRA), continuous AES17 TT-DR blocks, Effective Bit Depth detection distinguishing active 24-bit PCM from 16/20-bit zero-padded containers, brickwall/upsampling/DSD noise-shaping & hardware-tone classification, studio-calibrated 5-band Tonal Balance, `Quick (5 Passages)` with honest `~DR / ~LUFS · Est.` vs. exact `Full Track` scan modes, `Lin / Log` scales, `Silver / Thermal` spectrograms, and 1-click `1600×900` PNG dossier export).
 - **Dual-Mode Floating Mini-Player** — DPI-aware *Cinema Pill* and square *Album Jewel* popup modes (`Ctrl+Shift+M`).
 - **Unified Playlists & Album Detail** — 2×2 mosaic covers, smart autoplaylists, track reordering, inline metadata/tag editor, recoverable view Error Boundaries, and native foobar2000 context menus (Convert, Properties, File Operations).
 
@@ -172,9 +172,13 @@ powershell -ExecutionPolicy Bypass -File .\Install.ps1
 ```powershell
 # Install dependencies & run strict QA gates
 npm --prefix ui-src install
+npm --prefix ui-src run format:check
 npm --prefix ui-src run lint
 npm --prefix ui-src run typecheck
 npm --prefix ui-src run test:coverage
+
+# Launch local Vite dev server (loads built-in DEMO_TRACKS offline — no foobar2000 required)
+npm --prefix ui-src run dev
 
 # Build to ./ui-src/dist (or auto-deploy if ./foobar2000-portable/profile exists)
 powershell -ExecutionPolicy Bypass -File .\Build_UI.ps1
@@ -194,7 +198,7 @@ ui-src/
     services/         # SDK actions, audio engine, signal path snapshot, playback clock, preferences, IndexedDB cache
     styles/           # Feature-scoped stylesheets bundled via app.css (base, sidebar, library, now-playing, modals)
     utils/            # Pure DSP primitives, forensic audit core & Web Worker, GPU ambient thumb cache, Canvas 2D & PNG export
-    __tests__/        # Vitest unit & mocked-SDK integration suites with per-file coverage thresholds
+    __tests__/        # Vitest + Testing Library (RTL, jest-dom, user-event) suites covering pure DSP, hooks, Hook↔UI integration & critical components with per-file V8 coverage thresholds
 Build_UI.ps1          # Local dev / CI build helper
 Install.ps1           # Hardened 1-command installer for standard & portable foobar2000
 ```

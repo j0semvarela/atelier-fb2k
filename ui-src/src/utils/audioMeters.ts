@@ -8,82 +8,7 @@
  * Zero per-sample heap allocations so 60fps metering adds <0.3ms CPU per frame.
  */
 
-interface BiquadCoeffs {
-  b0: number;
-  b1: number;
-  b2: number;
-  a1: number;
-  a2: number;
-}
-
-class BiquadFilter {
-  private z1 = 0;
-  private z2 = 0;
-  private b0 = 1;
-  private b1 = 0;
-  private b2 = 0;
-  private a1 = 0;
-  private a2 = 0;
-
-  setCoeffs(c: BiquadCoeffs): void {
-    this.b0 = c.b0;
-    this.b1 = c.b1;
-    this.b2 = c.b2;
-    this.a1 = c.a1;
-    this.a2 = c.a2;
-  }
-
-  reset(): void {
-    this.z1 = 0;
-    this.z2 = 0;
-  }
-
-  process(x: number): number {
-    const y = this.b0 * x + this.z1;
-    this.z1 = this.b1 * x - this.a1 * y + this.z2;
-    this.z2 = this.b2 * x - this.a2 * y;
-    return y;
-  }
-}
-
-/**
- * Exact analytical ITU-R BS.1770-4 K-weighting stage 1 (acoustic high-shelf)
- * and stage 2 (RLB high-pass) coefficients for any sample rate (32 kHz .. 768 kHz).
- */
-function computeKWeightingCoeffs(fs: number): { shelf: BiquadCoeffs; highpass: BiquadCoeffs } {
-  const safeFs = Math.max(22050, fs || 48000);
-
-  // Stage 1: +4 dB high-shelf above ~1682 Hz
-  const f0Shelf = 1681.974450955533;
-  const gDb = 3.999843853973347;
-  const qShelf = 0.7071752369554196;
-  const k1 = Math.tan((Math.PI * f0Shelf) / safeFs);
-  const vh = Math.pow(10, gDb / 20);
-  const vb = Math.pow(vh, 0.4996667741545416);
-  const a01 = 1 + k1 / qShelf + k1 * k1;
-  const shelf: BiquadCoeffs = {
-    b0: (vh + (vb * k1) / qShelf + k1 * k1) / a01,
-    b1: (2 * (k1 * k1 - vh)) / a01,
-    b2: (vh - (vb * k1) / qShelf + k1 * k1) / a01,
-    a1: (2 * (k1 * k1 - 1)) / a01,
-    a2: (1 - k1 / qShelf + k1 * k1) / a01,
-  };
-
-  // Stage 2: RLB high-pass (~38.14 Hz)
-  const f0Hp = 38.13547087602444;
-  const qHp = 0.5003270373238773;
-  const k2 = Math.tan((Math.PI * f0Hp) / safeFs);
-  const a02 = 1 + k2 / qHp + k2 * k2;
-  const highpass: BiquadCoeffs = {
-    b0: 1 / a02,
-    b1: -2 / a02,
-    b2: 1 / a02,
-    a1: (2 * (k2 * k2 - 1)) / a02,
-    a2: (1 - k2 / qHp + k2 * k2) / a02,
-  };
-
-  return { shelf, highpass };
-}
+import { BiquadFilter, computeKWeightingCoeffs } from '@/utils/audioDsp';
 
 // 4-phase x 12-tap windowed-sinc polyphase FIR bank for 4x True Peak oversampling (BS.1770-4)
 const TP_TAPS = 12;
@@ -393,9 +318,7 @@ export class StudioAudioMeters {
   getSnapshot(): StudioMeterSnapshot {
     const livePeak = Math.max(this.lTruePeakDb, this.rTruePeakDb);
     const crestDb =
-      this.shortTermLufs > -65 && livePeak > -65
-        ? Math.max(0, livePeak - this.shortTermLufs)
-        : 0;
+      this.shortTermLufs > -65 && livePeak > -65 ? Math.max(0, livePeak - this.shortTermLufs) : 0;
     return {
       lPeakDb: this.lPeakDb,
       rPeakDb: this.rPeakDb,

@@ -39,7 +39,9 @@ class PlaybackClockStore {
     }
     const elapsed = (performance.now() - this.anchorTs) / 1000;
     const pos =
-      this.duration > 0 ? Math.min(this.duration, this.anchorPos + elapsed) : this.anchorPos + elapsed;
+      this.duration > 0
+        ? Math.min(this.duration, this.anchorPos + elapsed)
+        : this.anchorPos + elapsed;
     return { position: pos, duration: this.duration };
   }
 
@@ -49,7 +51,9 @@ class PlaybackClockStore {
     if (opts.position === undefined && this.playing) {
       const elapsed = (now - this.anchorTs) / 1000;
       this.anchorPos =
-        this.duration > 0 ? Math.min(this.duration, this.anchorPos + elapsed) : this.anchorPos + elapsed;
+        this.duration > 0
+          ? Math.min(this.duration, this.anchorPos + elapsed)
+          : this.anchorPos + elapsed;
     }
     if (typeof opts.position === 'number' && Number.isFinite(opts.position)) {
       this.anchorPos = Math.max(0, opts.position);

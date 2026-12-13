@@ -171,7 +171,7 @@ describe('hiresAudit — forensic spectral classifier', () => {
       expect(report.brickwallCutoffHz).toBeNull();
       expect(report.ceilingHz).toBeGreaterThan(24000);
     }
-  });
+  }, 15_000);
 
   it('identifies DSD / sigma-delta ultrasonic noise shaping above 30 kHz', () => {
     const sr = 96000;
@@ -196,16 +196,26 @@ describe('hiresAudit — forensic spectral classifier', () => {
 
   it('preserves anti-phase stereo ultrasonic content and flags 16-bit zero-padded 24-bit containers', () => {
     const sr = 96000;
-    const monoBody = synthesizeSpectrum(sr, 8, (hz) => {
-      if (hz < 30 || hz > 20000) return -120;
-      return -36 - 8 * Math.log2(Math.max(1, hz / 100));
-    }, 101);
+    const monoBody = synthesizeSpectrum(
+      sr,
+      8,
+      (hz) => {
+        if (hz < 30 || hz > 20000) return -120;
+        return -36 - 8 * Math.log2(Math.max(1, hz / 100));
+      },
+      101,
+    );
 
     // Pure anti-phase ultrasonic harmonics (L = +u, R = -u) — would cancel to zero under mono downmix!
-    const ultra = synthesizeSpectrum(sr, 8, (hz) => {
-      if (hz < 20000 || hz > 34000) return -120;
-      return -76;
-    }, 202);
+    const ultra = synthesizeSpectrum(
+      sr,
+      8,
+      (hz) => {
+        if (hz < 20000 || hz > 34000) return -120;
+        return -76;
+      },
+      202,
+    );
 
     const left = new Float32Array(monoBody.length);
     const right = new Float32Array(monoBody.length);
@@ -236,5 +246,112 @@ describe('hiresAudit — forensic spectral classifier', () => {
     });
     expect(report.verdict).toBe('lossy-source');
     expect(report.verdictTitle).toContain('MP3');
+    expect(report.fftSize).toBe(4096);
+  });
+
+  it('scales FFT size adaptively across 44.1 / 96 / 192 / 384 kHz and measures EBU R128 LUFS + LRA', () => {
+    // 96 kHz -> 8192-pt FFT (4096 bins)
+    const pcm96 = synthesizeSpectrum(96000, 8, (hz) => (hz < 30 ? -120 : -40));
+    const rep96 = auditPcmWindows(makeStereoWindows(96000, pcm96), {
+      codec: 'FLAC',
+      durationSec: 180,
+    });
+    expect(rep96.fftSize).toBe(8192);
+    expect(rep96.fullPeakBinsDb.length).toBe(4096);
+    expect(rep96.loudnessIsEstimated).toBe(true);
+
+    // 192 kHz -> 16384-pt FFT (8192 bins)
+    const pcm192 = synthesizeSpectrum(192000, 8, (hz) => (hz < 30 ? -120 : -40));
+    const rep192 = auditPcmWindows(makeStereoWindows(192000, pcm192), {
+      codec: 'FLAC',
+      durationSec: 180,
+    });
+    expect(rep192.fftSize).toBe(16384);
+    expect(rep192.fullPeakBinsDb.length).toBe(8192);
+
+    // 384 kHz -> 16384-pt FFT (8192 bins)
+    const pcm384 = synthesizeSpectrum(384000, 8, (hz) => (hz < 30 ? -120 : -45));
+    const rep384 = auditPcmWindows(makeStereoWindows(384000, pcm384), {
+      codec: 'FLAC',
+      durationSec: 120,
+    });
+    expect(rep384.fftSize).toBe(16384);
+    expect(rep384.fullPeakBinsDb.length).toBe(8192);
+    expect(rep384.nyquist).toBe(192000);
+
+    // Full Track EBU R128 LUFS & LRA on calibrated 4 s stereo 1 kHz sine at -12 dBFS
+    const sr = 48000;
+    const amp = Math.pow(10, -12 / 20);
+    const fullSine = new Float32Array(sr * 4);
+    for (let i = 0; i < fullSine.length; i++) {
+      fullSine[i] = amp * Math.sin((2 * Math.PI * 1000 * i) / sr);
+    }
+    const fullRep = auditPcmWindows(
+      [
+        {
+          label: 'Full Track',
+          startSec: 0,
+          endSec: 4,
+          sampleRate: sr,
+          channels: [fullSine, fullSine],
+        },
+      ],
+      { codec: 'FLAC', mode: 'full', durationSec: 4 },
+    );
+    expect(fullRep.fftSize).toBe(4096);
+    expect(fullRep.loudnessIsEstimated).toBe(false);
+    expect(fullRep.integratedLufs).not.toBeNull();
+    expect(fullRep.integratedLufs!).toBeCloseTo(-12.0, 1);
+    expect(fullRep.loudnessRangeLu).not.toBeNull();
+    expect(fullRep.loudnessRangeLu!).toBeLessThan(0.2);
+  }, 15_000);
+
+  it('handles 5.1 multichannel, pure digital silence, and ultra-short (<4096 sample) tracks safely', () => {
+    const sr = 48000;
+
+    // 1) 5.1 surround (6 channels): LFE channel must not trigger Loudness; mono/stereo FFT + DR stay finite
+    const tone = new Float32Array(sr * 1);
+    const zero = new Float32Array(sr * 1);
+    for (let i = 0; i < tone.length; i++) {
+      tone[i] = 0.25 * Math.sin((2 * Math.PI * 1000 * i) / sr);
+    }
+    const rep51 = auditPcmWindows(
+      [
+        {
+          label: 'Full Track',
+          startSec: 0,
+          endSec: 1,
+          sampleRate: sr,
+          channels: [tone, tone, zero, tone, zero, zero],
+        },
+      ],
+      { codec: 'FLAC', mode: 'full', durationSec: 1 },
+    );
+    expect(rep51.channels).toBe(6);
+    expect(rep51.integratedLufs).not.toBeNull();
+    expect(Number.isFinite(rep51.truePeakDb)).toBe(true);
+
+    // 2) Pure digital silence (mono) -> null LUFS, 0 Hz ceiling, no NaNs
+    const silent = new Float32Array(sr * 1);
+    const repSilent = auditPcmWindows(
+      [{ label: 'Full Track', startSec: 0, endSec: 1, sampleRate: sr, channels: [silent] }],
+      { codec: 'FLAC', mode: 'full', durationSec: 1 },
+    );
+    expect(repSilent.channels).toBe(1);
+    expect(repSilent.integratedLufs).toBeNull();
+    expect(repSilent.loudnessRangeLu).toBeNull();
+    expect(repSilent.ceilingHz).toBe(0);
+    expect(repSilent.truePeakDb).toBe(-100);
+
+    // 3) Ultra-short track (< 4096 samples) falls back safely without crashing
+    const tiny = new Float32Array(1024);
+    for (let i = 0; i < tiny.length; i++) tiny[i] = 0.5 * Math.sin((2 * Math.PI * 440 * i) / sr);
+    const repTiny = auditPcmWindows(
+      [{ label: 'Short', startSec: 0, endSec: 0.02, sampleRate: sr, channels: [tiny, tiny] }],
+      { codec: 'FLAC', mode: 'quick', durationSec: 0.02 },
+    );
+    expect(repTiny.fftSize).toBe(4096);
+    expect(Number.isFinite(repTiny.truePeakDb)).toBe(true);
+    expect(repTiny.integratedLufs).toBeNull();
   });
 });

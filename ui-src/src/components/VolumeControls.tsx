@@ -5,7 +5,9 @@ import type { PlaybackSnapshot } from '@/types/models';
 import { ThinSlider } from '@/components/ThinSlider';
 import { clamp } from '@/utils/math';
 
-export function isUnityVolume(playback: Pick<PlaybackSnapshot, 'isMuted' | 'volume' | 'volumeDb'>): boolean {
+export function isUnityVolume(
+  playback: Pick<PlaybackSnapshot, 'isMuted' | 'volume' | 'volumeDb'>,
+): boolean {
   return !playback.isMuted && (playback.volume >= 100 || Math.abs(playback.volumeDb) < 0.05);
 }
 
@@ -46,13 +48,7 @@ interface VolumePopoverContentProps {
 }
 
 export const VolumePopoverContent: React.FC<VolumePopoverContentProps> = React.memo(
-  ({
-    player,
-    popoverClassName,
-    muteBtnClassName,
-    sliderClassName,
-    pillAttenuatedClass = '',
-  }) => {
+  ({ player, popoverClassName, muteBtnClassName, sliderClassName, pillAttenuatedClass = '' }) => {
     const { playback } = player;
     const isBitPerfect = isUnityVolume(playback);
 

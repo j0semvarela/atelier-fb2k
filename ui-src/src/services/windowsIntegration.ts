@@ -194,9 +194,7 @@ export function useWindowsIntegration(
     const unsubSeeked = fb.on('playback:seeked', () => pushProgress(true));
     // Maintain a gentle 1.2s timer while playing so taskbar progress still advances when minimized
     const bgTimer =
-      playback.state === 'playing'
-        ? window.setInterval(() => pushProgress(false), 1200)
-        : null;
+      playback.state === 'playing' ? window.setInterval(() => pushProgress(false), 1200) : null;
 
     return () => {
       unsubSeeked();

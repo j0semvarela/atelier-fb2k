@@ -203,7 +203,11 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
 
           {engine.rgSourceMode !== 'none' && (
             <div className="engine-rg-details">
-              <div className="engine-inline-choices" role="radiogroup" aria-label="ReplayGain processing">
+              <div
+                className="engine-inline-choices"
+                role="radiogroup"
+                aria-label="ReplayGain processing"
+              >
                 {RG_PROC_OPTIONS.map((opt) => (
                   <button
                     key={opt.value}
@@ -292,7 +296,8 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
 
               {isTrackRgUntagged && (
                 <div className="engine-empty-note">
-                  This track has no ReplayGain tags (0.00 dB pass-through) — click Scan above or adjust Preamp without RG.
+                  This track has no ReplayGain tags (0.00 dB pass-through) — click Scan above or
+                  adjust Preamp without RG.
                 </div>
               )}
             </div>
@@ -460,9 +465,7 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => onApplyPreset(p.index, p.name)}
                   >
-                    <span className="engine-preset-check">
-                      {p.active && <Check size={13} />}
-                    </span>
+                    <span className="engine-preset-check">{p.active && <Check size={13} />}</span>
                     <span className="engine-preset-name">{p.name}</span>
                   </button>
                 ))}

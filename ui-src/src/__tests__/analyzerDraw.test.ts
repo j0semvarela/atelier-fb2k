@@ -11,7 +11,7 @@ import {
   resolveSpectrogramPoint,
   sampleSpecColor,
 } from '@/utils/analyzerDraw';
-import { buildAuditExportFilename } from '@/utils/auditExport';
+import { buildAuditExportFilename, buildAuditLedgerRows } from '@/utils/auditExport';
 import type { HiResAuditReport } from '@/utils/hiresAudit';
 import { clamp, clamp01, shuffleCopy } from '@/utils/math';
 import { playbackClock } from '@/services/playbackClock';
@@ -54,9 +54,30 @@ describe('analyzerDraw & math utilities', () => {
     const widths: Record<string, number> = { cd: 112, ceil: 88, tone: 78 };
     const placed = layoutNonOverlappingAnnotations(
       [
-        { id: 'cd', x: 430, text: '22.05 kHz · CD Limit', width: widths.cd, color: '#f6e0ae', preferSide: 'right' },
-        { id: 'ceil', x: 418, text: 'Ceiling 21.4 kHz', width: widths.ceil, color: '#ffffff', preferSide: 'left' },
-        { id: 'tone', x: 452, text: 'Tone 29.0 kHz', width: widths.tone, color: '#f6c880', preferSide: 'right' },
+        {
+          id: 'cd',
+          x: 430,
+          text: '22.05 kHz · CD Limit',
+          width: widths.cd,
+          color: '#f6e0ae',
+          preferSide: 'right',
+        },
+        {
+          id: 'ceil',
+          x: 418,
+          text: 'Ceiling 21.4 kHz',
+          width: widths.ceil,
+          color: '#ffffff',
+          preferSide: 'left',
+        },
+        {
+          id: 'tone',
+          x: 452,
+          text: 'Tone 29.0 kHz',
+          width: widths.tone,
+          color: '#f6c880',
+          preferSide: 'right',
+        },
       ],
       40,
       900,
@@ -125,11 +146,45 @@ describe('analyzerDraw & math utilities', () => {
     expect(probe.db).toBe(-18);
   });
 
-  it('sanitizes Windows-unsafe characters when building PNG export filenames', () => {
+  it('sanitizes Windows-unsafe characters when building PNG export filenames and formats EBU R128 ledger rows', () => {
     expect(buildAuditExportFilename('Pink Floyd', 'Shine On: Pts. 1/5?', 'spectrogram')).toBe(
       'atelier-audit-Pink Floyd - Shine On Pts. 15-spectrogram.png',
     );
     expect(buildAuditExportFilename('', '', 'response')).toBe('atelier-audit-track-response.png');
+
+    const baseReport = {
+      ceilingHz: 32500,
+      nyquist: 48000,
+      fftSize: 8192,
+      estimatedDr: 12,
+      drIsEstimated: false,
+      truePeakDb: -0.45,
+      integratedLufs: -14.2,
+      loudnessRangeLu: 7.6,
+      loudnessIsEstimated: false,
+      effectiveBitDepth: 24,
+      isZeroPaddedBitDepth: false,
+      ultrasonicDb: -82.4,
+      brickwallCutoffHz: null,
+      spuriousToneHz: null,
+    } as unknown as HiResAuditReport;
+
+    const fullRows = buildAuditLedgerRows(baseReport);
+    expect(fullRows.find((r) => r.label === 'Loudness')?.value).toBe('-14.2 LUFS · LRA 7.6 LU');
+
+    const quickRows = buildAuditLedgerRows({
+      ...baseReport,
+      drIsEstimated: true,
+      loudnessIsEstimated: true,
+    });
+    expect(quickRows.find((r) => r.label === 'Loudness')?.value).toBe('~-14.2 LUFS · Est.');
+
+    const silentRows = buildAuditLedgerRows({
+      ...baseReport,
+      integratedLufs: null,
+      loudnessRangeLu: null,
+    });
+    expect(silentRows.some((r) => r.label === 'Loudness')).toBe(false);
   });
 
   it('clamps values safely and shuffles without mutating source arrays', () => {
@@ -214,10 +269,11 @@ describe('analyzerDraw & math utilities', () => {
 
       const report = {
         nyquist: 48000,
+        fftSize: 8192,
         ceilingHz: 32000,
         spuriousToneHz: null,
-        fullPeakBinsDb: new Float32Array(2048).fill(-40),
-        fullAvgBinsDb: new Float32Array(2048).fill(-55),
+        fullPeakBinsDb: new Float32Array(4096).fill(-40),
+        fullAvgBinsDb: new Float32Array(4096).fill(-55),
         peakEnvelopeDb: new Float32Array(256).fill(-40),
         avgEnvelopeDb: new Float32Array(256).fill(-55),
       } as unknown as HiResAuditReport;

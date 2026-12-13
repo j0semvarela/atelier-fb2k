@@ -27,11 +27,14 @@ jobs:
       - name: Install dependencies
         run: npm --prefix ui-src ci
 
+      - name: Check code formatting
+        run: npm --prefix ui-src run format:check
+
       - name: Lint source code
         run: npm --prefix ui-src run lint
 
       - name: TypeScript strict check
-        run: npx --prefix ui-src tsc -p ui-src/tsconfig.json --noEmit --noUnusedLocals --noUnusedParameters
+        run: npm --prefix ui-src run typecheck
 
       - name: Run unit tests with coverage
         run: npm --prefix ui-src run test:coverage

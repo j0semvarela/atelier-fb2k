@@ -74,11 +74,7 @@ interface NowPlayingBackdropProps {
 export const NowPlayingBackdrop: React.FC<NowPlayingBackdropProps> = React.memo(({ ambient }) => (
   <div className="np-ambient-mesh" aria-hidden="true">
     {ambient.previous && (
-      <img
-        src={ambient.previous.dataUrl}
-        alt=""
-        className="np-art-backdrop is-prev"
-      />
+      <img src={ambient.previous.dataUrl} alt="" className="np-art-backdrop is-prev" />
     )}
     {ambient.current ? (
       <img

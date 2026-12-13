@@ -10,7 +10,7 @@ import {
   Tag,
 } from 'lucide-react';
 import type { PlaybackOrder, PlaybackSnapshot } from '@/types/models';
-import type { OutputDeviceState } from '@/hooks/usePlayback';
+import type { OutputDeviceState, ToggleStopAfterResult } from '@/hooks/usePlayback';
 import { useDismissable } from '@/hooks/useDismissable';
 import { isUnityVolume } from '@/components/VolumeControls';
 import { SignalPathTab } from '@/components/signal-path/SignalPathTab';
@@ -24,9 +24,8 @@ import { normalizeBufferMs, trackKey } from '@/utils/format';
 import {
   EMPTY_SIGNAL_HOST_DATA,
   buildSignalPathReport,
-  classifyOutputBackend,
+  deriveQuickSignalVerdict,
   fetchAudioConsoleSnapshot,
-  isExclusiveBackend,
   type SignalPathHostData,
   type SignalVerdictKind,
 } from '@/services/signalPath';
@@ -49,6 +48,7 @@ import {
   type RgSourceMode,
 } from '@/services/audioEngine';
 import { openPreferences } from '@/services/fbActions';
+import { logDiag } from '@/services/diagLog';
 
 const SpectrumAnalyzer = lazy(() =>
   import('@/components/SpectrumAnalyzer').then((m) => ({ default: m.SpectrumAnalyzer })),
@@ -64,9 +64,9 @@ interface AudioConsoleProps {
   playback: PlaybackSnapshot;
   outputState: OutputDeviceState;
   onClose: () => void;
-  onLockBitPerfectVolume: () => Promise<void>;
+  onLockBitPerfectVolume: () => Promise<boolean>;
   onSetPlaybackOrder?: (order: PlaybackOrder) => Promise<boolean>;
-  onToggleStopAfterCurrent?: () => Promise<boolean>;
+  onToggleStopAfterCurrent?: () => Promise<ToggleStopAfterResult>;
   onSetOutputBufferMs?: (ms: number) => Promise<boolean>;
   onOpenStudioAnalyzer?: () => void;
   onOpenMetadata?: () => void;
@@ -105,7 +105,12 @@ export const AudioConsole: React.FC<AudioConsoleProps> = React.memo(
     const [bypassSnapshot, setBypassSnapshot] = useState<SavedBypassState | null>(null);
 
     const drawerRef = useRef<HTMLElement>(null);
+    const mountedRef = useRef(true);
+    const mutatingRef = useRef(false);
     const reqSeqRef = useRef(0);
+    const lastSyncedKeyRef = useRef<string | null>(null);
+    const componentsLoadedRef = useRef(false);
+    const componentsLoadingRef = useRef(false);
     const showAddDspRef = useRef(showAddDsp);
     showAddDspRef.current = showAddDsp;
     const trackRef = useRef(playback.track);
@@ -113,22 +118,32 @@ export const AudioConsole: React.FC<AudioConsoleProps> = React.memo(
     const outputStateRef = useRef(outputState);
     outputStateRef.current = outputState;
 
+    useEffect(() => {
+      mountedRef.current = true;
+      return () => {
+        mountedRef.current = false;
+      };
+    }, []);
+
     // Stable IPC refresh keys: volume / mute / playback order NEVER trigger C++ IPC storms
     const trackSig = playback.track ? trackKey(playback.track) : '';
     const outputSig = `${outputState.currentOutputModule}|${outputState.currentDeviceName}|${outputState.currentOutputName}|${outputState.bitDepth}|${outputState.bufferLength}|${outputState.useDither ? 1 : 0}|${outputState.useFades ? 1 : 0}`;
     const refreshKey = `${trackSig}::${outputSig}`;
-    const lastRefreshKeyRef = useRef('');
+    const refreshKeyRef = useRef(refreshKey);
+    refreshKeyRef.current = refreshKey;
 
     const runRefresh = useCallback(async (includeAvailableDsps = false) => {
       const seq = ++reqSeqRef.current;
-      setLoading(true);
+      const targetKey = refreshKeyRef.current;
+      if (mountedRef.current) setLoading(true);
       try {
         const snap = await fetchAudioConsoleSnapshot(
           trackRef.current,
           outputStateRef.current,
           includeAvailableDsps || showAddDspRef.current,
         );
-        if (seq === reqSeqRef.current) {
+        if (mountedRef.current && seq === reqSeqRef.current) {
+          lastSyncedKeyRef.current = targetKey;
           setHostData(snap.hostData);
           setEngine((prev) => ({
             ...snap.engine,
@@ -139,32 +154,60 @@ export const AudioConsole: React.FC<AudioConsoleProps> = React.memo(
           }));
           setHasFetchedHost(true);
         }
+      } catch (err) {
+        logDiag('audio-console', 'Failed to refresh audio console snapshot', err);
       } finally {
-        if (seq === reqSeqRef.current) {
+        if (mountedRef.current && seq === reqSeqRef.current) {
           setLoading(false);
         }
       }
     }, []);
 
     const report = useMemo(
-      () => (isOpen && hasFetchedHost ? buildSignalPathReport(playback, outputState, hostData) : null),
+      () =>
+        isOpen && hasFetchedHost ? buildSignalPathReport(playback, outputState, hostData) : null,
       [isOpen, hasFetchedHost, playback, outputState, hostData],
     );
 
     useEffect(() => {
-      if (!isOpen || activeTab === 'spectrum') return;
-      lastRefreshKeyRef.current = refreshKey;
-      void runRefresh(false);
-      if (activeTab === 'engine' && components.length === 0) {
-        void fetchAudiophileComponents().then(setComponents);
+      if (!isOpen) {
+        lastSyncedKeyRef.current = null;
+        return;
       }
-    }, [isOpen, activeTab, refreshKey, runRefresh, components.length]);
+      if (activeTab === 'spectrum') return;
+      if (lastSyncedKeyRef.current === refreshKey) return;
+      void runRefresh(false);
+    }, [isOpen, activeTab, refreshKey, runRefresh]);
+
+    // Load installed audiophile components once on first Engine tab visit without re-triggering snapshot IPC
+    useEffect(() => {
+      if (!isOpen || activeTab !== 'engine') return;
+      if (componentsLoadedRef.current || componentsLoadingRef.current) return;
+      componentsLoadingRef.current = true;
+      void fetchAudiophileComponents()
+        .then((list) => {
+          componentsLoadedRef.current = true;
+          if (mountedRef.current) {
+            setComponents(list);
+          }
+        })
+        .catch((err) => {
+          logDiag('audio-console', 'Failed to load installed audiophile components', err);
+        })
+        .finally(() => {
+          componentsLoadingRef.current = false;
+        });
+    }, [isOpen, activeTab]);
 
     // Keep Signal Path & Audio Engine live if DSP or ReplayGain changes outside this console
     useEffect(() => {
       if (!isOpen || !fb.isAvailable()) return;
       const refreshNow = () => {
-        if (activeTab !== 'spectrum') void runRefresh(showAddDspRef.current);
+        if (activeTab === 'spectrum') {
+          lastSyncedKeyRef.current = null;
+          return;
+        }
+        void runRefresh(showAddDspRef.current);
       };
       const unsubs = [
         fb.on('audio:dspPresetChanged', refreshNow),
@@ -180,21 +223,56 @@ export const AudioConsole: React.FC<AudioConsoleProps> = React.memo(
 
     if (!isOpen) return null;
 
-    const runMutation = async (fn: () => Promise<boolean>, toastMsg?: string) => {
-      if (mutating) return;
+    const runMutation = async (
+      fn: () => Promise<boolean>,
+      toastMsg?: string,
+      failToastMsg?: string,
+    ) => {
+      if (mutatingRef.current) return;
+      mutatingRef.current = true;
       setMutating(true);
       try {
         const ok = await fn();
-        if (ok && toastMsg) onToast?.(toastMsg);
-        await runRefresh(showAddDspRef.current);
+        if (ok && toastMsg) {
+          onToast?.(toastMsg);
+        } else if (!ok && failToastMsg) {
+          onToast?.(failToastMsg);
+        }
+        if (mountedRef.current) {
+          await runRefresh(showAddDspRef.current);
+        }
+      } catch (err) {
+        logDiag('audio-console', failToastMsg || 'Audio console mutation failed', err);
+        if (failToastMsg) onToast?.(failToastMsg);
+        if (mountedRef.current) {
+          await runRefresh(showAddDspRef.current);
+        }
       } finally {
-        setMutating(false);
+        mutatingRef.current = false;
+        if (mountedRef.current) {
+          setMutating(false);
+        }
       }
     };
 
     const handleLockVolume = async () => {
-      await onLockBitPerfectVolume();
-      onToast?.('Volume locked at 0.00 dB (Unity Gain)');
+      if (mutatingRef.current) return;
+      mutatingRef.current = true;
+      setMutating(true);
+      try {
+        const ok = await onLockBitPerfectVolume();
+        onToast?.(
+          ok ? 'Volume locked at 0.00 dB (Unity Gain)' : 'Failed to lock volume at 0.00 dB',
+        );
+      } catch (err) {
+        logDiag('audio-console', 'Failed to lock volume at 0.00 dB', err);
+        onToast?.('Failed to lock volume at 0.00 dB');
+      } finally {
+        mutatingRef.current = false;
+        if (mountedRef.current) {
+          setMutating(false);
+        }
+      }
     };
 
     const handleRgSource = (mode: RgSourceMode) => {
@@ -203,12 +281,17 @@ export const AudioConsole: React.FC<AudioConsoleProps> = React.memo(
       void runMutation(
         () => setReplayGainSource(mode, engine.rgProcessingMode),
         `ReplayGain: ${label}`,
+        'Failed to update ReplayGain mode',
       );
     };
 
     const handleRgProc = (proc: RgProcessingMode) => {
       if (proc === engine.rgProcessingMode) return;
-      void runMutation(() => setReplayGainProcessing(engine.rgSourceMode, proc));
+      void runMutation(
+        () => setReplayGainProcessing(engine.rgSourceMode, proc),
+        undefined,
+        'Failed to update ReplayGain processing',
+      );
     };
 
     const handlePreampStep = (target: 'with' | 'without', nextVal: number) => {
@@ -225,30 +308,48 @@ export const AudioConsole: React.FC<AudioConsoleProps> = React.memo(
           presetIndex: engine.activePresetIndex,
           guids: engine.dsps.map((d) => d.guid),
           label:
-            engine.activePreset ||
-            `${engine.dsps.length} DSP${engine.dsps.length > 1 ? 's' : ''}`,
+            engine.activePreset || `${engine.dsps.length} DSP${engine.dsps.length > 1 ? 's' : ''}`,
         };
-        setBypassSnapshot(saved);
-        void runMutation(() => clearDspChain(), 'DSP chain bypassed');
+        void runMutation(
+          async () => {
+            const ok = await clearDspChain();
+            if (ok && mountedRef.current) {
+              setBypassSnapshot(saved);
+            }
+            return ok;
+          },
+          'DSP chain bypassed',
+          'Failed to bypass DSP chain',
+        );
       } else if (bypassSnapshot) {
         const snap = bypassSnapshot;
         void runMutation(
           () =>
-            snap.presetIndex >= 0
-              ? applyDspPreset(snap.presetIndex)
-              : restoreDspChain(snap.guids),
+            snap.presetIndex >= 0 ? applyDspPreset(snap.presetIndex) : restoreDspChain(snap.guids),
           `DSP restored (${snap.label})`,
+          'Failed to restore DSP chain',
         );
       }
     };
 
     const handleApplyPreset = (index: number, name: string) => {
-      setBypassSnapshot(null);
-      void runMutation(() => applyDspPreset(index), `DSP preset: ${name}`);
+      void runMutation(
+        async () => {
+          const ok = await applyDspPreset(index);
+          if (ok && mountedRef.current) setBypassSnapshot(null);
+          return ok;
+        },
+        `DSP preset: ${name}`,
+        `Failed to apply DSP preset: ${name}`,
+      );
     };
 
     const handleRemoveDsp = (index: number, name: string) => {
-      void runMutation(() => removeDspFromChain(index), `Removed DSP: ${name}`);
+      void runMutation(
+        () => removeDspFromChain(index),
+        `Removed DSP: ${name}`,
+        `Failed to remove DSP: ${name}`,
+      );
     };
 
     const handleMoveDsp = (from: number, to: number) => {
@@ -256,8 +357,15 @@ export const AudioConsole: React.FC<AudioConsoleProps> = React.memo(
     };
 
     const handleAddDsp = (guid: string, name: string) => {
-      setBypassSnapshot(null);
-      void runMutation(() => addDspToChain(guid), `Added DSP: ${name}`);
+      void runMutation(
+        async () => {
+          const ok = await addDspToChain(guid);
+          if (ok && mountedRef.current) setBypassSnapshot(null);
+          return ok;
+        },
+        `Added DSP: ${name}`,
+        `Failed to add DSP: ${name}`,
+      );
     };
 
     const handleToggleAddDsp = () => {
@@ -269,21 +377,37 @@ export const AudioConsole: React.FC<AudioConsoleProps> = React.memo(
     };
 
     const handlePureBitPerfect = () => {
-      void runMutation(async () => {
-        if (engine.dsps.length > 0) {
-          setBypassSnapshot({
-            presetIndex: engine.activePresetIndex,
-            guids: engine.dsps.map((d) => d.guid),
-            label: engine.activePreset || `${engine.dsps.length} DSPs`,
-          });
-          await clearDspChain();
-        }
-        if (engine.rgSourceMode !== 'none') {
-          await setReplayGainSource('none', engine.rgProcessingMode);
-        }
-        await onLockBitPerfectVolume();
-        return true;
-      }, 'Pure Bit-Perfect mode applied (RG Off · DSP Bypassed · 0.00 dB)');
+      void runMutation(
+        async () => {
+          let allOk = true;
+          if (engine.dsps.length > 0) {
+            const saved: SavedBypassState = {
+              presetIndex: engine.activePresetIndex,
+              guids: engine.dsps.map((d) => d.guid),
+              label: engine.activePreset || `${engine.dsps.length} DSPs`,
+            };
+            const cleared = await clearDspChain();
+            if (cleared) {
+              if (mountedRef.current) setBypassSnapshot(saved);
+            } else {
+              allOk = false;
+            }
+          }
+          if (engine.rgSourceMode !== 'none') {
+            const rgOk = await setReplayGainSource('none', engine.rgProcessingMode);
+            if (!rgOk) allOk = false;
+          }
+          try {
+            const volOk = await onLockBitPerfectVolume();
+            if (!volOk) allOk = false;
+          } catch {
+            allOk = false;
+          }
+          return allOk;
+        },
+        'Pure Bit-Perfect mode applied (RG Off · DSP Bypassed · 0.00 dB)',
+        'Failed to apply full Bit-Perfect mode',
+      );
     };
 
     const handleScanCurrentTrackRg = () => {
@@ -292,54 +416,67 @@ export const AudioConsole: React.FC<AudioConsoleProps> = React.memo(
       void runMutation(
         () => scanReplayGain([trackKey(tr)], 'track'),
         'ReplayGain track scan started in background',
+        'Failed to start ReplayGain scan',
       );
     };
 
     const handleBufferSelect = (ms: number) => {
       if (!onSetOutputBufferMs) return;
-      void runMutation(() => onSetOutputBufferMs(ms), `Output buffer set to ${ms} ms`);
+      void runMutation(
+        () => onSetOutputBufferMs(ms),
+        `Output buffer set to ${ms} ms`,
+        'Failed to update output buffer',
+      );
     };
 
     const handleOrderSelect = (order: PlaybackOrder) => {
       if (!onSetPlaybackOrder || order === playback.order) return;
       const lbl = ORDER_OPTIONS.find((o) => o.value === order)?.label ?? order;
-      void runMutation(() => onSetPlaybackOrder(order), `Playback order: ${lbl}`);
+      void runMutation(
+        () => onSetPlaybackOrder(order),
+        `Playback order: ${lbl}`,
+        'Failed to update playback order',
+      );
     };
 
     const handleToggleStopAfter = () => {
-      if (!onToggleStopAfterCurrent) return;
+      if (!onToggleStopAfterCurrent || mutatingRef.current) return;
+      mutatingRef.current = true;
+      setMutating(true);
       void (async () => {
-        const next = await onToggleStopAfterCurrent();
-        onToast?.(next ? 'Stop After Current: On' : 'Stop After Current: Off');
+        try {
+          const res = await onToggleStopAfterCurrent();
+          if (!res.ok) {
+            onToast?.('Failed to toggle Stop After Current');
+          } else {
+            onToast?.(res.enabled ? 'Stop After Current: On' : 'Stop After Current: Off');
+          }
+        } catch (err) {
+          logDiag('audio-console', 'Failed to toggle Stop After Current', err);
+          onToast?.('Failed to toggle Stop After Current');
+        } finally {
+          mutatingRef.current = false;
+          if (mountedRef.current) {
+            setMutating(false);
+          }
+        }
       })();
     };
 
     const currentBufferMs = normalizeBufferMs(outputState.bufferLength) || 1000;
 
     const hasTrack = Boolean(playback.track);
-    const isExclusiveQuick = isExclusiveBackend(
-      classifyOutputBackend(
-        outputState.currentOutputModule,
-        outputState.currentDeviceName || outputState.currentOutputName,
-      ),
-    );
     const isUnityQuick = isUnityVolume(playback);
     const quickTone: SignalVerdictKind = report
       ? report.verdict
-      : !hasTrack
-        ? 'idle'
-        : isExclusiveQuick && isUnityQuick
-          ? 'bit-perfect'
-          : isExclusiveQuick
-            ? 'enhanced'
-            : 'os-mixer';
+      : deriveQuickSignalVerdict(playback, outputState);
 
     const rgStage = report?.stages.find((s) => s.id === 'replaygain');
     const rgAlteringSignal = rgStage ? rgStage.tone === 'enhanced' : engine.rgSourceMode !== 'none';
     const isTrackRgUntagged = Boolean(
       playback.track &&
-        engine.rgSourceMode !== 'none' &&
-        rgStage?.subtitle.includes('Track untagged'),
+      engine.rgSourceMode !== 'none' &&
+      rgStage?.subtitle.includes('Track untagged'),
     );
 
     const pendingPureSteps: string[] = [];

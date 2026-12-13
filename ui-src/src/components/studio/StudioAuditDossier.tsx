@@ -1,20 +1,9 @@
 import React, { useState } from 'react';
-import {
-  AlertTriangle,
-  Check,
-  CheckCircle2,
-  Download,
-  RefreshCw,
-} from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, Download, RefreshCw } from 'lucide-react';
 import type { Track } from '@/types/models';
 import { CoverArt } from '@/components/CoverArt';
 import { formatSignedDb } from '@/utils/format';
-import type {
-  AuditMode,
-  AuditProgress,
-  HiResAuditReport,
-  TonalBand,
-} from '@/utils/hiresAudit';
+import type { AuditMode, AuditProgress, HiResAuditReport, TonalBand } from '@/utils/hiresAudit';
 import { clamp, clamp01 } from '@/utils/math';
 
 function describeDynamicCharacter(dr: number): string {
@@ -113,7 +102,9 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
       auditReport?.verdict === 'authentic-hires' ||
       auditReport?.verdict === 'dsd-noise-shaped' ||
       auditReport?.verdict === 'clean-lossless';
-    const progressPct = auditProgress ? clamp(Math.round(auditProgress.fraction * 100), 4, 100) : 12;
+    const progressPct = auditProgress
+      ? clamp(Math.round(auditProgress.fraction * 100), 4, 100)
+      : 12;
 
     return (
       <aside className="studio-dossier">
@@ -229,6 +220,31 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
                   {auditReport.truePeakDb.toFixed(2)} dBTP
                 </dd>
               </div>
+              {auditReport.integratedLufs !== null && (
+                <div
+                  className="dossier-ledger-row"
+                  title={
+                    auditReport.loudnessIsEstimated
+                      ? `Estimated ITU-R BS.1770-4 / EBU R128 Integrated Loudness across ${auditReport.passageCount} passages — run Full Track for exact LUFS & LRA`
+                      : auditReport.loudnessRangeLu !== null
+                        ? `Exact EBU R128 Integrated Loudness (${auditReport.integratedLufs.toFixed(1)} LUFS) · Loudness Range (EBU Tech 3342): ${auditReport.loudnessRangeLu.toFixed(1)} LU`
+                        : `Exact EBU R128 Integrated Loudness: ${auditReport.integratedLufs.toFixed(1)} LUFS`
+                  }
+                >
+                  <dt>Loudness</dt>
+                  <dd>
+                    {auditReport.loudnessIsEstimated ? '~' : ''}
+                    {auditReport.integratedLufs.toFixed(1)} LUFS
+                    {auditReport.loudnessIsEstimated ? (
+                      <span className="dossier-dd-tag">Est.</span>
+                    ) : auditReport.loudnessRangeLu !== null ? (
+                      <span className="dossier-dd-tag">
+                        LRA {auditReport.loudnessRangeLu.toFixed(1)} LU
+                      </span>
+                    ) : null}
+                  </dd>
+                </div>
+              )}
               {auditReport.effectiveBitDepth !== null && (
                 <div
                   className={`dossier-ledger-row ${auditReport.isZeroPaddedBitDepth ? 'is-amber' : ''}`}
@@ -319,10 +335,7 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
                     </button>
                   </div>
                   <div className="dossier-progress-track">
-                    <div
-                      className="dossier-progress-fill"
-                      style={{ width: `${progressPct}%` }}
-                    />
+                    <div className="dossier-progress-fill" style={{ width: `${progressPct}%` }} />
                   </div>
                 </div>
               ) : (
@@ -355,7 +368,7 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
                         className={`studio-inline-opt ${auditMode === 'full' ? 'is-active' : ''}`}
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => onSwitchAuditMode('full')}
-                        title="Full-track stereo scan (exact TT-DR, True Peak & continuous spectrogram)"
+                        title="Full-track stereo scan (exact TT-DR, EBU R128 LUFS/LRA, True Peak & continuous spectrogram)"
                       >
                         Full Track
                       </button>

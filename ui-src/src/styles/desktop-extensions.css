@@ -106,7 +106,9 @@
   color: rgba(255, 255, 255, 0.34);
   cursor: pointer;
   padding: 0;
-  transition: color 0.12s ease, transform 0.12s ease;
+  transition:
+    color 0.12s ease,
+    transform 0.12s ease;
 }
 
 .np-star-btn:hover {
@@ -130,7 +132,9 @@
   color: rgba(255, 255, 255, 0.65);
   cursor: pointer;
   flex-shrink: 0;
-  transition: color 0.14s ease, background-color 0.14s ease;
+  transition:
+    color 0.14s ease,
+    background-color 0.14s ease;
 }
 
 .np-vol-icon:hover {
@@ -168,7 +172,9 @@
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.14s ease, transform 0.12s ease;
+  transition:
+    background-color 0.14s ease,
+    transform 0.12s ease;
 }
 
 .lyrics-action-btn:hover:not(:disabled) {
@@ -192,7 +198,9 @@
   opacity: 0;
   transform: translateY(4px);
   pointer-events: none;
-  transition: opacity 0.22s ease, transform 0.22s ease;
+  transition:
+    opacity 0.22s ease,
+    transform 0.22s ease;
 }
 
 .lyrics-stage:hover .lyrics-floating-tools,
@@ -278,7 +286,10 @@
 }
 
 .lrc-word {
-  transition: color 0.12s ease, opacity 0.12s ease, text-shadow 0.15s ease;
+  transition:
+    color 0.12s ease,
+    opacity 0.12s ease,
+    text-shadow 0.15s ease;
 }
 
 .lrc-word.is-sung-past {
@@ -362,7 +373,9 @@
   font-weight: 500;
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .album-pl-row:hover {
@@ -414,7 +427,9 @@
   color: #ffffff;
   font-size: 12px;
   outline: none;
-  transition: border-color 0.14s ease, background-color 0.14s ease;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease;
 }
 
 .album-pl-create input:focus {
@@ -438,7 +453,9 @@
   color: #101014;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 0.14s ease, opacity 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    opacity 0.14s ease;
 }
 
 .album-pl-create-btn:hover:not(:disabled) {
@@ -528,7 +545,6 @@
   cursor: default;
 }
 
-
 /* ==================== Phase 4: NowPlaying Volume HUD/Popover, Themes, Mini-Player, Settings & Metadata ==================== */
 
 /* Theme Modes: OLED Pure Black & Windows 11 Mica */
@@ -579,7 +595,10 @@ html.theme-mica .titlebar {
   color: #ffffff;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.2s ease, transform 0.22s ease, background-color 0.45s ease;
+  transition:
+    opacity 0.2s ease,
+    transform 0.22s ease,
+    background-color 0.45s ease;
 }
 
 .np-volume-hud.is-visible {

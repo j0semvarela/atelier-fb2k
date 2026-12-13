@@ -9,7 +9,9 @@
   outline: none;
   background: transparent;
   cursor: pointer;
-  transition: background-color 0.18s ease, color 0.18s ease;
+  transition:
+    background-color 0.18s ease,
+    color 0.18s ease;
 }
 
 .np-signal-trigger:hover,
@@ -25,7 +27,9 @@
 .np-lossless-glyph {
   flex-shrink: 0;
   color: rgba(255, 255, 255, 0.52);
-  transition: color 0.18s ease, opacity 0.18s ease;
+  transition:
+    color 0.18s ease,
+    opacity 0.18s ease;
 }
 
 .np-lossless-glyph.is-bit-perfect {
@@ -36,7 +40,8 @@
   color: var(--tone-gold);
 }
 
-.np-lossless-glyph.is-os-mixer {
+.np-lossless-glyph.is-os-mixer,
+.np-lossless-glyph.is-bit-truncated {
   color: var(--tone-warn);
 }
 
@@ -221,7 +226,9 @@
   color: rgba(255, 255, 255, 0.48);
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .signal-refresh-btn:hover {
@@ -266,7 +273,8 @@
   color: var(--tone-gold);
 }
 
-.signal-kicker.is-os-mixer {
+.signal-kicker.is-os-mixer,
+.signal-kicker.is-bit-truncated {
   color: var(--tone-warn);
 }
 
@@ -363,7 +371,9 @@
   font-weight: 600;
   text-align: left;
   cursor: pointer;
-  transition: color 0.14s ease, opacity 0.14s ease;
+  transition:
+    color 0.14s ease,
+    opacity 0.14s ease;
 }
 
 .signal-pure-link:hover:not(:disabled) {
@@ -560,7 +570,9 @@
 
 .signal-row-chevron {
   color: rgba(255, 255, 255, 0.22);
-  transition: color 0.14s ease, transform 0.14s ease;
+  transition:
+    color 0.14s ease,
+    transform 0.14s ease;
 }
 
 .signal-row.is-interactive:hover .signal-row-chevron {
@@ -679,7 +691,9 @@
   font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .signal-footer-link.is-right {
@@ -693,7 +707,9 @@
 
 .signal-footer-chevron {
   color: rgba(255, 255, 255, 0.34);
-  transition: transform 0.14s ease, color 0.14s ease;
+  transition:
+    transform 0.14s ease,
+    color 0.14s ease;
 }
 
 .signal-footer-link:hover .signal-footer-chevron {
@@ -904,7 +920,9 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.56);
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .engine-stepper > button:hover {
@@ -958,7 +976,11 @@
   border-radius: 50%;
   background: #2f2f38;
   border: 1px solid rgba(255, 255, 255, 0.22);
-  transition: transform 0.14s ease, background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+  transition:
+    transform 0.14s ease,
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    box-shadow 0.14s ease;
 }
 
 .engine-scale-stop:hover:not(:disabled) .engine-scale-dot {
@@ -1033,7 +1055,10 @@
   font-size: 10.5px;
   font-weight: 600;
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    border-color 0.14s ease;
 }
 
 .engine-mini-btn:hover {
@@ -1102,7 +1127,9 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.48);
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .engine-dsp-actions > button:hover:not(:disabled) {
@@ -1211,7 +1238,9 @@
   font-size: 12px;
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .engine-preset-row:hover {
@@ -1376,4 +1405,3 @@
   pointer-events: none;
   z-index: 12;
 }
-

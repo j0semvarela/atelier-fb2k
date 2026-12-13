@@ -25,21 +25,15 @@ interface ActiveDspItem {
   name: string;
 }
 
-export type SignalVerdictKind = 'bit-perfect' | 'enhanced' | 'os-mixer' | 'lossy' | 'idle';
+export type SignalVerdictKind =
+  'bit-perfect' | 'enhanced' | 'bit-truncated' | 'os-mixer' | 'lossy' | 'idle';
 export type StageTone = 'pure' | 'enhanced' | 'warn' | 'muted';
 export type StageIconKind =
-  | 'source'
-  | 'decoder'
-  | 'replaygain'
-  | 'dsp'
-  | 'volume'
-  | 'dither'
-  | 'transport'
-  | 'output';
+  'source' | 'decoder' | 'replaygain' | 'dsp' | 'volume' | 'dither' | 'transport' | 'output';
 export type StageTarget = 'engine' | 'output';
 export type OutputBackendKind = 'asio' | 'ks' | 'wasapi-exclusive' | 'shared';
 
-const RESAMPLER_DSP_RE = /resampl|sox|ssrc|pgb|r8brain/i;
+const RESAMPLER_DSP_RE = /resampl|sox|ssrc|pggb|r8brain/i;
 const EXPLICIT_SHARED_MODULE_RE =
   /^(?:default|primary\s+sound(?:\s+driver)?|directsound|ds|wasapi(?:\s*\(\s*shared\s*\))?|waveout)\b|\bshared\b/i;
 const DEVICE_ASIO_TAG_RE = /^asio\s*[:-]|\[\s*asio\s*\]\s*$/i;
@@ -79,6 +73,44 @@ export function classifyOutputBackend(
 
 export function isExclusiveBackend(kind: OutputBackendKind): boolean {
   return kind !== 'shared';
+}
+
+/**
+ * Lightweight synchronous verdict approximation used by pills/kickers before the full
+ * async host DSP/ReplayGain snapshot resolves.
+ */
+export function deriveQuickSignalVerdict(
+  playback: PlaybackSnapshot,
+  outputState: OutputDeviceState,
+): SignalVerdictKind {
+  const track = playback.track;
+  if (!track) return 'idle';
+
+  const codec = (playback.tech?.codec || track.codec || 'AUDIO').toUpperCase();
+  const isDsd = isDsdCodec(codec);
+  if (!isLosslessCodec(codec)) return 'lossy';
+
+  const backend = classifyOutputBackend(
+    outputState.currentOutputModule,
+    outputState.currentDeviceName || outputState.currentOutputName,
+  );
+  if (!isExclusiveBackend(backend)) return 'os-mixer';
+
+  const pcmBitDepth = isDsd ? null : (playback.tech?.bitDepth ?? null);
+  if (pcmBitDepth && outputState.bitDepth > 0 && outputState.bitDepth < pcmBitDepth) {
+    return 'bit-truncated';
+  }
+
+  const sampleRate = playback.tech?.sampleRate || track.sampleRate || 0;
+  const isNativeDsdQuick = isDsd && sampleRate >= 2_000_000;
+  if (isDsd && !isNativeDsdQuick) {
+    return 'enhanced';
+  }
+
+  const isUnity =
+    !playback.isMuted && (playback.volume >= 100 || Math.abs(playback.volumeDb) < 0.05);
+  const effectiveDither = outputState.useDither && !isNativeDsdQuick;
+  return isUnity && !outputState.useFades && !effectiveDither ? 'bit-perfect' : 'enhanced';
 }
 
 export function formatBackendLabel(kind: OutputBackendKind): string {
@@ -330,7 +362,72 @@ export function buildSignalPathReport(
   const isExclusive = isExclusiveBackend(backendKind);
   const hasActiveDsps = dsps.length > 0;
   const isNativeDsdRate = sampleRate >= 2_000_000;
-  const isNativeDsdTransport = isDsd && isExclusive && !hasActiveDsps && isNativeDsdRate;
+  const isUnityVol =
+    !playback.isMuted && (playback.volume >= 100 || Math.abs(playback.volumeDb) < 0.05);
+
+  // Pre-evaluate ReplayGain so DSD native transport checks reflect real software scaling
+  const isShuffled = playback.order.startsWith('shuffle') || playback.order === 'random';
+  const effectiveSource = rgSourceMode === 'auto' ? (isShuffled ? 'track' : 'album') : rgSourceMode;
+  const rgEnabled = rgSourceMode !== 'none' && rgProcMode !== 'none';
+
+  let rgApplied = false;
+  let rgBadge = 'Off';
+  let rgSubtitle = 'Disabled · No gain scaling';
+  let rgEnhancedReason: string | null = null;
+
+  if (rgEnabled) {
+    const usesGain = rgProcMode === 'gain' || rgProcMode === 'gain_and_peak';
+    const usesPeak = rgProcMode === 'peak' || rgProcMode === 'gain_and_peak';
+    const rawGain =
+      effectiveSource === 'track'
+        ? rgTrackInfo?.trackGainRaw
+        : (rgTrackInfo?.albumGainRaw ?? rgTrackInfo?.trackGainRaw);
+    const rawPeak =
+      effectiveSource === 'track'
+        ? rgTrackInfo?.trackPeakRaw
+        : (rgTrackInfo?.albumPeakRaw ?? rgTrackInfo?.trackPeakRaw);
+
+    const hasTrackRg = typeof rawGain === 'number' && Number.isFinite(rawGain);
+    const totalGain = usesGain
+      ? (hasTrackRg ? rawGain : 0) + (hasTrackRg ? rgPreampWith : rgPreampWithout)
+      : 0;
+    const modeLabel = effectiveSource === 'track' ? 'Track' : 'Album';
+
+    if (usesGain && Math.abs(totalGain) >= 0.05) {
+      rgApplied = true;
+      rgBadge = formatSignedDb(totalGain);
+      rgEnhancedReason = `ReplayGain ${formatSignedDb(totalGain)}`;
+      const peakStr = rgTrackInfo?.trackPeak
+        ? ` · Peak ${Number(rgTrackInfo.trackPeak).toFixed(3)}`
+        : '';
+      rgSubtitle = `${modeLabel} mode active${peakStr}`;
+    } else if (usesPeak && typeof rawPeak === 'number' && rawPeak > 1.0) {
+      rgApplied = true;
+      rgBadge = 'Limiter';
+      rgEnhancedReason = 'Peak Limiter';
+      rgSubtitle = `${modeLabel} mode · Clip prevention active`;
+    } else {
+      rgBadge = '0.00 dB';
+      rgSubtitle = hasTrackRg
+        ? `${modeLabel} mode · Unity gain`
+        : `${modeLabel} mode enabled · Track untagged`;
+    }
+  } else if (rgTrackInfo?.hasReplayGain) {
+    const parts: string[] = [];
+    if (rgTrackInfo.albumGain) parts.push(`Album ${rgTrackInfo.albumGain}`);
+    if (rgTrackInfo.trackPeak) parts.push(`Peak ${Number(rgTrackInfo.trackPeak).toFixed(3)}`);
+    rgSubtitle = `Bypassed (${parts.join(' · ')})`;
+  }
+
+  const isNativeDsdTransport =
+    isDsd &&
+    isExclusive &&
+    !hasActiveDsps &&
+    isNativeDsdRate &&
+    isUnityVol &&
+    !rgApplied &&
+    !useFades;
+  const isWasapiDop = isNativeDsdTransport && backendKind === 'wasapi-exclusive';
   const pcmBitDepth = isDsd ? null : bitDepth;
   const isBitTruncated = Boolean(
     !isDsd && pcmBitDepth && outputBitDepth > 0 && outputBitDepth < pcmBitDepth,
@@ -340,7 +437,9 @@ export function buildSignalPathReport(
   // Telemetry chips strip (DAC-style instant read)
   const telemetryChips: Array<{ label: string; highlight?: boolean; warn?: boolean }> = [];
   telemetryChips.push({ label: codec, highlight: isLossless });
-  if (isNativeDsdTransport) {
+  if (isWasapiDop) {
+    telemetryChips.push({ label: 'DSD DoP', highlight: true });
+  } else if (isNativeDsdTransport) {
     telemetryChips.push({ label: '1-bit DSD', highlight: true });
   } else if (isDsd) {
     telemetryChips.push({ label: 'DSD→PCM', highlight: isExclusive, warn: !isExclusive });
@@ -394,8 +493,10 @@ export function buildSignalPathReport(
       id: 'decoder',
       icon: 'decoder',
       label: 'DSD Stream Engine',
-      subtitle: 'Direct 1-bit DSD · No PCM conversion',
-      badge: '1-bit DSD',
+      subtitle: isWasapiDop
+        ? '1-bit DSD over PCM (DoP) · Bit-exact container'
+        : 'Direct 1-bit DSD · No PCM conversion',
+      badge: isWasapiDop ? 'DSD DoP' : '1-bit DSD',
       tone: 'pure',
     });
   } else if (isDsd) {
@@ -403,8 +504,14 @@ export function buildSignalPathReport(
       ? 'Windows Shared Mixer converts DSD to PCM'
       : hasActiveDsps
         ? 'DSD decoded to 64-bit PCM for DSP chain'
-        : 'SACD decoder outputting PCM stream';
-    if (isExclusive && !hasActiveDsps) {
+        : !isNativeDsdRate
+          ? 'SACD decoder outputting PCM stream'
+          : rgApplied
+            ? 'DSD converted to PCM for ReplayGain scaling'
+            : !isUnityVol
+              ? 'DSD converted to PCM for software volume'
+              : 'DSD converted to PCM for output fades';
+    if (isExclusive && !hasActiveDsps && !rgApplied && isUnityVol && !useFades) {
       reasonsEnhanced.push('DSD→PCM conversion');
     }
     stages.push({
@@ -427,55 +534,8 @@ export function buildSignalPathReport(
   }
 
   // 3. ReplayGain stage
-  const isShuffled = playback.order.startsWith('shuffle') || playback.order === 'random';
-  const effectiveSource =
-    rgSourceMode === 'auto' ? (isShuffled ? 'track' : 'album') : rgSourceMode;
-  const rgEnabled = rgSourceMode !== 'none' && rgProcMode !== 'none';
-
-  let rgApplied = false;
-  let rgBadge = 'Off';
-  let rgSubtitle = 'Disabled · No gain scaling';
-
-  if (rgEnabled) {
-    const usesGain = rgProcMode === 'gain' || rgProcMode === 'gain_and_peak';
-    const usesPeak = rgProcMode === 'peak' || rgProcMode === 'gain_and_peak';
-    const rawGain =
-      effectiveSource === 'track'
-        ? rgTrackInfo?.trackGainRaw
-        : rgTrackInfo?.albumGainRaw ?? rgTrackInfo?.trackGainRaw;
-    const rawPeak =
-      effectiveSource === 'track'
-        ? rgTrackInfo?.trackPeakRaw
-        : rgTrackInfo?.albumPeakRaw ?? rgTrackInfo?.trackPeakRaw;
-
-    const hasTrackRg = typeof rawGain === 'number' && Number.isFinite(rawGain);
-    const totalGain = usesGain
-      ? (hasTrackRg ? rawGain : 0) + (hasTrackRg ? rgPreampWith : rgPreampWithout)
-      : 0;
-    const modeLabel = effectiveSource === 'track' ? 'Track' : 'Album';
-
-    if (usesGain && Math.abs(totalGain) >= 0.05) {
-      rgApplied = true;
-      rgBadge = formatSignedDb(totalGain);
-      reasonsEnhanced.push(`ReplayGain ${formatSignedDb(totalGain)}`);
-      const peakStr = rgTrackInfo?.trackPeak ? ` · Peak ${Number(rgTrackInfo.trackPeak).toFixed(3)}` : '';
-      rgSubtitle = `${modeLabel} mode active${peakStr}`;
-    } else if (usesPeak && typeof rawPeak === 'number' && rawPeak > 1.0) {
-      rgApplied = true;
-      rgBadge = 'Limiter';
-      reasonsEnhanced.push('Peak Limiter');
-      rgSubtitle = `${modeLabel} mode · Clip prevention active`;
-    } else {
-      rgBadge = '0.00 dB';
-      rgSubtitle = hasTrackRg
-        ? `${modeLabel} mode · Unity gain`
-        : `${modeLabel} mode enabled · Track untagged`;
-    }
-  } else if (rgTrackInfo?.hasReplayGain) {
-    const parts: string[] = [];
-    if (rgTrackInfo.albumGain) parts.push(`Album ${rgTrackInfo.albumGain}`);
-    if (rgTrackInfo.trackPeak) parts.push(`Peak ${Number(rgTrackInfo.trackPeak).toFixed(3)}`);
-    rgSubtitle = `Bypassed (${parts.join(' · ')})`;
+  if (rgEnhancedReason) {
+    reasonsEnhanced.push(rgEnhancedReason);
   }
 
   stages.push({
@@ -500,7 +560,9 @@ export function buildSignalPathReport(
       target: 'engine',
     });
   } else {
-    reasonsEnhanced.push(resamplerDsp ? `Resampler (${resamplerDsp.name})` : `DSP (${dsps.length})`);
+    reasonsEnhanced.push(
+      resamplerDsp ? `Resampler (${resamplerDsp.name})` : `DSP (${dsps.length})`,
+    );
     dsps.forEach((d, idx) => {
       const isResampler = RESAMPLER_DSP_RE.test(d.name);
       stages.push({
@@ -520,9 +582,6 @@ export function buildSignalPathReport(
   }
 
   // 5. Volume & Output Fades stage
-  const isUnityVol =
-    !playback.isMuted && (playback.volume >= 100 || Math.abs(playback.volumeDb) < 0.05);
-
   if (playback.isMuted) {
     reasonsEnhanced.push('Muted');
   } else if (!isUnityVol) {
@@ -549,7 +608,7 @@ export function buildSignalPathReport(
   });
 
   // 6. Bit-Depth Quantization & Dither stage
-  if (useDither) {
+  if (useDither && !isNativeDsdTransport) {
     reasonsEnhanced.push('Dither');
   }
 
@@ -558,8 +617,10 @@ export function buildSignalPathReport(
       id: 'dither',
       icon: 'dither',
       label: 'Bit-Depth & Dither',
-      subtitle: 'Native 1-bit stream · Dither bypassed',
-      badge: 'Native',
+      subtitle: isWasapiDop
+        ? '1-bit DoP stream · Dither bypassed'
+        : 'Native 1-bit stream · Dither bypassed',
+      badge: isWasapiDop ? 'DoP' : 'Native',
       tone: 'pure',
     });
   } else if (isBitTruncated) {
@@ -639,9 +700,7 @@ export function buildSignalPathReport(
     id: 'output',
     icon: 'output',
     label: cleanOutputName || outputDeviceName,
-    subtitle: isExclusive
-      ? 'Direct hardware endpoint'
-      : 'System shared audio endpoint',
+    subtitle: isExclusive ? 'Direct hardware endpoint' : 'System shared audio endpoint',
     badge: isExclusive ? 'Direct' : 'Shared',
     tone: isExclusive && !isBitTruncated ? 'pure' : 'warn',
     target: 'output',
@@ -655,14 +714,15 @@ export function buildSignalPathReport(
   if (!isLossless) {
     verdict = 'lossy';
     verdictTitle = 'Lossy Source';
-    verdictSubtitle =
-      reasonsWarn.length > 0 ? reasonsWarn[0] : `Decoded from ${codec} compression`;
-  } else if (reasonsWarn.length > 0) {
+    verdictSubtitle = reasonsWarn.length > 0 ? reasonsWarn[0] : `Decoded from ${codec} compression`;
+  } else if (!isExclusive) {
     verdict = 'os-mixer';
-    verdictTitle = isBitTruncated ? 'Bit-Depth Truncated' : 'OS Mixer Active';
-    verdictSubtitle = isExclusive
-      ? reasonsWarn.join(' · ')
-      : 'Switch to WASAPI Exclusive, ASIO, or KS for Bit-Perfect';
+    verdictTitle = 'OS Mixer Active';
+    verdictSubtitle = 'Switch to WASAPI Exclusive, ASIO, or KS for Bit-Perfect';
+  } else if (isBitTruncated) {
+    verdict = 'bit-truncated';
+    verdictTitle = 'Bit-Depth Truncated';
+    verdictSubtitle = reasonsWarn.join(' · ');
   } else if (reasonsEnhanced.length > 0) {
     verdict = 'enhanced';
     verdictTitle = 'Enhanced Signal Path';
@@ -670,9 +730,11 @@ export function buildSignalPathReport(
   } else {
     verdict = 'bit-perfect';
     verdictTitle = 'Bit-Perfect';
-    verdictSubtitle = isNativeDsdTransport
-      ? 'Direct 1-bit DSD stream to hardware'
-      : 'Unaltered lossless PCM direct to hardware';
+    verdictSubtitle = isWasapiDop
+      ? 'Bit-exact 1-bit DSD over PCM (DoP) to hardware'
+      : isNativeDsdTransport
+        ? 'Direct 1-bit DSD stream to hardware'
+        : 'Unaltered lossless PCM direct to hardware';
   }
 
   return {

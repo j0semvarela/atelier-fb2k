@@ -1,0 +1,751 @@
+// @vitest-environment happy-dom
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createDeferred } from '@/__tests__/helpers/asyncTestUtils';
+import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
+import { makeTrack as makeBaseTrack } from '@/__tests__/helpers/testFixtures';
+
+vi.mock('foo-webview-sdk', async () => {
+  const { mockFbSdk } = await import('@/__tests__/helpers/mockFbSdk');
+  return { default: mockFbSdk };
+});
+
+import type { Track } from '@/types/models';
+import { artworkCache } from '@/services/artworkCache';
+import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
+import { useLibrary } from '@/hooks/useLibrary';
+
+function makeTrack(overrides: Partial<Track> = {}): Track {
+  const handle = overrides.handle ?? 'h-1';
+  const path = overrides.path ?? `C:\\Music\\Album\\${handle}.flac`;
+  return makeBaseTrack({
+    handle,
+    path,
+    absolutePath: path,
+    title: `Track ${handle}`,
+    artist: 'Artist A',
+    artists: ['Artist A'],
+    album: 'Album A',
+    albumArtist: 'Artist A',
+    albumArtists: ['Artist A'],
+    date: '2023',
+    duration: 210,
+    fileSize: 40_000_000,
+    bitrate: 2400,
+    rating: 4,
+    ...overrides,
+  });
+}
+
+async function flushMicrotasks(turns = 6): Promise<void> {
+  await act(async () => {
+    for (let i = 0; i < turns; i++) {
+      await Promise.resolve();
+    }
+  });
+}
+
+describe('useLibrary', () => {
+  beforeEach(() => {
+    resetMockFbSdk(fbMock);
+    artworkCache.clear(false, false);
+    clearDiagLog();
+    vi.spyOn(artworkCache, 'scheduleBackgroundPrewarm').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('loads built-in demo tracks when foobar2000 host is unavailable', async () => {
+    fbMock.isAvailable.mockReturnValue(false);
+
+    const { result } = renderHook(() => useLibrary());
+    await waitFor(() => {
+      expect(result.current.isLoading).toBe(false);
+    });
+
+    expect(result.current.hostAvailable).toBe(false);
+    expect(result.current.tracks.length).toBe(3);
+    expect(result.current.albums.length).toBe(2);
+    expect(result.current.error).toBeNull();
+  });
+
+  it('loads fast-path library, probes bit depths, fetches recently added, and cleans up listeners', async () => {
+    const t1 = makeTrack({ handle: 'h-1', album: 'Kind of Blue', artist: 'Miles Davis' });
+    const t2 = makeTrack({ handle: 'h-2', album: 'In Rainbows', artist: 'Radiohead' });
+
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 2 });
+    fbMock.library.getAll.mockResolvedValue({ success: true, tracks: [t1, t2] });
+    fbMock.titleformat.evalFieldsBatch.mockResolvedValue({
+      success: true,
+      results: [
+        { path: t1.path, success: true, bps: '24' },
+        { path: t2.path, success: true, bps: '16' },
+      ],
+    });
+    fbMock.library.getRecentlyAdded.mockResolvedValue({
+      success: true,
+      tracks: [{ path: t2.path, subsong: 0 }],
+    });
+
+    const { result, unmount } = renderHook(() => useLibrary());
+    await waitFor(() => {
+      expect(result.current.albums.find((a) => a.title === 'Kind of Blue')?.bitDepth).toBe(24);
+      expect(result.current.recentTrackKeys).toEqual([t2.path]);
+    });
+
+    expect(result.current.isLoading).toBe(false);
+    expect(result.current.tracks).toHaveLength(2);
+    expect(result.current.albums).toHaveLength(2);
+    expect(result.current.albums.find((a) => a.title === 'In Rainbows')?.bitDepth).toBe(16);
+    expect(fbMock.listenerCount()).toBe(4);
+
+    unmount();
+    expect(fbMock.listenerCount()).toBe(0);
+  });
+
+  it('falls back to enumerateTracks when single getAll fails and handles status errors cleanly', async () => {
+    const t1 = makeTrack({ handle: 'h-enum' });
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 1 });
+    fbMock.library.getAll.mockResolvedValue({ success: false });
+    fbMock.library.enumerateTracks.mockImplementation(async function* () {
+      yield { tracks: [t1] };
+    });
+
+    const first = renderHook(() => useLibrary());
+    await waitFor(() => {
+      expect(first.result.current.tracks).toHaveLength(1);
+    });
+    expect(first.result.current.tracks[0].handle).toBe('h-enum');
+    first.unmount();
+
+    // Error status path
+    fbMock.library.getStatus.mockResolvedValue({
+      success: false,
+      enabled: false,
+      error: 'Media library database busy',
+    });
+    const second = renderHook(() => useLibrary());
+    await waitFor(() => {
+      expect(second.result.current.error).toBe('Media library database busy');
+    });
+    expect(second.result.current.isLoading).toBe(false);
+  });
+
+  it('streams paginated libraries (>4000 tracks) progressively while deferring background probes until complete', async () => {
+    const page1Track = makeTrack({ handle: 'p1', album: 'Page One' });
+    const page2Track = makeTrack({ handle: 'p2', album: 'Page Two' });
+
+    const page1 = createDeferred<{ success: boolean; tracks: Track[] }>();
+    const page2 = createDeferred<{ success: boolean; tracks: Track[] }>();
+
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 4500 });
+    fbMock.library.getAll.mockReturnValueOnce(page1.promise).mockReturnValueOnce(page2.promise);
+
+    const { result } = renderHook(() => useLibrary());
+    await waitFor(() => {
+      expect(fbMock.library.getAll).toHaveBeenCalledTimes(1);
+    });
+
+    page1.resolve({ success: true, tracks: [page1Track] });
+    await waitFor(() => {
+      expect(result.current.isLoading).toBe(false);
+      expect(result.current.tracks).toHaveLength(1);
+    });
+    expect(fbMock.titleformat.evalFieldsBatch).not.toHaveBeenCalled();
+    expect(fbMock.library.getRecentlyAdded).not.toHaveBeenCalled();
+
+    page2.resolve({ success: true, tracks: [page2Track] });
+    await waitFor(() => {
+      expect(result.current.tracks).toHaveLength(2);
+      expect(fbMock.titleformat.evalFieldsBatch).toHaveBeenCalledTimes(1);
+      expect(fbMock.library.getRecentlyAdded).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('coalesces library change events and performs targeted incremental sync without full cache wipe', async () => {
+    vi.useFakeTimers();
+    const tKeep = makeTrack({ handle: 'h-keep', album: 'Untouched Album' });
+    const tMod = makeTrack({ handle: 'h-mod', title: 'Old Title', album: 'Mod Album' });
+    const tRem = makeTrack({ handle: 'h-rem', album: 'Removed Album' });
+    const tModUpdated = makeTrack({ handle: 'h-mod', title: 'New Title', album: 'Mod Album' });
+    const tAdded = makeTrack({ handle: 'h-new', title: 'Brand New', album: 'New Album' });
+
+    const invalidateSpy = vi.spyOn(artworkCache, 'invalidatePaths');
+    const clearSpy = vi.spyOn(artworkCache, 'clear');
+
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 3 });
+    fbMock.library.getAll.mockResolvedValue({ success: true, tracks: [tKeep, tMod, tRem] });
+    fbMock.library.getChanges.mockResolvedValueOnce({
+      success: true,
+      epoch: 'ep-1',
+      revision: 10,
+      resync: false,
+      changed: [],
+      removed: [],
+    });
+
+    const { result } = renderHook(() => useLibrary());
+    await flushMicrotasks(8);
+    expect(result.current.tracks).toHaveLength(3);
+    expect(result.current.cacheVersion).toBe(0);
+
+    fbMock.library.getChanges.mockResolvedValueOnce({
+      success: true,
+      epoch: 'ep-1',
+      revision: 12,
+      resync: false,
+      changed: ['h-mod', 'h-new'],
+      removed: ['h-rem'],
+    });
+    fbMock.library.getTracks.mockResolvedValueOnce({
+      success: true,
+      tracks: [tModUpdated, tAdded],
+    });
+
+    act(() => {
+      fbMock.emit('library:itemsAdded');
+      vi.advanceTimersByTime(150);
+      fbMock.emit('library:itemsModified');
+      vi.advanceTimersByTime(150);
+      fbMock.emit('library:itemsRemoved');
+    });
+
+    expect(fbMock.library.getTracks).not.toHaveBeenCalled();
+
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    await flushMicrotasks(8);
+
+    expect(fbMock.library.getChanges).toHaveBeenLastCalledWith({ epoch: 'ep-1', since: 10 });
+    expect(fbMock.library.getTracks).toHaveBeenCalledTimes(1);
+    expect(result.current.tracks.map((t) => t.handle)).toEqual(['h-keep', 'h-mod', 'h-new']);
+    expect(result.current.tracks.find((t) => t.handle === 'h-mod')?.title).toBe('New Title');
+    expect(result.current.cacheVersion).toBe(1);
+
+    expect(clearSpy).not.toHaveBeenCalled();
+    expect(invalidateSpy).toHaveBeenCalledWith([tModUpdated.path, tAdded.path, tRem.path]);
+  });
+
+  it('serializes concurrent incremental sync bursts sequentially without overlapping getChanges calls', async () => {
+    vi.useFakeTimers();
+    const t1 = makeTrack({ handle: 'h-1', title: 'V0' });
+    const t1V1 = makeTrack({ handle: 'h-1', title: 'V1' });
+    const t2New = makeTrack({ handle: 'h-2', title: 'Added In Burst 2' });
+    const firstGetTracks = createDeferred<{ success: boolean; tracks: Track[] }>();
+
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 1 });
+    fbMock.library.getAll.mockResolvedValue({ success: true, tracks: [t1] });
+    fbMock.library.getChanges
+      .mockResolvedValueOnce({
+        success: true,
+        epoch: 'ep-1',
+        revision: 1,
+        resync: false,
+        changed: [],
+        removed: [],
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        epoch: 'ep-1',
+        revision: 2,
+        resync: false,
+        changed: ['h-1'],
+        removed: [],
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        epoch: 'ep-1',
+        revision: 3,
+        resync: false,
+        changed: ['h-2'],
+        removed: [],
+      });
+    fbMock.library.getTracks
+      .mockReturnValueOnce(firstGetTracks.promise)
+      .mockResolvedValueOnce({ success: true, tracks: [t2New] });
+
+    const { result } = renderHook(() => useLibrary());
+    await flushMicrotasks(8);
+    expect(result.current.tracks).toHaveLength(1);
+
+    // Burst 1 enters syncIncrementalChanges and pauses at getTracks()
+    act(() => {
+      fbMock.emit('library:itemsModified');
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    await flushMicrotasks(6);
+    expect(fbMock.library.getChanges).toHaveBeenCalledTimes(2);
+    expect(fbMock.library.getTracks).toHaveBeenCalledTimes(1);
+
+    // Burst 2 arrives >450ms later while Burst 1 is still in flight -> must NOT call getChanges concurrently
+    act(() => {
+      fbMock.emit('library:itemsAdded');
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    await flushMicrotasks(6);
+    expect(fbMock.library.getChanges).toHaveBeenCalledTimes(2);
+
+    // Resolve Burst 1 -> Burst 2 drains automatically using updated revision 2
+    firstGetTracks.resolve({ success: true, tracks: [t1V1] });
+    await flushMicrotasks(12);
+
+    expect(fbMock.library.getChanges).toHaveBeenCalledTimes(3);
+    expect(fbMock.library.getChanges).toHaveBeenLastCalledWith({ epoch: 'ep-1', since: 2 });
+    expect(result.current.tracks.map((t) => `${t.handle}:${t.title}`)).toEqual([
+      'h-1:V1',
+      'h-2:Added In Burst 2',
+    ]);
+  });
+
+  it('discards stale in-flight incremental sync and supersedes in-flight paginated load on reloadLibrary()', async () => {
+    vi.useFakeTimers();
+    const initial = makeTrack({ handle: 'h-1', title: 'Initial' });
+    const staleDiffTrack = makeTrack({ handle: 'h-1', title: 'STALE_OVERWRITE' });
+    const reloaded = makeTrack({ handle: 'h-fresh', title: 'Fresh After Reload' });
+    const slowGetTracks = createDeferred<{ success: boolean; tracks: Track[] }>();
+
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 1 });
+    fbMock.library.getAll.mockResolvedValueOnce({ success: true, tracks: [initial] });
+    fbMock.library.getChanges
+      .mockResolvedValueOnce({
+        success: true,
+        epoch: 'ep-1',
+        revision: 1,
+        resync: false,
+        changed: [],
+        removed: [],
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        epoch: 'ep-1',
+        revision: 2,
+        resync: false,
+        changed: ['h-1'],
+        removed: [],
+      })
+      .mockResolvedValue({
+        success: true,
+        epoch: 'ep-2',
+        revision: 1,
+        resync: false,
+        changed: [],
+        removed: [],
+      });
+    fbMock.library.getTracks.mockReturnValueOnce(slowGetTracks.promise);
+
+    const { result, unmount } = renderHook(() => useLibrary());
+    await flushMicrotasks(8);
+
+    // Start incremental sync and hold it mid-flight
+    act(() => {
+      fbMock.emit('library:itemsModified');
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    await flushMicrotasks(6);
+    expect(fbMock.library.getTracks).toHaveBeenCalledTimes(1);
+
+    // Trigger reloadLibrary() while slowGetTracks is still pending
+    fbMock.library.getAll.mockResolvedValueOnce({ success: true, tracks: [reloaded] });
+    await act(async () => {
+      const p = result.current.reloadLibrary();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      vi.advanceTimersByTime(400);
+      await p;
+    });
+    await flushMicrotasks(6);
+    expect(result.current.tracks.map((t) => t.handle)).toEqual(['h-fresh']);
+
+    // Stale pre-reload getTracks resolves late -> must be discarded by libraryEpochRef
+    slowGetTracks.resolve({ success: true, tracks: [staleDiffTrack] });
+    await flushMicrotasks(8);
+    expect(result.current.tracks.map((t) => t.handle)).toEqual(['h-fresh']);
+    unmount();
+
+    // Case 2: reloadLibrary() supersedes an active paginated initial load cleanly
+    const stalePage1 = createDeferred<{ success: boolean; tracks: Track[] }>();
+    const freshAfterReload = makeTrack({ handle: 'h-reloaded', title: 'Reloaded Track' });
+    fbMock.library.getStatus
+      .mockResolvedValueOnce({ success: true, enabled: true, count: 4500 })
+      .mockResolvedValueOnce({ success: true, enabled: true, count: 1 });
+    fbMock.library.getAll
+      .mockReturnValueOnce(stalePage1.promise)
+      .mockResolvedValueOnce({ success: true, tracks: [freshAfterReload] });
+
+    const second = renderHook(() => useLibrary());
+    await flushMicrotasks(4);
+
+    await act(async () => {
+      const p = second.result.current.reloadLibrary();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      vi.advanceTimersByTime(400);
+      await p;
+    });
+    await flushMicrotasks(6);
+    expect(second.result.current.tracks.map((t) => t.handle)).toEqual(['h-reloaded']);
+
+    // Old page 1 resolves after reload -> discarded
+    stalePage1.resolve({ success: true, tracks: [makeTrack({ handle: 'h-stale-page' })] });
+    await flushMicrotasks(6);
+    expect(second.result.current.tracks.map((t) => t.handle)).toEqual(['h-reloaded']);
+  });
+
+  it('falls back to full reload on resync and clears caches cleanly during reloadLibrary', async () => {
+    vi.useFakeTimers();
+    const onToast = vi.fn();
+    const t1 = makeTrack({ handle: 'h-1' });
+    const t2 = makeTrack({ handle: 'h-2' });
+    const clearSpy = vi.spyOn(artworkCache, 'clear');
+
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 1 });
+    fbMock.library.getAll.mockResolvedValue({ success: true, tracks: [t1] });
+    fbMock.library.getChanges.mockResolvedValueOnce({
+      success: true,
+      epoch: 'ep-1',
+      revision: 1,
+      resync: false,
+      changed: [],
+      removed: [],
+    });
+
+    const { result } = renderHook(() => useLibrary(onToast));
+    await flushMicrotasks(8);
+    expect(result.current.tracks).toHaveLength(1);
+
+    // 1) Resync triggered by itemsModified -> wipes caches and reloads all tracks
+    fbMock.library.getChanges.mockResolvedValueOnce({
+      success: true,
+      epoch: 'ep-2',
+      revision: 1,
+      resync: true,
+      changed: [],
+      removed: [],
+    });
+    fbMock.library.getAll.mockResolvedValue({ success: true, tracks: [t1, t2] });
+    fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 2 });
+
+    act(() => {
+      fbMock.emit('library:itemsModified');
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    await flushMicrotasks(8);
+
+    expect(clearSpy).toHaveBeenCalledWith(true, false);
+    expect(result.current.tracks).toHaveLength(2);
+    expect(result.current.cacheVersion).toBe(1);
+
+    // 2) Explicit reloadLibrary() triggers full host rescan & toast
+    clearSpy.mockClear();
+    let reloadDone = false;
+    await act(async () => {
+      const p = result.current.reloadLibrary();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      vi.advanceTimersByTime(400);
+      await p;
+      reloadDone = true;
+    });
+    await flushMicrotasks(6);
+
+    expect(reloadDone).toBe(true);
+    expect(clearSpy).toHaveBeenCalledWith(true, true);
+    expect(fbMock.library.invalidateCache).toHaveBeenCalledTimes(1);
+    expect(fbMock.library.rescan).toHaveBeenCalledTimes(1);
+    expect(fbMock.library.refresh).toHaveBeenCalledTimes(1);
+    expect(result.current.cacheVersion).toBe(2);
+    expect(onToast).toHaveBeenCalledWith('Library rescanned & cache refreshed');
+
+    // 3) clearCaches() clears local caches and bumps cacheVersion so mounted CoverArt re-hydrates
+    clearSpy.mockClear();
+    act(() => {
+      result.current.clearCaches();
+    });
+    await flushMicrotasks(6);
+    expect(clearSpy).toHaveBeenCalledWith(true, true);
+    expect(result.current.cacheVersion).toBe(3);
+  });
+
+  it('retries failed paginated pages once and surfaces error + diagLog if pagination remains incomplete', async () => {
+    const p1 = makeTrack({ handle: 'p1', album: 'Page One' });
+    const p2 = makeTrack({ handle: 'p2', album: 'Page Two' });
+
+    // Case A: Page 2 fails once, succeeds on retry -> complete load with zero error
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 4500 });
+    fbMock.library.getAll
+      .mockResolvedValueOnce({ success: true, tracks: [p1] })
+      .mockResolvedValueOnce({ success: false, error: 'transient busy' })
+      .mockResolvedValueOnce({ success: true, tracks: [p2] });
+
+    const okRun = renderHook(() => useLibrary());
+    await waitFor(() => {
+      expect(okRun.result.current.tracks).toHaveLength(2);
+    });
+    expect(okRun.result.current.error).toBeNull();
+    expect(fbMock.library.getAll).toHaveBeenCalledTimes(3);
+    okRun.unmount();
+
+    // Case B: Page 2 fails twice -> error set, toast fired, diagLog populated, cursor not advanced
+    const onToast = vi.fn();
+    clearDiagLog();
+    fbMock.library.getChanges.mockClear();
+    fbMock.library.getAll
+      .mockResolvedValueOnce({ success: true, tracks: [p1] })
+      .mockRejectedValueOnce(new Error('IPC timeout'))
+      .mockRejectedValueOnce(new Error('IPC timeout'));
+
+    const failRun = renderHook(() => useLibrary(onToast));
+    await waitFor(() => {
+      expect(failRun.result.current.error).toBe('IPC timeout');
+    });
+
+    expect(failRun.result.current.tracks).toHaveLength(1);
+    expect(onToast).toHaveBeenCalledWith(
+      'Library load incomplete — some tracks could not be fetched',
+    );
+    expect(fbMock.library.getChanges).not.toHaveBeenCalled();
+    expect(
+      getDiagEntries().some(
+        (e) => e.scope === 'library' && e.level === 'error' && e.detail === 'IPC timeout',
+      ),
+    ).toBe(true);
+  });
+
+  it('defers incremental sync events arriving mid-load cleanly and runs once when load completes', async () => {
+    vi.useFakeTimers();
+    const initial = makeTrack({ handle: 'h-init', title: 'Initial' });
+    const updated = makeTrack({ handle: 'h-init', title: 'Updated' });
+    const initialLoad = createDeferred<{ success: boolean; tracks: Track[] }>();
+
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 1 });
+    fbMock.library.getAll.mockReturnValueOnce(initialLoad.promise);
+    fbMock.library.getChanges
+      .mockResolvedValueOnce({
+        success: true,
+        epoch: 'ep-1',
+        revision: 1,
+        resync: false,
+        changed: [],
+        removed: [],
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        epoch: 'ep-1',
+        revision: 2,
+        resync: false,
+        changed: ['h-init'],
+        removed: [],
+      });
+    fbMock.library.getTracks.mockResolvedValueOnce({ success: true, tracks: [updated] });
+
+    const { result } = renderHook(() => useLibrary());
+    await flushMicrotasks(4);
+
+    act(() => {
+      fbMock.emit('library:itemsModified');
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(fbMock.library.getTracks).not.toHaveBeenCalled();
+
+    initialLoad.resolve({ success: true, tracks: [initial] });
+    await flushMicrotasks(12);
+
+    expect(fbMock.library.getTracks).toHaveBeenCalledTimes(1);
+    expect(result.current.tracks[0]?.title).toBe('Updated');
+  });
+
+  it('reloads on library:initialized, falls back on incremental sync error, and logs background probe errors', async () => {
+    vi.useFakeTimers();
+    const t1 = makeTrack({ handle: 'h-init-1', album: 'Album One' });
+    const t2 = makeTrack({ handle: 'h-init-2', album: 'Album Two' });
+
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 1 });
+    fbMock.library.getAll.mockResolvedValueOnce({ success: true, tracks: [t1] });
+    fbMock.library.getChanges.mockResolvedValueOnce({
+      success: true,
+      epoch: 'ep-1',
+      revision: 1,
+      resync: false,
+      changed: [],
+      removed: [],
+    });
+    fbMock.titleformat.evalFieldsBatch.mockRejectedValueOnce(new Error('TF batch timeout'));
+    fbMock.library.getRecentlyAdded.mockRejectedValueOnce(new Error('Recent query unavailable'));
+
+    const { result } = renderHook(() => useLibrary());
+    await flushMicrotasks(10);
+    expect(result.current.tracks.map((t) => t.handle)).toEqual(['h-init-1']);
+
+    // 1) Incremental sync throws -> falls back cleanly to full loadAllTracks(true)
+    fbMock.library.getChanges
+      .mockRejectedValueOnce(new Error('Diff cursor corrupted'))
+      .mockResolvedValue({
+        success: true,
+        epoch: 'ep-2',
+        revision: 1,
+        resync: false,
+        changed: [],
+        removed: [],
+      });
+    fbMock.library.getAll.mockResolvedValueOnce({ success: true, tracks: [t1, t2] });
+    fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 2 });
+
+    act(() => {
+      fbMock.emit('library:itemsModified');
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    await flushMicrotasks(10);
+    expect(result.current.tracks.map((t) => t.handle)).toEqual(['h-init-1', 'h-init-2']);
+
+    // 2) library:initialized invalidates epoch/cursor and triggers fresh full load
+    fbMock.library.getStatus.mockResolvedValueOnce({ success: true, enabled: true, count: 0 });
+    act(() => {
+      fbMock.emit('library:initialized');
+    });
+    await flushMicrotasks(10);
+    expect(result.current.tracks).toHaveLength(0);
+    expect(getDiagEntries().some((e) => e.scope === 'library')).toBe(true);
+  });
+
+  it('falls back to full reload when incremental getTracks returns { success: false } instead of silently skipping tracks', async () => {
+    vi.useFakeTimers();
+    const t1 = makeTrack({ handle: 'h-1', title: 'Track 1' });
+    const t2 = makeTrack({ handle: 'h-2', title: 'Track 2 Added' });
+
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 1 });
+    fbMock.library.getAll.mockResolvedValueOnce({ success: true, tracks: [t1] });
+    fbMock.library.getChanges
+      .mockResolvedValueOnce({
+        success: true,
+        epoch: 'ep-1',
+        revision: 5,
+        resync: false,
+        changed: [],
+        removed: [],
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        epoch: 'ep-1',
+        revision: 6,
+        resync: false,
+        changed: ['h-2'],
+        removed: [],
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        epoch: 'ep-1',
+        revision: 6,
+        resync: false,
+        changed: [],
+        removed: [],
+      });
+
+    const { result } = renderHook(() => useLibrary());
+    await flushMicrotasks(8);
+    expect(result.current.tracks.map((t) => t.handle)).toEqual(['h-1']);
+
+    // getTracks returns { success: false } -> MUST log error and recover via full loadAllTracks(true)
+    fbMock.library.getTracks.mockResolvedValueOnce({
+      success: false,
+      error: 'Handle batch failed',
+    });
+    fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 2 });
+    fbMock.library.getAll.mockResolvedValueOnce({ success: true, tracks: [t1, t2] });
+
+    act(() => {
+      fbMock.emit('library:itemsAdded');
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    await flushMicrotasks(10);
+
+    expect(result.current.tracks.map((t) => t.handle)).toEqual(['h-1', 'h-2']);
+    expect(fbMock.library.getAll).toHaveBeenCalledTimes(2);
+    expect(
+      getDiagEntries().some(
+        (e) =>
+          e.scope === 'library' &&
+          e.level === 'error' &&
+          e.message.includes('getTracks chunk returned unsuccessful'),
+      ),
+    ).toBe(true);
+  });
+
+  it('ignores library:initialized while reloadLibrary() is active and keeps reloadLibrary reference stable across onToast changes', async () => {
+    vi.useFakeTimers();
+    const t1 = makeTrack({ handle: 'h-1' });
+    const toast1 = vi.fn();
+    const toast2 = vi.fn();
+
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 1 });
+    fbMock.library.getAll.mockResolvedValue({ success: true, tracks: [t1] });
+    fbMock.library.getChanges.mockResolvedValue({
+      success: true,
+      epoch: 'ep-1',
+      revision: 1,
+      resync: false,
+      changed: [],
+      removed: [],
+    });
+
+    const { result, rerender } = renderHook(({ cb }) => useLibrary(cb), {
+      initialProps: { cb: toast1 },
+    });
+    await flushMicrotasks(8);
+
+    const initialReloadRef = result.current.reloadLibrary;
+    rerender({ cb: toast2 });
+    expect(result.current.reloadLibrary).toBe(initialReloadRef);
+
+    fbMock.library.getAll.mockClear();
+
+    await act(async () => {
+      const p = result.current.reloadLibrary();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      // Host emits library:initialized mid-rescan -> must be ignored while reloadingRef is true
+      fbMock.emit('library:initialized');
+      vi.advanceTimersByTime(400);
+      await p;
+    });
+    await flushMicrotasks(6);
+
+    // Exactly ONE full reload (from reloadLibrary itself), never a duplicate from library:initialized
+    expect(fbMock.library.getAll).toHaveBeenCalledTimes(1);
+    expect(toast2).toHaveBeenCalledWith('Library rescanned & cache refreshed');
+    expect(toast1).not.toHaveBeenCalled();
+  });
+});

@@ -3,12 +3,7 @@ import { Activity } from 'lucide-react';
 import type { PlaybackSnapshot } from '@/types/models';
 import type { OutputDeviceState } from '@/hooks/usePlayback';
 import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
-import { isUnityVolume } from '@/components/VolumeControls';
-import {
-  classifyOutputBackend,
-  isExclusiveBackend,
-  type SignalVerdictKind,
-} from '@/services/signalPath';
+import { deriveQuickSignalVerdict } from '@/services/signalPath';
 
 interface SignalPathPopoverProps {
   variant: 'now-playing' | 'bar';
@@ -23,20 +18,7 @@ interface SignalPathPopoverProps {
 export const SignalPathPopover: React.FC<SignalPathPopoverProps> = React.memo(
   ({ variant, playback, outputState, pillLabel, pillMeta, isOpen, onToggle }) => {
     const hasTrack = Boolean(playback.track);
-    const isExclusiveQuick = isExclusiveBackend(
-      classifyOutputBackend(
-        outputState.currentOutputModule,
-        outputState.currentDeviceName || outputState.currentOutputName,
-      ),
-    );
-    const isUnityQuick = isUnityVolume(playback);
-    const quickTone: SignalVerdictKind = !hasTrack
-      ? 'idle'
-      : isExclusiveQuick && isUnityQuick
-        ? 'bit-perfect'
-        : isExclusiveQuick
-          ? 'enhanced'
-          : 'os-mixer';
+    const quickTone = deriveQuickSignalVerdict(playback, outputState);
 
     if (variant === 'now-playing') {
       return (

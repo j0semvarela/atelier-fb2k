@@ -276,9 +276,7 @@ export const AlbumShowcaseCarousel: React.FC<AlbumShowcaseCarouselProps> = React
 
     // Responsive gallery geometry scaling cleanly from compact windowed to 1440p/4K fullscreen
     const availH = Math.max(240, stageSize.h - 330);
-    const coverPx = Math.round(
-      clamp(Math.min(availH * 0.72, stageSize.w * 0.28), 188, 410),
-    );
+    const coverPx = Math.round(clamp(Math.min(availH * 0.72, stageSize.w * 0.28), 188, 410));
     const firstSpread = coverPx * 0.78;
     const extraSpread = coverPx * 0.31;
 
@@ -289,25 +287,23 @@ export const AlbumShowcaseCarousel: React.FC<AlbumShowcaseCarouselProps> = React
       visibleItems.push({ album: albums[i], index: i, offset: i - activeIndex });
     }
 
-    const eyebrowParts = [
-      focusedAlbum.genre,
-      focusedAlbum.year,
-      focusedAlbum.editionLabel,
-    ].filter(Boolean);
+    const eyebrowParts = [focusedAlbum.genre, focusedAlbum.year, focusedAlbum.editionLabel].filter(
+      Boolean,
+    );
 
-    const { isLossless, isHiRes, tier: qualityTier, spec: qualitySpec } =
-      getAlbumQualityInfo(focusedAlbum);
+    const {
+      isLossless,
+      isHiRes,
+      tier: qualityTier,
+      spec: qualitySpec,
+    } = getAlbumQualityInfo(focusedAlbum);
     const durationText =
       focusedAlbum.totalDuration > 0 ? formatTotalDuration(focusedAlbum.totalDuration) : '';
 
-    const progressPct =
-      albums.length > 1 ? (activeIndex / (albums.length - 1)) * 100 : 100;
+    const progressPct = albums.length > 1 ? (activeIndex / (albums.length - 1)) * 100 : 100;
 
     return (
-      <div
-        ref={stageRef}
-        className={`showcase-stage ${isScrubbing ? 'is-scrubbing' : ''}`}
-      >
+      <div ref={stageRef} className={`showcase-stage ${isScrubbing ? 'is-scrubbing' : ''}`}>
         {/* Full-Bleed Dark-Cinema Blurred Backdrop extending to y = 0 behind Titlebar & Subbar */}
         <div className="showcase-backdrop" aria-hidden="true">
           {bgPair.prev && (
@@ -344,9 +340,7 @@ export const AlbumShowcaseCarousel: React.FC<AlbumShowcaseCarouselProps> = React
               const abs = Math.abs(offset);
               const sign = offset < 0 ? -1 : 1;
               const isCenter = offset === 0;
-              const translateX = isCenter
-                ? 0
-                : sign * (firstSpread + (abs - 1) * extraSpread);
+              const translateX = isCenter ? 0 : sign * (firstSpread + (abs - 1) * extraSpread);
               const translateZ = isCenter ? 68 : -64 - abs * 38;
               const rotateY = isCenter ? 0 : -sign * Math.min(56, 42 + (abs - 1) * 3.5);
               const scale = isCenter ? 1 : Math.max(0.54, 0.82 - (abs - 1) * 0.065);
@@ -447,17 +441,20 @@ export const AlbumShowcaseCarousel: React.FC<AlbumShowcaseCarouselProps> = React
                 )}
                 {qualityTier && <span className="showcase-quality-tier">{qualityTier}</span>}
                 {qualityTier && qualitySpec && (
-                  <span className="showcase-dot" aria-hidden="true">·</span>
+                  <span className="showcase-dot" aria-hidden="true">
+                    ·
+                  </span>
                 )}
                 {qualitySpec && <span className="showcase-quality-spec">{qualitySpec}</span>}
               </span>
             )}
             {(isLossless || qualitySpec || qualityTier) && (
-              <span className="showcase-dot" aria-hidden="true">·</span>
+              <span className="showcase-dot" aria-hidden="true">
+                ·
+              </span>
             )}
             <span>
-              {focusedAlbum.tracks.length}{' '}
-              {focusedAlbum.tracks.length === 1 ? 'track' : 'tracks'}
+              {focusedAlbum.tracks.length} {focusedAlbum.tracks.length === 1 ? 'track' : 'tracks'}
               {durationText ? ` · ${durationText}` : ''}
             </span>
           </div>
@@ -508,10 +505,7 @@ export const AlbumShowcaseCarousel: React.FC<AlbumShowcaseCarouselProps> = React
               onPointerCancel={handleScrubPointerUp}
               title="Click or drag to glide across your library"
             >
-              <div
-                className="showcase-scrub-fill"
-                style={{ width: `${progressPct.toFixed(2)}%` }}
-              >
+              <div className="showcase-scrub-fill" style={{ width: `${progressPct.toFixed(2)}%` }}>
                 <span className="showcase-scrub-thumb" aria-hidden="true" />
               </div>
             </div>

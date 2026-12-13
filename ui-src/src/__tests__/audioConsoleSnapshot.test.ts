@@ -148,7 +148,11 @@ describe('fetchAudioConsoleSnapshot & pure buildSignalPathReport', () => {
     vi.clearAllMocks();
 
     // Linear playback -> Album gain (-3.50 dB)
-    const linearReport = buildSignalPathReport(makePlayback({ order: 'default' }), sampleOutput, hostData);
+    const linearReport = buildSignalPathReport(
+      makePlayback({ order: 'default' }),
+      sampleOutput,
+      hostData,
+    );
     expect(linearReport.stages.find((s) => s.id === 'replaygain')?.badge).toBe('-3.50 dB');
 
     // Shuffle playback -> Track gain (-6.00 dB)

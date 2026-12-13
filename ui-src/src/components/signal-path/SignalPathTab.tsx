@@ -29,12 +29,7 @@ import {
   type StageIconKind,
 } from '@/services/signalPath';
 import { classifyOutputDeviceIcon } from '@/utils/outputDevices';
-import {
-  formatBitrate,
-  formatChannels,
-  formatSampleRate,
-  isDsdCodec,
-} from '@/utils/format';
+import { formatBitrate, formatChannels, formatSampleRate, isDsdCodec } from '@/utils/format';
 
 interface SignalPathTabProps {
   report: SignalPathReport | null;
@@ -167,13 +162,9 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
             <span>Signal Path</span>
           </div>
 
-          <h2 className="signal-hero-title">
-            {report?.verdictTitle || 'Inspecting Signal Path…'}
-          </h2>
+          <h2 className="signal-hero-title">{report?.verdictTitle || 'Inspecting Signal Path…'}</h2>
 
-          {report?.verdictSubtitle && (
-            <p className="signal-hero-sub">{report.verdictSubtitle}</p>
-          )}
+          {report?.verdictSubtitle && <p className="signal-hero-sub">{report.verdictSubtitle}</p>}
 
           {dacMetrics.length > 0 && (
             <dl className="signal-dac-strip" aria-label="Stream specifications">
@@ -281,14 +272,10 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
                         Lock 0 dB
                       </button>
                     ) : (
-                      <span className={`signal-row-status ${stageToneClass}`}>
-                        {stage.badge}
-                      </span>
+                      <span className={`signal-row-status ${stageToneClass}`}>{stage.badge}</span>
                     )}
                     <span className="signal-row-chevron-slot" aria-hidden="true">
-                      {isInteractive && (
-                        <ChevronRight size={13} className="signal-row-chevron" />
-                      )}
+                      {isInteractive && <ChevronRight size={13} className="signal-row-chevron" />}
                     </span>
                   </div>
                 </div>
@@ -331,9 +318,7 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
                   {outputStage.badge}
                 </span>
                 <span className="signal-row-chevron-slot" aria-hidden="true">
-                  {onOpenOutputDevice && (
-                    <ChevronRight size={13} className="signal-row-chevron" />
-                  )}
+                  {onOpenOutputDevice && <ChevronRight size={13} className="signal-row-chevron" />}
                 </span>
               </div>
             </div>

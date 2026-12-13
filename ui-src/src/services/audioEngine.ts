@@ -54,7 +54,9 @@ export const INITIAL_AUDIO_ENGINE: AudioEngineSnapshot = {
   availableDsps: [],
 };
 
-export async function fetchAudioEngineSnapshot(includeAvailable = false): Promise<AudioEngineSnapshot> {
+export async function fetchAudioEngineSnapshot(
+  includeAvailable = false,
+): Promise<AudioEngineSnapshot> {
   if (!fb.isAvailable()) return INITIAL_AUDIO_ENGINE;
 
   const [rgRes, chainRes, presetsRes, availRes] = await Promise.allSettled([
@@ -126,10 +128,7 @@ export async function setReplayGainProcessing(
   }
 }
 
-export async function setReplayGainPreamp(
-  withRg?: number,
-  withoutRg?: number,
-): Promise<boolean> {
+export async function setReplayGainPreamp(withRg?: number, withoutRg?: number): Promise<boolean> {
   if (!fb.isAvailable()) return false;
   try {
     const snapVal = (v: number) => clamp(Math.round(v * 2) / 2, -20, 20);

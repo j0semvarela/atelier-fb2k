@@ -29,7 +29,8 @@ export function formatLongDuration(seconds: number): string {
   const totalMin = Math.max(1, Math.round(seconds / 60));
   const h = Math.floor(totalMin / 60);
   const m = totalMin % 60;
-  if (h > 0 && m > 0) return `${h} ${h === 1 ? 'hour' : 'hours'}, ${m} ${m === 1 ? 'minute' : 'minutes'}`;
+  if (h > 0 && m > 0)
+    return `${h} ${h === 1 ? 'hour' : 'hours'}, ${m} ${m === 1 ? 'minute' : 'minutes'}`;
   if (h > 0) return `${h} ${h === 1 ? 'hour' : 'hours'}`;
   return `${m} ${m === 1 ? 'minute' : 'minutes'}`;
 }
@@ -79,7 +80,10 @@ export function trackKey(track: Pick<Track, 'path' | 'subsong'>): string {
   return track.subsong ? `${track.path}|subsong:${track.subsong}` : track.path;
 }
 
-export function trackToContextHandle(track: Pick<Track, 'path' | 'subsong'>): { path: string; subsong: number } {
+export function trackToContextHandle(track: Pick<Track, 'path' | 'subsong'>): {
+  path: string;
+  subsong: number;
+} {
   return { path: track.path, subsong: track.subsong ?? 0 };
 }
 
@@ -100,7 +104,8 @@ export function getParentDir(path: string | undefined): string {
 export const LOSSLESS_CODEC_RE =
   /FLAC|ALAC|WAV|PCM|AIFF|DSD|DSF|DFF|SACD|WV|WAVPACK|APE|MONKEY|TAK|TTA|SHN/i;
 export const DSD_CODEC_RE = /DSD|DSF|DFF|SACD|DST/i;
-const DISC_SUBFOLDER_RE = /^(?:cd|disc|disk|d|side|part|vol(?:ume)?|lp)[\s._-]*(?:\d+[a-z]?|[a-d])$/i;
+const DISC_SUBFOLDER_RE =
+  /^(?:cd|disc|disk|d|side|part|vol(?:ume)?|lp)[\s._-]*(?:\d+[a-z]?|[a-d])$/i;
 
 export function isLosslessCodec(codec: string | undefined | null): boolean {
   return Boolean(codec && LOSSLESS_CODEC_RE.test(codec));
@@ -118,16 +123,17 @@ export interface AlbumQualityInfo {
 }
 
 export function getAlbumQualityInfo(
-  album: Pick<AlbumGroup, 'isDsd' | 'isHiRes' | 'isLossless' | 'bitDepth' | 'maxSampleRate' | 'codecSummary'>,
+  album: Pick<
+    AlbumGroup,
+    'isDsd' | 'isHiRes' | 'isLossless' | 'bitDepth' | 'maxSampleRate' | 'codecSummary'
+  >,
   overrideBitDepth?: number | null,
 ): AlbumQualityInfo {
-  const isLossless =
-    album.isLossless || album.isDsd || isLosslessCodec(album.codecSummary);
+  const isLossless = album.isLossless || album.isDsd || isLosslessCodec(album.codecSummary);
   const isHiRes = album.isHiRes || album.isDsd;
   const bps = album.bitDepth ?? overrideBitDepth ?? null;
   const rate = album.maxSampleRate > 0 ? formatSampleRate(album.maxSampleRate) : '';
-  const spec =
-    bps && rate ? `${bps}-bit/${rate}` : rate || (bps ? `${bps}-bit` : '');
+  const spec = bps && rate ? `${bps}-bit/${rate}` : rate || (bps ? `${bps}-bit` : '');
   const tier = album.isDsd
     ? 'DSD'
     : isHiRes
@@ -154,7 +160,9 @@ export function getArtistKey(track: Pick<Track, 'albumArtist' | 'artist'>): stri
  * containing different masters/editions of the same album remain cleanly separated.
  */
 function getAlbumFolderRoot(track: Pick<Track, 'absolutePath' | 'path'>): string {
-  const raw = (track.absolutePath || track.path || '').replace(/^file:\/\/+/i, '').replace(/\\/g, '/');
+  const raw = (track.absolutePath || track.path || '')
+    .replace(/^file:\/\/+/i, '')
+    .replace(/\\/g, '/');
   const lastSlash = raw.lastIndexOf('/');
   if (lastSlash <= 0) return '';
   let dir = raw.slice(0, lastSlash);
@@ -167,7 +175,9 @@ function getAlbumFolderRoot(track: Pick<Track, 'absolutePath' | 'path'>): string
 }
 
 function extractFolderEditionHint(track: Pick<Track, 'absolutePath' | 'path'>): string {
-  const raw = (track.absolutePath || track.path || '').replace(/^file:\/\/+/i, '').replace(/\\/g, '/');
+  const raw = (track.absolutePath || track.path || '')
+    .replace(/^file:\/\/+/i, '')
+    .replace(/\\/g, '/');
   const lastSlash = raw.lastIndexOf('/');
   if (lastSlash <= 0) return '';
   let dir = raw.slice(0, lastSlash);
@@ -207,11 +217,9 @@ function buildEditionRawLabel(group: AlbumGroup, yearsDiffer: boolean): string {
     formatCompactSampleRate(group.maxSampleRate),
   ].filter(Boolean);
   const formatTag = fmtParts.join(' ');
-  return (
-    (yearsDiffer && group.year && formatTag
-      ? `${group.year} · ${formatTag}`
-      : formatTag || (yearsDiffer ? group.year : '') || 'Alt Edition')
-  );
+  return yearsDiffer && group.year && formatTag
+    ? `${group.year} · ${formatTag}`
+    : formatTag || (yearsDiffer ? group.year : '') || 'Alt Edition';
 }
 
 function assignEditionLabels(editions: AlbumGroup[]): void {
@@ -234,10 +242,10 @@ function assignEditionLabels(editions: AlbumGroup[]): void {
 
   labeled.sort(
     (a, b) =>
-      (b.group.maxSampleRate - a.group.maxSampleRate) ||
-      ((b.group.bitDepth || 0) - (a.group.bitDepth || 0)) ||
-      (b.group.yearNum - a.group.yearNum) ||
-      (b.group.trackCount - a.group.trackCount),
+      b.group.maxSampleRate - a.group.maxSampleRate ||
+      (b.group.bitDepth || 0) - (a.group.bitDepth || 0) ||
+      b.group.yearNum - a.group.yearNum ||
+      b.group.trackCount - a.group.trackCount,
   );
 
   const perLabelCursor = new Map<string, number>();
@@ -440,7 +448,9 @@ export function applyBitDepthsToAlbums(
   const multiEditionBuckets = new Map<string, AlbumGroup[]>();
 
   const out = albums.map((alb) => {
-    const bps = bitDepthByPath.get(trackKey({ path: alb.coverTrackPath, subsong: alb.coverTrackSubsong })) ?? null;
+    const bps =
+      bitDepthByPath.get(trackKey({ path: alb.coverTrackPath, subsong: alb.coverTrackSubsong })) ??
+      null;
     let next = alb;
     if (bps !== alb.bitDepth) {
       changed = true;
@@ -478,20 +488,22 @@ export function sortAlbums(albums: AlbumGroup[], mode: AlbumSortMode): AlbumGrou
   const copy = albums.slice();
   switch (mode) {
     case 'album-asc':
-      copy.sort((a, b) => collator.compare(a.title, b.title) || collator.compare(a.artist, b.artist));
+      copy.sort(
+        (a, b) => collator.compare(a.title, b.title) || collator.compare(a.artist, b.artist),
+      );
       break;
     case 'artist-asc':
       copy.sort(
         (a, b) =>
           collator.compare(a.artist, b.artist) ||
-          (b.yearNum - a.yearNum) ||
+          b.yearNum - a.yearNum ||
           collator.compare(a.title, b.title),
       );
       break;
     case 'year-desc':
       copy.sort(
         (a, b) =>
-          (b.yearNum - a.yearNum) ||
+          b.yearNum - a.yearNum ||
           collator.compare(a.artist, b.artist) ||
           collator.compare(a.title, b.title),
       );
@@ -500,7 +512,9 @@ export function sortAlbums(albums: AlbumGroup[], mode: AlbumSortMode): AlbumGrou
       copy.sort((a, b) => {
         const ay = a.yearNum || 9999;
         const by = b.yearNum || 9999;
-        return (ay - by) || collator.compare(a.artist, b.artist) || collator.compare(a.title, b.title);
+        return (
+          ay - by || collator.compare(a.artist, b.artist) || collator.compare(a.title, b.title)
+        );
       });
       break;
   }

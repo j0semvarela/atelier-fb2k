@@ -30,8 +30,18 @@
   contain: strict;
   opacity: 0;
   transition: opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1);
-  -webkit-mask-image: radial-gradient(ellipse 95% 88% at 50% 42%, #000 0%, rgba(0, 0, 0, 0.62) 56%, transparent 100%);
-  mask-image: radial-gradient(ellipse 95% 88% at 50% 42%, #000 0%, rgba(0, 0, 0, 0.62) 56%, transparent 100%);
+  -webkit-mask-image: radial-gradient(
+    ellipse 95% 88% at 50% 42%,
+    #000 0%,
+    rgba(0, 0, 0, 0.62) 56%,
+    transparent 100%
+  );
+  mask-image: radial-gradient(
+    ellipse 95% 88% at 50% 42%,
+    #000 0%,
+    rgba(0, 0, 0, 0.62) 56%,
+    transparent 100%
+  );
 }
 
 .library-spotlight-wash.is-active {
@@ -129,7 +139,9 @@
   font-weight: 500;
   cursor: pointer;
   flex-shrink: 0;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .active-filter-chip:hover {
@@ -162,7 +174,9 @@
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .sort-dropdown-trigger:hover,
@@ -185,7 +199,9 @@
 .sort-chevron {
   color: rgba(255, 255, 255, 0.4);
   flex-shrink: 0;
-  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), color 0.14s ease;
+  transition:
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    color 0.14s ease;
 }
 
 .sort-dropdown-trigger.is-open .sort-chevron {
@@ -227,7 +243,9 @@
   text-align: left;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .sort-dropdown-option:hover {
@@ -266,7 +284,9 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.56);
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .view-options-trigger:hover,
@@ -339,7 +359,9 @@
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 0.13s ease, color 0.13s ease;
+  transition:
+    background-color 0.13s ease,
+    color 0.13s ease;
 }
 
 .view-opt-seg-btn:hover {
@@ -414,7 +436,9 @@
   height: 14px;
   border-radius: 50%;
   background: #ffffff;
-  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.18s ease;
+  transition:
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.18s ease;
 }
 
 .view-switch.is-on .view-switch-thumb {
@@ -442,7 +466,9 @@
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 0.13s ease, color 0.13s ease;
+  transition:
+    background-color 0.13s ease,
+    color 0.13s ease;
 }
 
 .view-opt-action-btn:hover:not(:disabled) {
@@ -474,7 +500,12 @@
   pointer-events: none;
   z-index: 0;
   overflow: hidden;
-  -webkit-mask-image: linear-gradient(180deg, #000000 0%, rgba(0, 0, 0, 0.85) 54%, transparent 100%);
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    #000000 0%,
+    rgba(0, 0, 0, 0.85) 54%,
+    transparent 100%
+  );
   mask-image: linear-gradient(180deg, #000000 0%, rgba(0, 0, 0, 0.85) 54%, transparent 100%);
 }
 
@@ -502,7 +533,12 @@
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(ellipse 72% 80% at 24% 40%, rgba(8, 8, 12, 0.06) 0%, rgba(8, 8, 12, 0.54) 76%, rgba(8, 8, 12, 0.76) 100%),
+    radial-gradient(
+      ellipse 72% 80% at 24% 40%,
+      rgba(8, 8, 12, 0.06) 0%,
+      rgba(8, 8, 12, 0.54) 76%,
+      rgba(8, 8, 12, 0.76) 100%
+    ),
     linear-gradient(180deg, rgba(8, 8, 12, 0.06) 0%, rgba(10, 10, 13, 0.42) 74%, transparent 100%);
 }
 
@@ -666,7 +702,9 @@
   font-weight: 700;
   cursor: pointer;
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34);
-  transition: transform 0.14s ease, opacity 0.14s ease;
+  transition:
+    transform 0.14s ease,
+    opacity 0.14s ease;
 }
 
 .lib-hero-play-btn:hover {
@@ -691,7 +729,9 @@
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .lib-hero-secondary-btn:hover {
@@ -710,7 +750,10 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.46);
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease, transform 0.16s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease,
+    transform 0.16s ease;
 }
 
 .lib-hero-dice-btn:hover {
@@ -762,7 +805,9 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.44);
   cursor: pointer;
-  transition: background-color 0.14s ease, color 0.14s ease;
+  transition:
+    background-color 0.14s ease,
+    color 0.14s ease;
 }
 
 .lib-shelf-arrow:hover {
@@ -779,8 +824,20 @@
   scrollbar-width: none;
   padding: 8px 40px 18px;
   scroll-behavior: smooth;
-  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 32px, #000 calc(100% - 36px), transparent 100%);
-  mask-image: linear-gradient(90deg, transparent 0%, #000 32px, #000 calc(100% - 36px), transparent 100%);
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    #000 32px,
+    #000 calc(100% - 36px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    #000 32px,
+    #000 calc(100% - 36px),
+    transparent 100%
+  );
 }
 
 .lib-recent-rail::-webkit-scrollbar {
@@ -809,7 +866,9 @@
   border-radius: 99px;
   background: rgba(255, 255, 255, 0.16);
   overflow: hidden;
-  transition: height 0.14s ease, background-color 0.14s ease;
+  transition:
+    height 0.14s ease,
+    background-color 0.14s ease;
 }
 
 .thin-slider:hover .thin-slider-rail,
@@ -894,7 +953,9 @@
   display: flex;
   flex-direction: column;
   cursor: pointer;
-  transition: opacity 0.24s ease, filter 0.24s ease;
+  transition:
+    opacity 0.24s ease,
+    filter 0.24s ease;
 }
 
 .album-card.is-dimmed,
@@ -1079,7 +1140,9 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: color 0.22s ease, text-shadow 0.22s ease;
+  transition:
+    color 0.22s ease,
+    text-shadow 0.22s ease;
 }
 
 .album-card:hover .album-card-title,
@@ -1100,7 +1163,9 @@
   margin-top: 2px;
   font-size: 12px;
   color: rgba(255, 255, 255, 0.44);
-  transition: color 0.22s ease, text-shadow 0.22s ease;
+  transition:
+    color 0.22s ease,
+    text-shadow 0.22s ease;
 }
 
 .album-card:hover .album-card-sub,
@@ -1159,7 +1224,9 @@
   font-weight: 600;
   line-height: 1;
   cursor: pointer;
-  transition: color 0.12s ease, background-color 0.12s ease;
+  transition:
+    color 0.12s ease,
+    background-color 0.12s ease;
 }
 
 .alpha-jump-btn:hover:not(:disabled) {
@@ -1280,4 +1347,57 @@
   font-size: 11.5px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
+}
+
+.library-error-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 40px 4px;
+  padding: 9px 14px;
+  border-radius: 10px;
+  background: var(--tone-warn-bg);
+  border: 1px solid rgba(235, 184, 120, 0.24);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.library-error-banner-icon {
+  color: var(--tone-warn);
+  flex-shrink: 0;
+}
+
+.library-error-banner-text {
+  flex: 1;
+  min-width: 0;
+  color: rgba(245, 245, 247, 0.88);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.library-error-banner-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 11px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.14s ease;
+}
+
+.library-error-banner-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.library-error-banner-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
 }

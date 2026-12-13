@@ -1,9 +1,5 @@
 import type { HiResAuditReport } from '@/utils/hiresAudit';
-import {
-  drawAuditCanvas,
-  type AuditFreqScale,
-  type AuditSpecPalette,
-} from '@/utils/analyzerDraw';
+import { drawAuditCanvas, type AuditFreqScale, type AuditSpecPalette } from '@/utils/analyzerDraw';
 import { formatSampleRate } from '@/utils/format';
 
 export interface AuditExportParams {
@@ -24,9 +20,7 @@ export function buildAuditExportFilename(
   title: string | undefined,
   vizMode: 'response' | 'spectrogram',
 ): string {
-  const raw = [artist, title]
-    .filter((s): s is string => Boolean(s && s.trim()))
-    .join(' - ');
+  const raw = [artist, title].filter((s): s is string => Boolean(s && s.trim())).join(' - ');
   const clean = (raw || 'track')
     // eslint-disable-next-line no-control-regex -- Strip ASCII control characters for Windows-safe filenames
     .replace(/[<>:"/\\|?*\x00-\x1f]/g, '')
@@ -95,6 +89,73 @@ function describeDrShort(dr: number): string {
   return 'Compressed';
 }
 
+export interface AuditLedgerRow {
+  label: string;
+  value: string;
+  accent?: string;
+}
+
+/** Builds the deterministic forensic ledger rows rendered in the 1600×900 PNG dossier card. */
+export function buildAuditLedgerRows(report: HiResAuditReport): AuditLedgerRow[] {
+  const rows: AuditLedgerRow[] = [
+    { label: 'Effective Ceiling', value: `${(report.ceilingHz / 1000).toFixed(1)} kHz` },
+    { label: 'Nyquist Limit', value: `${(report.nyquist / 1000).toFixed(1)} kHz` },
+    {
+      label: 'Dynamic Range',
+      value: report.drIsEstimated
+        ? `~DR${report.estimatedDr} · Est. (${describeDrShort(report.estimatedDr)})`
+        : `DR${report.estimatedDr} · ${describeDrShort(report.estimatedDr)}`,
+    },
+    {
+      label: '4× True Peak',
+      value: `${report.truePeakDb >= 0.005 ? '+' : ''}${report.truePeakDb.toFixed(2)} dBTP`,
+      accent: report.truePeakDb > 0.05 ? '#ff9c9c' : undefined,
+    },
+  ];
+
+  if (report.integratedLufs !== null) {
+    const prefix = report.loudnessIsEstimated ? '~' : '';
+    const suffix = report.loudnessIsEstimated
+      ? ' · Est.'
+      : report.loudnessRangeLu !== null
+        ? ` · LRA ${report.loudnessRangeLu.toFixed(1)} LU`
+        : '';
+    rows.push({
+      label: 'Loudness',
+      value: `${prefix}${report.integratedLufs.toFixed(1)} LUFS${suffix}`,
+    });
+  }
+
+  if (report.effectiveBitDepth !== null) {
+    rows.push({
+      label: 'Effective Bit Depth',
+      value: `${report.effectiveBitDepth}-bit · ${report.isZeroPaddedBitDepth ? 'Zero-padded' : 'Active'}`,
+      accent: report.isZeroPaddedBitDepth ? '#e8c27a' : undefined,
+    });
+  }
+  if (report.nyquist > 24500) {
+    rows.push({
+      label: 'Ultrasonic (22–30k)',
+      value: report.ultrasonicDb > -115 ? `${report.ultrasonicDb.toFixed(1)} dB` : 'Noise floor',
+    });
+  }
+  if (report.brickwallCutoffHz !== null) {
+    rows.push({
+      label: 'Brickwall Cutoff',
+      value: `${(report.brickwallCutoffHz / 1000).toFixed(1)} kHz`,
+      accent: '#e8c27a',
+    });
+  }
+  if (report.spuriousToneHz !== null) {
+    rows.push({
+      label: 'Hardware Tone',
+      value: `${(report.spuriousToneHz / 1000).toFixed(1)} kHz · Ignored`,
+    });
+  }
+
+  return rows;
+}
+
 /**
  * Composes a self-contained 1600×900 Dark-Cinema Matte PNG forensic report card
  * combining track metadata, authenticity verdict, mastering ledger, tonal signature,
@@ -150,8 +211,8 @@ export async function exportAuditReportPng(params: AuditExportParams): Promise<v
   const scaleLabel = freqScale === 'log' ? 'Log' : 'Linear';
   const rightHead =
     vizMode === 'spectrogram'
-      ? `${vizLabel} · ${scaleLabel} · ${specPalette === 'thermal' ? 'Thermal' : 'Silver'} · ${modeLabel}`
-      : `${vizLabel} · ${scaleLabel} · ${modeLabel}`;
+      ? `${vizLabel} · ${scaleLabel} · ${specPalette === 'thermal' ? 'Thermal' : 'Silver'} · ${modeLabel} · ${report.fftSize}-pt`
+      : `${vizLabel} · ${scaleLabel} · ${modeLabel} · ${report.fftSize}-pt FFT`;
   ctx.fillText(rightHead, width - padX, padTop);
 
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
@@ -203,10 +264,13 @@ export async function exportAuditReportPng(params: AuditExportParams): Promise<v
   const artistY = bodyTop + 6 + titleLines.length * 23;
   ctx.font = '500 14px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
   ctx.fillStyle = 'rgba(255, 255, 255, 0.62)';
-  ctx.fillText(wrapTextLines(ctx, artist || 'Unknown Artist', metaMaxW, 1)[0] ?? '', metaX, artistY);
+  ctx.fillText(
+    wrapTextLines(ctx, artist || 'Unknown Artist', metaMaxW, 1)[0] ?? '',
+    metaX,
+    artistY,
+  );
 
-  const specLine =
-    specSummary || `${report.codec} · ${formatSampleRate(report.sampleRate)}`;
+  const specLine = specSummary || `${report.codec} · ${formatSampleRate(report.sampleRate)}`;
   ctx.font = '500 12px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
   ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
   ctx.fillText(specLine, metaX, artistY + 21);
@@ -231,49 +295,8 @@ export async function exportAuditReportPng(params: AuditExportParams): Promise<v
   });
   cursorY += detailLines.length * 20 + 26;
 
-  // Precision Spec Ledger
-  const rows: Array<{ label: string; value: string; accent?: string }> = [
-    { label: 'Effective Ceiling', value: `${(report.ceilingHz / 1000).toFixed(1)} kHz` },
-    { label: 'Nyquist Limit', value: `${(report.nyquist / 1000).toFixed(1)} kHz` },
-    {
-      label: 'Dynamic Range',
-      value: report.drIsEstimated
-        ? `~DR${report.estimatedDr} · Est. (${describeDrShort(report.estimatedDr)})`
-        : `DR${report.estimatedDr} · ${describeDrShort(report.estimatedDr)}`,
-    },
-    {
-      label: '4× True Peak',
-      value: `${report.truePeakDb >= 0.005 ? '+' : ''}${report.truePeakDb.toFixed(2)} dBTP`,
-      accent: report.truePeakDb > 0.05 ? '#ff9c9c' : undefined,
-    },
-  ];
-
-  if (report.effectiveBitDepth !== null) {
-    rows.push({
-      label: 'Effective Bit Depth',
-      value: `${report.effectiveBitDepth}-bit · ${report.isZeroPaddedBitDepth ? 'Zero-padded' : 'Active'}`,
-      accent: report.isZeroPaddedBitDepth ? '#e8c27a' : undefined,
-    });
-  }
-  if (report.nyquist > 24500) {
-    rows.push({
-      label: 'Ultrasonic (22–30k)',
-      value: report.ultrasonicDb > -115 ? `${report.ultrasonicDb.toFixed(1)} dB` : 'Noise floor',
-    });
-  }
-  if (report.brickwallCutoffHz !== null) {
-    rows.push({
-      label: 'Brickwall Cutoff',
-      value: `${(report.brickwallCutoffHz / 1000).toFixed(1)} kHz`,
-      accent: '#e8c27a',
-    });
-  }
-  if (report.spuriousToneHz !== null) {
-    rows.push({
-      label: 'Hardware Tone',
-      value: `${(report.spuriousToneHz / 1000).toFixed(1)} kHz · Ignored`,
-    });
-  }
+  // Precision Spec Ledger (dynamically spaced so even 9 rows never collide with Tonal Balance)
+  const rows = buildAuditLedgerRows(report);
 
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
   ctx.beginPath();
@@ -281,7 +304,9 @@ export async function exportAuditReportPng(params: AuditExportParams): Promise<v
   ctx.lineTo(colLeft + colW, cursorY);
   ctx.stroke();
 
-  const rowH = 38;
+  const maxLedgerBottom = height - 158;
+  const availLedgerH = Math.max(180, maxLedgerBottom - cursorY);
+  const rowH = Math.max(28, Math.min(38, Math.floor(availLedgerH / Math.max(1, rows.length))));
   for (const row of rows) {
     const midY = cursorY + rowH * 0.5;
     ctx.textBaseline = 'middle';

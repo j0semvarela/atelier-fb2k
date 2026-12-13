@@ -1,13 +1,7 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import fb from 'foo-webview-sdk';
 import type { Track } from 'foo-webview-sdk';
-import {
-  Disc3,
-  ListMusic,
-  MessageSquareQuote,
-  MoreHorizontal,
-  Star,
-} from 'lucide-react';
+import { Disc3, ListMusic, MessageSquareQuote, MoreHorizontal, Star } from 'lucide-react';
 import type { PlaybackHookResult } from '@/hooks/usePlayback';
 import { useDismissable } from '@/hooks/useDismissable';
 import { useQueueData } from '@/hooks/useQueueData';
@@ -28,16 +22,8 @@ import {
   useAmbientBackdrop,
 } from '@/components/now-playing/NowPlayingBackdrop';
 import { NowPlayingSidePanel } from '@/components/now-playing/NowPlayingSidePanel';
-import {
-  formatSampleRate,
-  isDsdCodec,
-  isLosslessCodec,
-  trackKey,
-} from '@/utils/format';
-import {
-  fetchTrackExplicit,
-  showNowPlayingContextMenu,
-} from '@/services/fbActions';
+import { formatSampleRate, isDsdCodec, isLosslessCodec, trackKey } from '@/utils/format';
+import { fetchTrackExplicit, showNowPlayingContextMenu } from '@/services/fbActions';
 import { useShowRatings } from '@/services/uiPrefs';
 
 const ArtworkLightbox = lazy(() =>
@@ -49,515 +35,542 @@ interface NowPlayingViewProps {
   cacheVersion: number;
   audioConsoleOpen: boolean;
   onToggleAudioConsole: () => void;
-  outputPopoverSignal: number;
+  outputPopoverRequest: number | null;
+  onConsumeOutputPopoverRequest: () => void;
   onNavigateToArtist?: (artistName: string) => void;
   onNavigateToTrackAlbum?: (track: Track) => void;
   onToast?: (msg: string) => void;
 }
 
-export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(({
-  player,
-  cacheVersion,
-  audioConsoleOpen,
-  onToggleAudioConsole,
-  outputPopoverSignal,
-  onNavigateToArtist,
-  onNavigateToTrackAlbum,
-  onToast,
-}) => {
-  const { playback, coverUrl, outputState, refreshOutputDevices, selectOutputDevice } = player;
-  const showRatings = useShowRatings();
+export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
+  ({
+    player,
+    cacheVersion,
+    audioConsoleOpen,
+    onToggleAudioConsole,
+    outputPopoverRequest,
+    onConsumeOutputPopoverRequest,
+    onNavigateToArtist,
+    onNavigateToTrackAlbum,
+    onToast,
+  }) => {
+    const { playback, coverUrl, outputState, refreshOutputDevices, selectOutputDevice } = player;
+    const showRatings = useShowRatings();
 
-  const [sidePanel, setSidePanel] = useState<'none' | 'queue' | 'lyrics'>('none');
-  const [lightboxOpen, setLightboxOpen] = useState(false);
-  const [isExplicit, setIsExplicit] = useState(false);
-  const [trackRating, setTrackRating] = useState<number>(0);
-  const [volOpen, setVolOpen] = useState(false);
-  const [outputOpen, setOutputOpen] = useState(false);
-  const [volHudVisible, setVolHudVisible] = useState(false);
-  const [isZenIdle, setIsZenIdle] = useState(false);
+    const [sidePanel, setSidePanel] = useState<'none' | 'queue' | 'lyrics'>('none');
+    const [lightboxOpen, setLightboxOpen] = useState(false);
+    const [isExplicit, setIsExplicit] = useState(false);
+    const [trackRating, setTrackRating] = useState<number>(0);
+    const [volOpen, setVolOpen] = useState(false);
+    const [outputOpen, setOutputOpen] = useState(false);
+    const [volHudVisible, setVolHudVisible] = useState(false);
+    const [isZenIdle, setIsZenIdle] = useState(false);
 
-  const volPopoverRef = useRef<HTMLDivElement>(null);
-  const volHudTimerRef = useRef<number | null>(null);
-  const zenTimerRef = useRef<number | null>(null);
-  const lastZenResetRef = useRef(0);
-  const isZenIdleRef = useRef(false);
-  const lastVolSigRef = useRef<string | null>(null);
+    const volPopoverRef = useRef<HTMLDivElement>(null);
+    const volHudTimerRef = useRef<number | null>(null);
+    const zenTimerRef = useRef<number | null>(null);
+    const lastZenResetRef = useRef(0);
+    const isZenIdleRef = useRef(false);
+    const lastVolSigRef = useRef<string | null>(null);
 
-  isZenIdleRef.current = isZenIdle;
+    isZenIdleRef.current = isZenIdle;
 
-  const ambientBackdrop = useAmbientBackdrop(coverUrl);
-  const trackSig = playback.track ? trackKey(playback.track) : '';
-  const {
-    queueItems,
-    playlistTracks: playingListTracks,
-    playingPlaylistIndex,
-    clearQueue,
-  } = useQueueData({
-    includePlaylist: sidePanel === 'queue',
-    playlistScope: 'window',
-    trackSignature: trackSig,
-  });
+    const ambientBackdrop = useAmbientBackdrop(coverUrl);
+    const trackSig = playback.track ? trackKey(playback.track) : '';
+    const {
+      queueItems,
+      playlistTracks: playingListTracks,
+      playingPlaylistIndex,
+      clearQueue,
+    } = useQueueData({
+      includePlaylist: sidePanel === 'queue',
+      playlistScope: 'window',
+      trackSignature: trackSig,
+    });
 
-  // Subtle Zen idle dim: after 5.5s without interaction in pure Cinema mode, soften secondary chrome
-  useEffect(() => {
-    const clearZen = () => {
-      if (zenTimerRef.current !== null) {
-        window.clearTimeout(zenTimerRef.current);
-        zenTimerRef.current = null;
-      }
-    };
+    // Subtle Zen idle dim: after 5.5s without interaction in pure Cinema mode, soften secondary chrome
+    useEffect(() => {
+      const clearZen = () => {
+        if (zenTimerRef.current !== null) {
+          window.clearTimeout(zenTimerRef.current);
+          zenTimerRef.current = null;
+        }
+      };
 
-    if (sidePanel !== 'none' || volOpen || lightboxOpen || playback.state !== 'playing') {
-      clearZen();
-      setIsZenIdle(false);
-      return;
-    }
-
-    const scheduleZen = (force: boolean) => {
-      const now = performance.now();
-      if (!force && !isZenIdleRef.current && now - lastZenResetRef.current < 350) {
+      if (
+        sidePanel !== 'none' ||
+        volOpen ||
+        outputOpen ||
+        audioConsoleOpen ||
+        lightboxOpen ||
+        playback.state !== 'playing'
+      ) {
+        clearZen();
+        setIsZenIdle(false);
         return;
       }
-      lastZenResetRef.current = now;
-      if (isZenIdleRef.current) {
-        setIsZenIdle(false);
-      }
-      clearZen();
-      zenTimerRef.current = window.setTimeout(() => {
-        zenTimerRef.current = null;
-        setIsZenIdle(true);
-      }, 5500);
-    };
 
-    const onMouseMove = () => scheduleZen(false);
-    const onActiveInput = () => scheduleZen(true);
+      const scheduleZen = (force: boolean) => {
+        const now = performance.now();
+        if (!force && !isZenIdleRef.current && now - lastZenResetRef.current < 350) {
+          return;
+        }
+        lastZenResetRef.current = now;
+        if (isZenIdleRef.current) {
+          setIsZenIdle(false);
+        }
+        clearZen();
+        zenTimerRef.current = window.setTimeout(() => {
+          zenTimerRef.current = null;
+          setIsZenIdle(true);
+        }, 5500);
+      };
 
-    scheduleZen(true);
-    window.addEventListener('mousemove', onMouseMove, { passive: true });
-    window.addEventListener('mousedown', onActiveInput, { passive: true });
-    window.addEventListener('keydown', onActiveInput, { passive: true });
+      const onMouseMove = () => scheduleZen(false);
+      const onActiveInput = () => scheduleZen(true);
 
-    return () => {
-      clearZen();
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mousedown', onActiveInput);
-      window.removeEventListener('keydown', onActiveInput);
-    };
-  }, [sidePanel, volOpen, lightboxOpen, playback.state]);
+      scheduleZen(true);
+      window.addEventListener('mousemove', onMouseMove, { passive: true });
+      window.addEventListener('mousedown', onActiveInput, { passive: true });
+      window.addEventListener('keydown', onActiveInput, { passive: true });
 
-  useDismissable(volOpen, volPopoverRef, () => setVolOpen(false));
+      return () => {
+        clearZen();
+        window.removeEventListener('mousemove', onMouseMove);
+        window.removeEventListener('mousedown', onActiveInput);
+        window.removeEventListener('keydown', onActiveInput);
+      };
+    }, [sidePanel, volOpen, outputOpen, audioConsoleOpen, lightboxOpen, playback.state]);
 
-  useEffect(() => {
-    if (outputPopoverSignal > 0) {
+    useDismissable(volOpen, volPopoverRef, () => setVolOpen(false));
+
+    useEffect(() => {
+      if (outputPopoverRequest === null) return;
       setVolOpen(false);
       setOutputOpen(true);
-    }
-  }, [outputPopoverSignal]);
+      onConsumeOutputPopoverRequest();
+    }, [outputPopoverRequest, onConsumeOutputPopoverRequest]);
 
-  // Show transient Volume HUD pill whenever foobar2000 volume changes (skip initial mount)
-  useEffect(() => {
-    const sig = `${Math.round(playback.volume)}:${playback.isMuted ? 1 : 0}`;
-    if (lastVolSigRef.current === null) {
+    // Show transient Volume HUD pill whenever foobar2000 volume changes (skip initial mount)
+    useEffect(() => {
+      const sig = `${Math.round(playback.volume)}:${playback.isMuted ? 1 : 0}`;
+      if (lastVolSigRef.current === null) {
+        lastVolSigRef.current = sig;
+        return;
+      }
+      if (lastVolSigRef.current === sig) return;
       lastVolSigRef.current = sig;
-      return;
-    }
-    if (lastVolSigRef.current === sig) return;
-    lastVolSigRef.current = sig;
 
-    if (volOpen) return;
-    setVolHudVisible(true);
-    if (volHudTimerRef.current !== null) window.clearTimeout(volHudTimerRef.current);
-    volHudTimerRef.current = window.setTimeout(() => {
-      volHudTimerRef.current = null;
-      setVolHudVisible(false);
-    }, 1500);
-  }, [playback.volume, playback.isMuted, volOpen]);
-
-  useEffect(() => {
-    return () => {
+      if (volOpen) return;
+      setVolHudVisible(true);
       if (volHudTimerRef.current !== null) window.clearTimeout(volHudTimerRef.current);
-    };
-  }, []);
+      volHudTimerRef.current = window.setTimeout(() => {
+        volHudTimerRef.current = null;
+        setVolHudVisible(false);
+      }, 1500);
+    }, [playback.volume, playback.isMuted, volOpen]);
 
-  // Fetch Explicit badge & live rating on track change
-  const trackPath = playback.track?.path;
-  const trackSubsong = playback.track?.subsong ?? 0;
-  const trackInitialRating = playback.track?.rating ?? 0;
+    useEffect(() => {
+      return () => {
+        if (volHudTimerRef.current !== null) window.clearTimeout(volHudTimerRef.current);
+      };
+    }, []);
 
-  useEffect(() => {
-    let active = true;
-    if (!trackPath || !fb.isAvailable()) {
-      setIsExplicit(false);
+    // Fetch Explicit badge & live rating on track change
+    const trackPath = playback.track?.path;
+    const trackSubsong = playback.track?.subsong ?? 0;
+    const trackInitialRating = playback.track?.rating ?? 0;
+
+    useEffect(() => {
+      let active = true;
+      if (!trackPath || !fb.isAvailable()) {
+        setIsExplicit(false);
+        setTrackRating(trackInitialRating);
+        return;
+      }
       setTrackRating(trackInitialRating);
-      return;
-    }
-    setTrackRating(trackInitialRating);
-    void fetchTrackExplicit({ path: trackPath, subsong: trackSubsong }).then((ex) => {
-      if (active) setIsExplicit(ex);
-    });
-    if (showRatings) {
-      void fb.rating
-        .get(trackPath, trackSubsong ? { cueIndex: trackSubsong } : undefined)
-        .then((res) => {
-          if (active && res.success) {
-            setTrackRating(res.rating || 0);
-          }
-        })
-        .catch(() => {
-          // Non-fatal
-        });
-    }
-    return () => {
-      active = false;
-    };
-  }, [trackPath, trackSubsong, trackInitialRating, showRatings]);
+      void fetchTrackExplicit({ path: trackPath, subsong: trackSubsong }).then((ex) => {
+        if (active) setIsExplicit(ex);
+      });
+      if (showRatings) {
+        void fb.rating
+          .get(trackPath, trackSubsong ? { cueIndex: trackSubsong } : undefined)
+          .then((res) => {
+            if (active && res.success) {
+              setTrackRating(res.rating || 0);
+            }
+          })
+          .catch(() => {
+            // Non-fatal
+          });
+      }
+      return () => {
+        active = false;
+      };
+    }, [trackPath, trackSubsong, trackInitialRating, showRatings]);
 
-  const track = playback.track;
-  const tech = playback.tech;
-  const currentKey = track ? trackKey(track) : null;
+    const track = playback.track;
+    const tech = playback.tech;
+    const currentKey = track ? trackKey(track) : null;
 
-  const codec = tech?.codec || track?.codec?.toUpperCase() || '';
-  const sampleRate = tech?.sampleRate || track?.sampleRate || 0;
-  const bitDepth = tech?.bitDepth || null;
-  const isDsd = isDsdCodec(codec) || sampleRate >= 2_000_000;
-  const isLossless = isDsd || isLosslessCodec(codec);
-  const qualityTierLabel = codec
-    ? isDsd
-      ? 'DSD'
-      : isLossless
-        ? sampleRate > 48000
-          ? 'Hi-Res Lossless'
-          : 'Lossless'
-        : codec
-    : '';
-  const qualitySpecLabel =
-    codec && sampleRate > 0
-      ? `${bitDepth ? `${bitDepth}-bit/` : ''}${formatSampleRate(sampleRate)}`
+    const codec = tech?.codec || track?.codec?.toUpperCase() || '';
+    const sampleRate = tech?.sampleRate || track?.sampleRate || 0;
+    const bitDepth = tech?.bitDepth || null;
+    const isDsd = isDsdCodec(codec) || sampleRate >= 2_000_000;
+    const isLossless = isDsd || isLosslessCodec(codec);
+    const qualityTierLabel = codec
+      ? isDsd
+        ? 'DSD'
+        : isLossless
+          ? sampleRate > 48000
+            ? 'Hi-Res Lossless'
+            : 'Lossless'
+          : codec
       : '';
+    const qualitySpecLabel =
+      codec && sampleRate > 0
+        ? `${bitDepth ? `${bitDepth}-bit/` : ''}${formatSampleRate(sampleRate)}`
+        : '';
 
-  const handleClearQueue = async () => {
-    await clearQueue();
-    onToast?.('Playback queue cleared');
-  };
+    const handleClearQueue = async () => {
+      try {
+        await clearQueue();
+        onToast?.('Playback queue cleared');
+      } catch {
+        onToast?.('Failed to clear playback queue');
+      }
+    };
 
-  const toggleSide = (mode: 'queue' | 'lyrics') => {
-    setSidePanel((prev) => (prev === mode ? 'none' : mode));
-  };
+    const toggleSide = (mode: 'queue' | 'lyrics') => {
+      setSidePanel((prev) => (prev === mode ? 'none' : mode));
+    };
 
-  const handleRateTrack = async (star: number) => {
-    if (!track?.path || !fb.isAvailable()) return;
-    const prevRating = trackRating;
-    const next = prevRating === star ? 0 : star;
-    setTrackRating(next);
-    try {
-      const res = await fb.rating.set(
-        track.path,
-        next,
-        track.subsong ? { cueIndex: track.subsong } : undefined,
-      );
-      if (res.success) {
-        onToast?.(next > 0 ? `Rated ${next} ★` : 'Rating cleared');
-      } else {
+    const handleRateTrack = async (star: number) => {
+      if (!track?.path || !fb.isAvailable()) return;
+      const prevRating = trackRating;
+      const next = prevRating === star ? 0 : star;
+      setTrackRating(next);
+      try {
+        const res = await fb.rating.set(
+          track.path,
+          next,
+          track.subsong ? { cueIndex: track.subsong } : undefined,
+        );
+        if (res.success) {
+          onToast?.(next > 0 ? `Rated ${next} ★` : 'Rating cleared');
+        } else {
+          setTrackRating(prevRating);
+          onToast?.('Failed to update track rating');
+        }
+      } catch {
         setTrackRating(prevRating);
         onToast?.('Failed to update track rating');
       }
-    } catch {
-      setTrackRating(prevRating);
-      onToast?.('Failed to update track rating');
-    }
-  };
+    };
 
-  const handleVolumeWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    stepVolume(playback, player.setVolume, e.deltaY < 0 ? 2 : -2);
-  };
+    const handleVolumeWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+      stepVolume(playback, player.setVolume, e.deltaY < 0 ? 2 : -2);
+    };
 
-  const isBitPerfectVol = isUnityVolume(playback);
-  const releaseYear = track?.date ? String(track.date).match(/\d{4}/)?.[0] || '' : '';
-  const stageStyle = computeBackdropStageStyle(ambientBackdrop);
+    const isBitPerfectVol = isUnityVolume(playback);
+    const releaseYear = track?.date ? String(track.date).match(/\d{4}/)?.[0] || '' : '';
+    const stageStyle = computeBackdropStageStyle(ambientBackdrop);
 
-  return (
-    <div className={`now-playing-stage ${isZenIdle ? 'is-zen-idle' : ''}`} style={stageStyle}>
-      <NowPlayingBackdrop ambient={ambientBackdrop} />
+    return (
+      <div className={`now-playing-stage ${isZenIdle ? 'is-zen-idle' : ''}`} style={stageStyle}>
+        <NowPlayingBackdrop ambient={ambientBackdrop} />
 
-      {/* Transient Volume HUD (appears briefly ONLY when foobar2000 volume changes) */}
-      <div
-        className={`np-volume-hud ${volHudVisible ? 'is-visible' : ''}`}
-        aria-hidden={!volHudVisible}
-      >
-        <VolumeIcon isMuted={playback.isMuted} volume={playback.volume} size={14} />
-        <div className="np-volume-hud-bar">
-          <div
-            className="np-volume-hud-fill"
-            style={{ width: `${playback.isMuted ? 0 : Math.round(playback.volume)}%` }}
-          />
+        {/* Transient Volume HUD (appears briefly ONLY when foobar2000 volume changes) */}
+        <div
+          className={`np-volume-hud ${volHudVisible ? 'is-visible' : ''}`}
+          aria-hidden={!volHudVisible}
+        >
+          <VolumeIcon isMuted={playback.isMuted} volume={playback.volume} size={14} />
+          <div className="np-volume-hud-bar">
+            <div
+              className="np-volume-hud-fill"
+              style={{ width: `${playback.isMuted ? 0 : Math.round(playback.volume)}%` }}
+            />
+          </div>
+          <span className="np-volume-hud-val">
+            {playback.isMuted
+              ? 'Muted'
+              : isBitPerfectVol
+                ? '0.00 dB'
+                : `${playback.volumeDb.toFixed(1)} dB`}
+          </span>
         </div>
-        <span className="np-volume-hud-val">
-          {playback.isMuted
-            ? 'Muted'
-            : isBitPerfectVol
-              ? '0.00 dB'
-              : `${playback.volumeDb.toFixed(1)} dB`}
-        </span>
-      </div>
 
-      <div className={`np-content ${sidePanel === 'none' ? 'is-centered' : 'has-side'}`}>
-        <div className="np-showcase">
-          <div className="np-player-column">
-            <div className="np-art-stage">
-              {ambientBackdrop.current && (
-                <img
-                  key={`glow-${ambientBackdrop.epoch}`}
-                  src={ambientBackdrop.current.dataUrl}
-                  alt=""
-                  aria-hidden="true"
-                  className={`np-cover-glow ${playback.state === 'playing' ? 'is-playing' : ''}`}
-                />
-              )}
-              <div
-                className={`np-cover-frame is-clickable ${playback.state === 'playing' ? 'is-playing' : ''}`}
-                title={track ? 'Click to inspect full artwork & booklet' : undefined}
-                onClick={() => {
-                  if (track) setLightboxOpen(true);
-                }}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  void showNowPlayingContextMenu();
-                }}
-              >
-                <CoverArt
-                  src={coverUrl}
-                  alt={track?.album || 'Now Playing'}
-                  className="np-cover-art"
-                  iconSize={88}
-                />
+        <div className={`np-content ${sidePanel === 'none' ? 'is-centered' : 'has-side'}`}>
+          <div className="np-showcase">
+            <div className="np-player-column">
+              <div className="np-art-stage">
+                {ambientBackdrop.current && (
+                  <img
+                    key={`glow-${ambientBackdrop.epoch}`}
+                    src={ambientBackdrop.current.dataUrl}
+                    alt=""
+                    aria-hidden="true"
+                    className={`np-cover-glow ${playback.state === 'playing' ? 'is-playing' : ''}`}
+                  />
+                )}
+                <div
+                  className={`np-cover-frame is-clickable ${playback.state === 'playing' ? 'is-playing' : ''}`}
+                  title={track ? 'Click to inspect full artwork & booklet' : undefined}
+                  onClick={() => {
+                    if (track) setLightboxOpen(true);
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    void showNowPlayingContextMenu();
+                  }}
+                >
+                  <CoverArt
+                    src={coverUrl}
+                    alt={track?.album || 'Now Playing'}
+                    className="np-cover-art"
+                    iconSize={88}
+                  />
+                </div>
               </div>
-            </div>
 
-            <div className="np-controls-stage">
-              {track ? (
-                <>
-                  <div
-                    className="np-track-header"
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      void showNowPlayingContextMenu();
-                    }}
-                  >
-                    <div className="np-track-headings">
-                      {track.album && (
+              <div className="np-controls-stage">
+                {track ? (
+                  <>
+                    <div
+                      className="np-track-header"
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        void showNowPlayingContextMenu();
+                      }}
+                    >
+                      <div className="np-track-headings">
+                        {track.album && (
+                          <button
+                            type="button"
+                            className="np-album-kicker"
+                            title={`Open album: ${track.album}`}
+                            onClick={() => onNavigateToTrackAlbum?.(track)}
+                          >
+                            <span className="np-album-kicker-name">{track.album}</span>
+                            {releaseYear && (
+                              <span className="np-album-kicker-year">· {releaseYear}</span>
+                            )}
+                          </button>
+                        )}
+
+                        <div className="np-title-line">
+                          <h1 className="np-title" title={track.title}>
+                            {track.title || 'Untitled Track'}
+                          </h1>
+                          {isExplicit && (
+                            <span className="explicit-badge np-explicit" title="Explicit">
+                              E
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="np-artist-row">
+                          <button
+                            type="button"
+                            className="np-artist np-link-btn"
+                            title={track.artist ? `View artist: ${track.artist}` : undefined}
+                            onClick={() => {
+                              const artistName = track.albumArtist || track.artist;
+                              if (artistName) onNavigateToArtist?.(artistName);
+                            }}
+                          >
+                            {track.artist || 'Unknown Artist'}
+                          </button>
+                        </div>
+
+                        {showRatings && (
+                          <div
+                            className="np-stars np-stars-inline"
+                            role="group"
+                            aria-label="Track rating"
+                          >
+                            {[1, 2, 3, 4, 5].map((star) => (
+                              <button
+                                key={star}
+                                type="button"
+                                className={`np-star-btn ${star <= trackRating ? 'is-filled' : ''}`}
+                                onClick={() => void handleRateTrack(star)}
+                                title={
+                                  star === trackRating
+                                    ? 'Clear rating'
+                                    : `Rate ${star} star${star > 1 ? 's' : ''}`
+                                }
+                                aria-label={`Rate ${star} out of 5`}
+                              >
+                                <Star
+                                  size={12}
+                                  fill={star <= trackRating ? 'currentColor' : 'none'}
+                                />
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <PlaybackScrubber
+                      variant="now-playing"
+                      trackPath={track.path}
+                      trackSubsong={track.subsong}
+                      fallbackDuration={playback.duration || track.duration || 0}
+                      centerSlot={
+                        qualityTierLabel ? (
+                          <SignalPathPopover
+                            variant="now-playing"
+                            playback={playback}
+                            outputState={outputState}
+                            pillLabel={qualityTierLabel}
+                            pillMeta={qualitySpecLabel}
+                            isOpen={audioConsoleOpen}
+                            onToggle={() => {
+                              setVolOpen(false);
+                              setOutputOpen(false);
+                              onToggleAudioConsole();
+                            }}
+                          />
+                        ) : undefined
+                      }
+                      onSeek={player.seekTo}
+                    />
+
+                    <TransportControls player={player} variant="now-playing" />
+
+                    <div className="np-bottom-strip">
+                      <button
+                        type="button"
+                        className={`np-util-btn ${sidePanel === 'lyrics' ? 'is-active' : ''}`}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => toggleSide('lyrics')}
+                        title="Lyrics"
+                        aria-label="Toggle Lyrics"
+                      >
+                        <MessageSquareQuote size={18} strokeWidth={1.65} />
+                      </button>
+
+                      <div
+                        className="pb-popover-wrap"
+                        ref={volPopoverRef}
+                        onWheel={handleVolumeWheel}
+                      >
                         <button
                           type="button"
-                          className="np-album-kicker"
-                          title={`Open album: ${track.album}`}
-                          onClick={() => onNavigateToTrackAlbum?.(track)}
+                          className={`np-util-btn ${volOpen ? 'is-active' : ''}`}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => setVolOpen((v) => !v)}
+                          title={
+                            isBitPerfectVol
+                              ? 'Volume: 0.00 dB (Bit-Perfect) · Click or scroll wheel'
+                              : `Volume: ${playback.isMuted ? 'Muted' : `${playback.volumeDb.toFixed(1)} dB`} · Click or scroll wheel`
+                          }
+                          aria-label="Volume control"
                         >
-                          <span className="np-album-kicker-name">{track.album}</span>
-                          {releaseYear && (
-                            <span className="np-album-kicker-year">· {releaseYear}</span>
+                          <VolumeIcon
+                            isMuted={playback.isMuted}
+                            volume={playback.volume}
+                            size={18}
+                            strokeWidth={1.65}
+                          />
+                          {!isBitPerfectVol && (
+                            <span className="np-vol-attenuated-dot" aria-hidden="true" />
                           )}
                         </button>
-                      )}
 
-                      <div className="np-title-line">
-                        <h1 className="np-title" title={track.title}>
-                          {track.title || 'Untitled Track'}
-                        </h1>
-                        {isExplicit && (
-                          <span className="explicit-badge np-explicit" title="Explicit">
-                            E
-                          </span>
+                        {volOpen && (
+                          <VolumePopoverContent
+                            player={player}
+                            popoverClassName="np-vol-popover"
+                            muteBtnClassName="np-vol-icon"
+                            sliderClassName="np-vol-slider"
+                            pillAttenuatedClass="is-attenuated"
+                          />
                         )}
                       </div>
 
-                      <div className="np-artist-row">
-                        <button
-                          type="button"
-                          className="np-artist np-link-btn"
-                          title={track.artist ? `View artist: ${track.artist}` : undefined}
-                          onClick={() => {
-                            const artistName = track.albumArtist || track.artist;
-                            if (artistName) onNavigateToArtist?.(artistName);
-                          }}
-                        >
-                          {track.artist || 'Unknown Artist'}
-                        </button>
-                      </div>
+                      <OutputDevicePopover
+                        variant="now-playing"
+                        outputState={outputState}
+                        refreshOutputDevices={refreshOutputDevices}
+                        selectOutputDevice={selectOutputDevice}
+                        isOpen={outputOpen}
+                        onOpenChange={setOutputOpen}
+                        onToast={onToast}
+                      />
 
-                      {showRatings && (
-                        <div className="np-stars np-stars-inline" role="group" aria-label="Track rating">
-                          {[1, 2, 3, 4, 5].map((star) => (
-                            <button
-                              key={star}
-                              type="button"
-                              className={`np-star-btn ${star <= trackRating ? 'is-filled' : ''}`}
-                              onClick={() => void handleRateTrack(star)}
-                              title={
-                                star === trackRating
-                                  ? 'Clear rating'
-                                  : `Rate ${star} star${star > 1 ? 's' : ''}`
-                              }
-                              aria-label={`Rate ${star} out of 5`}
-                            >
-                              <Star size={12} fill={star <= trackRating ? 'currentColor' : 'none'} />
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <PlaybackScrubber
-                    variant="now-playing"
-                    trackPath={track.path}
-                    trackSubsong={track.subsong}
-                    fallbackDuration={playback.duration || track.duration || 0}
-                    centerSlot={
-                      qualityTierLabel ? (
-                        <SignalPathPopover
-                          variant="now-playing"
-                          playback={playback}
-                          outputState={outputState}
-                          pillLabel={qualityTierLabel}
-                          pillMeta={qualitySpecLabel}
-                          isOpen={audioConsoleOpen}
-                          onToggle={() => {
-                            setVolOpen(false);
-                            setOutputOpen(false);
-                            onToggleAudioConsole();
-                          }}
-                        />
-                      ) : undefined
-                    }
-                    onSeek={player.seekTo}
-                  />
-
-                  <TransportControls player={player} variant="now-playing" />
-
-                  <div className="np-bottom-strip">
-                    <button
-                      type="button"
-                      className={`np-util-btn ${sidePanel === 'lyrics' ? 'is-active' : ''}`}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => toggleSide('lyrics')}
-                      title="Lyrics"
-                      aria-label="Toggle Lyrics"
-                    >
-                      <MessageSquareQuote size={18} strokeWidth={1.65} />
-                    </button>
-
-                    <div
-                      className="pb-popover-wrap"
-                      ref={volPopoverRef}
-                      onWheel={handleVolumeWheel}
-                    >
                       <button
                         type="button"
-                        className={`np-util-btn ${volOpen ? 'is-active' : ''}`}
+                        className={`np-util-btn ${sidePanel === 'queue' ? 'is-active' : ''}`}
                         onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => setVolOpen((v) => !v)}
-                        title={
-                          isBitPerfectVol
-                            ? 'Volume: 0.00 dB (Bit-Perfect) · Click or scroll wheel'
-                            : `Volume: ${playback.isMuted ? 'Muted' : `${playback.volumeDb.toFixed(1)} dB`} · Click or scroll wheel`
-                        }
-                        aria-label="Volume control"
+                        onClick={() => toggleSide('queue')}
+                        title="Playing Next"
+                        aria-label="Toggle Playing Next"
                       >
-                        <VolumeIcon isMuted={playback.isMuted} volume={playback.volume} size={18} strokeWidth={1.65} />
-                        {!isBitPerfectVol && (
-                          <span className="np-vol-attenuated-dot" aria-hidden="true" />
+                        <ListMusic size={18} strokeWidth={1.65} />
+                        {queueItems.length > 0 && (
+                          <span className="np-util-dot">{queueItems.length}</span>
                         )}
                       </button>
 
-                      {volOpen && (
-                        <VolumePopoverContent
-                          player={player}
-                          popoverClassName="np-vol-popover"
-                          muteBtnClassName="np-vol-icon"
-                          sliderClassName="np-vol-slider"
-                          pillAttenuatedClass="is-attenuated"
-                        />
-                      )}
+                      <button
+                        type="button"
+                        className="np-util-btn"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => void showNowPlayingContextMenu()}
+                        title="foobar2000 native menu (Convert, Properties…)"
+                        aria-label="Track options"
+                      >
+                        <MoreHorizontal size={18} strokeWidth={1.65} />
+                      </button>
                     </div>
-
-                    <OutputDevicePopover
-                      variant="now-playing"
-                      outputState={outputState}
-                      refreshOutputDevices={refreshOutputDevices}
-                      selectOutputDevice={selectOutputDevice}
-                      isOpen={outputOpen}
-                      onOpenChange={setOutputOpen}
-                      onToast={onToast}
-                    />
-
-                    <button
-                      type="button"
-                      className={`np-util-btn ${sidePanel === 'queue' ? 'is-active' : ''}`}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => toggleSide('queue')}
-                      title="Playing Next"
-                      aria-label="Toggle Playing Next"
-                    >
-                      <ListMusic size={18} strokeWidth={1.65} />
-                      {queueItems.length > 0 && (
-                        <span className="np-util-dot">{queueItems.length}</span>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      className="np-util-btn"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => void showNowPlayingContextMenu()}
-                      title="foobar2000 native menu (Convert, Properties…)"
-                      aria-label="Track options"
-                    >
-                      <MoreHorizontal size={18} strokeWidth={1.65} />
-                    </button>
+                  </>
+                ) : (
+                  <div className="np-meta empty">
+                    <Disc3 size={28} className="muted-icon" />
+                    <h2>Not Playing</h2>
+                    <p>Choose an album in Library or double-click any track to begin.</p>
                   </div>
-                </>
-              ) : (
-                <div className="np-meta empty">
-                  <Disc3 size={28} className="muted-icon" />
-                  <h2>Not Playing</h2>
-                  <p>Choose an album in Library or double-click any track to begin.</p>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           </div>
+
+          {sidePanel !== 'none' && (
+            <NowPlayingSidePanel
+              mode={sidePanel}
+              track={track}
+              currentKey={currentKey}
+              queueItems={queueItems}
+              playingListTracks={playingListTracks}
+              playingPlaylistIndex={playingPlaylistIndex}
+              cacheVersion={cacheVersion}
+              onClearQueue={handleClearQueue}
+              onSeek={player.seekTo}
+              onToast={onToast}
+            />
+          )}
         </div>
 
-        {sidePanel !== 'none' && (
-          <NowPlayingSidePanel
-            mode={sidePanel}
-            track={track}
-            currentKey={currentKey}
-            queueItems={queueItems}
-            playingListTracks={playingListTracks}
-            playingPlaylistIndex={playingPlaylistIndex}
-            cacheVersion={cacheVersion}
-            onClearQueue={handleClearQueue}
-            onSeek={player.seekTo}
-            onToast={onToast}
-          />
+        {lightboxOpen && (
+          <Suspense fallback={null}>
+            <ArtworkLightbox
+              isOpen={lightboxOpen}
+              trackPath={track?.path}
+              absolutePath={track?.absolutePath}
+              initialCoverUrl={coverUrl}
+              albumTitle={track?.album || track?.title || 'Artwork'}
+              artistName={track?.artist}
+              onClose={() => setLightboxOpen(false)}
+            />
+          </Suspense>
         )}
       </div>
-
-      {lightboxOpen && (
-        <Suspense fallback={null}>
-          <ArtworkLightbox
-            isOpen={lightboxOpen}
-            trackPath={track?.path}
-            absolutePath={track?.absolutePath}
-            initialCoverUrl={coverUrl}
-            albumTitle={track?.album || track?.title || 'Artwork'}
-            artistName={track?.artist}
-            onClose={() => setLightboxOpen(false)}
-          />
-        </Suspense>
-      )}
-    </div>
-  );
-});
+    );
+  },
+);
 
 NowPlayingView.displayName = 'NowPlayingView';

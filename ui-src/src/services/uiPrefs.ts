@@ -31,7 +31,10 @@ function sanitizeStartupView(raw: unknown): StartupView {
   return raw === 'playlists' || raw === 'now-playing' ? raw : 'library';
 }
 
-function sanitizePrefs(raw: Partial<UiPreferences> | null | undefined, legacyRatings = false): UiPreferences {
+function sanitizePrefs(
+  raw: Partial<UiPreferences> | null | undefined,
+  legacyRatings = false,
+): UiPreferences {
   if (!raw || typeof raw !== 'object') {
     return { ...DEFAULT_PREFS, showRatings: legacyRatings };
   }

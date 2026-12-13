@@ -7,6 +7,8 @@ import {
   idbPruneOldEntries,
   idbPutArtworkBlob,
 } from '@/services/artworkDb';
+import { logDiag } from '@/services/diagLog';
+import { clearAmbientThumbCache, invalidateAmbientThumb } from '@/utils/ambientThumb';
 
 type ArtworkListener = (url: string | null) => void;
 
@@ -85,8 +87,8 @@ class ArtworkCacheService {
   private aliasToCanonicalKey = new Map<string, string>();
   private canonicalPathByKey = new Map<string, string>();
 
-  // IndexedDB readiness & known persisted keys
-  private idbReadyPromise: Promise<void>;
+  // IndexedDB readiness & known persisted keys (initialized lazily on first access)
+  private idbReadyPromise: Promise<void> | null = null;
   private persistedKeys = new Set<string>();
   private idbReadInFlight = new Map<string, Promise<string | null>>();
   private blobFetchInFlight = new Map<string, Promise<string | null>>();
@@ -98,15 +100,21 @@ class ArtworkCacheService {
   private prewarmTimer: number | null = null;
   private generation = 0;
 
-  constructor() {
+  private ensureIdbReady(): Promise<void> {
+    if (this.idbReadyPromise) return this.idbReadyPromise;
+    const gen = this.generation;
     this.idbReadyPromise = idbGetArtworkKeys()
       .then((keys) => {
-        this.persistedKeys = keys;
+        if (gen === this.generation) {
+          this.persistedKeys = keys;
+        }
         this.scheduleIdbPruneOnce();
       })
-      .catch(() => {
+      .catch((err) => {
+        logDiag('artwork', 'Failed to read persisted artwork keys from IndexedDB', err);
         this.persistedKeys = new Set();
       });
+    return this.idbReadyPromise;
   }
 
   private scheduleIdbPruneOnce(): void {
@@ -139,14 +147,7 @@ class ArtworkCacheService {
       this.memCache.delete(key);
       if (url) {
         this.decodedUrls.delete(url);
-        if (this.objectUrls.has(url)) {
-          this.objectUrls.delete(url);
-          try {
-            URL.revokeObjectURL(url);
-          } catch {
-            // Ignore revoke errors
-          }
-        }
+        this.revokeUrlNow(url);
       }
     }
   }
@@ -200,14 +201,7 @@ class ArtworkCacheService {
       this.hiResCache.delete(oldestKey);
       if (oldUrl) {
         this.decodedUrls.delete(oldUrl);
-        if (this.objectUrls.has(oldUrl)) {
-          this.objectUrls.delete(oldUrl);
-          try {
-            URL.revokeObjectURL(oldUrl);
-          } catch {
-            // Ignore revoke errors
-          }
-        }
+        this.revokeOrDefer(oldestKey, oldUrl);
       }
     }
   }
@@ -222,8 +216,13 @@ class ArtworkCacheService {
     return hit;
   }
 
-  retain(path: string | undefined): void {
-    if (!path) return;
+  /**
+   * Retains the artwork entry currently mapped to `path` and returns an idempotent disposer
+   * pinned to the exact canonical key that was incremented, so later `registerAlbumAliases()`
+   * updates can never leak `refCounts`.
+   */
+  retain(path: string | undefined): () => void {
+    if (!path) return () => {};
     const key = this.resolveCanonicalKey(path);
     this.refCounts.set(key, (this.refCounts.get(key) ?? 0) + 1);
     if (this.memCache.has(key)) {
@@ -231,11 +230,31 @@ class ArtworkCacheService {
       this.memCache.delete(key);
       this.memCache.set(key, val);
     }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.releaseKey(key);
+    };
+  }
+
+  private releaseKey(key: string): void {
+    const next = (this.refCounts.get(key) ?? 0) - 1;
+    if (next <= 0) {
+      this.refCounts.delete(key);
+      this.flushDeferredRevocations(key);
+      if (this.memCache.size > MAX_MEM_ENTRIES) {
+        this.evictIfNeeded();
+      }
+    } else {
+      this.refCounts.set(key, next);
+    }
   }
 
   private revokeUrlNow(url: string): void {
     if (!this.objectUrls.has(url)) return;
     this.objectUrls.delete(url);
+    invalidateAmbientThumb(url);
     try {
       URL.revokeObjectURL(url);
     } catch {
@@ -268,17 +287,7 @@ class ArtworkCacheService {
 
   release(path: string | undefined): void {
     if (!path) return;
-    const key = this.resolveCanonicalKey(path);
-    const next = (this.refCounts.get(key) ?? 0) - 1;
-    if (next <= 0) {
-      this.refCounts.delete(key);
-      this.flushDeferredRevocations(key);
-      if (this.memCache.size > MAX_MEM_ENTRIES) {
-        this.evictIfNeeded();
-      }
-    } else {
-      this.refCounts.set(key, next);
-    }
+    this.releaseKey(this.resolveCanonicalKey(path));
   }
 
   isDecoded(url: string | null | undefined): boolean {
@@ -372,7 +381,7 @@ class ArtworkCacheService {
   }
 
   private async tryReadFromIdb(key: string): Promise<string | null> {
-    await this.idbReadyPromise;
+    await this.ensureIdbReady();
     if (!this.persistedKeys.has(key)) return null;
 
     if (this.memCache.has(key)) return this.memCache.get(key) ?? null;
@@ -389,7 +398,8 @@ class ArtworkCacheService {
         this.objectUrls.add(objUrl);
         this.touchLru(key, objUrl);
         return objUrl;
-      } catch {
+      } catch (err) {
+        logDiag('artwork', 'Failed to read artwork blob from IndexedDB', err);
         return null;
       } finally {
         this.idbReadInFlight.delete(key);
@@ -500,11 +510,13 @@ class ArtworkCacheService {
             for (const listener of req.listeners) listener(resolved);
           });
         } else {
+          logDiag('artwork', 'Batch artwork host query returned unsuccessful response');
           for (const req of chunk) {
             for (const listener of req.listeners) listener(null);
           }
         }
-      } catch {
+      } catch (err) {
+        logDiag('artwork', 'Batch artwork host query failed', err);
         for (const req of chunk) {
           for (const listener of req.listeners) listener(null);
         }
@@ -524,7 +536,7 @@ class ArtworkCacheService {
     if (!fb.isAvailable() || coverPaths.length === 0) return;
 
     const gen = this.generation;
-    void this.idbReadyPromise.then(() => {
+    void this.ensureIdbReady().then(() => {
       if (gen !== this.generation) return;
       const missing: Array<{ path: string; key: string }> = [];
       const seen = new Set<string>();
@@ -578,8 +590,8 @@ class ArtworkCacheService {
                 }
               }
             }
-          } catch {
-            // Non-fatal; retry next session
+          } catch (err) {
+            logDiag('artwork', 'Background artwork prewarm chunk failed', err);
           }
         }
 
@@ -605,20 +617,27 @@ class ArtworkCacheService {
       keys.add(this.resolveCanonicalKey(p));
     }
 
+    const evictedUrls: string[] = [];
     for (const key of keys) {
       this.persistedKeys.delete(key);
       const url = this.memCache.get(key);
       this.memCache.delete(key);
       if (url) {
+        evictedUrls.push(url);
         this.decodedUrls.delete(url);
         this.revokeOrDefer(key, url);
       }
       const hiUrl = this.hiResCache.get(key);
       this.hiResCache.delete(key);
       if (hiUrl) {
+        evictedUrls.push(hiUrl);
         this.decodedUrls.delete(hiUrl);
         this.revokeOrDefer(key, hiUrl);
       }
+    }
+
+    if (evictedUrls.length > 0) {
+      invalidateAmbientThumb(evictedUrls);
     }
 
     if (keys.size > 0) {
@@ -641,7 +660,9 @@ class ArtworkCacheService {
     try {
       // Use path-bound URL when trackPath is known so hiResCache entries stay permanently pinned to this album
       const res = trackPath
-        ? await fb.artwork.getFb2kUrlByPath(this.resolveCanonicalPath(trackPath), 'front', { maxSize })
+        ? await fb.artwork.getFb2kUrlByPath(this.resolveCanonicalPath(trackPath), 'front', {
+            maxSize,
+          })
         : await fb.artwork.getFb2kUrl('front', { maxSize });
       if (res.success && res.available && res.dataUrl) {
         if (canonKey && gen === this.generation) {
@@ -666,8 +687,8 @@ class ArtworkCacheService {
         }
         return cur.dataUrl;
       }
-    } catch {
-      // Ignore
+    } catch (err) {
+      logDiag('artwork', 'Fallback current high-res artwork lookup failed', err);
     }
     return null;
   }
@@ -682,24 +703,41 @@ class ArtworkCacheService {
       window.clearTimeout(this.prewarmTimer);
       this.prewarmTimer = null;
     }
-    for (const u of this.objectUrls) {
-      try {
-        URL.revokeObjectURL(u);
-      } catch {
-        // Ignore
+
+    // Defer revocation for any blob URL still retained by a mounted <img>; revoke all others now
+    for (const [key, url] of this.memCache.entries()) {
+      if (url) this.revokeOrDefer(key, url);
+    }
+    for (const [key, hiUrl] of this.hiResCache.entries()) {
+      if (hiUrl) this.revokeOrDefer(key, hiUrl);
+    }
+
+    const protectedUrls = new Set<string>();
+    for (const [key, bucket] of Array.from(this.deferredRevocations.entries())) {
+      if ((this.refCounts.get(key) ?? 0) > 0) {
+        for (const u of bucket) protectedUrls.add(u);
+      } else {
+        this.flushDeferredRevocations(key);
       }
     }
-    this.objectUrls.clear();
-    this.deferredRevocations.clear();
+
+    for (const u of Array.from(this.objectUrls)) {
+      if (!protectedUrls.has(u)) {
+        this.revokeUrlNow(u);
+      }
+    }
+
     this.memCache.clear();
     this.hiResCache.clear();
     this.decodedUrls.clear();
     this.pending.clear();
     this.idbReadInFlight.clear();
     this.blobFetchInFlight.clear();
+    clearAmbientThumbCache();
 
     if (clearPersistentDisk) {
       this.persistedKeys.clear();
+      this.idbReadyPromise = Promise.resolve();
       void idbClearAll(includeWaveforms);
     }
   }

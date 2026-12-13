@@ -1,10 +1,8 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
-
-(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 function Boom({ getShouldThrow }: { getShouldThrow: () => boolean }) {
   if (getShouldThrow()) {
@@ -14,78 +12,53 @@ function Boom({ getShouldThrow }: { getShouldThrow: () => boolean }) {
 }
 
 describe('ErrorBoundary', () => {
-  let container: HTMLDivElement;
-  let root: Root;
-
   beforeEach(() => {
-    container = document.createElement('div');
-    document.body.appendChild(container);
-    root = createRoot(container);
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });
 
   afterEach(() => {
-    act(() => {
-      root.unmount();
-    });
-    container.remove();
     vi.restoreAllMocks();
   });
 
-  it('catches render errors, shows fallback with label & dismiss, and recovers on Retry', () => {
+  it('catches render errors, shows fallback with label & dismiss, and recovers on Retry', async () => {
+    const user = userEvent.setup();
     let shouldThrow = true;
     const onDismiss = vi.fn();
 
-    act(() => {
-      root.render(
-        <ErrorBoundary label="Spectral Audit" onDismiss={onDismiss}>
-          <Boom getShouldThrow={() => shouldThrow} />
-        </ErrorBoundary>,
-      );
-    });
+    render(
+      <ErrorBoundary label="Spectral Audit" onDismiss={onDismiss}>
+        <Boom getShouldThrow={() => shouldThrow} />
+      </ErrorBoundary>,
+    );
 
-    expect(container.textContent).toContain('Spectral Audit encountered an unexpected error');
-    expect(container.textContent).toContain('Synthetic rendering explosion');
+    expect(screen.getByText(/Spectral Audit encountered an unexpected error/i)).toBeInTheDocument();
+    expect(screen.getByText('Synthetic rendering explosion')).toBeInTheDocument();
 
-    const buttons = Array.from(container.querySelectorAll('button'));
-    const closeBtn = buttons.find((b) => b.textContent?.includes('Close'));
-    expect(closeBtn).toBeDefined();
-    act(() => {
-      closeBtn!.click();
-    });
+    await user.click(screen.getByRole('button', { name: /Close/i }));
     expect(onDismiss).toHaveBeenCalledTimes(1);
 
-    // Clear the transient error and click Retry
     shouldThrow = false;
-    const retryBtn = buttons.find((b) => b.textContent?.includes('Retry'));
-    expect(retryBtn).toBeDefined();
-    act(() => {
-      retryBtn!.click();
-    });
+    await user.click(screen.getByRole('button', { name: /Retry/i }));
 
-    expect(container.querySelector('[data-testid="healthy"]')?.textContent).toBe('Recovered UI');
+    expect(screen.getByTestId('healthy')).toHaveTextContent('Recovered UI');
   });
 
   it('resets automatically when resetKey changes', () => {
     let shouldThrow = true;
 
-    act(() => {
-      root.render(
-        <ErrorBoundary label="Now Playing" resetKey="track-1">
-          <Boom getShouldThrow={() => shouldThrow} />
-        </ErrorBoundary>,
-      );
-    });
-    expect(container.textContent).toContain('Now Playing encountered an unexpected error');
+    const { rerender } = render(
+      <ErrorBoundary label="Now Playing" resetKey="track-1">
+        <Boom getShouldThrow={() => shouldThrow} />
+      </ErrorBoundary>,
+    );
+    expect(screen.getByText(/Now Playing encountered an unexpected error/i)).toBeInTheDocument();
 
     shouldThrow = false;
-    act(() => {
-      root.render(
-        <ErrorBoundary label="Now Playing" resetKey="track-2">
-          <Boom getShouldThrow={() => shouldThrow} />
-        </ErrorBoundary>,
-      );
-    });
-    expect(container.querySelector('[data-testid="healthy"]')?.textContent).toBe('Recovered UI');
+    rerender(
+      <ErrorBoundary label="Now Playing" resetKey="track-2">
+        <Boom getShouldThrow={() => shouldThrow} />
+      </ErrorBoundary>,
+    );
+    expect(screen.getByTestId('healthy')).toHaveTextContent('Recovered UI');
   });
 });

@@ -35,22 +35,10 @@ interface LrcLineRowProps {
 }
 
 const LrcLineRow: React.FC<LrcLineRowProps> = React.memo(
-  ({
-    line,
-    isActive,
-    isPast,
-    isFar,
-    effectivePos,
-    offsetSec,
-    activeLineRef,
-    onJump,
-  }) => {
+  ({ line, isActive, isPast, isFar, effectivePos, offsetSec, activeLineRef, onJump }) => {
     if (!line.text) {
       return (
-        <div
-          className={`lrc-interlude ${isActive ? 'is-active' : ''}`}
-          aria-hidden="true"
-        >
+        <div className={`lrc-interlude ${isActive ? 'is-active' : ''}`} aria-hidden="true">
           <i />
           <i />
           <i />
@@ -97,15 +85,7 @@ const LrcLineRow: React.FC<LrcLineRowProps> = React.memo(
 LrcLineRow.displayName = 'LrcLineRow';
 
 export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
-  ({
-    track,
-    lyricsText,
-    sourceLabel,
-    isLoading = false,
-    onSeek,
-    onLyricsFetched,
-    onToast,
-  }) => {
+  ({ track, lyricsText, sourceLabel, isLoading = false, onSeek, onLyricsFetched, onToast }) => {
     const { position } = usePlaybackTime();
     const parsed = useMemo(() => parseLyricsText(lyricsText), [lyricsText]);
 
@@ -149,8 +129,7 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
       const container = scrollRef.current;
       const node = activeLineRef.current;
       if (!container || !node) return;
-      const targetTop =
-        node.offsetTop - container.clientHeight / 2 + node.offsetHeight / 2;
+      const targetTop = node.offsetTop - container.clientHeight / 2 + node.offsetHeight / 2;
       container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
     }, []);
 
@@ -294,7 +273,11 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
               disabled={fetchingOnline}
               onClick={() => void handleFetchLrclib()}
             >
-              {fetchingOnline ? <RefreshCw size={13} className="spin-icon" /> : <CloudDownload size={13} />}
+              {fetchingOnline ? (
+                <RefreshCw size={13} className="spin-icon" />
+              ) : (
+                <CloudDownload size={13} />
+              )}
               <span>{fetchingOnline ? 'Searching LRCLIB…' : 'Fetch Synced Lyrics (LRCLIB)'}</span>
             </button>
           )}
@@ -362,7 +345,11 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
             onClick={() => void handleFetchLrclib()}
             title="Search synced lyrics on LRCLIB"
           >
-            {fetchingOnline ? <RefreshCw size={11} className="spin-icon" /> : <CloudDownload size={11} />}
+            {fetchingOnline ? (
+              <RefreshCw size={11} className="spin-icon" />
+            ) : (
+              <CloudDownload size={11} />
+            )}
             <span>Find Synced</span>
           </button>
         )}

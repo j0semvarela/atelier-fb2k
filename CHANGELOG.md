@@ -4,6 +4,33 @@ All notable changes to **Atelier for foobar2000** are documented in this file.
 
 ---
 
+## [Unreleased] — Adaptive DSP, EBU R128 Loudness, State Hardening & Testing Library Suite
+
+### Added
+- **Adaptive High-Resolution DSP & EBU R128 Loudness (`audioDsp.ts`, `hiresAuditCore.ts`, `hiresAudit.ts`):**
+  - Adaptive `4096 / 8192 / 16384-pt` `Float64Array` FFT plans keeping ~10–12 Hz/bin spectral resolution from 44.1 kHz through 192/384 kHz, paired with a single-pass Hermitian `L + jR` real stereo FFT (halving stereo FFT CPU cost to machine precision).
+  - Streaming ITU-R BS.1770-4 / EBU R128 Integrated Loudness (`LUFS`) and EBU Tech 3342 Loudness Range (`LRA`) with analytical K-weighting biquads, `-70 LUFS` absolute / `-10 LU` & `-20 LU` relative gating, 5.1/7.1 LFE exclusion, and segment contiguity resets for Quick passages.
+  - Double-buffered C++ host PCM decode + Web Worker execution pipeline (`decodeWindow(i + 1)` overlapped with Worker DSP on window `i`).
+- **Session Diagnostic Ring Buffer & Settings Export (`diagLog.ts`, `SettingsModal.tsx`):**
+  - Added bounded in-memory diagnostic log capturing IPC/runtime errors across Playback, Library, Audio Console, Artwork, and Spectral Audit, with 1-click *Copy Diagnostic Log* in Settings.
+- **Standardized React Testing Library Suite & V8 Coverage Gates:**
+  - Adopted `@testing-library/react`, `@testing-library/dom`, `@testing-library/jest-dom`, and `@testing-library/user-event` (`setupTests.ts`), retiring the custom `reactTestHarness.tsx`.
+  - Added `playbackConsoleIntegration.test.tsx` (real `usePlayback` ↔ `AudioConsole` integration), `coverArt.test.tsx`, `studioAnalyzerModal.test.tsx`, `viewsState.test.tsx`, `diagLog.test.ts`, shared `asyncTestUtils.ts` / `testFixtures.ts`, real event-bus `mockFbSdk.ts`, and expanded per-file V8 coverage thresholds in `vitest.config.ts` (`usePlayback`, `useLibrary`, `AudioConsole`, `CoverArt`, `StudioAnalyzerModal`).
+
+### Changed
+- **Signal Path Precision (`signalPath.ts`):**
+  - Added dedicated `'bit-truncated'` verdict (separating 24→16-bit truncation from OS Mixer / Enhanced paths), honest `DSD DoP` vs. `1-bit DSD` vs. `DSD→PCM` reporting across WASAPI Exclusive, ReplayGain, volume attenuation, and output fades, plus `PGGB-RT` resampler recognition.
+- **State Machine & Lifecycle Hardening (`usePlayback.ts`, `useLibrary.ts`, `AudioConsole.tsx`, `CoverArt.tsx`, `StudioAnalyzerModal.tsx`):**
+  - Replaced ambiguous boolean/void IPC contracts with discriminated `ToggleStopAfterResult` (`{ ok: true; enabled } | { ok: false }`) and boolean `setBitPerfectVolume()` with host reconciliation — eliminating false success toasts in `AudioConsole`.
+  - Added sequence-guarded anti-bounce protection in `usePlayback` so delayed `playback:volumeChanged` host echoes never revert active slider drags while still adopting exact host `volumeDb` and reconciling IPC failures without clobbering newer drags.
+  - Retained active `coverUrl` in `artworkCache` via `artworkCache.retain()` inside `usePlayback` (preventing LRU/`clear()` blob revocation while mounted) and upgraded `artworkCache.retain()` to return an idempotent canonical-key disposer.
+  - Made `CoverArt` error handling deterministic (`failedUrl` state): `onError` clears stale `.cover-art-prev` immediately (zero ghost covers) and resets cleanly on navigation or `cacheVersion` bumps.
+  - Serialized `useLibrary.syncIncrementalChanges` via token mutex (`activeSyncIdRef`) + `libraryEpochRef`, allowed `reloadLibrary()` / `loadAllTracks(true)` to supersede in-flight paginated loads cleanly, added per-page pagination retry + `isHydratingPages`, and deferred `probedBitDepthKeysRef` marking until a probe row succeeds.
+  - Fixed `StudioAnalyzerModal` initial mount effect so LRU cache hits render immediately without triggering a redundant `triggerAudit('quick', false)` call.
+  - Hardened view state (`outputPopoverRequest`, `searchOpenRequest`, Now Playing Zen Idle suspension, `LibraryView` pre-grid `ResizeObserver`) and gated `DEMO_TRACKS` strictly to `DEV` builds.
+
+---
+
 ## [1.3.0] — DSP Web Worker, Zero-IPC-Storm Architecture & 120 fps UI Polish
 
 ### Added
