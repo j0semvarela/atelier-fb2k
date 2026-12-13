@@ -953,6 +953,7 @@ export function clearAlbumExtraMetaCache(): void {
 export function invalidateAlbumExtraMetaPaths(paths: string[]): void {
   if (paths.length === 0) return;
   albumMetaGen++;
+  albumMetaInFlight.clear();
   const pathSet = new Set(paths.map((p) => p.trim().toLowerCase()));
   for (const key of trackExplicitCache.keys()) {
     const base = key.split('|subsong:')[0].trim().toLowerCase();
@@ -1008,7 +1009,7 @@ export async function fetchAlbumExtraMeta(
   if (!fb.isAvailable() || tracks.length === 0) return empty;
 
   const gen = albumMetaGen;
-  const promise = (async () => {
+  const run = async (): Promise<AlbumExtraMeta> => {
     try {
       const paths = tracks.map(trackKey);
       const res = await fb.titleformat.evalFieldsBatch(paths, {
@@ -1138,12 +1139,13 @@ export async function fetchAlbumExtraMeta(
       logDiag('playback', 'fetchAlbumExtraMeta IPC failed', err);
       return empty;
     } finally {
-      if (gen === albumMetaGen) {
+      if (albumMetaInFlight.get(albumId) === promise) {
         albumMetaInFlight.delete(albumId);
       }
     }
-  })();
+  };
 
+  const promise = run();
   albumMetaInFlight.set(albumId, promise);
   return promise;
 }

@@ -560,12 +560,18 @@
   width: clamp(190px, 19vw, 248px);
   height: clamp(190px, 19vw, 248px);
   flex-shrink: 0;
+  border-radius: 13px;
   cursor: pointer;
   transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .lib-hero-art-wrap:hover {
   transform: translate3d(0, -3px, 0) scale(1.015);
+}
+
+.lib-hero-art-wrap:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.72);
+  outline-offset: 3px;
 }
 
 .lib-hero-art-glow {
@@ -620,6 +626,8 @@
 
 .lib-hero-title {
   margin: 2px 0 0;
+  max-width: 100%;
+  min-width: 0;
   font-size: clamp(26px, 3vw, 40px);
   font-weight: 700;
   letter-spacing: -0.032em;
@@ -627,11 +635,30 @@
   padding-bottom: 0.08em;
   margin-bottom: -0.08em;
   color: #ffffff;
-  cursor: pointer;
+}
+
+.lib-hero-title-btn {
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  min-width: 0;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  text-align: inherit;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.lib-hero-title-btn:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.72);
+  outline-offset: 2px;
 }
 
 .lib-hero-artist {

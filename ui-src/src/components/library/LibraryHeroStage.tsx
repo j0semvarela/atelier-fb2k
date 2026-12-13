@@ -87,7 +87,17 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
           <div className="lib-hero-inner">
             <div
               className="lib-hero-art-wrap"
+              role="button"
+              tabIndex={0}
+              aria-label={`Open album ${heroAlbum.title}`}
               onClick={() => onSelectAlbum(heroAlbum)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onSelectAlbum(heroAlbum);
+                }
+              }}
               onContextMenu={(e) => {
                 e.preventDefault();
                 void showNativeContextMenu(heroAlbum.tracks);
@@ -131,12 +141,14 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
                 )}
               </div>
 
-              <h1
-                className="lib-hero-title"
-                onClick={() => onSelectAlbum(heroAlbum)}
-                title={heroAlbum.title}
-              >
-                {heroAlbum.title}
+              <h1 className="lib-hero-title" title={heroAlbum.title}>
+                <button
+                  type="button"
+                  className="lib-hero-title-btn"
+                  onClick={() => onSelectAlbum(heroAlbum)}
+                >
+                  {heroAlbum.title}
+                </button>
               </h1>
               <div className="lib-hero-artist">{heroAlbum.artist}</div>
 

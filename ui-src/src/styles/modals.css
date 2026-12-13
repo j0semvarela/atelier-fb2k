@@ -616,7 +616,6 @@
   background: var(--surface-control-track);
   color: #ffffff;
   font-size: 12.5px;
-  outline: none;
   transition:
     border-color 0.14s ease,
     background-color 0.14s ease;
@@ -629,6 +628,11 @@
 .metadata-input:focus {
   border-color: rgba(255, 255, 255, 0.32);
   background: #1b1b21;
+}
+
+.metadata-input:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.72);
+  outline-offset: -2px;
 }
 
 .metadata-path-wrap {

@@ -317,6 +317,17 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
     const heroSpec = heroQuality.spec;
     const heroTier = heroQuality.tier;
 
+    const scrollToTop = () => {
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      scrollRef.current?.scrollTo({
+        top: 0,
+        behavior: prefersReduced ? 'auto' : 'smooth',
+      });
+    };
+
     return (
       <section className="album-page" style={pageStyle} aria-label={`Album: ${album.title}`}>
         {/* Borderless Matte Top Bar + Smart Sticky Compact Identity on Scroll */}
@@ -333,36 +344,30 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
               <ChevronLeft size={20} strokeWidth={1.75} />
             </button>
 
-            <div
-              className={`album-sticky-meta ${showStickyBar ? 'is-visible' : ''}`}
-              onClick={() => {
-                const prefersReduced =
-                  typeof window !== 'undefined' &&
-                  typeof window.matchMedia === 'function' &&
-                  window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-                scrollRef.current?.scrollTo({
-                  top: 0,
-                  behavior: prefersReduced ? 'auto' : 'smooth',
-                });
-              }}
-              title="Scroll to top"
-            >
-              <CoverArt
-                src={albumCoverUrl}
-                alt={album.title}
-                className="album-sticky-thumb"
-                iconSize={14}
-              />
-              <div className="album-sticky-text">
-                <span className="album-sticky-title">{album.title}</span>
-                <span className="album-sticky-artist">{album.artist}</span>
-              </div>
+            <div className={`album-sticky-meta ${showStickyBar ? 'is-visible' : ''}`}>
+              <button
+                type="button"
+                className="album-sticky-top-btn"
+                onClick={scrollToTop}
+                title="Scroll to top"
+                aria-label="Scroll to top"
+              >
+                <CoverArt
+                  src={albumCoverUrl}
+                  alt={album.title}
+                  className="album-sticky-thumb"
+                  iconSize={14}
+                />
+                <span className="album-sticky-text">
+                  <span className="album-sticky-title">{album.title}</span>
+                  <span className="album-sticky-artist">{album.artist}</span>
+                </span>
+              </button>
               <button
                 type="button"
                 className="album-sticky-play"
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={(e) => {
-                  e.stopPropagation();
+                onClick={() => {
                   void playAlbumTracks(album.tracks, 0);
                 }}
                 title={`Play ${album.title}`}

@@ -2118,3 +2118,202 @@ describe('Bloque 7 GPU compositor, scrubber transforms, A11y & reduced-motion re
     expect(baseCss).toContain('@media (prefers-reduced-motion: reduce)');
   });
 });
+
+describe('Phase 4 surgical hardening regressions (C1)', () => {
+  beforeEach(() => {
+    resetMockFbSdk(fbMock);
+    fbMock.isAvailable.mockReturnValue(true);
+    clearAlbumExtraMetaCache();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('guards AlbumShowcaseCarousel capture keydown so Enter on interactive buttons and ArrowRight on external sliders are not hijacked', async () => {
+    const user = userEvent.setup();
+    const onSelectAlbum = vi.fn();
+    const onExternalClick = vi.fn();
+    const albums = [
+      makeAlbum('sc-guard-1', [makeTrack({ path: 'C:\\Music\\G1.flac', album: 'Alpha Guard' })]),
+      makeAlbum('sc-guard-2', [makeTrack({ path: 'C:\\Music\\G2.flac', album: 'Beta Guard' })]),
+    ];
+
+    const { container } = render(
+      <div>
+        <button type="button" onClick={onExternalClick}>
+          External Action
+        </button>
+        <div role="slider" tabIndex={0} aria-label="External Volume" aria-valuenow={50} />
+        <div data-testid="neutral-showcase-surface" tabIndex={0}>
+          Neutral
+        </div>
+        <AlbumShowcaseCarousel
+          albums={albums}
+          sortMode="album-asc"
+          playingAlbumKey={null}
+          isPlaying={false}
+          cacheVersion={0}
+          onSelectAlbum={onSelectAlbum}
+        />
+      </div>,
+    );
+
+    const stage = container.querySelector<HTMLDivElement>('.showcase-stage')!;
+    Object.defineProperty(stage, 'offsetParent', { value: document.body, configurable: true });
+
+    // Enter while focused on external button triggers the button click and must NOT invoke onSelectAlbum
+    const externalBtn = screen.getByRole('button', { name: 'External Action' });
+    externalBtn.focus();
+    await user.keyboard('{Enter}');
+    expect(onExternalClick).toHaveBeenCalledTimes(1);
+    expect(onSelectAlbum).not.toHaveBeenCalled();
+
+    // ArrowRight while focused on external role="slider" must NOT advance the centered album
+    const externalSlider = screen.getByRole('slider', { name: 'External Volume' });
+    externalSlider.focus();
+    fireEvent.keyDown(externalSlider, { key: 'ArrowRight' });
+    expect(screen.getByText('1 / 2')).toBeInTheDocument();
+
+    // Sanity check: ArrowRight and Enter on a neutral surface still control the showcase
+    const neutral = screen.getByTestId('neutral-showcase-surface');
+    neutral.focus();
+    fireEvent.keyDown(neutral, { key: 'ArrowRight' });
+    expect(screen.getByText('2 / 2')).toBeInTheDocument();
+    fireEvent.keyDown(neutral, { key: 'Enter' });
+    expect(onSelectAlbum).toHaveBeenCalledWith(albums[1]);
+  });
+
+  it('supports keyboard activation on LibraryHeroStage artwork/title, sibling Scroll to top button in AlbumDetailPanel, and center Showcase sleeve/title', async () => {
+    const user = userEvent.setup();
+    const album1 = makeAlbum('a11y-1', [
+      makeTrack({ path: 'C:\\Music\\A11y\\01.flac', album: 'Blue Train', artist: 'John Coltrane' }),
+    ]);
+    const album2 = makeAlbum('a11y-2', [
+      makeTrack({
+        path: 'C:\\Music\\A11y\\02.flac',
+        album: 'A Love Supreme',
+        artist: 'John Coltrane',
+      }),
+    ]);
+
+    // 1. LibraryHeroStage: .lib-hero-art-wrap responds to Enter and Space; .lib-hero-title-btn is inside h1
+    const onSelectHero = vi.fn();
+    const heroRender = render(
+      <LibraryHeroStage
+        heroAlbum={album1}
+        isHeroPlaying={false}
+        canShuffleHero={false}
+        recentAlbums={[]}
+        showRecentShelf={false}
+        cardWidth={200}
+        cacheVersion={0}
+        selectedAlbumId={null}
+        playingAlbumKey={null}
+        isPlaying={false}
+        pureArt={false}
+        onSelectAlbum={onSelectHero}
+        onShuffleHeroPick={vi.fn()}
+        onCardHoverStart={vi.fn()}
+        onRailMouseLeave={vi.fn()}
+      />,
+    );
+    const heroArtWrap = heroRender.container.querySelector<HTMLElement>('.lib-hero-art-wrap')!;
+    expect(heroArtWrap).toHaveAttribute('role', 'button');
+    expect(heroArtWrap).toHaveAttribute('tabindex', '0');
+    expect(heroArtWrap).toHaveAttribute('aria-label', 'Open album Blue Train');
+
+    heroArtWrap.focus();
+    fireEvent.keyDown(heroArtWrap, { key: 'Enter' });
+    fireEvent.keyDown(heroArtWrap, { key: ' ' });
+    expect(onSelectHero).toHaveBeenCalledTimes(2);
+    expect(onSelectHero).toHaveBeenLastCalledWith(album1);
+
+    const heroTitleBtn = heroRender.container.querySelector<HTMLButtonElement>(
+      'h1.lib-hero-title > button.lib-hero-title-btn',
+    )!;
+    expect(heroTitleBtn).not.toBeNull();
+    await user.click(heroTitleBtn);
+    expect(onSelectHero).toHaveBeenCalledTimes(3);
+    heroRender.unmount();
+
+    // 2. AlbumDetailPanel: Scroll to top button is a sibling (not ancestor) of .album-sticky-play and calls scrollTo
+    const detailRender = render(
+      <AlbumDetailPanel
+        album={album1}
+        currentTrack={null}
+        isPlaying={false}
+        cacheVersion={0}
+        onClose={vi.fn()}
+      />,
+    );
+    const scrollContainer =
+      detailRender.container.querySelector<HTMLDivElement>('.album-page-scroll')!;
+    const scrollToSpy = vi.fn();
+    scrollContainer.scrollTo = scrollToSpy;
+
+    const scrollTopBtn = screen.getByRole('button', { name: 'Scroll to top' });
+    const stickyPlayBtn =
+      detailRender.container.querySelector<HTMLButtonElement>('.album-sticky-play')!;
+    expect(scrollTopBtn).toHaveClass('album-sticky-top-btn');
+    expect(scrollTopBtn.contains(stickyPlayBtn)).toBe(false);
+    expect(stickyPlayBtn.contains(scrollTopBtn)).toBe(false);
+    expect(scrollTopBtn.parentElement).toBe(stickyPlayBtn.parentElement);
+
+    await user.click(scrollTopBtn);
+    expect(scrollToSpy).toHaveBeenCalledWith(expect.objectContaining({ top: 0 }));
+    detailRender.unmount();
+
+    // 3. AlbumShowcaseCarousel: center .showcase-sleeve responds to Enter/Space and .showcase-plaque-title-btn sits inside h3
+    const onSelectShowcase = vi.fn();
+    const showcaseRender = render(
+      <AlbumShowcaseCarousel
+        albums={[album1, album2]}
+        sortMode="album-asc"
+        playingAlbumKey={null}
+        isPlaying={false}
+        cacheVersion={0}
+        onSelectAlbum={onSelectShowcase}
+      />,
+    );
+    const stage = showcaseRender.container.querySelector<HTMLDivElement>('.showcase-stage')!;
+    Object.defineProperty(stage, 'offsetParent', { value: document.body, configurable: true });
+
+    const centerSleeve = showcaseRender.container.querySelector<HTMLElement>(
+      '.showcase-sleeve.is-center',
+    )!;
+    const sideSleeve = showcaseRender.container.querySelector<HTMLElement>(
+      '.showcase-sleeve:not(.is-center)',
+    )!;
+    expect(centerSleeve).toHaveAttribute('role', 'button');
+    expect(centerSleeve).toHaveAttribute('tabindex', '0');
+    expect(centerSleeve).toHaveAttribute('aria-label', 'Open Blue Train');
+    expect(sideSleeve).toHaveAttribute('role', 'button');
+    expect(sideSleeve).toHaveAttribute('tabindex', '-1');
+    expect(sideSleeve).toHaveAttribute('aria-label', 'Focus A Love Supreme');
+
+    centerSleeve.focus();
+    fireEvent.keyDown(centerSleeve, { key: 'Enter' });
+    fireEvent.keyDown(centerSleeve, { key: ' ' });
+    expect(onSelectShowcase).toHaveBeenCalledTimes(2);
+    expect(onSelectShowcase).toHaveBeenLastCalledWith(album1);
+
+    const plaqueTitleBtn = showcaseRender.container.querySelector<HTMLButtonElement>(
+      'h3.showcase-plaque-title > button.showcase-plaque-title-btn',
+    )!;
+    expect(plaqueTitleBtn).not.toBeNull();
+    await user.click(plaqueTitleBtn);
+    expect(onSelectShowcase).toHaveBeenCalledTimes(3);
+    showcaseRender.unmount();
+  });
+
+  it('restores :focus-visible on .metadata-input without outline: none in modals.css', () => {
+    const modalsCss = readStyleSheet('modals.css');
+    const metadataInputRule = modalsCss.match(/\.metadata-input\s*\{([^}]*)\}/);
+    expect(metadataInputRule).not.toBeNull();
+    expect(metadataInputRule![1]).not.toMatch(/outline\s*:\s*none/);
+    expect(modalsCss).toMatch(
+      /\.metadata-input:focus-visible\s*\{[^}]*outline:\s*2px solid rgba\(255,\s*255,\s*255,\s*0\.72\);/s,
+    );
+  });
+});

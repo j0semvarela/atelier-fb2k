@@ -115,12 +115,13 @@ export const AlbumShowcaseCarousel: React.FC<AlbumShowcaseCarouselProps> = React
     useEffect(() => {
       const onKeyDown = (e: KeyboardEvent) => {
         const target = e.target as HTMLElement | null;
+        const targetEl = e.target instanceof Element ? e.target : null;
         if (
           target?.tagName === 'INPUT' ||
           target?.tagName === 'TEXTAREA' ||
           target?.tagName === 'SELECT' ||
           target?.isContentEditable ||
-          target?.closest('.showcase-scrub-track') ||
+          targetEl?.closest('.showcase-scrub-track') ||
           document.querySelector('[role="dialog"][aria-modal="true"]')
         ) {
           return;
@@ -129,6 +130,19 @@ export const AlbumShowcaseCarousel: React.FC<AlbumShowcaseCarouselProps> = React
         if (!el || el.offsetParent === null) return;
 
         if (!e.ctrlKey && !e.altKey && !e.metaKey) {
+          const isNavKey =
+            e.key === 'ArrowRight' ||
+            e.key === 'ArrowLeft' ||
+            e.key === 'PageDown' ||
+            e.key === 'PageUp' ||
+            e.key === 'Home' ||
+            e.key === 'End';
+          if (
+            isNavKey &&
+            targetEl?.closest('[role="slider"], [role="listbox"], [role="menu"], [role="dialog"]')
+          ) {
+            return;
+          }
           if (e.key === 'ArrowRight') {
             e.preventDefault();
             e.stopImmediatePropagation();
@@ -166,6 +180,13 @@ export const AlbumShowcaseCarousel: React.FC<AlbumShowcaseCarouselProps> = React
             return;
           }
           if (e.key === 'Enter' && focusedAlbum) {
+            if (
+              targetEl?.closest(
+                'button, a[href], [role="button"], [role="option"], [role="menuitem"], [role="tab"], [role="radio"], [role="switch"]',
+              )
+            ) {
+              return;
+            }
             e.preventDefault();
             e.stopImmediatePropagation();
             if (e.shiftKey) {
@@ -397,6 +418,9 @@ export const AlbumShowcaseCarousel: React.FC<AlbumShowcaseCarouselProps> = React
                 <div
                   key={album.id}
                   className={`showcase-sleeve ${isCenter ? 'is-center' : ''}`}
+                  role="button"
+                  tabIndex={isCenter ? 0 : -1}
+                  aria-label={isCenter ? `Open ${album.title}` : `Focus ${album.title}`}
                   style={{
                     width: `${coverPx}px`,
                     height: `${coverPx}px`,
@@ -409,6 +433,17 @@ export const AlbumShowcaseCarousel: React.FC<AlbumShowcaseCarouselProps> = React
                       onSelectAlbum(album);
                     } else {
                       setActiveIndex(index);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (isCenter) {
+                        onSelectAlbum(album);
+                      } else {
+                        setActiveIndex(index);
+                      }
                     }
                   }}
                   onContextMenu={(e) => {
@@ -467,12 +502,14 @@ export const AlbumShowcaseCarousel: React.FC<AlbumShowcaseCarouselProps> = React
             <div className="showcase-plaque-eyebrow">{eyebrowParts.join(' · ')}</div>
           )}
 
-          <h3
-            className="showcase-plaque-title"
-            title={focusedAlbum.title}
-            onClick={() => onSelectAlbum(focusedAlbum)}
-          >
-            {focusedAlbum.title}
+          <h3 className="showcase-plaque-title" title={focusedAlbum.title}>
+            <button
+              type="button"
+              className="showcase-plaque-title-btn"
+              onClick={() => onSelectAlbum(focusedAlbum)}
+            >
+              {focusedAlbum.title}
+            </button>
           </h3>
 
           <div className="showcase-plaque-artist" title={focusedAlbum.artist}>

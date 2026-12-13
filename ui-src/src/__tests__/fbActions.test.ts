@@ -19,6 +19,7 @@ import {
   clearAlbumExtraMetaCache,
   fetchAlbumExtraMeta,
   fetchTrackExplicit,
+  invalidateAlbumExtraMetaPaths,
   LIBRARY_PLAYBACK_PLAYLIST,
   playAlbumTracks,
   playTracksNext,
@@ -219,6 +220,36 @@ describe('fbActions — serialization, cancellation, cache bounds & wrappers', (
     const expLast = await fetchTrackExplicit(bulkTracks[2004]);
     expect(expLast).toBe(true);
     expect(fbMock.titleformat.eval).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears stale albumMetaInFlight entries when invalidated mid-flight so subsequent fetches re-query IPC', async () => {
+    const tracks = [makeTrack({ handle: 'h-inflight-1', path: 'C:\\Music\\InFlight\\01.flac' })];
+    const firstBatch = createDeferred<MockEvalFieldsBatchResponse>();
+
+    fbMock.titleformat.evalFieldsBatch
+      .mockReturnValueOnce(firstBatch.promise)
+      .mockResolvedValueOnce({
+        success: true,
+        results: [
+          { path: tracks[0].path, success: true, advisory: '0', bitDepth: '24', rating: '5' },
+        ],
+      });
+
+    const firstPromise = fetchAlbumExtraMeta('alb-1', tracks);
+    invalidateAlbumExtraMetaPaths([tracks[0].path]);
+
+    firstBatch.resolve({
+      success: true,
+      results: [
+        { path: tracks[0].path, success: true, advisory: '0', bitDepth: '16', rating: '3' },
+      ],
+    });
+    const firstMeta = await firstPromise;
+    expect(firstMeta.ratingByPath[tracks[0].path]).toBe(3);
+
+    const secondMeta = await fetchAlbumExtraMeta('alb-1', tracks);
+    expect(fbMock.titleformat.evalFieldsBatch).toHaveBeenCalledTimes(2);
+    expect(secondMeta.ratingByPath[tracks[0].path]).toBe(5);
   });
 
   it('logs real IPC failures to diagLog instead of swallowing them silently', async () => {
