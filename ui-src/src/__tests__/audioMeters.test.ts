@@ -1,4 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import {
+  EbuR128LoudnessStream,
+  createTruePeakState,
+  linearToDbTp,
+  measureChannelTruePeak,
+  measureChannelTruePeakStreaming,
+} from '@/utils/audioDsp';
 import { StudioAudioMeters } from '@/utils/audioMeters';
 
 describe('StudioAudioMeters', () => {
@@ -70,5 +77,181 @@ describe('StudioAudioMeters', () => {
 
     const snap = meters.getSnapshot();
     expect(snap.phaseCorrelation).toBeLessThan(-0.95);
+  });
+
+  it('applies K-weighting immediately at 48 kHz (+4.0 ± 0.1 dB at 10 kHz vs 500 Hz) and across 8..384 kHz', () => {
+    const measureLufs = (fs: number, freqHz: number): number => {
+      const meters = new StudioAudioMeters(fs);
+      const totalSamples = Math.round(fs * 0.8); // 8 x 100ms hops
+      const chunk = Math.min(4096, Math.max(256, Math.round(fs * 0.02)));
+      const buf = new Float32Array(chunk);
+      let phase = 0;
+      const step = (2 * Math.PI * freqHz) / fs;
+      for (let off = 0; off < totalSamples; off += chunk) {
+        const n = Math.min(chunk, totalSamples - off);
+        const view = n === chunk ? buf : buf.subarray(0, n);
+        for (let i = 0; i < n; i++) {
+          view[i] = Math.sin(phase);
+          phase += step;
+        }
+        meters.processPlanes([view, view], fs, off);
+      }
+      return meters.getSnapshot().momentaryLufs;
+    };
+
+    const lufs500 = measureLufs(48000, 500);
+    const lufs1k = measureLufs(48000, 1000);
+    const lufs10k = measureLufs(48000, 10000);
+    // 10 kHz sits at +4.0 dB shelf relative to 500 Hz (~0 dB) and +3.34 dB above 1 kHz (+0.65 dB)
+    expect(lufs10k - lufs500).toBeGreaterThan(3.9);
+    expect(lufs10k - lufs500).toBeLessThan(4.1);
+    expect(lufs10k - lufs1k).toBeGreaterThan(3.25);
+    expect(lufs10k - lufs1k).toBeLessThan(3.45);
+
+    // Low (8 kHz) and high (384 kHz) sample rates work cleanly without clamping 8 kHz to 22.05 kHz
+    const lufs8k = measureLufs(8000, 3000);
+    const lufs384k = measureLufs(384000, 10000);
+    expect(lufs8k).toBeGreaterThan(3.0);
+    expect(lufs8k).toBeLessThan(3.6);
+    expect(lufs384k).toBeGreaterThan(3.1);
+    expect(lufs384k).toBeLessThan(3.6);
+  });
+
+  it('matches EbuR128LoudnessStream across mono, stereo, 5.1 LFE, Center, and Surround', () => {
+    const fs = 48000;
+    const totalSamples = fs; // 1.0 s = 10 hops
+    const makeSine = (hz: number) => {
+      const buf = new Float32Array(totalSamples);
+      for (let i = 0; i < totalSamples; i++) {
+        buf[i] = Math.sin((2 * Math.PI * hz * i) / fs);
+      }
+      return buf;
+    };
+    const sine500 = makeSine(500);
+    const sine80 = makeSine(80);
+    const zero = new Float32Array(totalSamples);
+
+    const runParity = (planes: Float32Array[]) => {
+      const live = new StudioAudioMeters(fs);
+      const offline = new EbuR128LoudnessStream(fs, planes.length);
+      const step = 4800; // 100 ms hops
+      for (let off = 0; off < totalSamples; off += step) {
+        const chunkPlanes = planes.map((p) => p.subarray(off, off + step));
+        live.processPlanes(chunkPlanes, fs, off);
+        offline.push(chunkPlanes);
+      }
+      return {
+        live: live.getSnapshot(),
+        offline: offline.finish(),
+      };
+    };
+
+    // 1) Mono (1 plane) -> -3.70 LUFS (never duplicated to stereo!)
+    const mono = runParity([sine500]);
+    expect(mono.live.momentaryLufs).toBeCloseTo(-3.7, 1);
+    expect(Math.abs(mono.live.momentaryLufs - mono.offline.integratedLufs!)).toBeLessThan(0.05);
+
+    // 2) Stereo (2 planes) -> -0.69 LUFS
+    const stereo = runParity([sine500, sine500]);
+    expect(stereo.live.momentaryLufs).toBeCloseTo(-0.69, 1);
+    expect(Math.abs(stereo.live.momentaryLufs - stereo.offline.integratedLufs!)).toBeLessThan(0.05);
+
+    // 3) 5.1 LFE-only (index 3) -> excluded (-70 LUFS / null)
+    const lfe = runParity([zero, zero, zero, sine80, zero, zero]);
+    expect(lfe.live.momentaryLufs).toBe(-70);
+    expect(lfe.live.shortTermLufs).toBe(-70);
+    expect(lfe.offline.integratedLufs).toBeNull();
+
+    // 4) 5.1 Center-only (index 2, weight 1.0) -> -3.70 LUFS
+    const center = runParity([zero, zero, sine500, zero, zero, zero]);
+    expect(center.live.momentaryLufs).toBeCloseTo(-3.7, 1);
+    expect(Math.abs(center.live.momentaryLufs - center.offline.integratedLufs!)).toBeLessThan(0.05);
+
+    // 5) 5.1 Surround-only (index 4, weight 1.41 => +1.49 dB over Center)
+    const surround = runParity([zero, zero, zero, zero, sine500, zero]);
+    expect(surround.live.momentaryLufs - center.live.momentaryLufs).toBeCloseTo(
+      10 * Math.log10(1.41),
+      2,
+    );
+    expect(Math.abs(surround.live.momentaryLufs - surround.offline.integratedLufs!)).toBeLessThan(
+      0.05,
+    );
+  });
+
+  it('keeps 3.0 s PSR (crestDb) coherent after 2.5 s of signal followed by 0.5 s of silence', () => {
+    const fs = 48000;
+    const meters = new StudioAudioMeters(fs);
+    const hop = 4800; // 100 ms
+    const quietTone = new Float32Array(hop);
+    // Steady -12 dBFS bed with a brief 0 dBFS peak each hop -> ~12 dB crest/PSR
+    const bedAmp = Math.pow(10, -12 / 20);
+    for (let i = 0; i < hop; i++) {
+      quietTone[i] = bedAmp * Math.sin((2 * Math.PI * 500 * i) / fs);
+    }
+    quietTone[100] = 1.0;
+
+    // 2.5 s (25 hops) of signal
+    for (let h = 0; h < 25; h++) {
+      meters.processPlanes([quietTone, quietTone], fs, h * 100);
+    }
+    const duringSignal = meters.getSnapshot();
+    expect(duringSignal.crestDb).toBeGreaterThan(10);
+
+    // 0.5 s (5 hops) of digital silence -> instantaneous True Peak decays, but 3.0 s PSR stays coherent!
+    const silence = new Float32Array(hop);
+    for (let h = 0; h < 5; h++) {
+      meters.processPlanes([silence, silence], fs, (25 + h) * 100);
+    }
+    const afterBriefSilence = meters.getSnapshot();
+    expect(afterBriefSilence.lTruePeakDb).toBeLessThan(-25);
+    expect(afterBriefSilence.crestDb).toBeGreaterThan(10);
+    expect(Math.abs(afterBriefSilence.crestDb - (duringSignal.crestDb + 0.79))).toBeLessThan(0.5);
+  });
+
+  it('matches audioDsp Kaiser-sinc True Peak within ±0.01 dB and switches to 2× oversampling at >= 176.4 kHz', () => {
+    // 1) 48 kHz 4× streaming parity across multiple chunk seams
+    const len = 4096;
+    const sig48 = new Float32Array(len);
+    for (let i = 0; i < len; i++) {
+      sig48[i] = 0.85 * Math.sin((Math.PI / 2) * i + Math.PI / 8);
+    }
+    // Inject seam overshoot straddling chunk boundary 1024
+    sig48[1022] = 0.95;
+    sig48[1023] = 0.95;
+    sig48[1024] = -0.95;
+    sig48[1025] = -0.95;
+
+    const meters48 = new StudioAudioMeters(48000);
+    const tpState = createTruePeakState();
+    let refMax = 0;
+    for (let off = 0; off < len; off += 1024) {
+      const slice = sig48.subarray(off, off + 1024);
+      meters48.processPlanes([slice, slice], 48000, off);
+      refMax = Math.max(refMax, measureChannelTruePeakStreaming(slice, 4, tpState));
+    }
+    const refDb = linearToDbTp(refMax);
+    expect(Math.abs(meters48.getSnapshot().maxTruePeakDb - refDb)).toBeLessThan(0.01);
+
+    // 2) 176.4 kHz uses 2× midpoint branch (matches measureChannelTruePeak(sig, 2) within ±0.01 dB)
+    const quarterShift = new Float32Array(2048);
+    for (let i = 0; i < quarterShift.length; i++) {
+      quarterShift[i] = Math.sin((Math.PI / 2) * i + Math.PI / 8);
+    }
+    const meters176 = new StudioAudioMeters(176400);
+    meters176.processPlanes([quarterShift, quarterShift], 176400, 100);
+    const ref2xDb = linearToDbTp(measureChannelTruePeak(quarterShift, 2));
+    const ref4xDb = linearToDbTp(measureChannelTruePeak(quarterShift, 4));
+    expect(Math.abs(meters176.getSnapshot().maxTruePeakDb - ref2xDb)).toBeLessThan(0.01);
+    expect(ref4xDb - meters176.getSnapshot().maxTruePeakDb).toBeGreaterThan(0.4);
+
+    // 3) Oversized post-pause burst at 384 kHz is safely bounded without crashing
+    const burst = new Float32Array(180_000);
+    for (let i = 0; i < burst.length; i++) {
+      burst[i] = 0.5 * Math.sin((2 * Math.PI * 1000 * i) / 384000);
+    }
+    const meters384 = new StudioAudioMeters(384000);
+    meters384.processPlanes([burst, burst], 384000, 500);
+    expect(Number.isFinite(meters384.getSnapshot().maxTruePeakDb)).toBe(true);
+    expect(meters384.getSnapshot().momentaryLufs).toBeGreaterThan(-10);
   });
 });

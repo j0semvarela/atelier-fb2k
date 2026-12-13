@@ -299,8 +299,8 @@ function besselI0(x: number): number {
   return sum;
 }
 
-function buildSincPhaseKernel(fracOffset: number, beta = 7.0): Float32Array {
-  const kernel = new Float32Array(TP_TAPS);
+function buildSincPhaseKernel(fracOffset: number, beta = 7.0): Float64Array {
+  const kernel = new Float64Array(TP_TAPS);
   const invI0Beta = 1 / besselI0(beta);
   const halfSpan = TP_HALF;
   let sum = 0;
@@ -859,13 +859,13 @@ export class BiquadFilter {
 
 /**
  * Exact analytical ITU-R BS.1770-4 K-weighting stage 1 (acoustic high-shelf)
- * and stage 2 (RLB high-pass) coefficients for any sample rate (22.05 kHz .. 768 kHz).
+ * and stage 2 (RLB high-pass) coefficients for any sample rate (8 kHz .. 768 kHz).
  */
 export function computeKWeightingCoeffs(fs: number): {
   shelf: BiquadCoeffs;
   highpass: BiquadCoeffs;
 } {
-  const safeFs = Math.max(22050, fs || 48000);
+  const safeFs = Math.max(8000, fs || 48000);
 
   // Stage 1: +4 dB high-shelf above ~1682 Hz
   const f0Shelf = 1681.974450955533;

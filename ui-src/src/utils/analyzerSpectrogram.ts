@@ -57,17 +57,47 @@ function getSpectrogramBitmap(
   const rowSrcFloor = new Int32Array(specRows);
   const rowSrcCeil = new Int32Array(specRows);
   const rowSrcFrac = new Float32Array(specRows);
+  const rowUseMax = new Uint8Array(specRows);
   const rowUltrasonic = new Uint8Array(specRows);
+  const safeNyq = Math.max(1, nyquist);
+  const denom = Math.max(1, specRows - 1);
 
   for (let y = 0; y < specRows; y++) {
-    const normFreq = 1 - y / Math.max(1, specRows - 1);
-    const hz = auditNormToFreq(normFreq, nyquist, freqScale);
-    const srcR = clamp01(hz / Math.max(1, nyquist)) * (specRows - 1);
-    const r0 = Math.floor(srcR);
-    const r1 = Math.min(specRows - 1, r0 + 1);
-    rowSrcFloor[y] = r0;
-    rowSrcCeil[y] = r1;
-    rowSrcFrac[y] = srcR - r0;
+    const normFreq = 1 - y / denom;
+    const hz = auditNormToFreq(normFreq, safeNyq, freqScale);
+
+    if (freqScale === 'log' && specRows > 1) {
+      const normLo = y === specRows - 1 ? 0 : 1 - (y + 0.5) / denom;
+      const normHi = y === 0 ? 1 : 1 - (y - 0.5) / denom;
+      const hzLo = auditNormToFreq(normLo, safeNyq, 'log');
+      const hzHi = auditNormToFreq(normHi, safeNyq, 'log');
+      const rLo = Math.max(0, Math.min(specRows - 1, Math.floor((hzLo / safeNyq) * specRows)));
+      const rHi = Math.max(rLo, Math.min(specRows - 1, Math.ceil((hzHi / safeNyq) * specRows) - 1));
+
+      if (rHi > rLo + 1) {
+        rowSrcFloor[y] = rLo;
+        rowSrcCeil[y] = rHi;
+        rowSrcFrac[y] = 0;
+        rowUseMax[y] = 1;
+      } else {
+        const srcR = Math.max(0, Math.min(specRows - 1, (hz / safeNyq) * specRows - 0.5));
+        const r0 = Math.floor(srcR);
+        const r1 = Math.min(specRows - 1, r0 + 1);
+        rowSrcFloor[y] = r0;
+        rowSrcCeil[y] = r1;
+        rowSrcFrac[y] = srcR - r0;
+        rowUseMax[y] = 0;
+      }
+    } else {
+      const srcR = clamp01(hz / safeNyq) * (specRows - 1);
+      const r0 = Math.floor(srcR);
+      const r1 = Math.min(specRows - 1, r0 + 1);
+      rowSrcFloor[y] = r0;
+      rowSrcCeil[y] = r1;
+      rowSrcFrac[y] = srcR - r0;
+      rowUseMax[y] = 0;
+    }
+
     rowUltrasonic[y] = isHiRes && hz >= 22050 ? 1 : 0;
   }
 
@@ -76,11 +106,20 @@ function getSpectrogramBitmap(
     for (let y = 0; y < specRows; y++) {
       const r0 = rowSrcFloor[y];
       const r1 = rowSrcCeil[y];
-      const frac = rowSrcFrac[y];
-      const db =
-        r0 === r1
-          ? specData[colBase + r0]
-          : specData[colBase + r0] * (1 - frac) + specData[colBase + r1] * frac;
+      let db: number;
+      if (rowUseMax[y] === 1) {
+        db = specData[colBase + r0];
+        for (let r = r0 + 1; r <= r1; r++) {
+          const v = specData[colBase + r];
+          if (v > db) db = v;
+        }
+      } else {
+        const frac = rowSrcFrac[y];
+        db =
+          r0 === r1
+            ? specData[colBase + r0]
+            : specData[colBase + r0] * (1 - frac) + specData[colBase + r1] * frac;
+      }
       const norm = (db - SPEC_MIN_DB) / dbSpan;
       const [red, grn, blu, alpha] = sampleSpecColor(norm, palette, rowUltrasonic[y] === 1);
       const idx = (y * specCols + c) * 4;

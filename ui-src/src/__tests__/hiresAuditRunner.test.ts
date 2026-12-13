@@ -12,13 +12,14 @@ import {
   __setAuditWorkerFactoryForTest,
   allocateSpecCols,
   buildFullTrackWindows,
+  buildQuickWindows,
   clearHiResAuditCache,
   getCachedHiResAudit,
   runHiResAudit,
   type AuditProgress,
   type AuditWorkerLike,
 } from '@/utils/hiresAudit';
-import { FULL_TRACK_TARGET_COLS } from '@/utils/hiresAuditCore';
+import { FULL_TRACK_TARGET_COLS, SPEC_ROWS } from '@/utils/hiresAuditCore';
 import type { AuditWorkerRequest, AuditWorkerResponse } from '@/utils/hiresAudit.worker';
 import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
 
@@ -217,12 +218,61 @@ describe('runHiResAudit — zero-copy lifecycle, abort safety & LRU cache', () =
     expect(long192Cols.reduce((a, b) => a + b, 0)).toBe(FULL_TRACK_TARGET_COLS);
     expect(Math.min(...long192Cols)).toBeGreaterThanOrEqual(1);
 
-    // Extreme window count (> FULL_TRACK_TARGET_COLS) assigns 1 col per window cleanly
+    // Extreme window count (> FULL_TRACK_TARGET_COLS) stays strictly bounded to <= 420 cols (merging intermediates by max)
     const manyWins = buildFullTrackWindows(1000, 384000, 6);
     expect(manyWins.length).toBeGreaterThan(FULL_TRACK_TARGET_COLS);
     const manyCols = allocateSpecCols('full', manyWins);
     expect(manyCols).toHaveLength(manyWins.length);
-    expect(manyCols.every((c) => c === 1)).toBe(true);
+    expect(manyCols.reduce((a, b) => a + b, 0)).toBe(FULL_TRACK_TARGET_COLS);
+    expect(manyCols[0]).toBe(1);
+    expect(manyCols.every((c) => c === 0 || c === 1)).toBe(true);
+
+    // 2-hour 5.1 DSD64 track (3600 windows) still caps specCols <= 420 and merges peaks by max
+    const dsd2hWins = buildFullTrackWindows(7200, 2_822_400, 6);
+    expect(dsd2hWins.length).toBeGreaterThan(FULL_TRACK_TARGET_COLS);
+    const dsd2hCols = allocateSpecCols('full', dsd2hWins);
+    expect(dsd2hCols.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(FULL_TRACK_TARGET_COLS);
+
+    // Quick mode honors MAX_FULL_CHUNK_BYTES even for short 20 s 5.1 DXD tracks
+    const quickDxd = buildQuickWindows(20, 352800, 6);
+    expect(quickDxd.length).toBeGreaterThan(1);
+    for (const w of quickDxd) {
+      const chunkBytes = (w.endSec - w.startSec) * 352800 * 6 * 4;
+      expect(chunkBytes).toBeLessThanOrEqual(MAX_FULL_CHUNK_BYTES);
+    }
+
+    // Verify AuditAccumulator merges 0-col intermediate windows by max into <= 420 specCols
+    const sr = 48000;
+    const silent = new Float32Array(4096);
+    const loud = new Float32Array(4096);
+    for (let i = 0; i < loud.length; i++) {
+      loud[i] = 0.8 * Math.sin((2 * Math.PI * 6000 * i) / sr);
+    }
+    const mergedWins = Array.from({ length: 440 }, (_, i) => ({
+      label: `Seg ${i + 1}`,
+      startSec: i,
+      endSec: i + 1,
+    }));
+    const mergedCols = allocateSpecCols('full', mergedWins);
+    const totalCols = mergedCols.reduce((a, b) => a + b, 0);
+    expect(totalCols).toBe(FULL_TRACK_TARGET_COLS);
+    const acc = new AuditAccumulator({ mode: 'full', codec: 'FLAC', totalSpecCols: totalCols });
+    const zeroColIdx = mergedCols.findIndex((c) => c === 0);
+    expect(zeroColIdx).toBeGreaterThan(0);
+    for (let i = 0; i < mergedWins.length; i++) {
+      const buf = i === zeroColIdx ? loud : silent;
+      acc.addWindow({ ...mergedWins[i], sampleRate: sr, channels: [buf, buf] }, mergedCols[i]);
+    }
+    const mergedReport = acc.finalize(440);
+    expect(mergedReport.specCols).toBeLessThanOrEqual(FULL_TRACK_TARGET_COLS);
+    // The 6 kHz tone from the merged (0-col) window must survive in specData via max reduction!
+    const targetRow = Math.floor((6000 / (sr / 2)) * SPEC_ROWS);
+    let maxInRow = -120;
+    for (let col = 0; col < mergedReport.specCols; col++) {
+      const v = mergedReport.specData[col * SPEC_ROWS + targetRow];
+      if (v > maxInRow) maxInRow = v;
+    }
+    expect(maxInRow).toBeGreaterThan(-10);
 
     // Edge cases: empty list and single window
     expect(allocateSpecCols('full', [])).toEqual([]);

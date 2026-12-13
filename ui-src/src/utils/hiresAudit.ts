@@ -282,7 +282,7 @@ export async function runHiResAudit(
   const scheduled =
     mode === 'full'
       ? buildFullTrackWindows(dur, options.sampleRate, options.channels)
-      : buildQuickWindows(dur);
+      : buildQuickWindows(dur, options.sampleRate, options.channels);
   const colsPerWindow = allocateSpecCols(mode, scheduled);
   const totalSpecCols = colsPerWindow.reduce((a, b) => a + b, 0);
 

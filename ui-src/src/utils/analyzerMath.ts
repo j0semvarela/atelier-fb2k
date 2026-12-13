@@ -319,12 +319,32 @@ export function resolveSpectrogramPoint(
   const { specCols, specRows, specData, nyquist, passages, durationSec } = report;
 
   const col = Math.max(0, Math.min(specCols - 1, Math.round(nx * (specCols - 1))));
-  const hz = auditNormToFreq(1 - ny, nyquist, freqScale);
-  const row = Math.max(
-    0,
-    Math.min(specRows - 1, Math.round((hz / Math.max(1, nyquist)) * (specRows - 1))),
-  );
-  const db = specData[col * specRows + row] ?? -120;
+  const safeNyq = Math.max(1, nyquist);
+  const hz = auditNormToFreq(1 - ny, safeNyq, freqScale);
+  let db: number;
+
+  if (freqScale === 'log' && specRows > 1) {
+    const halfStep = 0.5 / (specRows - 1);
+    const hzLo = auditNormToFreq(Math.max(0, 1 - ny - halfStep), safeNyq, 'log');
+    const hzHi = auditNormToFreq(Math.min(1, 1 - ny + halfStep), safeNyq, 'log');
+    const rLo = Math.max(0, Math.min(specRows - 1, Math.floor((hzLo / safeNyq) * specRows)));
+    const rHi = Math.max(rLo, Math.min(specRows - 1, Math.ceil((hzHi / safeNyq) * specRows) - 1));
+    if (rHi > rLo + 1) {
+      let maxDb = -120;
+      const colBase = col * specRows;
+      for (let r = rLo; r <= rHi; r++) {
+        const v = specData[colBase + r] ?? -120;
+        if (v > maxDb) maxDb = v;
+      }
+      db = maxDb;
+    } else {
+      const row = Math.max(0, Math.min(specRows - 1, Math.floor((hz / safeNyq) * specRows)));
+      db = specData[col * specRows + row] ?? -120;
+    }
+  } else {
+    const row = Math.max(0, Math.min(specRows - 1, Math.floor((hz / safeNyq) * specRows)));
+    db = specData[col * specRows + row] ?? -120;
+  }
 
   let timeSec = nx * Math.max(1, durationSec || 60);
   let passageLabel: string | null = null;

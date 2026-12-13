@@ -354,4 +354,83 @@ describe('hiresAudit — forensic spectral classifier', () => {
     expect(Number.isFinite(repTiny.truePeakDb)).toBe(true);
     expect(repTiny.integratedLufs).toBeNull();
   });
+
+  it('analyzes all 5.1 channels for FFT & bit-depth: ultrasonic + 24-bit only in Center detects authentic-hires & 24-bit', () => {
+    const sr = 96000;
+    const centerRaw = synthesizeSpectrum(
+      sr,
+      8,
+      (hz) => {
+        if (hz < 30) return -120;
+        if (hz > 36000) return -114;
+        // Authentic organic broadband musical + ultrasonic content reaching ~32 kHz
+        const base = -34 - 5.2 * Math.log2(Math.max(1, hz / 100));
+        const extra = hz > 22000 ? -((hz - 22000) / 1000) * 1.0 : 0;
+        return Math.max(-108, base + extra);
+      },
+      777,
+    );
+
+    // Ensure active 24-bit LSBs on Center while L, R, LFE, Ls, Rs remain silent
+    const center24 = new Float32Array(centerRaw.length);
+    for (let i = 0; i < centerRaw.length; i++) {
+      // Quantize strictly onto active 24-bit grid (non-zero lower 8 bits)
+      const q24 = Math.round(centerRaw[i] * 8388608);
+      const forcedOdd = q24 !== 0 && (q24 & 0xff) === 0 ? q24 + 1 : q24;
+      center24[i] = forcedOdd / 8388608;
+    }
+    const silence = new Float32Array(center24.length);
+
+    const rep51Center = auditPcmWindows(
+      [
+        {
+          label: 'Intro',
+          startSec: 10,
+          endSec: 13.2,
+          sampleRate: sr,
+          channels: [silence, silence, center24, silence, silence, silence],
+        },
+        {
+          label: 'Mid',
+          startSec: 60,
+          endSec: 63.2,
+          sampleRate: sr,
+          channels: [silence, silence, center24, silence, silence, silence],
+        },
+      ],
+      {
+        codec: 'FLAC',
+        durationSec: 180,
+        containerBitDepth: 24,
+      },
+    );
+
+    expect(rep51Center.channels).toBe(6);
+    expect(rep51Center.verdict).toBe('authentic-hires');
+    expect(rep51Center.ceilingHz).toBeGreaterThan(28000);
+    expect(rep51Center.effectiveBitDepth).toBe(24);
+    expect(rep51Center.isZeroPaddedBitDepth).toBe(false);
+
+    // Odd channel layout (5.0): ultrasonic content solely in 5th (odd trailing) channel is also captured
+    const rep50Odd = auditPcmWindows(
+      [
+        {
+          label: 'Mid',
+          startSec: 20,
+          endSec: 23.2,
+          sampleRate: sr,
+          channels: [silence, silence, silence, silence, center24],
+        },
+      ],
+      {
+        codec: 'FLAC',
+        durationSec: 180,
+        containerBitDepth: 24,
+      },
+    );
+    expect(rep50Odd.channels).toBe(5);
+    expect(rep50Odd.verdict).toBe('authentic-hires');
+    expect(rep50Odd.ceilingHz).toBeGreaterThan(28000);
+    expect(rep50Odd.effectiveBitDepth).toBe(24);
+  });
 });

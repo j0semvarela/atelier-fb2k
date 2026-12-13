@@ -3,6 +3,7 @@ import {
   describeFrequencyBand,
   prepareHiDpiCanvas,
   smoothEnvelope,
+  smoothEnvelopeInto,
   traceSmoothSpline,
   type CurvePoint,
 } from '@/utils/canvasCurves';
@@ -58,7 +59,37 @@ export interface LiveSpectrumDrawArgs {
   peak: Float32Array;
   nyquist: number;
   hoverNormX: number | null;
+  cssWidth?: number;
+  cssHeight?: number;
 }
+
+const LIVE_SPLINE_N = 64;
+let scratchSmooth = new Float32Array(SPECTRUM_NUM_COLS);
+let scratchSmoothTmp = new Float32Array(SPECTRUM_NUM_COLS);
+let scratchPeak = new Float32Array(SPECTRUM_NUM_COLS);
+let scratchPeakTmp = new Float32Array(SPECTRUM_NUM_COLS);
+const livePts: CurvePoint[] = Array.from({ length: LIVE_SPLINE_N }, () => ({ x: 0, y: 0 }));
+const peakPts: CurvePoint[] = Array.from({ length: LIVE_SPLINE_N }, () => ({ x: 0, y: 0 }));
+
+const LIVE_COMPACT_TICKS_STANDARD: ReadonlyArray<{ hz: number; label: string; ref?: boolean }> = [
+  { hz: 50, label: '50' },
+  { hz: 200, label: '200' },
+  { hz: 1000, label: '1k' },
+  { hz: 5000, label: '5k' },
+  { hz: 20000, label: '20k', ref: true },
+];
+
+const LIVE_COMPACT_TICKS_HIRES: ReadonlyArray<{ hz: number; label: string; ref?: boolean }> = [
+  ...LIVE_COMPACT_TICKS_STANDARD,
+  { hz: 40000, label: '40k' },
+];
+
+let cachedLiveFillGrad: {
+  ctx: CanvasRenderingContext2D;
+  padTop: number;
+  plotH: number;
+  grad: CanvasGradient;
+} | null = null;
 
 export function drawLiveSpectrumCanvas({
   canvas,
@@ -66,8 +97,10 @@ export function drawLiveSpectrumCanvas({
   peak,
   nyquist,
   hoverNormX,
+  cssWidth,
+  cssHeight,
 }: LiveSpectrumDrawArgs): void {
-  const frame = prepareHiDpiCanvas(canvas);
+  const frame = prepareHiDpiCanvas(canvas, cssWidth, cssHeight);
   if (!frame) return;
   const { ctx, width: w, height: h } = frame;
 
@@ -95,14 +128,7 @@ export function drawLiveSpectrumCanvas({
   ctx.font = '500 9.5px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
-  const compactTicks = [
-    { hz: 50, label: '50' },
-    { hz: 200, label: '200' },
-    { hz: 1000, label: '1k' },
-    { hz: 5000, label: '5k' },
-    { hz: 20000, label: '20k', ref: true },
-    ...(nyquist >= 42000 ? [{ hz: 40000, label: '40k' }] : []),
-  ];
+  const compactTicks = nyquist >= 42000 ? LIVE_COMPACT_TICKS_HIRES : LIVE_COMPACT_TICKS_STANDARD;
 
   for (const tick of compactTicks) {
     if (tick.hz > nyquist * 0.99) continue;
@@ -123,17 +149,32 @@ export function drawLiveSpectrumCanvas({
     ctx.fillText(tick.label, x, padTop + plotH + 7);
   }
 
-  const displaySmooth = smoothEnvelope(smooth, 2);
-  const displayPeak = smoothEnvelope(peak, 2);
-  const splineN = 64;
-  const livePts: CurvePoint[] = [];
-  const peakPts: CurvePoint[] = [];
-  for (let i = 0; i < splineN; i++) {
-    const frac = i / (splineN - 1);
-    const col = Math.min(SPECTRUM_NUM_COLS - 1, Math.round(frac * (SPECTRUM_NUM_COLS - 1)));
+  const colCount = Math.min(smooth.length, peak.length);
+  if (colCount === 0) {
+    ctx.restore();
+    return;
+  }
+
+  if (scratchSmooth.length < colCount) {
+    scratchSmooth = new Float32Array(colCount);
+    scratchSmoothTmp = new Float32Array(colCount);
+    scratchPeak = new Float32Array(colCount);
+    scratchPeakTmp = new Float32Array(colCount);
+  }
+
+  const smoothInput = smooth.length === colCount ? smooth : smooth.subarray(0, colCount);
+  const peakInput = peak.length === colCount ? peak : peak.subarray(0, colCount);
+  const displaySmooth = smoothEnvelopeInto(smoothInput, scratchSmooth, scratchSmoothTmp, 2);
+  const displayPeak = smoothEnvelopeInto(peakInput, scratchPeak, scratchPeakTmp, 2);
+
+  for (let i = 0; i < LIVE_SPLINE_N; i++) {
+    const frac = i / (LIVE_SPLINE_N - 1);
+    const col = Math.min(colCount - 1, Math.round(frac * (colCount - 1)));
     const x = padLeft + frac * plotW;
-    livePts.push({ x, y: dbToY(displaySmooth[col]) });
-    peakPts.push({ x, y: dbToY(displayPeak[col]) });
+    livePts[i].x = x;
+    livePts[i].y = dbToY(displaySmooth[col]);
+    peakPts[i].x = x;
+    peakPts[i].y = dbToY(displayPeak[col]);
   }
 
   ctx.beginPath();
@@ -148,18 +189,34 @@ export function drawLiveSpectrumCanvas({
   ctx.lineTo(padLeft + plotW, padTop + plotH);
   ctx.closePath();
 
-  const fillGrad = ctx.createLinearGradient(0, padTop, 0, padTop + plotH);
-  fillGrad.addColorStop(0, 'rgba(255, 255, 255, 0.2)');
-  fillGrad.addColorStop(0.55, 'rgba(255, 255, 255, 0.05)');
-  fillGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  let fillGrad: CanvasGradient;
+  if (
+    cachedLiveFillGrad &&
+    cachedLiveFillGrad.ctx === ctx &&
+    cachedLiveFillGrad.padTop === padTop &&
+    cachedLiveFillGrad.plotH === plotH
+  ) {
+    fillGrad = cachedLiveFillGrad.grad;
+  } else {
+    fillGrad = ctx.createLinearGradient(0, padTop, 0, padTop + plotH);
+    fillGrad.addColorStop(0, 'rgba(255, 255, 255, 0.2)');
+    fillGrad.addColorStop(0.55, 'rgba(255, 255, 255, 0.05)');
+    fillGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    cachedLiveFillGrad = { ctx, padTop, plotH, grad: fillGrad };
+  }
   ctx.fillStyle = fillGrad;
   ctx.fill();
 
+  // Double-stroke halo + primary contour (avoids expensive per-frame Gaussian shadowBlur)
   ctx.save();
-  ctx.shadowColor = 'rgba(255, 255, 255, 0.26)';
-  ctx.shadowBlur = 7;
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
   ctx.beginPath();
   traceSmoothSpline(ctx, livePts, true, 0.22);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.lineWidth = 4.5;
+  ctx.stroke();
+
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
   ctx.lineWidth = 1.5;
   ctx.stroke();
@@ -167,7 +224,7 @@ export function drawLiveSpectrumCanvas({
 
   if (hoverNormX !== null) {
     const clamped = Math.max(0, Math.min(1, hoverNormX));
-    const colIdx = Math.round(clamped * (SPECTRUM_NUM_COLS - 1));
+    const colIdx = Math.round(clamped * (colCount - 1));
     const hx = Math.round(padLeft + clamped * plotW) + 0.5;
     const hFreq = Math.pow(10, logMin + clamped * logSpan);
     const hPeakDb = peak[colIdx];
@@ -229,9 +286,10 @@ interface CachedResponseLayer {
 
 let cachedResponseLayer: CachedResponseLayer | null = null;
 
-/** Clears cached offscreen Response & Spectrogram layers (useful for tests or memory pressure). */
+/** Clears cached offscreen Response, Spectrogram, and Live gradient layers. */
 export function clearAuditDrawCaches(): void {
   cachedResponseLayer = null;
+  cachedLiveFillGrad = null;
   clearSpectrogramCache();
 }
 

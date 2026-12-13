@@ -418,6 +418,8 @@ export class AuditAccumulator {
   private im: Float64Array | null = null;
   private frameMeanPwr: Float64Array | null = null;
   private framePeakPwr: Float64Array | null = null;
+  private pairMeanPwr: Float64Array | null = null;
+  private pairPeakPwr: Float64Array | null = null;
   private fullPeakBinsDb: Float32Array | null = null;
   private avgBinsLin: Float64Array | null = null;
   private readonly bitDepthStats = createBitDepthStats();
@@ -458,9 +460,133 @@ export class AuditAccumulator {
     this.im = new Float64Array(plan.size);
     this.frameMeanPwr = new Float64Array(plan.halfSize);
     this.framePeakPwr = new Float64Array(plan.halfSize);
+    this.pairMeanPwr = new Float64Array(plan.halfSize);
+    this.pairPeakPwr = new Float64Array(plan.halfSize);
     this.fullPeakBinsDb = new Float32Array(plan.halfSize).fill(MIN_DB);
     this.avgBinsLin = new Float64Array(plan.halfSize);
     return plan;
+  }
+
+  private computeFramePower(
+    chans: readonly Float32Array[],
+    offset: number,
+    plan: AuditFftPlan,
+  ): void {
+    const { size: fftSize, halfSize, window: fftWindow, magScaleSq } = plan;
+    const re = this.re!;
+    const im = this.im!;
+    const frameMeanPwr = this.frameMeanPwr!;
+    const framePeakPwr = this.framePeakPwr!;
+    const chCount = chans.length;
+
+    if (chCount === 2) {
+      computeStereoRealFftPower(
+        chans[0],
+        chans[1],
+        offset,
+        plan,
+        re,
+        im,
+        frameMeanPwr,
+        framePeakPwr,
+      );
+      return;
+    }
+
+    if (chCount === 1) {
+      const ch0 = chans[0];
+      for (let i = 0; i < fftSize; i++) {
+        re[i] = ch0[offset + i] * fftWindow[i];
+        im[i] = 0;
+      }
+      fftInPlace(re, im, plan);
+      for (let b = 0; b < halfSize; b++) {
+        const pwr = (re[b] * re[b] + im[b] * im[b]) * magScaleSq;
+        frameMeanPwr[b] = pwr;
+        framePeakPwr[b] = pwr;
+      }
+      return;
+    }
+
+    // Multichannel (3..N): process all pairs via L+jR FFT plus any trailing odd channel
+    const pairMeanPwr = this.pairMeanPwr!;
+    const pairPeakPwr = this.pairPeakPwr!;
+    frameMeanPwr.fill(0);
+    framePeakPwr.fill(0);
+
+    let c = 0;
+    for (; c + 1 < chCount; c += 2) {
+      computeStereoRealFftPower(
+        chans[c],
+        chans[c + 1],
+        offset,
+        plan,
+        re,
+        im,
+        pairMeanPwr,
+        pairPeakPwr,
+      );
+      for (let b = 0; b < halfSize; b++) {
+        frameMeanPwr[b] += 2 * pairMeanPwr[b];
+        if (pairPeakPwr[b] > framePeakPwr[b]) {
+          framePeakPwr[b] = pairPeakPwr[b];
+        }
+      }
+    }
+
+    if (c < chCount) {
+      const oddCh = chans[c];
+      for (let i = 0; i < fftSize; i++) {
+        re[i] = oddCh[offset + i] * fftWindow[i];
+        im[i] = 0;
+      }
+      fftInPlace(re, im, plan);
+      for (let b = 0; b < halfSize; b++) {
+        const pwr = (re[b] * re[b] + im[b] * im[b]) * magScaleSq;
+        frameMeanPwr[b] += pwr;
+        if (pwr > framePeakPwr[b]) {
+          framePeakPwr[b] = pwr;
+        }
+      }
+    }
+
+    const invCh = 1 / chCount;
+    for (let b = 0; b < halfSize; b++) {
+      frameMeanPwr[b] *= invCh;
+    }
+  }
+
+  private writeSpecColumn(targetCol: number, halfSize: number, mergeMax: boolean): void {
+    const frameMeanPwr = this.frameMeanPwr!;
+    const framePeakPwr = this.framePeakPwr!;
+    const fullPeakBinsDb = this.fullPeakBinsDb!;
+    const avgBinsLin = this.avgBinsLin!;
+    const colBase = targetCol * SPEC_ROWS;
+
+    for (let r = 0; r < SPEC_ROWS; r++) {
+      const b0 = Math.floor((r / SPEC_ROWS) * halfSize);
+      const b1 = Math.max(b0 + 1, Math.floor(((r + 1) / SPEC_ROWS) * halfSize));
+      let rowMaxDb = MIN_DB;
+
+      for (let b = b0; b < b1 && b < halfSize; b++) {
+        const meanP = frameMeanPwr[b];
+        const peakP = framePeakPwr[b];
+        avgBinsLin[b] += meanP;
+
+        const peakDb = peakP > 1e-12 ? 10 * Math.log10(peakP) : MIN_DB;
+        if (peakDb > rowMaxDb) rowMaxDb = peakDb;
+        if (peakDb > fullPeakBinsDb[b]) fullPeakBinsDb[b] = peakDb;
+      }
+
+      const clamped = Math.max(MIN_DB, Math.min(0, rowMaxDb));
+      if (mergeMax) {
+        if (clamped > this.specData[colBase + r]) {
+          this.specData[colBase + r] = clamped;
+        }
+      } else {
+        this.specData[colBase + r] = clamped;
+      }
+    }
   }
 
   addWindow(win: PcmAuditWindow, numCols: number): void {
@@ -469,15 +595,12 @@ export class AuditAccumulator {
 
     this.sampleRate = win.sampleRate || this.sampleRate;
     const isContinuous = this.mode === 'full';
-    const frames = chans[0].length;
+    let frames = chans[0].length;
+    for (let c = 1; c < chans.length; c++) {
+      if (chans[c].length < frames) frames = chans[c].length;
+    }
     const plan = this.ensureFftPlan(this.sampleRate, frames);
-    const { size: fftSize, halfSize, window: fftWindow, magScaleSq } = plan;
-    const re = this.re!;
-    const im = this.im!;
-    const frameMeanPwr = this.frameMeanPwr!;
-    const framePeakPwr = this.framePeakPwr!;
-    const fullPeakBinsDb = this.fullPeakBinsDb!;
-    const avgBinsLin = this.avgBinsLin!;
+    const { size: fftSize, halfSize } = plan;
 
     if (this.perChannelDrBlocks.length === 0 && this.perChannelDrStreams.length === 0) {
       this.channelCount = Math.max(1, chans.length);
@@ -523,15 +646,41 @@ export class AuditAccumulator {
         }
       }
 
-      if (this.inspectBitDepth && c < 2) {
+      if (this.inspectBitDepth) {
         const stride = this.mode === 'full' ? 8 : 2;
         accumulateBitDepthStats(ch, this.bitDepthStats, stride);
       }
     }
 
-    // 3. Adaptive-resolution Float64 FFT across `numCols` columns (single-pass L+jR for stereo+)
-    const hasStereoPair = chans.length >= 2;
+    // 3. Adaptive-resolution Float64 FFT across all channels (0..N-1) and `numCols` columns
     const maxStart = Math.max(0, frames - fftSize);
+
+    if (numCols <= 0) {
+      // Merged window (> FULL_TRACK_TARGET_COLS): analyze 1 midpoint FFT frame and max-merge into active col
+      const targetCol = Math.min(this.totalSpecCols - 1, Math.max(0, this.specColCursor - 1));
+      const offset = Math.floor(maxStart * 0.5);
+      if (this.totalSpecCols > 0 && offset + fftSize <= frames) {
+        this.computeFramePower(chans, offset, plan);
+        this.totalFramesAnalyzed++;
+        this.writeSpecColumn(targetCol, halfSize, true);
+      }
+      if (
+        this.passages.length > 0 &&
+        this.passages[this.passages.length - 1].endCol === targetCol + 1
+      ) {
+        this.passages[this.passages.length - 1].endSec = win.endSec;
+      } else {
+        this.passages.push({
+          label: win.label,
+          startSec: win.startSec,
+          endSec: win.endSec,
+          startCol: targetCol,
+          endCol: targetCol + 1,
+        });
+      }
+      return;
+    }
+
     const step = numCols > 1 ? maxStart / (numCols - 1) : 0;
 
     let lastOffset = -1;
@@ -539,67 +688,29 @@ export class AuditAccumulator {
       const offset =
         numCols === 1 ? Math.floor(maxStart * 0.5) : Math.min(maxStart, Math.floor(col * step));
       if (offset + fftSize > frames) {
-        this.specColCursor++;
+        if (this.specColCursor < this.totalSpecCols) this.specColCursor++;
         continue;
       }
 
       if (offset !== lastOffset) {
         lastOffset = offset;
-        if (hasStereoPair) {
-          computeStereoRealFftPower(
-            chans[0],
-            chans[1],
-            offset,
-            plan,
-            re,
-            im,
-            frameMeanPwr,
-            framePeakPwr,
-          );
-        } else {
-          const ch0 = chans[0];
-          for (let i = 0; i < fftSize; i++) {
-            re[i] = ch0[offset + i] * fftWindow[i];
-            im[i] = 0;
-          }
-          fftInPlace(re, im, plan);
-          for (let b = 0; b < halfSize; b++) {
-            const pwr = (re[b] * re[b] + im[b] * im[b]) * magScaleSq;
-            frameMeanPwr[b] = pwr;
-            framePeakPwr[b] = pwr;
-          }
-        }
+        this.computeFramePower(chans, offset, plan);
       }
 
       this.totalFramesAnalyzed++;
-      const colBase = this.specColCursor * SPEC_ROWS;
-
-      for (let r = 0; r < SPEC_ROWS; r++) {
-        const b0 = Math.floor((r / SPEC_ROWS) * halfSize);
-        const b1 = Math.max(b0 + 1, Math.floor(((r + 1) / SPEC_ROWS) * halfSize));
-        let rowMaxDb = MIN_DB;
-
-        for (let b = b0; b < b1 && b < halfSize; b++) {
-          const meanP = frameMeanPwr[b];
-          const peakP = framePeakPwr[b];
-          avgBinsLin[b] += meanP;
-
-          const peakDb = peakP > 1e-12 ? 10 * Math.log10(peakP) : MIN_DB;
-          if (peakDb > rowMaxDb) rowMaxDb = peakDb;
-          if (peakDb > fullPeakBinsDb[b]) fullPeakBinsDb[b] = peakDb;
-        }
-
-        this.specData[colBase + r] = Math.max(MIN_DB, Math.min(0, rowMaxDb));
+      if (this.specColCursor < this.totalSpecCols) {
+        this.writeSpecColumn(this.specColCursor, halfSize, false);
+        this.specColCursor++;
+      } else if (this.totalSpecCols > 0) {
+        this.writeSpecColumn(this.totalSpecCols - 1, halfSize, true);
       }
-
-      this.specColCursor++;
     }
 
     this.passages.push({
       label: win.label,
       startSec: win.startSec,
       endSec: win.endSec,
-      startCol,
+      startCol: Math.min(startCol, Math.max(0, this.totalSpecCols - 1)),
       endCol: this.specColCursor,
     });
   }
@@ -818,7 +929,16 @@ export function allocateSpecCols(
 ): number[] {
   if (windows.length === 0) return [];
   if (mode === 'full') {
-    if (windows.length >= FULL_TRACK_TARGET_COLS) {
+    if (windows.length > FULL_TRACK_TARGET_COLS) {
+      // Strictly bound specCols <= FULL_TRACK_TARGET_COLS; intermediate windows (0) merge by max
+      const cols = new Array<number>(windows.length).fill(0);
+      for (let col = 0; col < FULL_TRACK_TARGET_COLS; col++) {
+        const winIdx = Math.floor((col * windows.length) / FULL_TRACK_TARGET_COLS);
+        cols[winIdx] = 1;
+      }
+      return cols;
+    }
+    if (windows.length === FULL_TRACK_TARGET_COLS) {
       return windows.map(() => 1);
     }
     const spans = windows.map((w) => Math.max(0.05, w.endSec - w.startSec));
@@ -848,13 +968,28 @@ export function allocateSpecCols(
   return windows.length === 1 ? [SINGLE_WINDOW_COLS] : windows.map(() => QUICK_COLS_PER_PASSAGE);
 }
 
-export function buildQuickWindows(durationSec: number): ScheduledWindow[] {
+export function buildQuickWindows(
+  durationSec: number,
+  sampleRate?: number,
+  channels?: number,
+): ScheduledWindow[] {
   const dur = Math.max(3, durationSec || 60);
-  if (dur <= 20) {
+  const rawSr = sampleRate || 96000;
+  const effectiveSr = rawSr >= DSD_RATE_THRESHOLD_HZ ? DSD_DECODED_PCM_CEILING_HZ : rawSr;
+  const safeSr = Math.max(44100, effectiveSr);
+  const safeCh = Math.max(1, channels || 2);
+  const bytesPerSec = safeSr * safeCh * 4;
+  const maxWindowSec = Math.max(
+    0.25,
+    Math.floor((MAX_FULL_CHUNK_BYTES / bytesPerSec) * 1000) / 1000,
+  );
+
+  if (dur <= 20 && dur <= maxWindowSec) {
     return [{ label: 'Full Track', startSec: 0, endSec: dur }];
   }
 
-  const sliceSec = 3.2;
+  const sliceSec = Math.min(3.2, maxWindowSec);
+  const minSpanSec = Math.min(1.0, sliceSec * 0.5);
   const specs: Array<{ label: string; frac: number }> = [
     { label: 'Intro', frac: 0.1 },
     { label: 'Early', frac: 0.3 },
@@ -868,7 +1003,7 @@ export function buildQuickWindows(durationSec: number): ScheduledWindow[] {
   for (const s of specs) {
     const startSec = Math.max(prevEnd, Math.min(dur - sliceSec, dur * s.frac));
     const endSec = Math.min(dur, startSec + sliceSec);
-    if (endSec - startSec >= 1.0) {
+    if (endSec - startSec >= minSpanSec) {
       out.push({ label: s.label, startSec, endSec });
       prevEnd = endSec;
     }

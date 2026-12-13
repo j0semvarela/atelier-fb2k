@@ -12,6 +12,7 @@ import {
   chooseAuditFftSize,
   classifyEffectiveBitDepth,
   computeDynamicRange,
+  computeKWeightingCoeffs,
   computeStereoRealFftPower,
   computeTonalBalance,
   createBitDepthStats,
@@ -448,5 +449,58 @@ describe('audioDsp — pure spectral & mastering primitives', () => {
     const quickRes = quickMeter.finish();
     expect(quickRes.integratedLufs!).toBeCloseTo(0.0, 1);
     expect(quickRes.loudnessRangeLu).toBeNull(); // each passage < 3 s
+  });
+
+  it('computes accurate ITU-R BS.1770-4 K-weighting coefficients from 8 kHz to 384 kHz and +4 dB at 10 kHz / 48 kHz', () => {
+    const biquadMagDb = (
+      c: { b0: number; b1: number; b2: number; a1: number; a2: number },
+      hz: number,
+      fs: number,
+    ): number => {
+      const w = (2 * Math.PI * hz) / fs;
+      const nr = c.b0 + c.b1 * Math.cos(-w) + c.b2 * Math.cos(-2 * w);
+      const ni = c.b1 * Math.sin(-w) + c.b2 * Math.sin(-2 * w);
+      const dr = 1 + c.a1 * Math.cos(-w) + c.a2 * Math.cos(-2 * w);
+      const di = c.a1 * Math.sin(-w) + c.a2 * Math.sin(-2 * w);
+      return 10 * Math.log10((nr * nr + ni * ni) / (dr * dr + di * di));
+    };
+
+    const rates = [8000, 16000, 22050, 44100, 48000, 96000, 192000, 384000];
+    for (const fs of rates) {
+      const { shelf, highpass } = computeKWeightingCoeffs(fs);
+      for (const stage of [shelf, highpass]) {
+        expect(Number.isFinite(stage.b0)).toBe(true);
+        expect(Number.isFinite(stage.b1)).toBe(true);
+        expect(Number.isFinite(stage.b2)).toBe(true);
+        expect(Number.isFinite(stage.a1)).toBe(true);
+        expect(Number.isFinite(stage.a2)).toBe(true);
+        // Jury stability condition for 2nd-order digital biquad
+        expect(Math.abs(stage.a2)).toBeLessThan(1);
+        expect(Math.abs(stage.a1)).toBeLessThan(1 + stage.a2);
+      }
+
+      const g3k = biquadMagDb(shelf, 3000, fs) + biquadMagDb(highpass, 3000, fs);
+      expect(g3k).toBeGreaterThan(3.5);
+      expect(g3k).toBeLessThan(4.2);
+    }
+
+    // 8 kHz and 16 kHz must NOT be clamped to 22.05 kHz
+    const c8k = computeKWeightingCoeffs(8000);
+    const c16k = computeKWeightingCoeffs(16000);
+    const c22k = computeKWeightingCoeffs(22050);
+    expect(Math.abs(c8k.shelf.b0 - c22k.shelf.b0)).toBeGreaterThan(0.05);
+    expect(Math.abs(c16k.shelf.b0 - c22k.shelf.b0)).toBeGreaterThan(0.02);
+
+    // 48 kHz K-weighting response: +4.0 ± 0.1 dB shelf gain at 10 kHz (vs 500 Hz midband)
+    const c48 = computeKWeightingCoeffs(48000);
+    const g500 = biquadMagDb(c48.shelf, 500, 48000) + biquadMagDb(c48.highpass, 500, 48000);
+    const g1k = biquadMagDb(c48.shelf, 1000, 48000) + biquadMagDb(c48.highpass, 1000, 48000);
+    const g10k = biquadMagDb(c48.shelf, 10000, 48000) + biquadMagDb(c48.highpass, 10000, 48000);
+    expect(g10k).toBeGreaterThan(3.9);
+    expect(g10k).toBeLessThan(4.1);
+    expect(g10k - g500).toBeGreaterThan(3.9);
+    expect(g10k - g500).toBeLessThan(4.1);
+    expect(g10k - g1k).toBeGreaterThan(3.25);
+    expect(g10k - g1k).toBeLessThan(3.45);
   });
 });

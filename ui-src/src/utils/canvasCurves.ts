@@ -4,25 +4,51 @@ export interface CurvePoint {
 }
 
 /**
+ * Zero-allocation 3-tap binomial smoothing that writes into caller-owned `out` and `scratch`
+ * buffers (`length >= values.length`). The final smoothed envelope is always written into `out`.
+ */
+export function smoothEnvelopeInto(
+  values: ArrayLike<number>,
+  out: Float32Array,
+  scratch: Float32Array,
+  passes = 1,
+): Float32Array {
+  const n = values.length;
+  if (n === 0) return out;
+  if (passes <= 0 || n <= 2) {
+    for (let i = 0; i < n; i++) out[i] = values[i];
+    return out;
+  }
+
+  let src: ArrayLike<number> = values;
+  let dst: Float32Array = passes % 2 === 1 ? out : scratch;
+
+  for (let p = 0; p < passes; p++) {
+    dst[0] = src[0] * 0.72 + src[1] * 0.28;
+    dst[n - 1] = src[n - 1] * 0.72 + src[n - 2] * 0.28;
+    for (let i = 1; i < n - 1; i++) {
+      dst[i] = src[i - 1] * 0.24 + src[i] * 0.52 + src[i + 1] * 0.24;
+    }
+    src = dst;
+    dst = dst === out ? scratch : out;
+  }
+
+  return out;
+}
+
+/**
  * Light 3-tap binomial smoothing that removes raw FFT bin jitter without erasing
  * real acoustic features or steep brickwall transcode cutoffs.
  */
 export function smoothEnvelope(values: ArrayLike<number>, passes = 1): Float32Array {
   const n = values.length;
-  let cur = new Float32Array(n);
-  for (let i = 0; i < n; i++) cur[i] = values[i];
-
-  for (let p = 0; p < passes; p++) {
-    const next = new Float32Array(n);
-    if (n <= 2) return cur;
-    next[0] = cur[0] * 0.72 + cur[1] * 0.28;
-    next[n - 1] = cur[n - 1] * 0.72 + cur[n - 2] * 0.28;
-    for (let i = 1; i < n - 1; i++) {
-      next[i] = cur[i - 1] * 0.24 + cur[i] * 0.52 + cur[i + 1] * 0.24;
-    }
-    cur = next;
+  const out = new Float32Array(n);
+  if (n <= 2 || passes <= 0) {
+    for (let i = 0; i < n; i++) out[i] = values[i];
+    return out;
   }
-  return cur;
+  const scratch = new Float32Array(n);
+  return smoothEnvelopeInto(values, out, scratch, passes);
 }
 
 /**
