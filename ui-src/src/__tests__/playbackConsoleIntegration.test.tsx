@@ -151,7 +151,7 @@ describe('usePlayback <-> AudioConsole real integration', () => {
     const sacSwitch = await screen.findByRole('switch', { name: 'Stop after current track' });
 
     // 1) Host returns { success: false } -> MUST show error toast, NEVER "Off"
-    fbMock.player.toggleStopAfterCurrent.mockResolvedValueOnce({ success: false, enabled: false });
+    fbMock.player.toggleStopAfterCurrent.mockResolvedValueOnce({ success: false });
     await user.click(sacSwitch);
     await waitFor(() => {
       expect(onToast).toHaveBeenCalledWith('Failed to toggle Stop After Current');

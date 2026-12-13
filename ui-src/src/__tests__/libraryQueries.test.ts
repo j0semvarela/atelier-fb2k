@@ -191,4 +191,61 @@ describe('libraryQueries quality tiers & filtering', () => {
     expect(getBucketLetter('22, A Million')).toBe('#');
     expect(getBucketLetter('')).toBe('#');
   });
+
+  it('applies quality, genre, samplerate, codec, editions, recent, null filters and empty search queries cleanly', () => {
+    const jazz90 = makeAlbum({
+      id: 'j90',
+      genre: 'Jazz / Fusion',
+      yearNum: 1994,
+      year: '1994',
+      maxSampleRate: 96000,
+      codecSummary: 'FLAC',
+      editionLabel: 'FLAC 24-bit 96k',
+    });
+    const rock00 = makeAlbum({
+      id: 'r00',
+      genre: 'Rock',
+      yearNum: 2003,
+      year: '2003',
+      maxSampleRate: 44100,
+      codecSummary: 'ALAC',
+    });
+    const all = [cdAlb, bit24Alb, hiresAlb, dsdAlb, lossyAlb, jazz90, rock00];
+
+    expect(applySidebarFilter(all, null, [])).toEqual(all);
+    expect(
+      applySidebarFilter(all, { type: 'recent', value: 'recent', label: 'Recent' }, [rock00]),
+    ).toEqual([rock00]);
+    expect(
+      applySidebarFilter(
+        all,
+        { type: 'genre', value: 'jazz / fusion', label: 'Jazz / Fusion' },
+        [],
+      ).map((a) => a.id),
+    ).toEqual(['j90']);
+    expect(
+      applySidebarFilter(all, { type: 'samplerate', value: '96000', label: '96 kHz' }, []).some(
+        (a) => a.id === 'j90',
+      ),
+    ).toBe(true);
+    expect(
+      applySidebarFilter(all, { type: 'codec', value: 'alac', label: 'ALAC' }, []).map((a) => a.id),
+    ).toEqual(['r00']);
+    expect(
+      applySidebarFilter(all, { type: 'editions', value: 'editions', label: 'Editions' }, []).map(
+        (a) => a.id,
+      ),
+    ).toEqual(['j90']);
+    expect(
+      applySidebarFilter(all, { type: 'quality', value: 'hires', label: 'Hi-Res' }, []).map(
+        (a) => a.id,
+      ),
+    ).toEqual(['hi', 'dsd']);
+    expect(albumMatchesQuality(cdAlb, '16bit')).toBe(true);
+    expect(albumMatchesQuality(lossyAlb, '16bit')).toBe(false);
+    expect(albumMatchesQuality(lossyAlb, 'lossy')).toBe(true);
+    expect(albumMatchesQuality(cdAlb, 'all')).toBe(true);
+    expect(searchAlbums(all, '   ')).toEqual(all);
+    expect(searchTracks([], [], '   ')).toEqual([]);
+  });
 });

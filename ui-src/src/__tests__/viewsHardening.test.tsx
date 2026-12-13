@@ -81,6 +81,12 @@ import { artworkCache } from '@/services/artworkCache';
 import { clearAlbumExtraMetaCache } from '@/services/fbActions';
 import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
 import { playbackClock } from '@/services/playbackClock';
+import {
+  getVolumeSnapshot,
+  isUnityVolume,
+  stepVolume,
+  syncVolumeState,
+} from '@/services/volumeStore';
 import { PlaylistsView } from '@/components/PlaylistsView';
 import { MetadataModal } from '@/components/MetadataModal';
 import { ArtworkLightbox } from '@/components/ArtworkLightbox';
@@ -362,9 +368,15 @@ describe('Bloque 5 hardening regressions', () => {
       const trackA = makeTrack({ path: 'C:\\Music\\A.flac', title: 'Track A' });
       const trackB = makeTrack({ path: 'C:\\Music\\B.flac', title: 'Track B' });
       const readB = createDeferred<{
-        success: boolean;
+        success: true;
         tags: Record<string, string>;
-        info: Record<string, unknown>;
+        info: {
+          codec: string;
+          sampleRate: number;
+          channels: number;
+          duration: number;
+          bitrate: number;
+        };
       }>();
 
       fbMock.metadata.read.mockImplementation((key: string) => {
@@ -372,7 +384,7 @@ describe('Bloque 5 hardening regressions', () => {
           return Promise.resolve({
             success: true,
             tags: { TITLE: 'Track A', ARTIST: 'Artist A', ALBUM: 'Album A' },
-            info: { codec: 'FLAC', sampleRate: 44100, channels: 2, duration: 200 },
+            info: { codec: 'FLAC', sampleRate: 44100, channels: 2, duration: 200, bitrate: 1000 },
           });
         }
         return readB.promise;
@@ -400,7 +412,7 @@ describe('Bloque 5 hardening regressions', () => {
       readB.resolve({
         success: true,
         tags: { TITLE: 'Track B', ARTIST: 'Artist B', ALBUM: 'Album B' },
-        info: { codec: 'FLAC', sampleRate: 96000, channels: 2, duration: 240 },
+        info: { codec: 'FLAC', sampleRate: 96000, channels: 2, duration: 240, bitrate: 2800 },
       });
 
       expect(await screen.findByDisplayValue('Track B')).toBeInTheDocument();
@@ -1071,6 +1083,164 @@ describe('Bloque 5 hardening regressions', () => {
       // Plain Space on non-interactive surface toggles play/pause
       fireEvent.keyDown(screen.getByTestId('neutral-surface'), { key: ' ', code: 'Space' });
       expect(player.togglePlayPause).toHaveBeenCalledTimes(1);
+    });
+
+    it('handles transport/tab/escape/mouse-back shortcuts, typing/slider guards, and volumeStore helpers', () => {
+      const player = makePlayer();
+      const setActiveTab = vi.fn();
+      const setSidebarOpen = vi.fn();
+      const triggerSidebarSearch = vi.fn();
+      const setSearchInput = vi.fn();
+      const setSelectedAlbumId = vi.fn();
+      const setActiveFilter = vi.fn();
+      const setAudioConsoleOpen = vi.fn();
+
+      playbackClock.sync({ position: 30, duration: 200, playing: false });
+      syncVolumeState({ volume: 80, volumeDb: -4, isMuted: false });
+      expect(isUnityVolume(getVolumeSnapshot())).toBe(false);
+      // Non-finite values preserve previous snapshot cleanly
+      syncVolumeState({ volume: Number.NaN, volumeDb: Number.POSITIVE_INFINITY });
+      expect(getVolumeSnapshot()).toEqual({ volume: 80, volumeDb: -4, isMuted: false });
+      expect(stepVolume({ volume: 50, isMuted: true }, player.setVolume, 2)).toBe(2);
+      expect(isUnityVolume({ volume: 100, volumeDb: 0, isMuted: false })).toBe(true);
+
+      interface HarnessProps {
+        activeTab: 'library' | 'playlists' | 'now-playing';
+        audioConsoleOpen: boolean;
+        selectedAlbumId: string | null;
+        activeFilter: { type: 'genre'; value: string; label: string } | null;
+        searchInput: string;
+        anyModalOpen: boolean;
+      }
+
+      function FullShortcutHarness(props: HarnessProps) {
+        const searchRef = useRef<HTMLInputElement>(null);
+        useGlobalShortcuts({
+          player,
+          activeTab: props.activeTab,
+          setActiveTab,
+          setSidebarOpen,
+          triggerSidebarSearch,
+          searchInputRef: searchRef,
+          searchInput: props.searchInput,
+          setSearchInput,
+          selectedAlbumId: props.selectedAlbumId,
+          setSelectedAlbumId,
+          activeFilter: props.activeFilter,
+          setActiveFilter,
+          audioConsoleOpen: props.audioConsoleOpen,
+          setAudioConsoleOpen,
+          anyModalOpen: props.anyModalOpen,
+        });
+        return (
+          <div>
+            <input ref={searchRef} data-testid="shortcut-search" />
+            <div role="slider" tabIndex={0} data-testid="shortcut-slider" />
+            <div tabIndex={0} data-testid="shortcut-body" />
+          </div>
+        );
+      }
+
+      const baseProps: HarnessProps = {
+        activeTab: 'library',
+        audioConsoleOpen: false,
+        selectedAlbumId: null,
+        activeFilter: null,
+        searchInput: 'miles',
+        anyModalOpen: false,
+      };
+      const { rerender } = render(<FullShortcutHarness {...baseProps} />);
+      const body = screen.getByTestId('shortcut-body');
+
+      // Transport, volume, mute, tabs, mini-player, fullscreen
+      fireEvent.keyDown(body, { key: 'ArrowRight', ctrlKey: true });
+      fireEvent.keyDown(body, { key: 'ArrowLeft', ctrlKey: true });
+      fireEvent.keyDown(body, { key: 'ArrowRight' });
+      fireEvent.keyDown(body, { key: 'ArrowLeft' });
+      fireEvent.keyDown(body, { key: 'ArrowUp' });
+      fireEvent.keyDown(body, { key: 'ArrowDown' });
+      fireEvent.keyDown(body, { key: 'm' });
+      fireEvent.keyDown(body, { key: '1' });
+      fireEvent.keyDown(body, { key: '2' });
+      fireEvent.keyDown(body, { key: '3' });
+      fireEvent.keyDown(body, { key: 'F11' });
+      fireEvent.keyDown(body, { key: 'm', ctrlKey: true, shiftKey: true });
+
+      expect(player.nextTrack).toHaveBeenCalledTimes(1);
+      expect(player.prevTrack).toHaveBeenCalledTimes(1);
+      expect(player.seekTo).toHaveBeenCalledWith(35);
+      expect(player.seekTo).toHaveBeenCalledWith(25);
+      expect(player.setVolume).toHaveBeenCalledWith(82);
+      expect(player.setVolume).toHaveBeenCalledWith(78);
+      expect(player.toggleMute).toHaveBeenCalledTimes(1);
+      expect(setActiveTab).toHaveBeenCalledWith('library');
+      expect(setActiveTab).toHaveBeenCalledWith('playlists');
+      expect(setActiveTab).toHaveBeenCalledWith('now-playing');
+
+      // Typing in input or focusing slider suppresses arrow/mute shortcuts
+      vi.mocked(player.toggleMute).mockClear();
+      vi.mocked(player.seekTo).mockClear();
+      fireEvent.keyDown(screen.getByTestId('shortcut-search'), { key: 'm' });
+      fireEvent.keyDown(screen.getByTestId('shortcut-slider'), { key: 'ArrowRight' });
+      expect(player.toggleMute).not.toHaveBeenCalled();
+      expect(player.seekTo).not.toHaveBeenCalled();
+
+      // Escape cascade: search focus -> audioConsole -> now-playing -> selectedAlbum -> activeFilter
+      const searchEl = screen.getByTestId('shortcut-search') as HTMLInputElement;
+      searchEl.focus();
+      fireEvent.keyDown(searchEl, { key: 'Escape' });
+      expect(setSearchInput).toHaveBeenCalledWith('');
+
+      rerender(<FullShortcutHarness {...baseProps} audioConsoleOpen />);
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(setAudioConsoleOpen).toHaveBeenCalledWith(false);
+
+      setActiveTab.mockClear();
+      rerender(<FullShortcutHarness {...baseProps} activeTab="now-playing" />);
+      fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
+      expect(setActiveTab).toHaveBeenCalledWith('library');
+      setActiveTab.mockClear();
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(setActiveTab).toHaveBeenCalledWith('library');
+
+      rerender(<FullShortcutHarness {...baseProps} selectedAlbumId="alb-1" />);
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(setSelectedAlbumId).toHaveBeenCalledWith(null);
+
+      rerender(
+        <FullShortcutHarness
+          {...baseProps}
+          activeFilter={{ type: 'genre', value: 'jazz', label: 'Jazz' }}
+        />,
+      );
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(setActiveFilter).toHaveBeenCalledWith(null);
+
+      // Mouse back button (button === 3) cascade and modal guard
+      setActiveTab.mockClear();
+      setSelectedAlbumId.mockClear();
+      setActiveFilter.mockClear();
+      rerender(<FullShortcutHarness {...baseProps} activeTab="playlists" />);
+      fireEvent.mouseUp(window, { button: 3 });
+      expect(setActiveTab).toHaveBeenCalledWith('library');
+
+      rerender(<FullShortcutHarness {...baseProps} selectedAlbumId="alb-2" />);
+      fireEvent.mouseUp(window, { button: 3 });
+      expect(setSelectedAlbumId).toHaveBeenCalledWith(null);
+
+      rerender(
+        <FullShortcutHarness
+          {...baseProps}
+          activeFilter={{ type: 'genre', value: 'jazz', label: 'Jazz' }}
+        />,
+      );
+      fireEvent.mouseUp(window, { button: 3 });
+      expect(setActiveFilter).toHaveBeenCalledWith(null);
+
+      setSelectedAlbumId.mockClear();
+      rerender(<FullShortcutHarness {...baseProps} selectedAlbumId="alb-3" anyModalOpen />);
+      fireEvent.mouseUp(window, { button: 3 });
+      expect(setSelectedAlbumId).not.toHaveBeenCalled();
     });
   });
 });

@@ -1,7 +1,11 @@
 // @vitest-environment happy-dom
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDeferred } from '@/__tests__/helpers/asyncTestUtils';
+import {
+  advanceTimersAndFlush,
+  createDeferred,
+  settleAsync,
+} from '@/__tests__/helpers/asyncTestUtils';
 import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
 import { makeTrack as makeBaseTrack } from '@/__tests__/helpers/testFixtures';
 
@@ -10,38 +14,40 @@ vi.mock('foo-webview-sdk', async () => {
   return { default: mockFbSdk };
 });
 
+import type { LibraryTrack } from 'foo-webview-sdk';
 import type { Track } from '@/types/models';
 import { artworkCache } from '@/services/artworkCache';
 import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
 import { useLibrary } from '@/hooks/useLibrary';
 
-function makeTrack(overrides: Partial<Track> = {}): Track {
+function makeTrack(overrides: Partial<Track> = {}): LibraryTrack {
   const handle = overrides.handle ?? 'h-1';
   const path = overrides.path ?? `C:\\Music\\Album\\${handle}.flac`;
-  return makeBaseTrack({
-    handle,
-    path,
-    absolutePath: path,
-    title: `Track ${handle}`,
-    artist: 'Artist A',
-    artists: ['Artist A'],
-    album: 'Album A',
-    albumArtist: 'Artist A',
-    albumArtists: ['Artist A'],
-    date: '2023',
-    duration: 210,
-    fileSize: 40_000_000,
-    bitrate: 2400,
-    rating: 4,
-    ...overrides,
-  });
+  return {
+    ...makeBaseTrack({
+      handle,
+      path,
+      absolutePath: path,
+      title: `Track ${handle}`,
+      artist: 'Artist A',
+      artists: ['Artist A'],
+      album: 'Album A',
+      albumArtist: 'Artist A',
+      albumArtists: ['Artist A'],
+      date: '2023',
+      duration: 210,
+      fileSize: 40_000_000,
+      bitrate: 2400,
+      rating: 4,
+      ...overrides,
+    }),
+    index: 0,
+  };
 }
 
-async function flushMicrotasks(turns = 6): Promise<void> {
+async function flushAct(): Promise<void> {
   await act(async () => {
-    for (let i = 0; i < turns; i++) {
-      await Promise.resolve();
-    }
+    await settleAsync();
   });
 }
 
@@ -88,7 +94,7 @@ describe('useLibrary', () => {
     });
     fbMock.library.getRecentlyAdded.mockResolvedValue({
       success: true,
-      tracks: [{ path: t2.path, subsong: 0 }],
+      tracks: [t2],
     });
 
     const { result, unmount } = renderHook(() => useLibrary());
@@ -126,7 +132,6 @@ describe('useLibrary', () => {
     // Error status path
     fbMock.library.getStatus.mockResolvedValue({
       success: false,
-      enabled: false,
       error: 'Media library database busy',
     });
     const second = renderHook(() => useLibrary());
@@ -140,8 +145,8 @@ describe('useLibrary', () => {
     const page1Track = makeTrack({ handle: 'p1', album: 'Page One' });
     const page2Track = makeTrack({ handle: 'p2', album: 'Page Two' });
 
-    const page1 = createDeferred<{ success: boolean; tracks: Track[] }>();
-    const page2 = createDeferred<{ success: boolean; tracks: Track[] }>();
+    const page1 = createDeferred<{ success: true; tracks: LibraryTrack[] }>();
+    const page2 = createDeferred<{ success: true; tracks: LibraryTrack[] }>();
 
     fbMock.isAvailable.mockReturnValue(true);
     fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 4500 });
@@ -192,7 +197,7 @@ describe('useLibrary', () => {
     });
 
     const { result } = renderHook(() => useLibrary());
-    await flushMicrotasks(8);
+    await flushAct();
     expect(result.current.tracks).toHaveLength(3);
     expect(result.current.cacheVersion).toBe(0);
 
@@ -220,9 +225,8 @@ describe('useLibrary', () => {
     expect(fbMock.library.getTracks).not.toHaveBeenCalled();
 
     await act(async () => {
-      vi.advanceTimersByTime(500);
+      await advanceTimersAndFlush(500);
     });
-    await flushMicrotasks(8);
 
     expect(fbMock.library.getChanges).toHaveBeenLastCalledWith({ epoch: 'ep-1', since: 10 });
     expect(fbMock.library.getTracks).toHaveBeenCalledTimes(1);
@@ -239,7 +243,7 @@ describe('useLibrary', () => {
     const t1 = makeTrack({ handle: 'h-1', title: 'V0' });
     const t1V1 = makeTrack({ handle: 'h-1', title: 'V1' });
     const t2New = makeTrack({ handle: 'h-2', title: 'Added In Burst 2' });
-    const firstGetTracks = createDeferred<{ success: boolean; tracks: Track[] }>();
+    const firstGetTracks = createDeferred<{ success: true; tracks: Track[] }>();
 
     fbMock.isAvailable.mockReturnValue(true);
     fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 1 });
@@ -274,7 +278,7 @@ describe('useLibrary', () => {
       .mockResolvedValueOnce({ success: true, tracks: [t2New] });
 
     const { result } = renderHook(() => useLibrary());
-    await flushMicrotasks(8);
+    await flushAct();
     expect(result.current.tracks).toHaveLength(1);
 
     // Burst 1 enters syncIncrementalChanges and pauses at getTracks()
@@ -282,9 +286,8 @@ describe('useLibrary', () => {
       fbMock.emit('library:itemsModified');
     });
     await act(async () => {
-      vi.advanceTimersByTime(500);
+      await advanceTimersAndFlush(500);
     });
-    await flushMicrotasks(6);
     expect(fbMock.library.getChanges).toHaveBeenCalledTimes(2);
     expect(fbMock.library.getTracks).toHaveBeenCalledTimes(1);
 
@@ -293,14 +296,13 @@ describe('useLibrary', () => {
       fbMock.emit('library:itemsAdded');
     });
     await act(async () => {
-      vi.advanceTimersByTime(500);
+      await advanceTimersAndFlush(500);
     });
-    await flushMicrotasks(6);
     expect(fbMock.library.getChanges).toHaveBeenCalledTimes(2);
 
     // Resolve Burst 1 -> Burst 2 drains automatically using updated revision 2
     firstGetTracks.resolve({ success: true, tracks: [t1V1] });
-    await flushMicrotasks(12);
+    await flushAct();
 
     expect(fbMock.library.getChanges).toHaveBeenCalledTimes(3);
     expect(fbMock.library.getChanges).toHaveBeenLastCalledWith({ epoch: 'ep-1', since: 2 });
@@ -315,7 +317,7 @@ describe('useLibrary', () => {
     const initial = makeTrack({ handle: 'h-1', title: 'Initial' });
     const staleDiffTrack = makeTrack({ handle: 'h-1', title: 'STALE_OVERWRITE' });
     const reloaded = makeTrack({ handle: 'h-fresh', title: 'Fresh After Reload' });
-    const slowGetTracks = createDeferred<{ success: boolean; tracks: Track[] }>();
+    const slowGetTracks = createDeferred<{ success: true; tracks: Track[] }>();
 
     fbMock.isAvailable.mockReturnValue(true);
     fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 1 });
@@ -348,39 +350,34 @@ describe('useLibrary', () => {
     fbMock.library.getTracks.mockReturnValueOnce(slowGetTracks.promise);
 
     const { result, unmount } = renderHook(() => useLibrary());
-    await flushMicrotasks(8);
+    await flushAct();
 
     // Start incremental sync and hold it mid-flight
     act(() => {
       fbMock.emit('library:itemsModified');
     });
     await act(async () => {
-      vi.advanceTimersByTime(500);
+      await advanceTimersAndFlush(500);
     });
-    await flushMicrotasks(6);
     expect(fbMock.library.getTracks).toHaveBeenCalledTimes(1);
 
     // Trigger reloadLibrary() while slowGetTracks is still pending
     fbMock.library.getAll.mockResolvedValueOnce({ success: true, tracks: [reloaded] });
     await act(async () => {
       const p = result.current.reloadLibrary();
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-      vi.advanceTimersByTime(400);
+      await advanceTimersAndFlush(400);
       await p;
     });
-    await flushMicrotasks(6);
     expect(result.current.tracks.map((t) => t.handle)).toEqual(['h-fresh']);
 
     // Stale pre-reload getTracks resolves late -> must be discarded by libraryEpochRef
     slowGetTracks.resolve({ success: true, tracks: [staleDiffTrack] });
-    await flushMicrotasks(8);
+    await flushAct();
     expect(result.current.tracks.map((t) => t.handle)).toEqual(['h-fresh']);
     unmount();
 
     // Case 2: reloadLibrary() supersedes an active paginated initial load cleanly
-    const stalePage1 = createDeferred<{ success: boolean; tracks: Track[] }>();
+    const stalePage1 = createDeferred<{ success: true; tracks: LibraryTrack[] }>();
     const freshAfterReload = makeTrack({ handle: 'h-reloaded', title: 'Reloaded Track' });
     fbMock.library.getStatus
       .mockResolvedValueOnce({ success: true, enabled: true, count: 4500 })
@@ -390,22 +387,18 @@ describe('useLibrary', () => {
       .mockResolvedValueOnce({ success: true, tracks: [freshAfterReload] });
 
     const second = renderHook(() => useLibrary());
-    await flushMicrotasks(4);
+    await flushAct();
 
     await act(async () => {
       const p = second.result.current.reloadLibrary();
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-      vi.advanceTimersByTime(400);
+      await advanceTimersAndFlush(400);
       await p;
     });
-    await flushMicrotasks(6);
     expect(second.result.current.tracks.map((t) => t.handle)).toEqual(['h-reloaded']);
 
     // Old page 1 resolves after reload -> discarded
     stalePage1.resolve({ success: true, tracks: [makeTrack({ handle: 'h-stale-page' })] });
-    await flushMicrotasks(6);
+    await flushAct();
     expect(second.result.current.tracks.map((t) => t.handle)).toEqual(['h-reloaded']);
   });
 
@@ -429,7 +422,7 @@ describe('useLibrary', () => {
     });
 
     const { result } = renderHook(() => useLibrary(onToast));
-    await flushMicrotasks(8);
+    await flushAct();
     expect(result.current.tracks).toHaveLength(1);
 
     // 1) Resync triggered by itemsModified -> wipes caches and reloads all tracks
@@ -448,9 +441,8 @@ describe('useLibrary', () => {
       fbMock.emit('library:itemsModified');
     });
     await act(async () => {
-      vi.advanceTimersByTime(500);
+      await advanceTimersAndFlush(500);
     });
-    await flushMicrotasks(8);
 
     expect(clearSpy).toHaveBeenCalledWith(true, false);
     expect(result.current.tracks).toHaveLength(2);
@@ -461,14 +453,10 @@ describe('useLibrary', () => {
     let reloadDone = false;
     await act(async () => {
       const p = result.current.reloadLibrary();
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
-      vi.advanceTimersByTime(400);
+      await advanceTimersAndFlush(400);
       await p;
       reloadDone = true;
     });
-    await flushMicrotasks(6);
 
     expect(reloadDone).toBe(true);
     expect(clearSpy).toHaveBeenCalledWith(true, true);
@@ -483,7 +471,7 @@ describe('useLibrary', () => {
     act(() => {
       result.current.clearCaches();
     });
-    await flushMicrotasks(6);
+    await flushAct();
     expect(clearSpy).toHaveBeenCalledWith(true, true);
     expect(result.current.cacheVersion).toBe(3);
   });
@@ -540,7 +528,7 @@ describe('useLibrary', () => {
     vi.useFakeTimers();
     const initial = makeTrack({ handle: 'h-init', title: 'Initial' });
     const updated = makeTrack({ handle: 'h-init', title: 'Updated' });
-    const initialLoad = createDeferred<{ success: boolean; tracks: Track[] }>();
+    const initialLoad = createDeferred<{ success: true; tracks: LibraryTrack[] }>();
 
     fbMock.isAvailable.mockReturnValue(true);
     fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 1 });
@@ -565,18 +553,18 @@ describe('useLibrary', () => {
     fbMock.library.getTracks.mockResolvedValueOnce({ success: true, tracks: [updated] });
 
     const { result } = renderHook(() => useLibrary());
-    await flushMicrotasks(4);
+    await flushAct();
 
     act(() => {
       fbMock.emit('library:itemsModified');
     });
     await act(async () => {
-      vi.advanceTimersByTime(500);
+      await advanceTimersAndFlush(500);
     });
     expect(fbMock.library.getTracks).not.toHaveBeenCalled();
 
     initialLoad.resolve({ success: true, tracks: [initial] });
-    await flushMicrotasks(12);
+    await flushAct();
 
     expect(fbMock.library.getTracks).toHaveBeenCalledTimes(1);
     expect(result.current.tracks[0]?.title).toBe('Updated');
@@ -602,7 +590,7 @@ describe('useLibrary', () => {
     fbMock.library.getRecentlyAdded.mockRejectedValueOnce(new Error('Recent query unavailable'));
 
     const { result } = renderHook(() => useLibrary());
-    await flushMicrotasks(10);
+    await flushAct();
     expect(result.current.tracks.map((t) => t.handle)).toEqual(['h-init-1']);
 
     // 1) Incremental sync throws -> falls back cleanly to full loadAllTracks(true)
@@ -623,9 +611,8 @@ describe('useLibrary', () => {
       fbMock.emit('library:itemsModified');
     });
     await act(async () => {
-      vi.advanceTimersByTime(500);
+      await advanceTimersAndFlush(500);
     });
-    await flushMicrotasks(10);
     expect(result.current.tracks.map((t) => t.handle)).toEqual(['h-init-1', 'h-init-2']);
 
     // 2) library:initialized invalidates epoch/cursor and triggers fresh full load
@@ -633,7 +620,7 @@ describe('useLibrary', () => {
     act(() => {
       fbMock.emit('library:initialized');
     });
-    await flushMicrotasks(10);
+    await flushAct();
     expect(result.current.tracks).toHaveLength(0);
     expect(getDiagEntries().some((e) => e.scope === 'library')).toBe(true);
   });
@@ -673,7 +660,7 @@ describe('useLibrary', () => {
       });
 
     const { result } = renderHook(() => useLibrary());
-    await flushMicrotasks(8);
+    await flushAct();
     expect(result.current.tracks.map((t) => t.handle)).toEqual(['h-1']);
 
     // getTracks returns { success: false } -> MUST log error and recover via full loadAllTracks(true)
@@ -688,9 +675,8 @@ describe('useLibrary', () => {
       fbMock.emit('library:itemsAdded');
     });
     await act(async () => {
-      vi.advanceTimersByTime(500);
+      await advanceTimersAndFlush(500);
     });
-    await flushMicrotasks(10);
 
     expect(result.current.tracks.map((t) => t.handle)).toEqual(['h-1', 'h-2']);
     expect(fbMock.library.getAll).toHaveBeenCalledTimes(2);
@@ -725,7 +711,7 @@ describe('useLibrary', () => {
     const { result, rerender } = renderHook(({ cb }) => useLibrary(cb), {
       initialProps: { cb: toast1 },
     });
-    await flushMicrotasks(8);
+    await flushAct();
 
     const initialReloadRef = result.current.reloadLibrary;
     rerender({ cb: toast2 });
@@ -735,15 +721,12 @@ describe('useLibrary', () => {
 
     await act(async () => {
       const p = result.current.reloadLibrary();
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
+      await advanceTimersAndFlush(0);
       // Host emits library:initialized mid-rescan -> must be ignored while reloadingRef is true
       fbMock.emit('library:initialized');
-      vi.advanceTimersByTime(400);
+      await advanceTimersAndFlush(400);
       await p;
     });
-    await flushMicrotasks(6);
 
     // Exactly ONE full reload (from reloadLibrary itself), never a duplicate from library:initialized
     expect(fbMock.library.getAll).toHaveBeenCalledTimes(1);
@@ -764,7 +747,7 @@ describe('useLibrary', () => {
     );
 
     const chunk2Deferred = createDeferred<{
-      success: boolean;
+      success: true;
       results: Array<{ path: string; success: boolean; bps: string }>;
     }>();
 
@@ -853,7 +836,7 @@ describe('useLibrary', () => {
     fbMock.library.getTracks.mockResolvedValue({ success: true, tracks: [t2] });
 
     const { result } = renderHook(() => useLibrary());
-    await flushMicrotasks(8);
+    await flushAct();
 
     // Cursor MUST be captured BEFORE getAll downloads tracks
     expect(callOrder.slice(0, 2)).toEqual(['getChanges:init', 'getAll']);
@@ -861,14 +844,12 @@ describe('useLibrary', () => {
     // Emit library:itemsAdded WHILE reloadLibrary() is active -> must drain automatically in finally
     await act(async () => {
       const p = result.current.reloadLibrary();
-      await Promise.resolve();
-      await Promise.resolve();
-      await Promise.resolve();
+      await advanceTimersAndFlush(0);
       fbMock.emit('library:itemsAdded');
-      vi.advanceTimersByTime(400);
+      await advanceTimersAndFlush(400);
       await p;
     });
-    await flushMicrotasks(12);
+    await flushAct();
 
     expect(fbMock.library.getTracks).toHaveBeenCalledTimes(1);
     expect(result.current.tracks.map((t) => t.handle)).toEqual(['h-1', 'h-2']);

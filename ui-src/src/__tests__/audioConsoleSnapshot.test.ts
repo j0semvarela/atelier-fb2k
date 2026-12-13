@@ -107,6 +107,7 @@ describe('fetchAudioConsoleSnapshot & pure buildSignalPathReport', () => {
       success: true,
       results: [
         {
+          path: sampleTrack.path,
           success: true,
           hasReplayGain: true,
           trackGainRaw: -6.0,

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createDeferred } from '@/__tests__/helpers/asyncTestUtils';
 import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
 
 const { idbMock } = vi.hoisted(() => ({
@@ -149,16 +150,17 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
       { length: 602 },
       (_, i) => `C:\\Music\\Evict\\${String(i).padStart(4, '0')}.flac`,
     );
-    fbMock.artwork.getFb2kUrlByPathBatch.mockImplementation(
-      async (items: Array<{ path: string }>) => ({
-        success: true,
-        artworks: items.map((it) => ({
-          path: it.path,
+    fbMock.artwork.getFb2kUrlByPathBatch.mockImplementation(async (items) => ({
+      success: true,
+      artworks: items.map((it) => {
+        const p = typeof it === 'string' ? it : it.path;
+        return {
+          path: p,
           available: true,
-          dataUrl: `http://fb2k/art/${encodeURIComponent(it.path)}`,
-        })),
+          dataUrl: `http://fb2k/art/${encodeURIComponent(p)}`,
+        };
       }),
-    );
+    }));
 
     for (const p of paths) {
       artworkCache.request(p, () => {});
@@ -174,13 +176,11 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
   });
 
   it('aborts stale in-flight fetches on clear() and revokes tracked blob URLs', async () => {
-    let resolveBatch!: (val: unknown) => void;
-    fbMock.artwork.getFb2kUrlByPathBatch.mockImplementationOnce(
-      () =>
-        new Promise((res) => {
-          resolveBatch = res;
-        }),
-    );
+    const batchDeferred = createDeferred<{
+      success: true;
+      artworks: Array<{ path: string; available: boolean; dataUrl?: string }>;
+    }>();
+    fbMock.artwork.getFb2kUrlByPathBatch.mockImplementationOnce(() => batchDeferred.promise);
 
     const track = 'C:\\Music\\Stale\\01.flac';
     const onResult = vi.fn();
@@ -189,7 +189,7 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
 
     // Clear increments generation before host resolves
     artworkCache.clear(false, false);
-    resolveBatch({
+    batchDeferred.resolve({
       success: true,
       artworks: [{ path: track, available: true, dataUrl: 'http://fb2k/stale.jpg' }],
     });
@@ -401,16 +401,17 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
       { length: 601 },
       (_, i) => `C:\\Music\\PureLru\\${String(i).padStart(4, '0')}.flac`,
     );
-    fbMock.artwork.getFb2kUrlByPathBatch.mockImplementation(
-      async (items: Array<{ path: string }>) => ({
-        success: true,
-        artworks: items.map((it) => ({
-          path: it.path,
+    fbMock.artwork.getFb2kUrlByPathBatch.mockImplementation(async (items) => ({
+      success: true,
+      artworks: items.map((it) => {
+        const p = typeof it === 'string' ? it : it.path;
+        return {
+          path: p,
           available: true,
-          dataUrl: `http://fb2k/art/${encodeURIComponent(it.path)}`,
-        })),
+          dataUrl: `http://fb2k/art/${encodeURIComponent(p)}`,
+        };
       }),
-    );
+    }));
 
     // Fill exact 600 entries (0000..0599)
     for (let i = 0; i < 600; i++) {
@@ -432,13 +433,11 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
 
   it('deduplicates concurrent requests arriving while a batch IPC is already in flight', async () => {
     const track = 'C:\\Music\\InFlight\\01.flac';
-    let resolveBatch!: (val: unknown) => void;
-    fbMock.artwork.getFb2kUrlByPathBatch.mockImplementationOnce(
-      () =>
-        new Promise((res) => {
-          resolveBatch = res;
-        }),
-    );
+    const batchDeferred = createDeferred<{
+      success: true;
+      artworks: Array<{ path: string; available: boolean; dataUrl?: string }>;
+    }>();
+    fbMock.artwork.getFb2kUrlByPathBatch.mockImplementationOnce(() => batchDeferred.promise);
 
     const listener1 = vi.fn();
     const listener2 = vi.fn();
@@ -452,7 +451,7 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
     await vi.advanceTimersByTimeAsync(30);
     expect(fbMock.artwork.getFb2kUrlByPathBatch).toHaveBeenCalledTimes(1);
 
-    resolveBatch({
+    batchDeferred.resolve({
       success: true,
       artworks: [{ path: track, available: true, dataUrl: 'http://fb2k/art/inflight.jpg' }],
     });
@@ -499,7 +498,7 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
     idbMock.idbGetArtworkBlob.mockResolvedValueOnce(
       new Blob([new Uint8Array([3, 4])], { type: 'image/webp' }),
     );
-    fbMock.artwork.getFb2kUrlByPath.mockResolvedValueOnce({ success: false, available: false });
+    fbMock.artwork.getFb2kUrlByPath.mockResolvedValueOnce({ success: false });
     const fallbackInfo = await artworkCache.getCurrentHighResInfo(raceTrack, 1400);
     expect(fallbackInfo.isHiRes).toBe(false);
     expect(fallbackInfo.url).toBe('blob:mock-2');

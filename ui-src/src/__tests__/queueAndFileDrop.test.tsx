@@ -54,7 +54,7 @@ describe('useQueueData & useFileDrop error handling', () => {
   });
 
   it('cancels in-flight useQueueData refresh on unmount without state updates', async () => {
-    const slowQueueGet = createDeferred<{ success: boolean; items: unknown[] }>();
+    const slowQueueGet = createDeferred<{ success: true; items: [] }>();
     fbMock.queue.get.mockReturnValueOnce(slowQueueGet.promise);
 
     const { unmount } = renderHook(() =>

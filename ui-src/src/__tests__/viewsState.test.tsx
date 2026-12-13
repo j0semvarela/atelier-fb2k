@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { advanceTimersAndFlush } from '@/__tests__/helpers/asyncTestUtils';
 import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
 import {
   makeOutput as makeBaseOutput,
@@ -259,8 +260,7 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       />,
     );
     await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
+      await advanceTimersAndFlush(0);
     });
 
     const stage = () => container.querySelector('.now-playing-stage')!;
@@ -438,12 +438,19 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       success: true,
       items: [
         {
+          ...makeTrack({
+            path: 'C:\\Music\\Test\\02 Track.flac',
+            handle: 'C:\\Music\\Test\\02 Track.flac',
+            absolutePath: 'C:\\Music\\Test\\02 Track.flac',
+            title: 'Queued Song',
+            artist: 'Radiohead',
+            album: 'In Rainbows',
+            duration: 210,
+          }),
           queueIndex: 0,
-          path: 'C:\\Music\\Test\\02 Track.flac',
-          title: 'Queued Song',
-          artist: 'Radiohead',
-          album: 'In Rainbows',
-          duration: 210,
+          playlist: 0,
+          playlistGuid: 'pl-0',
+          playlistItem: 0,
         },
       ],
     });
@@ -804,8 +811,10 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
         onFormat: vi.fn(() => () => {}),
         onEnded: vi.fn(() => () => {}),
         read: vi.fn(() => ({
+          frames: 128,
           planes: [zeros, zeros, hotCenter, zeros, zeros, zeros],
           dropped: 0,
+          hostTimeMs: 120,
           segments: [],
         })),
         unsubscribe: vi.fn(),

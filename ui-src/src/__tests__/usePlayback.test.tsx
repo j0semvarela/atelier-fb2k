@@ -1,7 +1,11 @@
 // @vitest-environment happy-dom
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createDeferred } from '@/__tests__/helpers/asyncTestUtils';
+import {
+  advanceTimersAndFlush,
+  createDeferred,
+  settleAsync,
+} from '@/__tests__/helpers/asyncTestUtils';
 import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
 import { makeTrack as makeBaseTrack } from '@/__tests__/helpers/testFixtures';
 
@@ -58,11 +62,9 @@ const WARM_PALETTE: DynamicPalette = {
   canvasTop: '#2b2218',
 };
 
-async function flushMicrotasks(turns = 6): Promise<void> {
+async function flushAct(): Promise<void> {
   await act(async () => {
-    for (let i = 0; i < turns; i++) {
-      await Promise.resolve();
-    }
+    await settleAsync();
   });
 }
 
@@ -130,7 +132,15 @@ describe('usePlayback', () => {
     });
     fbMock.config.getOutputDevices.mockResolvedValue({
       success: true,
-      devices: [{ outputId: 'wasapi', deviceId: 'dac-1', name: 'Topping E30 II', isCurrent: true }],
+      devices: [
+        {
+          id: 'dac-1',
+          outputId: 'wasapi',
+          deviceId: 'dac-1',
+          name: 'Topping E30 II',
+          isCurrent: true,
+        },
+      ],
     });
     fbMock.config.getOutputConfig.mockResolvedValue({
       success: true,
@@ -172,7 +182,7 @@ describe('usePlayback', () => {
     fbMock.isAvailable.mockReturnValue(true);
 
     const { result, unmount } = renderHook(() => usePlayback(0));
-    await flushMicrotasks(4);
+    await flushAct();
 
     // Drag 40 -> 55 -> 72 while delayed host echoes (40, then 55) arrive mid-drag
     act(() => {
@@ -189,9 +199,8 @@ describe('usePlayback', () => {
 
     // Flush coalesced 45ms timer -> single IPC send with 72
     await act(async () => {
-      vi.advanceTimersByTime(50);
+      await advanceTimersAndFlush(50);
     });
-    await flushMicrotasks(4);
     expect(fbMock.player.setVolume).toHaveBeenCalledTimes(1);
     expect(fbMock.player.setVolume).toHaveBeenCalledWith(72);
 
@@ -250,7 +259,7 @@ describe('usePlayback', () => {
     fbMock.isAvailable.mockReturnValue(true);
 
     const { result } = renderHook(() => usePlayback(0));
-    await flushMicrotasks(4);
+    await flushAct();
 
     // 1) setVolume rejects -> reconciles with fb.player.getVolume()
     fbMock.player.setVolume.mockRejectedValueOnce(new Error('Volume IPC failed'));
@@ -267,9 +276,8 @@ describe('usePlayback', () => {
     expect(getVolumeSnapshot().volume).toBe(25);
 
     await act(async () => {
-      vi.advanceTimersByTime(50);
+      await advanceTimersAndFlush(50);
     });
-    await flushMicrotasks(6);
 
     expect(getVolumeSnapshot().volume).toBe(64);
     expect(getVolumeSnapshot().volumeDb).toBe(-9.7);
@@ -288,9 +296,8 @@ describe('usePlayback', () => {
       void result.current.setVolume(30);
     });
     await act(async () => {
-      vi.advanceTimersByTime(50);
+      await advanceTimersAndFlush(50);
     });
-    await flushMicrotasks(4);
 
     // User drags to 88 before slowReconcile resolves
     act(() => {
@@ -299,7 +306,7 @@ describe('usePlayback', () => {
     expect(getVolumeSnapshot().volume).toBe(88);
 
     slowReconcile.resolve({ success: true, volume: 64, volumeDb: -9.7, isMuted: false });
-    await flushMicrotasks(4);
+    await flushAct();
     expect(getVolumeSnapshot().volume).toBe(88);
 
     // 3) setBitPerfectVolume returns false and reconciles when host rejects
@@ -412,8 +419,8 @@ describe('usePlayback', () => {
       success: true,
       artworks: [{ path: track.path, available: true, dataUrl: 'http://fb2k/art/ram.jpg' }],
     });
-    fbMock.artwork.getFb2kUrlByPath.mockResolvedValue({ success: false, available: false });
-    fbMock.artwork.getCurrent.mockResolvedValue({ success: false, available: false });
+    fbMock.artwork.getFb2kUrlByPath.mockResolvedValue({ success: true, available: false });
+    fbMock.artwork.getCurrent.mockResolvedValue({ success: true, available: false });
 
     // Seed blob URL in artworkCache session memCache
     const seeded = await new Promise<string | null>((resolve) => {
@@ -477,7 +484,7 @@ describe('usePlayback', () => {
     });
 
     dyn1.resolve({ success: true, result: '16|lossless||128|44100|MP3' });
-    await flushMicrotasks(4);
+    await flushAct();
     expect(result.current.playback.tech?.bitrate).toBe(3200);
     expect(result.current.playback.tech?.codec).toBe('FLAC');
 
@@ -497,11 +504,11 @@ describe('usePlayback', () => {
     });
 
     tr1.resolve({ success: true, found: true, track: track1 });
-    await flushMicrotasks(4);
+    await flushAct();
     expect(result.current.playback.track?.title).toBe('Track Two');
 
     // 3) Out-of-order orderChanged: slow fallback getOrder() must not overwrite newer indexed event
-    const slowOrder = createDeferred<{ success: boolean; orderName: string }>();
+    const slowOrder = createDeferred<{ success: true; orderName: 'default' }>();
     fbMock.player.getOrder.mockReturnValueOnce(slowOrder.promise);
 
     act(() => {
@@ -511,7 +518,7 @@ describe('usePlayback', () => {
     expect(result.current.playback.order).toBe('shuffle-tracks');
 
     slowOrder.resolve({ success: true, orderName: 'default' });
-    await flushMicrotasks(4);
+    await flushAct();
     expect(result.current.playback.order).toBe('shuffle-tracks');
   });
 
@@ -527,7 +534,7 @@ describe('usePlayback', () => {
     fbMock.player.toggleStopAfterCurrent
       .mockResolvedValueOnce({ success: true, enabled: true })
       .mockResolvedValueOnce({ success: true, enabled: false })
-      .mockResolvedValueOnce({ success: false, enabled: false })
+      .mockResolvedValueOnce({ success: false })
       .mockRejectedValueOnce(new Error('IPC down'));
 
     await act(async () => {
@@ -568,7 +575,7 @@ describe('usePlayback', () => {
       fbMock.emit('playback:trackChanged');
       fbMock.emit('playback:orderChanged', {});
     });
-    await flushMicrotasks(4);
+    await flushAct();
 
     expect(playbackClock.getSnapshot().position).toBe(12);
 
@@ -722,7 +729,7 @@ describe('usePlayback', () => {
 
     // Track 1 starts playing while its 1400px hi-res lookup is still pending
     const track1HiRes = createDeferred<{
-      success: boolean;
+      success: true;
       available: boolean;
       dataUrl?: string;
     }>();
@@ -759,7 +766,7 @@ describe('usePlayback', () => {
       available: true,
       dataUrl: 'http://fb2k/art/ram-stale.jpg',
     });
-    await flushMicrotasks(4);
+    await flushAct();
     expect(result.current.coverUrl).toBe('http://fb2k/art/ram-1400.jpg');
 
     // Track 3 of the SAME album now hits confirmed hi-res sameAlbumActive -> 0 extra artwork IPC

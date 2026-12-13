@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createDeferred } from '@/__tests__/helpers/asyncTestUtils';
 import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
 
 vi.mock('foo-webview-sdk', async () => {
@@ -476,10 +477,14 @@ describe('runHiResAudit — zero-copy lifecycle, abort safety & LRU cache', () =
     const pendingAcks: Array<() => void> = [];
     const allReleases: Array<ReturnType<typeof vi.fn>> = [];
     let decodeIdx = 0;
+    const decode1Started = createDeferred<void>();
+    const workerStart0 = createDeferred<void>();
+    let nextWorkerMsg: ReturnType<typeof createDeferred<void>> | null = null;
 
     fbMock.audio.decodePcm.mockImplementation(async () => {
       const idx = decodeIdx++;
       orderLog.push(`decode:${idx}`);
+      if (idx === 1) decode1Started.resolve();
       const pcm = makeSinePcm(44100, 0.25, 1000 + idx * 100);
       allReleases.push(pcm.release);
       return pcm;
@@ -510,8 +515,11 @@ describe('runHiResAudit — zero-copy lifecycle, abort safety & LRU cache', () =
                 data: { type: 'ack', seq: msg.seq },
               } as MessageEvent<AuditWorkerResponse>);
             });
+            if (w === 0) workerStart0.resolve();
+            nextWorkerMsg?.resolve();
           } else if (msg.type === 'finalize') {
             const report = acc!.finalize(msg.durationSec);
+            nextWorkerMsg?.resolve();
             queueMicrotask(() => {
               worker.onmessage?.({
                 data: { type: 'result', seq: msg.seq, report },
@@ -528,18 +536,19 @@ describe('runHiResAudit — zero-copy lifecycle, abort safety & LRU cache', () =
       mode: 'quick',
     });
 
-    // Wait for microtasks until window 0 enters worker AND window 1 decode has already started
-    for (let i = 0; i < 12; i++) await Promise.resolve();
+    // Wait deterministically until window 0 enters worker AND window 1 decode has started
+    await Promise.all([workerStart0.promise, decode1Started.promise]);
     expect(orderLog).toContain('worker-start:0');
     expect(orderLog).toContain('decode:1');
     // Strict sequential order: worker-start:1 must NOT run before worker-ack:0!
     expect(orderLog).not.toContain('worker-start:1');
 
-    // Drain remaining acks step-by-step
+    // Drain remaining acks step-by-step, awaiting each subsequent worker message deterministically
     while (pendingAcks.length > 0) {
+      nextWorkerMsg = createDeferred<void>();
       const ack = pendingAcks.shift()!;
       ack();
-      for (let i = 0; i < 12; i++) await Promise.resolve();
+      await nextWorkerMsg.promise;
     }
 
     const pipelinedReport = await auditPromise;
@@ -557,15 +566,16 @@ describe('runHiResAudit — zero-copy lifecycle, abort safety & LRU cache', () =
     expect(pipelinedReport.integratedLufs).toBeCloseTo(fallbackReport.integratedLufs!, 8);
 
     // 2) Verify dangling pre-fetched PCM is released cleanly if Worker fails mid-pipeline
-    let resolveSecondDecode!: (pcm: ReturnType<typeof makeSinePcm>) => void;
+    const secondDecode = createDeferred<ReturnType<typeof makeSinePcm>>();
+    const secondDecodeStarted = createDeferred<void>();
+    const workerErrorPosted = createDeferred<void>();
     const secondPcm = makeSinePcm(44100, 0.2);
     let call = 0;
     fbMock.audio.decodePcm.mockImplementation(() => {
       call++;
       if (call === 1) return Promise.resolve(makeSinePcm(44100, 0.2));
-      return new Promise((res) => {
-        resolveSecondDecode = res;
-      });
+      secondDecodeStarted.resolve();
+      return secondDecode.promise;
     });
 
     __setAuditWorkerFactoryForTest(() => {
@@ -586,6 +596,7 @@ describe('runHiResAudit — zero-copy lifecycle, abort safety & LRU cache', () =
               worker.onmessage?.({
                 data: { type: 'error', seq: msg.seq, message: 'DSP failure on window 0' },
               } as MessageEvent<AuditWorkerResponse>);
+              workerErrorPosted.resolve();
             });
           }
         },
@@ -596,11 +607,12 @@ describe('runHiResAudit — zero-copy lifecycle, abort safety & LRU cache', () =
     const failPromise = runHiResAudit('C:\\Music\\pipeline-err.flac', 0, 200, 'FLAC', {
       mode: 'quick',
     });
-    for (let i = 0; i < 10; i++) await Promise.resolve();
+    await Promise.all([secondDecodeStarted.promise, workerErrorPosted.promise]);
     // Resolve window 1 decode -> triggers await of failed workerInFlight -> rejects, and secondPcm MUST be released
-    resolveSecondDecode(secondPcm);
+    secondDecode.resolve(secondPcm);
     await expect(failPromise).rejects.toThrow('DSP failure on window 0');
-    for (let i = 0; i < 6; i++) await Promise.resolve();
-    expect(secondPcm.release).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => {
+      expect(secondPcm.release).toHaveBeenCalledTimes(1);
+    });
   }, 15_000);
 });

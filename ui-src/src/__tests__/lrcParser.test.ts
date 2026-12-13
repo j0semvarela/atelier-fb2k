@@ -47,4 +47,28 @@ describe('parseLyricsText', () => {
     expect(parsed.synced).toBe(false);
     expect(parsed.plainParagraphs).toEqual(['Line one', '', 'Line two']);
   });
+
+  it('handles empty inputs, 3-digit ms timestamps, negative offset clamping, and boundary lookups', () => {
+    expect(parseLyricsText('   ')).toEqual({
+      synced: false,
+      enhanced: false,
+      lines: [],
+      plainParagraphs: [],
+    });
+    expect(findActiveLyricIndex([], 10)).toBe(-1);
+    expect(findActiveWordIndex([], 10)).toBe(-1);
+
+    const parsed = parseLyricsText(
+      ['[offset:-5000]', '[00:02.125]<00:02.125>First <00:02.500>word', '[00:10.50]Later'].join(
+        '\n',
+      ),
+    );
+    expect(parsed.synced).toBe(true);
+    expect(parsed.enhanced).toBe(true);
+    expect(parsed.lines[0]?.time).toBe(0);
+    expect(findActiveLyricIndex(parsed.lines, -1)).toBe(-1);
+    expect(findActiveLyricIndex(parsed.lines, 0)).toBe(0);
+    expect(findActiveLyricIndex(parsed.lines, 100)).toBe(1);
+    expect(findActiveWordIndex(parsed.lines[0]!.words!, -1)).toBe(-1);
+  });
 });

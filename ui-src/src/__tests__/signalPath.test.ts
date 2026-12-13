@@ -379,7 +379,15 @@ describe('inspectSignalPath', () => {
     });
     fbMock.replaygain.get.mockResolvedValue({
       success: true,
-      results: [{ success: true, hasReplayGain: true, trackGainRaw: -4.2, trackPeakRaw: 0.9 }],
+      results: [
+        {
+          path: dsdTrack.path,
+          success: true,
+          hasReplayGain: true,
+          trackGainRaw: -4.2,
+          trackPeakRaw: 0.9,
+        },
+      ],
     });
     const rgDsd = await inspectSignalPath(
       makePlayback({ track: dsdTrack, tech: dsdTech }),
@@ -526,6 +534,7 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
       success: true,
       results: [
         {
+          path: 'C:\\Music\\Test\\01 Track.flac',
           success: true,
           hasReplayGain: true,
           trackGainRaw: -7.5,
@@ -567,6 +576,7 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
       success: true,
       results: [
         {
+          path: 'C:\\Music\\Test\\01 Track.flac',
           success: true,
           hasReplayGain: true,
           trackGainRaw: 0,
@@ -610,6 +620,7 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
       success: true,
       results: [
         {
+          path: 'C:\\Music\\Test\\01 Track.flac',
           success: true,
           hasReplayGain: true,
           albumGain: '-5.20 dB',

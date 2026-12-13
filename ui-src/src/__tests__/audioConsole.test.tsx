@@ -141,7 +141,15 @@ describe('AudioConsole', () => {
     });
     fbMock.replaygain.get.mockResolvedValue({
       success: true,
-      results: [{ success: true, hasReplayGain: true, albumGainRaw: -5.0, trackPeakRaw: 0.9 }],
+      results: [
+        {
+          path: 'C:\\Music\\Test\\01 Track.flac',
+          success: true,
+          hasReplayGain: true,
+          albumGainRaw: -5.0,
+          trackPeakRaw: 0.9,
+        },
+      ],
     });
 
     syncVolumeState({ volume: 80, volumeDb: -5.0, isMuted: false });
@@ -206,7 +214,7 @@ describe('AudioConsole', () => {
       activePresetIndex: -1,
       dsps: activeDsps,
     }));
-    fbMock.dsp.setChain.mockImplementation(async (entries: Array<{ guid: string }>) => {
+    fbMock.dsp.setChain.mockImplementation(async (entries) => {
       activeDsps =
         entries.length > 0 ? [{ index: 0, guid: entries[0].guid, name: 'Resampler (SoX)' }] : [];
       return { success: true };
@@ -662,6 +670,7 @@ describe('AudioConsole', () => {
       success: true,
       results: [
         {
+          path: trackA.path,
           success: true,
           hasReplayGain: true,
           albumGainRaw: -5.0,
@@ -689,8 +698,18 @@ describe('AudioConsole', () => {
     expect(screen.getByText('-5.00 dB')).toBeInTheDocument();
 
     // Hold Track B's snapshot IPC pending while switching tracks
-    const pendingDr = createDeferred<{ success: boolean; result: string }>();
-    const pendingRg = createDeferred<{ success: boolean; results: unknown[] }>();
+    const pendingDr = createDeferred<{ success: true; result: string }>();
+    const pendingRg = createDeferred<{
+      success: true;
+      results: Array<{
+        path: string;
+        success: true;
+        hasReplayGain: boolean;
+        albumGainRaw: number;
+        trackPeakRaw: number;
+        trackPeak: string;
+      }>;
+    }>();
     fbMock.titleformat.eval.mockImplementationOnce(() => pendingDr.promise);
     fbMock.replaygain.get.mockImplementationOnce(() => pendingRg.promise);
 
@@ -717,6 +736,7 @@ describe('AudioConsole', () => {
         success: true,
         results: [
           {
+            path: trackB.path,
             success: true,
             hasReplayGain: true,
             albumGainRaw: -2.5,
@@ -755,12 +775,10 @@ describe('AudioConsole', () => {
     expect(screen.queryByText('Bit-Perfect')).not.toBeInTheDocument();
 
     // 2) Switch to Engine with getComponents failing first, then succeeding on retry
-    fbMock.config.getComponents
-      .mockResolvedValueOnce({ success: false, components: [] })
-      .mockResolvedValueOnce({
-        success: true,
-        components: [{ name: 'ASIO Output', fileName: 'foo_out_asio.dll', version: '2.2.4' }],
-      });
+    fbMock.config.getComponents.mockResolvedValueOnce({ success: false }).mockResolvedValueOnce({
+      success: true,
+      components: [{ name: 'ASIO Output', fileName: 'foo_out_asio.dll', version: '2.2.4' }],
+    });
     fbMock.dsp.getChain.mockResolvedValue({
       success: true,
       activePreset: '',

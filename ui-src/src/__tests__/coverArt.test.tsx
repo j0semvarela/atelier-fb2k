@@ -167,16 +167,17 @@ describe('CoverArt — double-buffered rendering & deterministic error recovery'
     let blobSeq = 0;
 
     fbMock.isAvailable.mockReturnValue(true);
-    fbMock.artwork.getFb2kUrlByPathBatch.mockImplementation(
-      async (items: Array<{ path: string }>) => ({
-        success: true,
-        artworks: items.map((it) => ({
-          path: it.path,
+    fbMock.artwork.getFb2kUrlByPathBatch.mockImplementation(async (items) => ({
+      success: true,
+      artworks: items.map((it) => {
+        const p = typeof it === 'string' ? it : it.path;
+        return {
+          path: p,
           available: true,
-          dataUrl: `http://fb2k/art/${encodeURIComponent(it.path)}`,
-        })),
+          dataUrl: `http://fb2k/art/${encodeURIComponent(p)}`,
+        };
       }),
-    );
+    }));
     vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:cross-${++blobSeq}`);
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
     vi.stubGlobal(
@@ -217,16 +218,17 @@ describe('CoverArt — double-buffered rendering & deterministic error recovery'
     const revokedUrls: string[] = [];
 
     fbMock.isAvailable.mockReturnValue(true);
-    fbMock.artwork.getFb2kUrlByPathBatch.mockImplementation(
-      async (items: Array<{ path: string }>) => ({
-        success: true,
-        artworks: items.map((it) => ({
-          path: it.path,
+    fbMock.artwork.getFb2kUrlByPathBatch.mockImplementation(async (items) => ({
+      success: true,
+      artworks: items.map((it) => {
+        const p = typeof it === 'string' ? it : it.path;
+        return {
+          path: p,
           available: true,
-          dataUrl: `http://fb2k/art/${encodeURIComponent(it.path)}`,
-        })),
+          dataUrl: `http://fb2k/art/${encodeURIComponent(p)}`,
+        };
       }),
-    );
+    }));
     vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:grace-path-${++blobSeq}`);
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation((u) => {
       revokedUrls.push(u);
@@ -281,16 +283,17 @@ describe('CoverArt — double-buffered rendering & deterministic error recovery'
     const revokedUrls: string[] = [];
 
     fbMock.isAvailable.mockReturnValue(true);
-    fbMock.artwork.getFb2kUrlByPathBatch.mockImplementation(
-      async (items: Array<{ path: string }>) => ({
-        success: true,
-        artworks: items.map((it) => ({
-          path: it.path,
+    fbMock.artwork.getFb2kUrlByPathBatch.mockImplementation(async (items) => ({
+      success: true,
+      artworks: items.map((it) => {
+        const p = typeof it === 'string' ? it : it.path;
+        return {
+          path: p,
           available: true,
-          dataUrl: `http://fb2k/art/${encodeURIComponent(it.path)}`,
-        })),
+          dataUrl: `http://fb2k/art/${encodeURIComponent(p)}`,
+        };
       }),
-    );
+    }));
     vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:grace-src-${++blobSeq}`);
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation((u) => {
       revokedUrls.push(u);

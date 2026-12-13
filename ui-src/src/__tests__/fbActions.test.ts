@@ -1,7 +1,12 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PlaylistInfo } from 'foo-webview-sdk';
 import { createDeferred } from '@/__tests__/helpers/asyncTestUtils';
-import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
+import {
+  mockFbSdk as fbMock,
+  resetMockFbSdk,
+  type MockEvalFieldsBatchResponse,
+} from '@/__tests__/helpers/mockFbSdk';
 import { makeTrack } from '@/__tests__/helpers/testFixtures';
 
 vi.mock('foo-webview-sdk', async () => {
@@ -37,7 +42,7 @@ describe('fbActions — serialization, cancellation, cache bounds & wrappers', (
     const t2 = makeTrack({ handle: 'h-q2', path: 'C:\\Music\\q2.flac' });
 
     const addHandlesDeferred = createDeferred<{
-      success: boolean;
+      success: true;
       addedCount: number;
       countBefore: number;
     }>();
@@ -54,6 +59,8 @@ describe('fbActions — serialization, cancellation, cache bounds & wrappers', (
           guid: 'wv-queue-guid',
           name: WEBVIEW_QUEUE_PLAYLIST,
           trackCount: stagingCount,
+          isActive: false,
+          isPlaying: false,
           isLocked: false,
           isAutoplaylist: false,
         },
@@ -112,22 +119,17 @@ describe('fbActions — serialization, cancellation, cache bounds & wrappers', (
     const albumB = [makeTrack({ handle: 'h-b1', path: 'C:\\Music\\B\\01.flac', album: 'Album B' })];
 
     const albumAGetAll = createDeferred<{
-      success: boolean;
-      playlists: Array<{
-        index: number;
-        guid: string;
-        name: string;
-        trackCount: number;
-        isLocked: boolean;
-        isAutoplaylist: boolean;
-      }>;
+      success: true;
+      playlists: PlaylistInfo[];
     }>();
 
-    const libPlaylist = {
+    const libPlaylist: PlaylistInfo = {
       index: 0,
       guid: 'lib-pl-guid',
       name: LIBRARY_PLAYBACK_PLAYLIST,
       trackCount: 0,
+      isActive: true,
+      isPlaying: false,
       isLocked: false,
       isAutoplaylist: false,
     };
@@ -135,7 +137,7 @@ describe('fbActions — serialization, cancellation, cache bounds & wrappers', (
     fbMock.playlist.getAll
       .mockReturnValueOnce(albumAGetAll.promise)
       .mockResolvedValueOnce({ success: true, playlists: [libPlaylist] });
-    fbMock.playlist.addHandles.mockImplementation(async (_guid: string, handles: string[]) => ({
+    fbMock.playlist.addHandles.mockImplementation(async (_guid, handles) => ({
       success: true,
       addedCount: handles.length,
       countBefore: 0,
@@ -163,10 +165,7 @@ describe('fbActions — serialization, cancellation, cache bounds & wrappers', (
 
   it('guards albumMetaCache with albumMetaGen, caps trackExplicitCache at 2000, and invalidates albumMetaCache on setTrackRating', async () => {
     const tr = makeTrack({ handle: 'h-meta-1', path: 'C:\\Music\\M\\01.flac' });
-    const slowBatch = createDeferred<{
-      success: boolean;
-      results: Array<Record<string, unknown>>;
-    }>();
+    const slowBatch = createDeferred<MockEvalFieldsBatchResponse>();
 
     fbMock.titleformat.evalFieldsBatch
       .mockReturnValueOnce(slowBatch.promise)

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type React from 'react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -91,5 +92,30 @@ describe('ErrorBoundary', () => {
     await user.click(screen.getByRole('button', { name: /Close/i }));
     expect(onDismiss).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('healthy')).toHaveTextContent('Recovered UI');
+  });
+
+  it('resolves playlists and default diag scopes, compact mode, and fallback message when error.message is empty', () => {
+    function EmptyMessageBoom(): React.ReactElement {
+      throw new Error('');
+    }
+
+    const { container, unmount } = render(
+      <ErrorBoundary label="Playlists" compact>
+        <EmptyMessageBoom />
+      </ErrorBoundary>,
+    );
+    expect(container.querySelector('.error-boundary-stage')).toHaveClass('is-compact');
+    expect(screen.getByText('An unexpected rendering failure occurred.')).toBeInTheDocument();
+    expect(getDiagEntries().some((e) => e.scope === 'library')).toBe(true);
+    unmount();
+
+    clearDiagLog();
+    render(
+      <ErrorBoundary>
+        <EmptyMessageBoom />
+      </ErrorBoundary>,
+    );
+    expect(screen.getByText(/This view encountered an unexpected error/i)).toBeInTheDocument();
+    expect(getDiagEntries().some((e) => e.scope === 'settings')).toBe(true);
   });
 });
