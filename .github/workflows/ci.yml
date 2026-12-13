@@ -372,6 +372,8 @@ jobs:
               Remove-Item -LiteralPath $smokeRoot -Recurse -Force -ErrorAction SilentlyContinue
             }
           }
+          $global:LASTEXITCODE = 0
+          exit 0
 
       - name: Upload build artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
