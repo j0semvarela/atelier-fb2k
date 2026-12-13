@@ -52,14 +52,31 @@ combining editorial typography, artwork-calibrated dark atmosphere, and off-main
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/library-gold.png" alt="Atelier — Editorial Library (Warm Gold Hero)" />
+      <img src="./docs/screenshots/rediscover.png" alt="Atelier — Editorial Library (Rediscover Hero)" />
       <br/>
-      <sub><strong>Warm Gold Atmosphere</strong> — Full-bleed <em>Rediscover</em> hero &amp; <em>Recently Added</em> cinema shelf</sub>
+      <sub><strong>Rediscover Hero</strong> — Full-bleed artwork atmosphere, lossless metadata &amp; <em>Recently Added</em> cinema shelf</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/library-slate.png" alt="Atelier — Editorial Library (Cool Slate Hero)" />
+      <img src="./docs/screenshots/library-2.png" alt="Atelier — Editorial Library (Now Playing Hero)" />
       <br/>
-      <sub><strong>Cool Slate Atmosphere</strong> — Adaptive hero typography &amp; virtualized album grid</sub>
+      <sub><strong>Now Playing Hero</strong> — Live artwork-calibrated crimson wash &amp; adaptive editorial typography</sub>
+    </td>
+  </tr>
+</table>
+
+### Synced Lyrics & 3D Showcase
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/synced-lyrics.png" alt="Atelier — Now Playing with Frameless Synced Lyrics" />
+      <br/>
+      <sub><strong>Frameless Synced Lyrics</strong> — Real-time active-line focus, embedded/sidecar <code>.lrc</code> &amp; optional LRCLIB lookup</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/showcase.png" alt="Atelier — 3D Perspective Album Showcase" />
+      <br/>
+      <sub><strong>3D Album Showcase</strong> — Perspective cover-flow browsing with drag scrubbing and A–Z index rail</sub>
     </td>
   </tr>
 </table>
