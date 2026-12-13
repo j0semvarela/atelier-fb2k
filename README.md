@@ -105,9 +105,19 @@ combining editorial typography, artwork-calibrated dark atmosphere, and off-main
 - **Editorial Library & 3D Showcase** — Full-bleed *Rediscover / Now Playing* hero, *Recently Added* cinema shelf, virtualized album grid scaling smoothly across thousands of albums, CSS-driven *Pure Art* hover spotlight, 3-tier zero-flicker HiDPI artwork pipeline with cached `96×96` GPU ambient textures, and a 3D perspective *Showcase* view with drag scrubbing and A–Z jumping.
 - **Dark-Cinema Now Playing** — Luminance-calibrated blurred artwork backdrop with micro-grain, frameless synced `.lrc` lyrics (embedded tags, sidecar files, and optional on-demand [LRCLIB](https://lrclib.net) lookup), virtualized *Playing Next* queue, Zen idle mode, and full-resolution artwork/booklet lightbox.
 - **Docked Audio Console (Signal Path, Engine & Spectrum)** — Persistent side console across all views backed by deduplicated host snapshot polling (zero IPC storms during volume drags or playback-order switches), 8-stage signal chain telemetry (*Source → Core/DSD → ReplayGain → DSP → Volume → Bit-Depth → Transport → Output Endpoint*), live 60 fps stereo `L/R` meter, 1-click *Restore Bit-Perfect* lock, live ReplayGain/DSP/buffer/output switching, and Bezier FFT spectrum with EBU R128 LUFS, True Peak, and Crest Factor.
-- **Forensic Spectral Audit Lab** — Double-buffered host-decode + off-main-thread **Web Worker** PCM auditor (adaptive `4096 / 8192 / 16384-pt` `Float64Array` periodic 4-term Blackman-Harris FFT with `< -90 dB` sidelobes and single-pass `L + jR` Hermitian stereo FFT, overlap-save ITU-R BS.1770-4 4× polyphase FIR True Peak, ITU-R BS.1770-4 / EBU R128 Integrated LUFS & EBU Tech 3342 Loudness Range (LRA), continuous AES17 TT-DR blocks, Effective Bit Depth detection distinguishing active 24-bit PCM from 16/20-bit zero-padded containers, brickwall/upsampling/DSD noise-shaping & hardware-tone classification, studio-calibrated 5-band Tonal Balance, `Quick (5 Passages)` with honest `~DR / ~LUFS · Est.` vs. exact `Full Track` scan modes, `Lin / Log` scales, `Silver / Thermal` spectrograms, and 1-click `1600×900` PNG dossier export).
+- **Forensic Spectral Audit Lab** — Double-buffered host-decode + off-main-thread **Web Worker** PCM auditor for high-resolution FFT inspection, True Peak, LUFS/LRA, TT-DR dynamic range, Effective Bit Depth, and mastering/upsampling diagnostics. Includes `Quick (5 Passages)` vs. exact `Full Track` scan modes, `Lin / Log` scales, `Silver / Thermal` spectrograms, and 1-click `1600×900` PNG dossier export.
 - **Dual-Mode Floating Mini-Player** — DPI-aware *Cinema Pill* and square *Album Jewel* popup modes (`Ctrl+Shift+M`).
 - **Unified Playlists & Album Detail** — 2×2 mosaic covers, smart autoplaylists, track reordering, inline metadata/tag editor, recoverable view Error Boundaries, and native foobar2000 context menus (Convert, Properties, File Operations).
+
+<details>
+<summary>Technical DSP &amp; Forensic Audit Specifications</summary>
+
+- **FFT Engine**: Adaptive `4096 / 8192 / 16384-pt` `Float64Array` periodic 4-term Blackman-Harris window (`< -90 dB` sidelobes) with single-pass `L + jR` Hermitian stereo FFT running in a dedicated Web Worker.
+- **True Peak**: Overlap-save ITU-R BS.1770-4 Kaiser-sinc `4×` polyphase FIR oversampling detector.
+- **Loudness & Dynamics**: ITU-R BS.1770-4 / EBU R128 Integrated LUFS, EBU Tech 3342 Loudness Range (LRA), and continuous AES17 TT-DR blocks (`Quick (5 Passages)` transparently tags estimates as `~DR / ~LUFS · Est.` vs. exact `Full Track` scans).
+- **Mastering & Container Forensics**: Effective Bit Depth detection distinguishing active 24-bit PCM from 16/20-bit zero-padded containers, brickwall / upsampling / DSD noise-shaping & hardware-tone classification, and studio-calibrated 5-band Tonal Balance.
+
+</details>
 
 See [CHANGELOG.md](./CHANGELOG.md) for the complete version history.
 
@@ -117,7 +127,7 @@ See [CHANGELOG.md](./CHANGELOG.md) for the complete version history.
 
 - **Windows 10 / 11 (x64)** with Microsoft Edge WebView2 Runtime (preinstalled on Windows 11).
 - **[foobar2000 v2.x (64-bit)](https://www.foobar2000.org/download)** (standard or portable install).
-- **[`foo_ui_webview2` v2.2.0+](https://github.com/NereaFantasia/foo_ui_webview2/releases)** installed in foobar2000 (`Preferences → Components → Install…`).
+- **[`foo_ui_webview2` v2.2.0+](https://github.com/NereaFantasia/foo_ui_webview2/releases)** (installed automatically by the Atelier GUI installer, or manually via `Preferences → Components → Install...`).
 - *(Optional)* See [AUDIOPHILE_COMPONENTS.md](./AUDIOPHILE_COMPONENTS.md) for recommended x64 DSP/output components (ASIO, SACD/DSD, SoX Resampler, Convolver, Playback Statistics).
 
 ---
@@ -140,7 +150,7 @@ See [CHANGELOG.md](./CHANGELOG.md) for the complete version history.
 
 If you prefer not to run any installer script:
 
-1. Download **`atelier-v<version>-theme.zip`** from [**GitHub Releases**](https://github.com/j0semvarela/atelier-fb2k/releases/latest) (contains only `index.html` and `assets/` at the archive root).
+1. Download **`atelier-v<version>-theme.zip`** from [**GitHub Releases**](https://github.com/j0semvarela/atelier-fb2k/releases/latest) (contains `index.html`, `assets/`, `LICENSE`, and `THIRD_PARTY_LICENSES.txt` at the archive root).
 2. Extract its contents into `<profile>\webview-ui\default\` (or `<profile>\webview-ui\atelier\` to keep an existing `default` theme).
 3. In foobar2000, enable **WebView2 UI** under **Preferences (`Ctrl + P`) → Display → User Interface Module**. If you extracted to `atelier`, press **`Ctrl + P` → Display → WebView2 UI** and select **`atelier`**.
 
@@ -150,14 +160,27 @@ If you prefer not to run any installer script:
 git clone https://github.com/j0semvarela/atelier-fb2k.git
 cd atelier-fb2k
 
-# Launch native dark WPF installer (double-click or run with no arguments)
+# Launch native dark WPF installer (no console window)
 .\Install.cmd
 
-# Or unattended CLI install (portable, explicit theme, or automated foo_ui_webview2 install)
-powershell -ExecutionPolicy Bypass -File .\Install.ps1 -TargetDir "D:\Portable\foobar2000"
-powershell -ExecutionPolicy Bypass -File .\Install.ps1 -TargetDir "D:\Portable\foobar2000" -InstallWebView2
-powershell -ExecutionPolicy Bypass -File .\Install.ps1 -TargetDir "D:\Portable\foobar2000" -ComponentPath "C:\Downloads\foo_ui_webview2.fb2k-component"
-powershell -ExecutionPolicy Bypass -File .\Install.ps1 -TargetDir "$env:APPDATA\foobar2000-v2" -ThemeName "atelier"
+# Unattended CLI install (portable target)
+powershell -ExecutionPolicy Bypass -File .\Install.ps1 `
+  -TargetDir "D:\Portable\foobar2000"
+
+# Portable install + automated foo_ui_webview2 download
+powershell -ExecutionPolicy Bypass -File .\Install.ps1 `
+  -TargetDir "D:\Portable\foobar2000" `
+  -InstallWebView2
+
+# Portable install + offline local .fb2k-component
+powershell -ExecutionPolicy Bypass -File .\Install.ps1 `
+  -TargetDir "D:\Portable\foobar2000" `
+  -ComponentPath "C:\Downloads\foo_ui_webview2.fb2k-component"
+
+# Standard profile install into a named theme slot
+powershell -ExecutionPolicy Bypass -File .\Install.ps1 `
+  -TargetDir "$env:APPDATA\foobar2000-v2" `
+  -ThemeName "atelier"
 ```
 
 ---
@@ -189,14 +212,15 @@ npm --prefix ui-src run lint
 npm --prefix ui-src run typecheck
 npm --prefix ui-src run test:coverage
 
-# Launch local Vite dev server (loads built-in DEMO_TRACKS offline — no foobar2000 required)
+# Launch local Vite dev server (offline DEMO_TRACKS, no foobar2000)
 npm --prefix ui-src run dev
 
-# Build to ./ui-src/dist (or auto-deploy if ./foobar2000-portable/profile exists)
+# Build to ./ui-src/dist (or auto-deploy to portable profile)
 powershell -ExecutionPolicy Bypass -File .\Build_UI.ps1
 
 # Build directly into a custom foobar2000 profile folder
-powershell -ExecutionPolicy Bypass -File .\Build_UI.ps1 -OutDir "$env:APPDATA\foobar2000-v2\webview-ui\atelier"
+powershell -ExecutionPolicy Bypass -File .\Build_UI.ps1 `
+  -OutDir "$env:APPDATA\foobar2000-v2\webview-ui\atelier"
 
 # Package a pure theme .zip (dist-release/atelier-v<version>-theme.zip)
 powershell -ExecutionPolicy Bypass -File .\Build_UI.ps1 -PackageZip
@@ -207,18 +231,18 @@ powershell -ExecutionPolicy Bypass -File .\Build_UI.ps1 -PackageZip
 ```text
 ui-src/
   src/
-    components/       # Views, ErrorBoundary, and feature modules (library/, now-playing/, playlists/, signal-path/, studio/)
-    contexts/         # Lightweight AppActionsContext
-    hooks/            # Playback, library, derived selectors, artwork, queue, shortcuts, and drag-and-drop hooks
-    services/         # SDK actions, audio engine, signal path snapshot, playback clock, preferences, IndexedDB cache
-    styles/           # Feature-scoped stylesheets bundled via app.css (base, sidebar, library, now-playing, modals)
-    utils/            # Pure DSP primitives, forensic audit core & Web Worker, GPU ambient thumb cache, Canvas 2D & PNG export
-    __tests__/        # Vitest + Testing Library (RTL, jest-dom, user-event) suites covering pure DSP, hooks, Hook↔UI integration & critical components with per-file V8 coverage thresholds
-Build_UI.ps1          # Local dev, CI build & pure theme .zip packager
-Install.cmd           # Double-click Windows launcher (opens dark WPF GUI with no console window; passes CLI args through)
-Install.ps1           # Hardened atomic installer & real foo_ui_webview2 x64 extractor (PS 5.1 & PS 7)
+    components/     # Views, ErrorBoundary, and feature UI modules
+    contexts/       # Lightweight AppActionsContext
+    hooks/          # Playback, library, artwork, queue & shortcut hooks
+    services/       # SDK bridge, audio engine, signal path & cache
+    styles/         # Feature-scoped stylesheets bundled via app.css
+    utils/          # Pure DSP, forensic audit worker, Canvas & PNG export
+    __tests__/      # Vitest + RTL unit & integration suites (V8 coverage)
+Build_UI.ps1        # Local dev, CI build & pure theme .zip packager
+Install.cmd         # Double-click Windows launcher (dark WPF GUI / CLI)
+Install.ps1         # Atomic installer & foo_ui_webview2 x64 extractor
 scripts/
-  InstallGui.ps1      # Native dark WPF installer UI (HiDPI-clean, non-blocking background runspace)
+  InstallGui.ps1    # Native dark WPF installer UI (HiDPI, async runspace)
 ```
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for architecture rules, coding standards, and PR guidelines.
@@ -236,9 +260,14 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for architecture rules, coding standard
 
 ## Legal Notice, Security & Credits
 
-- **License**: Released under the [MIT License](./LICENSE).
+- **License**: Released under the [MIT License](./LICENSE). Bundled third-party runtime notices are listed in [THIRD_PARTY_LICENSES.txt](./THIRD_PARTY_LICENSES.txt).
 - **Security**: See [SECURITY.md](./SECURITY.md) for supported versions and responsible vulnerability reporting.
 - **Independence**: Atelier is an independent open-source interface. It is **not affiliated with, endorsed by, or sponsored by** foobar2000 / Peter Pawłowski or any third-party audio hardware or software vendor.
 - **No Proprietary Redistribution**: This repository contains **source code only** and does **not** redistribute foobar2000 binaries, third-party encoders, or proprietary DLLs.
+- **Artwork & Media in Screenshots**: All album artwork, track titles, and artist names shown in screenshots belong to their respective copyright holders, are displayed solely for illustrative purposes of the user interface, and will be removed promptly upon request.
+- **Trademarks**: `foobar2000`, `Windows`, `WebView2`, `ASIO`, `DSD`, and all other product or technology names mentioned are trademarks or registered trademarks of their respective owners.
 - **Privacy & Network**: Atelier runs **100% locally and offline** by default, communicating only with your local foobar2000 process via `foo_ui_webview2`. Optional external requests occur strictly under explicit user action: downloading `foo_ui_webview2` from official GitHub Releases during installation (opt-in via the installer checkbox or `-InstallWebView2`), and on-demand synced lyrics lookup against [LRCLIB](https://lrclib.net) when you manually click the online lookup button inside the Lyrics panel (`SyncedLyricsPanel`; sends track title, artist, album, and duration only).
-- **Powered by**: [`foo_ui_webview2` / `foo-webview-sdk`](https://github.com/NereaFantasia/foo_ui_webview2) (MIT), React (MIT), TanStack Virtual (MIT), Lucide Icons (ISC), and optional lyrics lookup via [LRCLIB](https://lrclib.net).
+- **Powered by**:
+  - **[`foo_ui_webview2`](https://github.com/NereaFantasia/foo_ui_webview2)** (`GPL-3.0-or-later`, optional user-initiated download — never bundled in this repository or release archives)
+  - **[`foo-webview-sdk`](https://github.com/NereaFantasia/foo_ui_webview2)** (`MIT`)
+  - React (`MIT`), TanStack Virtual (`MIT`), Lucide Icons (`ISC`), and optional on-demand lyrics lookup via [LRCLIB](https://lrclib.net)

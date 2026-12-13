@@ -186,6 +186,15 @@ if ($PackageZip) {
         throw "Invalid version '$Version' in $PackageJsonPath"
     }
 
+    $LicensePath = Join-Path $RootDir 'LICENSE'
+    $ThirdPartyLicensesPath = Join-Path $RootDir 'THIRD_PARTY_LICENSES.txt'
+    if (-not (Test-Path -LiteralPath $LicensePath -PathType Leaf)) {
+        throw "Cannot package theme zip: missing $LicensePath"
+    }
+    if (-not (Test-Path -LiteralPath $ThirdPartyLicensesPath -PathType Leaf)) {
+        throw "Cannot package theme zip: missing $ThirdPartyLicensesPath"
+    }
+
     $ReleaseDir = Join-Path $RootDir 'dist-release'
     New-Item -ItemType Directory -Force -Path $ReleaseDir | Out-Null
 
@@ -195,6 +204,8 @@ if ($PackageZip) {
     try {
         Copy-Item -LiteralPath (Join-Path $ResolvedOutDir 'index.html') -Destination (Join-Path $ZipStageDir 'index.html') -Force
         Copy-Item -LiteralPath (Join-Path $ResolvedOutDir 'assets') -Destination (Join-Path $ZipStageDir 'assets') -Recurse -Force
+        Copy-Item -LiteralPath $LicensePath -Destination (Join-Path $ZipStageDir 'LICENSE') -Force
+        Copy-Item -LiteralPath $ThirdPartyLicensesPath -Destination (Join-Path $ZipStageDir 'THIRD_PARTY_LICENSES.txt') -Force
 
         if (Test-Path -LiteralPath $PackagedZipPath) {
             Remove-Item -LiteralPath $PackagedZipPath -Force
@@ -204,7 +215,9 @@ if ($PackageZip) {
         try {
             Compress-Archive -Path @(
                 (Join-Path $ZipStageDir 'index.html'),
-                (Join-Path $ZipStageDir 'assets')
+                (Join-Path $ZipStageDir 'assets'),
+                (Join-Path $ZipStageDir 'LICENSE'),
+                (Join-Path $ZipStageDir 'THIRD_PARTY_LICENSES.txt')
             ) -DestinationPath $PackagedZipPath -CompressionLevel Optimal -Force
         } finally {
             $ProgressPreference = $prevProgress

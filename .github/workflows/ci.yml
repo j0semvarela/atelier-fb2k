@@ -71,6 +71,7 @@ jobs:
           Copy-Item -Force Install.ps1 release-pkg/Install.ps1
           Copy-Item -Force scripts/InstallGui.ps1 release-pkg/scripts/InstallGui.ps1
           Copy-Item -Force LICENSE release-pkg/LICENSE
+          Copy-Item -Force THIRD_PARTY_LICENSES.txt release-pkg/THIRD_PARTY_LICENSES.txt
           Copy-Item -Force docs/RELEASE_INSTALL.md release-pkg/INSTALL.md
           $pkgMeta = Get-Content -Raw ui-src/package.json | ConvertFrom-Json
           @{ name = [string]$pkgMeta.name; version = [string]$pkgMeta.version } | ConvertTo-Json | Set-Content -LiteralPath release-pkg/atelier-meta.json -Encoding UTF8
@@ -235,7 +236,7 @@ jobs:
               throw 'Case 10c failed: index.html missing after Install.cmd run'
             }
 
-            # 11. Build_UI.ps1 -PackageZip generates dist-release/atelier-v<version>-theme.zip with index.html and assets/ at root
+            # 11. Build_UI.ps1 -PackageZip generates dist-release/atelier-v<version>-theme.zip with index.html, assets/, LICENSE, and THIRD_PARTY_LICENSES.txt at root
             $pkgVersion = (Get-Content -Raw 'ui-src/package.json' | ConvertFrom-Json).version
             $expectedZip = Join-Path (Resolve-Path '.').Path ("dist-release\atelier-v$pkgVersion-theme.zip")
             powershell -NoProfile -ExecutionPolicy Bypass -File $buildScript -PackageZip
@@ -250,14 +251,17 @@ jobs:
             } finally {
               $zipArchive.Dispose()
             }
-            if ($entryNames -notcontains 'index.html') {
-              throw 'Case 11 failed: index.html missing at root of pure theme zip'
+            $expectedRootFiles = @('index.html', 'LICENSE', 'THIRD_PARTY_LICENSES.txt')
+            foreach ($rootFile in $expectedRootFiles) {
+              if ($entryNames -notcontains $rootFile) {
+                throw "Case 11 failed: $rootFile missing at root of pure theme zip"
+              }
             }
             $assetEntries = @($entryNames | Where-Object { $_ -like 'assets/*' -and (-not $_.EndsWith('/')) })
             if ($assetEntries.Count -eq 0) {
               throw 'Case 11 failed: no files found under assets/ in pure theme zip'
             }
-            $unexpectedEntries = @($entryNames | Where-Object { $_ -ne 'index.html' -and $_ -notlike 'assets/*' })
+            $unexpectedEntries = @($entryNames | Where-Object { $_ -notin $expectedRootFiles -and $_ -notlike 'assets/*' })
             if ($unexpectedEntries.Count -gt 0) {
               throw ("Case 11 failed: unexpected root entries in pure theme zip: " + ($unexpectedEntries -join ', '))
             }
@@ -268,6 +272,9 @@ jobs:
             }
             if (-not (Test-Path -LiteralPath 'release-pkg/atelier-meta.json' -PathType Leaf)) {
               throw 'Case 12 failed: release-pkg/atelier-meta.json missing'
+            }
+            if (-not (Test-Path -LiteralPath 'release-pkg/THIRD_PARTY_LICENSES.txt' -PathType Leaf)) {
+              throw 'Case 12 failed: release-pkg/THIRD_PARTY_LICENSES.txt missing'
             }
             powershell -NoProfile -ExecutionPolicy Bypass -Command "
               foreach (`$f in @('Install.ps1', 'scripts/InstallGui.ps1', 'Build_UI.ps1')) {
