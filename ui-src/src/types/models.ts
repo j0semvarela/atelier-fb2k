@@ -2,9 +2,14 @@ import type {
   Track,
   PlaylistInfo,
   ConfigOutputDevice,
+  OutputGetDevicesSuccess,
+  OutputGetEntriesSuccess,
   QueueItem,
   PlaybackOrder,
 } from 'foo-webview-sdk';
+
+export type HostOutputEntry = OutputGetEntriesSuccess['entries'][number];
+export type HostOutputDevice = OutputGetDevicesSuccess['devices'][number];
 
 export type ViewTab = 'library' | 'playlists' | 'now-playing';
 
@@ -34,8 +39,11 @@ export interface AlbumGroup {
   totalDuration: number;
   codecSummary: string;
   maxSampleRate: number;
+  minSampleRate?: number;
   bitDepth: number | null;
   isLossless: boolean;
+  isMixedQuality?: boolean;
+  hasMixedSampleRates?: boolean;
   isHiRes: boolean;
   isDsd: boolean;
   editionLabel?: string;
@@ -71,6 +79,7 @@ export interface DynamicPalette {
 export interface AlbumExtraMeta {
   explicitByPath: Record<string, boolean>;
   bitDepthByPath: Record<string, number | null>;
+  encodingByPath: Record<string, string>;
   ratingByPath: Record<string, number>;
   releaseDateFormatted: string;
   copyrightLine: string;

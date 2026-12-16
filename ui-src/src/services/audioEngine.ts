@@ -2,11 +2,14 @@ import fb from 'foo-webview-sdk';
 import type {
   AudioSpectrumPayload,
   AudioSubscribeSpectrumParams,
+  DiscoveryComponentInfo,
+  DiscoveryInputFormatType,
   PcmStream,
   PcmStreamOptions,
   SpectrumBinsFrame,
   SpectrumSubscription,
 } from 'foo-webview-sdk';
+import type { HostOutputDevice, HostOutputEntry } from '@/types/models';
 import { logDiag } from '@/services/diagLog';
 import { clamp } from '@/utils/math';
 
@@ -31,6 +34,38 @@ export interface AvailableDspItem {
   hasConfig: boolean;
 }
 
+export const OUTPUT_BUFFER_MIN_MS = 50;
+export const OUTPUT_BUFFER_MAX_MS = 2000;
+
+export interface HostPluginInfo {
+  name: string;
+  version: string;
+}
+
+export interface HostVersionInfo {
+  version: string;
+  foobar2000: string;
+  versionFull: string;
+  is64bit: boolean;
+  isPortable: boolean;
+  plugin: HostPluginInfo;
+  profilePath?: string;
+}
+
+export type HostRuntimeDomain =
+  'version' | 'output-entries' | 'output-devices' | 'components' | 'input-formats';
+
+export interface HostRuntimeCapabilities {
+  available: boolean;
+  versionInfo: HostVersionInfo | null;
+  outputEntries: HostOutputEntry[];
+  outputDevices: HostOutputDevice[];
+  components: DiscoveryComponentInfo[];
+  inputFormats: DiscoveryInputFormatType[];
+  failedDomains: HostRuntimeDomain[];
+}
+
+/** @deprecated Scheduled for removal in Block 10.2; use HostRuntimeCapabilities instead. */
 export interface AudiophileComponentStatus {
   id: string;
   label: string;
@@ -231,10 +266,10 @@ export async function setReplayGainPreamp(withRg?: number, withoutRg?: number): 
   }
 }
 
-export async function applyDspPreset(index: number): Promise<boolean> {
+export async function applyDspPreset(indexOrName: number | string): Promise<boolean> {
   if (!fb.isAvailable()) return false;
   try {
-    const res = await fb.dsp.applyPreset(index);
+    const res = await fb.dsp.applyPreset(indexOrName);
     return res.success;
   } catch (err) {
     logDiag('audio-console', 'Failed to apply DSP preset', err);
@@ -264,16 +299,19 @@ export async function restoreDspChain(guids: string[]): Promise<boolean> {
   }
 }
 
-export async function addDspToChain(guid: string): Promise<boolean> {
+export async function addDspToChain(guid: string, position?: number): Promise<boolean> {
   if (!fb.isAvailable()) return false;
   try {
-    const res = await fb.dsp.addDsp(guid);
+    const res =
+      position !== undefined ? await fb.dsp.addDsp(guid, position) : await fb.dsp.addDsp(guid);
     return res.success;
   } catch (err) {
     logDiag('audio-console', 'Failed to add DSP to chain', err);
     return false;
   }
 }
+
+export const addDsp = addDspToChain;
 
 export async function removeDspFromChain(index: number): Promise<boolean> {
   if (!fb.isAvailable()) return false;
@@ -299,7 +337,7 @@ export async function moveDspInChain(from: number, to: number): Promise<boolean>
 
 export async function setOutputBufferMs(ms: number): Promise<boolean> {
   if (!fb.isAvailable()) return false;
-  const clamped = clamp(Math.round(ms), 50, 4000);
+  const clamped = clamp(Math.round(ms), OUTPUT_BUFFER_MIN_MS, OUTPUT_BUFFER_MAX_MS);
   try {
     const res = await fb.config.setOutputBuffer({ milliseconds: clamped });
     return res.success;
@@ -332,6 +370,199 @@ export async function clearReplayGain(paths: string[]): Promise<boolean> {
     logDiag('audio-console', 'Failed to clear ReplayGain tags', err);
     return false;
   }
+}
+
+let cachedHostCapabilities: HostRuntimeCapabilities | null = null;
+
+export function clearHostRuntimeCapabilitiesCache(): void {
+  cachedHostCapabilities = null;
+}
+
+type InstalledComponentsQueryResult =
+  { ok: true; components: DiscoveryComponentInfo[] } | { ok: false; reason: unknown };
+
+async function queryInstalledHostComponents(): Promise<InstalledComponentsQueryResult> {
+  const discoveryGetComponents = fb.discovery?.getComponents;
+  if (typeof discoveryGetComponents === 'function') {
+    const res = await discoveryGetComponents();
+    if (res.success && Array.isArray(res.components)) {
+      return {
+        ok: true,
+        components: res.components.map((c) => ({
+          filename: c.filename || '',
+          name: c.name || '',
+          version: c.version || '',
+          about: c.about || '',
+        })),
+      };
+    }
+    return { ok: false, reason: 'error' in res ? res.error : 'success=false' };
+  }
+
+  // Explicit fallback ONLY when fb.discovery.getComponents is absent
+  const res = await fb.config.getComponents();
+  if (res.success && Array.isArray(res.components)) {
+    return {
+      ok: true,
+      components: res.components.map((c) => ({
+        filename: c.filename || c.fileName || '',
+        name: c.name || '',
+        version: c.version || '',
+        about: '',
+      })),
+    };
+  }
+  return { ok: false, reason: 'error' in res ? res.error : 'success=false' };
+}
+
+export async function fetchHostRuntimeCapabilities(
+  forceRefresh = false,
+): Promise<HostRuntimeCapabilities> {
+  if (!fb.isAvailable()) {
+    return {
+      available: false,
+      versionInfo: null,
+      outputEntries: [],
+      outputDevices: [],
+      components: [],
+      inputFormats: [],
+      failedDomains: [],
+    };
+  }
+
+  if (!forceRefresh && cachedHostCapabilities) {
+    return cachedHostCapabilities;
+  }
+
+  const [versionRes, entriesRes, devicesRes, componentsRes, formatsRes] = await Promise.allSettled([
+    Promise.resolve().then(() => fb.config.getVersionInfo()),
+    Promise.resolve().then(() => fb.output.getEntries()),
+    Promise.resolve().then(() => fb.output.getDevices()),
+    queryInstalledHostComponents(),
+    Promise.resolve().then(() => fb.discovery.getInputFormats()),
+  ]);
+
+  const failedDomains: HostRuntimeDomain[] = [];
+  let versionInfo: HostVersionInfo | null = null;
+  let outputEntries: HostOutputEntry[] = [];
+  let outputDevices: HostOutputDevice[] = [];
+  let components: DiscoveryComponentInfo[] = [];
+  let inputFormats: DiscoveryInputFormatType[] = [];
+
+  if (versionRes.status === 'fulfilled' && versionRes.value.success) {
+    const v = versionRes.value;
+    versionInfo = {
+      version: v.version,
+      foobar2000: v.foobar2000,
+      versionFull: v.versionFull,
+      is64bit: Boolean(v.is64bit),
+      isPortable: Boolean(v.isPortable),
+      plugin: {
+        name: v.plugin?.name ?? '',
+        version: v.plugin?.version ?? '',
+      },
+      ...(typeof v.profilePath === 'string' ? { profilePath: v.profilePath } : {}),
+    };
+  } else {
+    failedDomains.push('version');
+    logDiag(
+      'audio-console',
+      'Failed to read host version info',
+      versionRes.status === 'rejected' ? versionRes.reason : 'success=false',
+    );
+  }
+
+  if (
+    entriesRes.status === 'fulfilled' &&
+    entriesRes.value.success &&
+    Array.isArray(entriesRes.value.entries)
+  ) {
+    outputEntries = entriesRes.value.entries.map((e) => ({
+      guid: e.guid,
+      name: e.name,
+      needsBitdepthConfig: Boolean(e.needsBitdepthConfig),
+      needsDitherConfig: Boolean(e.needsDitherConfig),
+      supportsMultipleStreams: Boolean(e.supportsMultipleStreams),
+      isHighLatency: Boolean(e.isHighLatency),
+      isLowLatency: Boolean(e.isLowLatency),
+    }));
+  } else {
+    failedDomains.push('output-entries');
+    logDiag(
+      'audio-console',
+      'Failed to read output module entries',
+      entriesRes.status === 'rejected' ? entriesRes.reason : 'success=false',
+    );
+  }
+
+  if (
+    devicesRes.status === 'fulfilled' &&
+    devicesRes.value.success &&
+    Array.isArray(devicesRes.value.devices)
+  ) {
+    outputDevices = devicesRes.value.devices.map((d) => ({
+      guid: d.guid,
+      name: d.name,
+      entry: d.entry,
+      entryGuid: d.entryGuid,
+    }));
+  } else {
+    failedDomains.push('output-devices');
+    logDiag(
+      'audio-console',
+      'Failed to read output devices',
+      devicesRes.status === 'rejected' ? devicesRes.reason : 'success=false',
+    );
+  }
+
+  if (componentsRes.status === 'rejected') {
+    failedDomains.push('components');
+    logDiag('audio-console', 'Failed to read installed host components', componentsRes.reason);
+  } else if (!componentsRes.value.ok) {
+    failedDomains.push('components');
+    logDiag(
+      'audio-console',
+      'Failed to read installed host components',
+      componentsRes.value.reason,
+    );
+  } else {
+    components = componentsRes.value.components;
+  }
+
+  if (
+    formatsRes.status === 'fulfilled' &&
+    formatsRes.value.success &&
+    Array.isArray(formatsRes.value.fileTypes)
+  ) {
+    inputFormats = formatsRes.value.fileTypes.map((f) => ({
+      name: f.name,
+      mask: f.mask,
+      index: f.index,
+    }));
+  } else {
+    failedDomains.push('input-formats');
+    logDiag(
+      'audio-console',
+      'Failed to read supported input formats',
+      formatsRes.status === 'rejected' ? formatsRes.reason : 'success=false',
+    );
+  }
+
+  const capabilities: HostRuntimeCapabilities = {
+    available: true,
+    versionInfo,
+    outputEntries,
+    outputDevices,
+    components,
+    inputFormats,
+    failedDomains,
+  };
+
+  if (failedDomains.length === 0) {
+    cachedHostCapabilities = capabilities;
+  }
+
+  return capabilities;
 }
 
 const AUDIOPHILE_COMPONENT_SPECS: Array<{
@@ -375,10 +606,12 @@ const AUDIOPHILE_COMPONENT_SPECS: Array<{
 
 let cachedComponents: AudiophileComponentStatus[] | null = null;
 
+/** @deprecated Scheduled for removal in Block 10.2; use clearHostRuntimeCapabilitiesCache instead. */
 export function clearAudiophileComponentsCache(): void {
   cachedComponents = null;
 }
 
+/** @deprecated Scheduled for removal in Block 10.2; use fetchHostRuntimeCapabilities instead. */
 export async function fetchAudiophileComponents(): Promise<AudiophileComponentStatus[]> {
   if (cachedComponents) return cachedComponents;
   if (!fb.isAvailable()) {

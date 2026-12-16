@@ -839,9 +839,22 @@ export async function openLibraryPreferences(): Promise<void> {
   }
 }
 
-export async function fetchTrackTechInfo(track: Track): Promise<TrackTechBadge> {
+export const TRACK_TECH_FIELD_SEP = '<<ATELIER_SEP>>';
+
+export interface FetchTrackTechOptions {
+  /**
+   * When true, evaluates `%bitrate%` against the currently playing item (with fallback
+   * to `$info(bitrate)`) so VBR streams report live dynamic bitrates.
+   */
+  useDynamicBitrate?: boolean;
+}
+
+export async function fetchTrackTechInfo(
+  track: Track,
+  options?: FetchTrackTechOptions,
+): Promise<TrackTechBadge> {
   const base: TrackTechBadge = {
-    codec: (track.codec || '').toUpperCase() || 'AUDIO',
+    codec: (track.codec || '').trim().toUpperCase(),
     bitDepth: null,
     sampleRate: track.sampleRate || 0,
     bitrate: track.bitrate || 0,
@@ -854,21 +867,37 @@ export async function fetchTrackTechInfo(track: Track): Promise<TrackTechBadge> 
 
   try {
     const evalPath = trackKey(track);
-    const res = await fb.titleformat.eval(
-      '$info(bitspersample)|$info(encoding)|$info(codec_profile)|$info(bitrate)|$info(samplerate)|$info(codec)',
-      evalPath,
-    );
+    const bitrateExpr = options?.useDynamicBitrate
+      ? '$if2(%bitrate%,$info(bitrate))'
+      : '$info(bitrate)';
+    const pattern = [
+      '$info(bitspersample)',
+      '$info(encoding)',
+      '$info(codec_profile)',
+      bitrateExpr,
+      '$info(samplerate)',
+      '$info(codec)',
+      '$info(channels)',
+    ].join(TRACK_TECH_FIELD_SEP);
+
+    const res = options?.useDynamicBitrate
+      ? await fb.titleformat.eval(pattern)
+      : await fb.titleformat.eval(pattern, evalPath);
+
     if (res.success && res.result) {
-      const [bpsStr, encoding, profile, brStr, srStr, codecStr] = res.result.split('|');
-      const parsedBps = parseInt(bpsStr, 10);
+      const [bpsStr, encoding, profile, brStr, srStr, codecStr, channelsStr] =
+        res.result.split(TRACK_TECH_FIELD_SEP);
+      const parsedBps = parseInt(bpsStr ?? '', 10);
       if (Number.isFinite(parsedBps) && parsedBps > 0) base.bitDepth = parsedBps;
-      if (encoding) base.encoding = encoding.trim();
-      if (profile) base.profile = profile.trim();
-      const parsedBr = parseInt(brStr, 10);
+      if (encoding && encoding.trim()) base.encoding = encoding.trim();
+      if (profile && profile.trim()) base.profile = profile.trim();
+      const parsedBr = parseInt(brStr ?? '', 10);
       if (Number.isFinite(parsedBr) && parsedBr > 0) base.bitrate = parsedBr;
-      const parsedSr = parseInt(srStr, 10);
+      const parsedSr = parseInt(srStr ?? '', 10);
       if (Number.isFinite(parsedSr) && parsedSr > 0) base.sampleRate = parsedSr;
       if (codecStr && codecStr.trim()) base.codec = codecStr.trim().toUpperCase();
+      const parsedCh = parseInt(channelsStr ?? '', 10);
+      if (Number.isFinite(parsedCh) && parsedCh > 0) base.channels = parsedCh;
     }
   } catch (err) {
     logDiag('playback', 'fetchTrackTechInfo titleformat eval failed', err);
@@ -975,6 +1004,7 @@ export function invalidateAlbumExtraMetaPaths(paths: string[]): void {
     const metaKeys = [
       ...Object.keys(meta.explicitByPath),
       ...Object.keys(meta.bitDepthByPath),
+      ...Object.keys(meta.encodingByPath),
       ...Object.keys(meta.ratingByPath),
     ];
     if (metaKeys.some((k) => pathSet.has(k.split('|subsong:')[0].trim().toLowerCase()))) {
@@ -997,6 +1027,7 @@ export async function fetchAlbumExtraMeta(
   const empty: AlbumExtraMeta = {
     explicitByPath: {},
     bitDepthByPath: {},
+    encodingByPath: {},
     ratingByPath: {},
     releaseDateFormatted: formatAppleReleaseDate(tracks[0]?.date),
     copyrightLine: '',
@@ -1019,6 +1050,7 @@ export async function fetchAlbumExtraMeta(
         publisher: '$if2(%publisher%,$if2(%organization%,%label%))',
         releaseDate: '$if2(%release date%,$if2(%original release date%,$if2(%date%,%year%)))',
         bitDepth: '$info(bitspersample)',
+        encoding: '$info(encoding)',
         dr: '$if2(%ALBUM DYNAMIC RANGE%,$if2(%DYNAMIC RANGE%,$if2(%ALBUM DR%,%DR%)))',
         albumGain: '%replaygain_album_gain%',
         composer: '%composer%',
@@ -1030,6 +1062,7 @@ export async function fetchAlbumExtraMeta(
 
       const explicitByPath: Record<string, boolean> = {};
       const bitDepthByPath: Record<string, number | null> = {};
+      const encodingByPath: Record<string, string> = {};
       const ratingByPath: Record<string, number> = {};
       const composers = new Set<string>();
       let bestDate = '';
@@ -1055,6 +1088,11 @@ export async function fetchAlbumExtraMeta(
         const bps = parseInt(row.bitDepth || '', 10);
         if (Number.isFinite(bps) && bps > 0) {
           bitDepthByPath[key] = bps;
+        }
+
+        const enc = (row.encoding || '').trim().toLowerCase();
+        if (enc) {
+          encodingByPath[key] = enc;
         }
 
         const parsedRating = parseInt((row.rating || '').trim(), 10);
@@ -1111,6 +1149,7 @@ export async function fetchAlbumExtraMeta(
       const meta: AlbumExtraMeta = {
         explicitByPath,
         bitDepthByPath,
+        encodingByPath,
         ratingByPath,
         releaseDateFormatted: formatAppleReleaseDate(bestDate || tracks[0]?.date),
         copyrightLine,

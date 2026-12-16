@@ -1,4 +1,5 @@
 import type { ConfigOutputDevice } from 'foo-webview-sdk';
+import type { HostOutputDevice, HostOutputEntry } from '@/types/models';
 import type { OutputDeviceState } from '@/hooks/usePlayback';
 import {
   classifyOutputBackend,
@@ -8,7 +9,20 @@ import {
 } from '@/services/signalPath';
 import { normalizeBufferMs } from '@/utils/format';
 
-export type OutputDeviceIconKind = 'speaker' | 'headphones' | 'tv' | 'dac' | 'null';
+export type OutputDeviceIconKind = 'speaker' | 'headphones' | 'tv' | 'dac' | 'bluetooth' | 'null';
+
+export interface OutputEntryCapabilities {
+  needsBitdepthConfig: boolean;
+  needsDitherConfig: boolean;
+  supportsMultipleStreams: boolean;
+  isLowLatency: boolean;
+  isHighLatency: boolean;
+}
+
+export interface OutputDeviceLookupContext {
+  outputDevices?: readonly HostOutputDevice[];
+  outputEntries?: readonly HostOutputEntry[];
+}
 
 export interface ParsedOutputDevice {
   device: ConfigOutputDevice;
@@ -19,6 +33,12 @@ export interface ParsedOutputDevice {
   primaryLabel: string;
   secondaryLabel: string;
   modeTag: string;
+  /** Clean output module display name when matched against `output.getDevices()` / `output.getEntries()`. */
+  moduleName: string | null;
+  /** Clean device name from `output.getDevices()` separated from the output module name. */
+  deviceName: string | null;
+  /** Real capability flags from the matching `OutputEntry`, or `null` when unavailable. */
+  entryCapabilities: OutputEntryCapabilities | null;
 }
 
 export interface OutputDeviceGroup {
@@ -29,11 +49,12 @@ export interface OutputDeviceGroup {
 
 const NULL_DEVICE_RE = /\bnull\s+output\b/i;
 const HEADPHONES_RE =
-  /headphone|headset|earphone|earbud|airpod|\biem\b|wh-1000|bose|sennheiser|aud[ií]fono|auricular/i;
+  /\b(?:headphone|headphones|headset|earphone|earphones|earbud|earbuds|in-ear|iem|aud[ií]fonos?|auriculares?)\b/i;
+const BLUETOOTH_RE = /\b(?:bluetooth|hands-free|a2dp|bt\s+audio)\b/i;
 const TV_DISPLAY_RE =
-  /\btv\b|\bsala\b|\blg\b|\bsamsung\b|\bsony\s+tv|\bhdmi\b|\bdisplay\s?port\b|\bmonitor\b|\bultragear\b|\bnvidia\b|\bamd\s+high\s+def/i;
+  /\b(?:tv|television|hdmi|display\s?port|monitor|display\s+audio|nvidia\s+high\s+def|amd\s+high\s+def|intel\s+display\s+audio)\b/i;
 const DAC_PRO_RE =
-  /\bdac\b|\basio\b|\bks\b|kernel\s*streaming|\busb\s+audio|\btopping\b|\bsmsl\b|\bifi\b|\bfiio\b|\bchord\b|\bschiit\b|\bfocusrite\b|\bmotu\b|\brme\b|\bs\/pdif\b|\bspdif\b|\boptical\b|\bcoax\b/i;
+  /\b(?:dac|asio|ks|kernel\s*streaming|usb\s+audio|usb\s+dac|s\/pdif|spdif|optical|toslink|coax(?:ial)?|line\s+out|digital\s+output|audio\s+interface)\b/i;
 
 const LEADING_BACKEND_PREFIX_RE =
   /^(?:ASIO|KS|Kernel\s*Streaming|WASAPI(?:\s*\([^)]*\))?|DS|DirectSound)\s*[:-]\s*/i;
@@ -67,6 +88,7 @@ export function classifyOutputDeviceIcon(
 ): OutputDeviceIconKind {
   if (NULL_DEVICE_RE.test(rawName)) return 'null';
   if (HEADPHONES_RE.test(rawName)) return 'headphones';
+  if (BLUETOOTH_RE.test(rawName)) return 'bluetooth';
   if (TV_DISPLAY_RE.test(rawName)) return 'tv';
   if (backend === 'asio' || backend === 'ks' || DAC_PRO_RE.test(rawName)) return 'dac';
   return 'speaker';
@@ -85,31 +107,105 @@ export function formatCleanModeTag(backend: OutputBackendKind): string {
   }
 }
 
-export function parseOutputDevice(device: ConfigOutputDevice): ParsedOutputDevice {
-  const isNull = NULL_DEVICE_RE.test(device.name);
-  const backend = isNull ? 'shared' : classifyOutputBackend(undefined, device.name);
+interface IndexedOutputLookup {
+  deviceByCompositeKey: Map<string, HostOutputDevice>;
+  entryByGuid: Map<string, HostOutputEntry>;
+}
+
+function normalizeGuid(guid: string | undefined | null): string {
+  return (guid || '').trim().toLowerCase();
+}
+
+function outputDeviceCompositeKey(entryGuid: string, deviceGuid: string): string {
+  return `${normalizeGuid(entryGuid)}|${normalizeGuid(deviceGuid)}`;
+}
+
+function buildOutputLookupIndex(context?: OutputDeviceLookupContext): IndexedOutputLookup | null {
+  if (!context) return null;
+  const hasDevices = Boolean(context.outputDevices && context.outputDevices.length > 0);
+  const hasEntries = Boolean(context.outputEntries && context.outputEntries.length > 0);
+  if (!hasDevices && !hasEntries) return null;
+
+  const deviceByCompositeKey = new Map<string, HostOutputDevice>();
+  if (context.outputDevices) {
+    for (const dev of context.outputDevices) {
+      deviceByCompositeKey.set(outputDeviceCompositeKey(dev.entryGuid, dev.guid), dev);
+    }
+  }
+
+  const entryByGuid = new Map<string, HostOutputEntry>();
+  if (context.outputEntries) {
+    for (const entry of context.outputEntries) {
+      entryByGuid.set(normalizeGuid(entry.guid), entry);
+    }
+  }
+
+  return { deviceByCompositeKey, entryByGuid };
+}
+
+function parseOutputDeviceWithIndex(
+  device: ConfigOutputDevice,
+  index: IndexedOutputLookup | null,
+): ParsedOutputDevice {
+  const matchedDevice = index?.deviceByCompositeKey.get(
+    outputDeviceCompositeKey(device.outputId, device.deviceId),
+  );
+  const matchedEntry =
+    index?.entryByGuid.get(normalizeGuid(device.outputId)) ??
+    (matchedDevice ? index?.entryByGuid.get(normalizeGuid(matchedDevice.entryGuid)) : undefined);
+
+  const moduleName = matchedDevice?.entry?.trim() || matchedEntry?.name?.trim() || null;
+  const deviceName = matchedDevice?.name?.trim() || null;
+  const entryCapabilities: OutputEntryCapabilities | null = matchedEntry
+    ? {
+        needsBitdepthConfig: Boolean(matchedEntry.needsBitdepthConfig),
+        needsDitherConfig: Boolean(matchedEntry.needsDitherConfig),
+        supportsMultipleStreams: Boolean(matchedEntry.supportsMultipleStreams),
+        isLowLatency: Boolean(matchedEntry.isLowLatency),
+        isHighLatency: Boolean(matchedEntry.isHighLatency),
+      }
+    : null;
+
+  const displaySource = deviceName || device.name;
+  const isNull =
+    NULL_DEVICE_RE.test(displaySource) || (moduleName !== null && NULL_DEVICE_RE.test(moduleName));
+  const backend = isNull ? 'shared' : classifyOutputBackend(moduleName ?? undefined, device.name);
   const isExclusive = !isNull && isExclusiveBackend(backend);
-  const { primaryLabel, secondaryLabel } = cleanDeviceDisplayName(device.name);
+  const { primaryLabel, secondaryLabel } = cleanDeviceDisplayName(displaySource);
 
   return {
     device,
     backend,
     isExclusive,
     isNull,
-    iconKind: classifyOutputDeviceIcon(device.name, backend),
+    iconKind: classifyOutputDeviceIcon(displaySource, backend),
     primaryLabel,
     secondaryLabel,
     modeTag: formatCleanModeTag(backend),
+    moduleName,
+    deviceName,
+    entryCapabilities,
   };
 }
 
-export function groupOutputDevices(devices: ConfigOutputDevice[]): OutputDeviceGroup[] {
+export function parseOutputDevice(
+  device: ConfigOutputDevice,
+  context?: OutputDeviceLookupContext,
+): ParsedOutputDevice {
+  return parseOutputDeviceWithIndex(device, buildOutputLookupIndex(context));
+}
+
+export function groupOutputDevices(
+  devices: ConfigOutputDevice[],
+  context?: OutputDeviceLookupContext,
+): OutputDeviceGroup[] {
+  const index = buildOutputLookupIndex(context);
   const direct: ParsedOutputDevice[] = [];
   const shared: ParsedOutputDevice[] = [];
   const virtual: ParsedOutputDevice[] = [];
 
   for (const dev of devices) {
-    const parsed = parseOutputDevice(dev);
+    const parsed = parseOutputDeviceWithIndex(dev, index);
     if (parsed.isNull) virtual.push(parsed);
     else if (parsed.isExclusive) direct.push(parsed);
     else shared.push(parsed);
