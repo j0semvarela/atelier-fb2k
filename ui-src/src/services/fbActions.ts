@@ -1211,3 +1211,25 @@ export async function fetchTrackExplicit(track: Pick<Track, 'path' | 'subsong'>)
     return false;
   }
 }
+
+export async function fetchTrackEncodings(keys: string[]): Promise<Record<string, string>> {
+  if (!fb.isAvailable() || keys.length === 0) return {};
+  try {
+    const res = await fb.titleformat.evalFieldsBatch(keys, { encoding: '$info(encoding)' });
+    if (!res.success || !Array.isArray(res.results)) return {};
+    const out: Record<string, string> = {};
+    for (let i = 0; i < res.results.length; i++) {
+      const row = res.results[i];
+      if (!row.success) continue;
+      const k = keys[i] || row.path;
+      const enc = (row.encoding || '').trim().toLowerCase();
+      if (enc) {
+        out[k] = enc;
+      }
+    }
+    return out;
+  } catch (err) {
+    logDiag('playback', 'fetchTrackEncodings IPC failed', err);
+    return {};
+  }
+}

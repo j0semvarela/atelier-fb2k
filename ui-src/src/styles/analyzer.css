@@ -143,56 +143,6 @@
   font-weight: 500;
 }
 
-.engine-comp-list {
-  display: flex;
-  flex-direction: column;
-  padding-top: 4px;
-}
-
-.engine-comp-row {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 6px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
-  font-size: 12px;
-}
-
-.engine-comp-row:last-child {
-  border-bottom: none;
-}
-
-.engine-comp-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.engine-comp-dot.is-ok {
-  background: var(--tone-gold);
-  box-shadow: 0 0 6px rgba(246, 224, 174, 0.45);
-}
-
-.engine-comp-dot.is-miss {
-  background: rgba(255, 255, 255, 0.2);
-}
-
-.engine-comp-name {
-  color: rgba(255, 255, 255, 0.9);
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.engine-comp-role {
-  margin-left: auto;
-  color: var(--text-muted);
-  font-size: 10.5px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .spectrum-head-actions {
   display: inline-flex;
   align-items: center;

@@ -4,7 +4,13 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { advanceTimersAndFlush } from '@/__tests__/helpers/asyncTestUtils';
-import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
+import {
+  mockFbSdk as fbMock,
+  resetMockFbSdk,
+  type MockPcmStream,
+} from '@/__tests__/helpers/mockFbSdk';
+import type { PcmStreamFormat } from 'foo-webview-sdk';
+import type { PostDspFormat } from '@/services/signalPath';
 import {
   makeOutput as makeBaseOutput,
   makeTrack as makeBaseTrack,
@@ -836,5 +842,85 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
     } finally {
       Object.defineProperty(document, 'hidden', { configurable: true, value: false });
     }
+  });
+
+  it('labels SignalOutputMeter as Post-DSP Level (Pre-RG / Pre-Vol), opens 1 PCM stream, and lifts postDspFormat on play/change/pause/unmount', () => {
+    fbMock.isAvailable.mockReturnValue(true);
+    let formatListener: ((fmt: PcmStreamFormat) => void) | null = null;
+    let currentFormat: PcmStreamFormat | null = {
+      sampleRate: 96000,
+      channels: 2,
+      capacityFrames: 16384,
+      epoch: 1,
+    };
+    const mockStream: MockPcmStream = {
+      subscriptionId: 'stream-meter-1',
+      ready: Promise.resolve({ ok: true as const, subscriptionId: 'stream-meter-1' }),
+      get format() {
+        return currentFormat;
+      },
+      ended: false,
+      onFormat: vi.fn((cb: (fmt: PcmStreamFormat) => void) => {
+        formatListener = cb;
+        return () => {
+          formatListener = null;
+        };
+      }),
+      onEnded: vi.fn(() => () => {}),
+      read: vi.fn(() => null),
+      unsubscribe: vi.fn(),
+    };
+    fbMock.audio.subscribeStream.mockReturnValue(mockStream);
+
+    const observed: Array<PostDspFormat | null> = [];
+    const onFormatChange = vi.fn((fmt: PostDspFormat | null) => {
+      observed.push(fmt);
+    });
+
+    const { rerender, unmount } = render(
+      <SignalOutputMeter
+        isPlaying
+        sampleRate={96000}
+        trackPath="C:\\Music\\Test.flac"
+        onPostDspFormatChange={onFormatChange}
+      />,
+    );
+
+    expect(screen.getByText('Post-DSP Level (Pre-RG / Pre-Vol)')).toBeInTheDocument();
+    expect(screen.getByLabelText('Post-DSP Level (Pre-RG / Pre-Vol)')).toBeInTheDocument();
+    expect(fbMock.audio.subscribeStream).toHaveBeenCalledTimes(1);
+    expect(observed[observed.length - 1]).toEqual({ sampleRate: 96000, channels: 2 });
+
+    act(() => {
+      formatListener?.({ sampleRate: 192000, channels: 6, capacityFrames: 32768, epoch: 2 });
+    });
+    expect(observed[observed.length - 1]).toEqual({ sampleRate: 192000, channels: 6 });
+    expect(fbMock.audio.subscribeStream).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <SignalOutputMeter
+        isPlaying={false}
+        sampleRate={96000}
+        trackPath="C:\\Music\\Test.flac"
+        onPostDspFormatChange={onFormatChange}
+      />,
+    );
+    expect(observed[observed.length - 1]).toBeNull();
+
+    currentFormat = { sampleRate: 192000, channels: 6, capacityFrames: 32768, epoch: 2 };
+    rerender(
+      <SignalOutputMeter
+        isPlaying
+        sampleRate={96000}
+        trackPath="C:\\Music\\Test.flac"
+        onPostDspFormatChange={onFormatChange}
+      />,
+    );
+    expect(observed[observed.length - 1]).toEqual({ sampleRate: 192000, channels: 6 });
+    expect(fbMock.audio.subscribeStream).toHaveBeenCalledTimes(1);
+
+    unmount();
+    expect(observed[observed.length - 1]).toBeNull();
+    expect(mockStream.unsubscribe).toHaveBeenCalledTimes(1);
   });
 });

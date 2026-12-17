@@ -24,12 +24,19 @@ import type { OutputDeviceState } from '@/hooks/usePlayback';
 import {
   classifyOutputBackend,
   type OutputBackendKind,
+  type PostDspFormat,
   type SignalPathReport,
   type SignalVerdictKind,
   type StageIconKind,
 } from '@/services/signalPath';
 import { classifyOutputDeviceIcon } from '@/utils/outputDevices';
-import { formatBitrate, formatChannels, formatSampleRate, isDsdCodec } from '@/utils/format';
+import {
+  formatBitrate,
+  formatChannels,
+  formatSampleRate,
+  isDsdCodec,
+  isLosslessCodec,
+} from '@/utils/format';
 
 interface SignalPathTabProps {
   report: SignalPathReport | null;
@@ -41,10 +48,14 @@ interface SignalPathTabProps {
   refreshError?: string | null;
   mutating: boolean;
   pendingPureSteps: string[];
+  pendingUnsavedDspConfirm?: boolean;
   onPureBitPerfect: () => void;
+  onConfirmDspClear?: () => void;
+  onCancelDspClear?: () => void;
   onOpenEngineTab: () => void;
   onOpenOutputDevice?: () => void;
   onLockVolume: () => Promise<void>;
+  onPostDspFormatChange?: (fmt: PostDspFormat | null) => void;
 }
 
 function renderStageGlyph(
@@ -103,12 +114,16 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
     refreshError,
     mutating,
     pendingPureSteps,
+    pendingUnsavedDspConfirm,
     onPureBitPerfect,
+    onConfirmDspClear,
+    onCancelDspClear,
     onOpenEngineTab,
     onOpenOutputDevice,
     onLockVolume,
+    onPostDspFormatChange,
   }) => {
-    const verdict = report?.verdict ?? quickTone;
+    const verdict = report ? report.verdict : quickTone === 'bit-perfect' ? 'idle' : quickTone;
     const effectiveVolume = volumeState ?? playback;
     const sourceStage = report?.stages.find((s) => s.id === 'source');
     const outputStage = report?.stages.find((s) => s.id === 'output') ?? null;
@@ -118,11 +133,13 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
     const track = playback.track;
     const tech = playback.tech;
     const codec = (tech?.codec || track?.codec || '').toUpperCase();
+    const encoding = tech?.encoding;
     const sr = tech?.sampleRate || track?.sampleRate || 0;
     const bps = tech?.bitDepth || 0;
     const bitrate = tech?.bitrate || track?.bitrate || 0;
     const channels = tech?.channels || track?.channels || 0;
     const isDsd = isDsdCodec(codec);
+    const isLossless = Boolean(track && isLosslessCodec(codec, encoding));
 
     const backendKind = classifyOutputBackend(
       outputState.currentOutputModule,
@@ -130,7 +147,7 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
     );
     const drChip = report?.telemetryChips.find((c) => /^DR\d+$/i.test(c.label));
     const hasWarnChip = Boolean(report?.telemetryChips.some((c) => c.warn));
-    const nyquistKhz = sr > 0 ? `${(sr / 2000).toFixed(1)} kHz` : '';
+    const nyquistKhz = !isDsd && sr > 0 ? `${(sr / 2000).toFixed(1)} kHz` : '';
 
     const dacMetrics: Array<{ label: string; value: string; tone?: 'hires' | 'warn' }> = [];
     if (track) {
@@ -163,7 +180,9 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
       <div className="signal-pane">
         <div className="signal-hero">
           <div className={`signal-kicker is-${verdict} ${isHiResSource ? 'is-hires' : ''}`}>
-            <LosslessWaveGlyph className="signal-kicker-glyph" width={18} height={11} />
+            {isLossless && (
+              <LosslessWaveGlyph className="signal-kicker-glyph" width={18} height={11} />
+            )}
             <span>Signal Path</span>
           </div>
 
@@ -191,17 +210,47 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
           )}
 
           {report && pendingPureSteps.length > 0 && (
-            <button
-              type="button"
-              className="signal-pure-link"
-              disabled={mutating}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={onPureBitPerfect}
-            >
-              <ShieldCheck size={13} strokeWidth={2} />
-              <span>Restore Bit-Perfect</span>
-              <span className="signal-pure-hint">{pendingPureSteps.join(' · ')}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                className="signal-pure-link"
+                disabled={mutating}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={onPureBitPerfect}
+              >
+                <ShieldCheck size={13} strokeWidth={2} />
+                <span>Restore Bit-Perfect</span>
+                <span className="signal-pure-hint">{pendingPureSteps.join(' · ')}</span>
+              </button>
+              {pendingUnsavedDspConfirm && onConfirmDspClear && onCancelDspClear && (
+                <div className="engine-confirm-bar" role="alert">
+                  <p className="engine-confirm-text">
+                    Active DSP chain has no saved preset. Clearing it will discard custom DSP
+                    parameters and cannot be restored via SDK.
+                  </p>
+                  <div className="engine-confirm-actions">
+                    <button
+                      type="button"
+                      className="engine-confirm-btn is-danger"
+                      disabled={mutating}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={onConfirmDspClear}
+                    >
+                      Clear DSP &amp; Continue
+                    </button>
+                    <button
+                      type="button"
+                      className="engine-confirm-btn"
+                      disabled={mutating}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={onCancelDspClear}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </div>
 
@@ -337,8 +386,9 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
 
             <SignalOutputMeter
               isPlaying={playback.state === 'playing'}
-              sampleRate={sr || 44100}
+              sampleRate={sr}
               trackPath={track?.path}
+              onPostDspFormatChange={onPostDspFormatChange}
             />
           </div>
         )}

@@ -14,12 +14,14 @@ import {
 import type { OutputDeviceState } from '@/hooks/usePlayback';
 import { useDismissable } from '@/hooks/useDismissable';
 import { logDiag } from '@/services/diagLog';
+import { fetchHostRuntimeCapabilities } from '@/services/audioEngine';
 import { openPreferences } from '@/services/fbActions';
 import { classifyOutputBackend, isExclusiveBackend } from '@/services/signalPath';
 import {
   formatOutputTelemetry,
   groupOutputDevices,
   type OutputDeviceIconKind,
+  type OutputDeviceLookupContext,
 } from '@/utils/outputDevices';
 
 interface OutputDevicePopoverProps {
@@ -60,6 +62,9 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
     const [internalOpen, setInternalOpen] = useState(false);
     const [switchingOutput, setSwitchingOutput] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
+    const [outputLookup, setOutputLookup] = useState<OutputDeviceLookupContext | undefined>(
+      undefined,
+    );
     const popoverRef = useRef<HTMLDivElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
     const mountedRef = useRef(true);
@@ -85,31 +90,48 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
     );
     const isExclusiveOut = isExclusiveBackend(activeBackend);
 
-    const groups = useMemo(() => groupOutputDevices(outputState.devices), [outputState.devices]);
+    const groups = useMemo(
+      () => groupOutputDevices(outputState.devices, outputLookup),
+      [outputState.devices, outputLookup],
+    );
 
     const telemetry = useMemo(() => formatOutputTelemetry(outputState), [outputState]);
+
+    const loadOutputLookup = useCallback(async (forceRefresh = false) => {
+      try {
+        const caps = await fetchHostRuntimeCapabilities(forceRefresh);
+        if (!mountedRef.current || !caps.available) return;
+        setOutputLookup({
+          outputEntries: caps.outputEntries,
+          outputDevices: caps.outputDevices,
+        });
+      } catch (err) {
+        logDiag('audio-console', 'Failed to read output module lookup capabilities', err);
+      }
+    }, []);
 
     const triggerRefresh = useCallback(async () => {
       if (refreshing) return;
       setRefreshing(true);
       try {
-        await refreshOutputDevices();
+        await Promise.all([refreshOutputDevices(), loadOutputLookup(true)]);
       } catch (err) {
         logDiag('audio-console', 'Failed to refresh audio output devices', err);
         onToast?.('Failed to refresh audio output devices');
       } finally {
         if (mountedRef.current) setRefreshing(false);
       }
-    }, [onToast, refreshing, refreshOutputDevices]);
+    }, [loadOutputLookup, onToast, refreshing, refreshOutputDevices]);
 
-    // Fetch devices once when opened; close on outside click or Escape
+    // Fetch devices and host output module entries once when opened; close on outside click or Escape
     useEffect(() => {
       if (open) {
+        void loadOutputLookup(false);
         void refreshOutputDevices().catch((err) => {
           logDiag('audio-console', 'Failed to refresh audio output devices', err);
         });
       }
-    }, [open, refreshOutputDevices]);
+    }, [loadOutputLookup, open, refreshOutputDevices]);
 
     useDismissable(open, popoverRef, () => setOpen(false));
 

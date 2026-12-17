@@ -65,15 +65,6 @@ export interface HostRuntimeCapabilities {
   failedDomains: HostRuntimeDomain[];
 }
 
-/** @deprecated Scheduled for removal in Block 10.2; use HostRuntimeCapabilities instead. */
-export interface AudiophileComponentStatus {
-  id: string;
-  label: string;
-  role: string;
-  installed: boolean;
-  version?: string;
-}
-
 export interface AudioEngineSnapshot {
   rgSourceMode: RgSourceMode;
   rgProcessingMode: RgProcessingMode;
@@ -132,6 +123,7 @@ export function subscribeAudioConsoleEvents(onExternalChange: () => void): () =>
   const unsubs = [
     fb.on('audio:dspPresetChanged', onExternalChange),
     fb.on('audio:replaygainModeChanged', onExternalChange),
+    fb.on('audio:outputDeviceChanged', onExternalChange),
   ];
   return () => {
     for (const u of unsubs) u();
@@ -563,94 +555,4 @@ export async function fetchHostRuntimeCapabilities(
   }
 
   return capabilities;
-}
-
-const AUDIOPHILE_COMPONENT_SPECS: Array<{
-  id: string;
-  label: string;
-  role: string;
-  pattern: RegExp;
-}> = [
-  { id: 'asio', label: 'ASIO Output', role: 'Native DAC / DoP', pattern: /foo_out_asio|\basio\b/i },
-  {
-    id: 'sacd',
-    label: 'SACD / DSD',
-    role: 'DSF · DFF · ISO',
-    pattern: /foo_input_sacd|foo_dsd|super audio cd/i,
-  },
-  {
-    id: 'sox',
-    label: 'SoX Resampler',
-    role: 'High-precision SRC',
-    pattern: /foo_dsp_resampler|sox resampler/i,
-  },
-  {
-    id: 'convolver',
-    label: 'FIR Convolver',
-    role: 'AutoEQ / Room EQ',
-    pattern: /foo_convolve|convolver/i,
-  },
-  {
-    id: 'eq',
-    label: 'Parametric / Graphic EQ',
-    role: 'Headphone tuning',
-    pattern: /foo_dsp_xgeq|mathaudio|foo_dsp_eq|equalizer/i,
-  },
-  {
-    id: 'playcount',
-    label: 'Playback Stats',
-    role: 'Ratings & playcount',
-    pattern: /foo_playcount|foo_enhanced_playcount|playback statistics/i,
-  },
-];
-
-let cachedComponents: AudiophileComponentStatus[] | null = null;
-
-/** @deprecated Scheduled for removal in Block 10.2; use clearHostRuntimeCapabilitiesCache instead. */
-export function clearAudiophileComponentsCache(): void {
-  cachedComponents = null;
-}
-
-/** @deprecated Scheduled for removal in Block 10.2; use fetchHostRuntimeCapabilities instead. */
-export async function fetchAudiophileComponents(): Promise<AudiophileComponentStatus[]> {
-  if (cachedComponents) return cachedComponents;
-  if (!fb.isAvailable()) {
-    return AUDIOPHILE_COMPONENT_SPECS.map((s) => ({
-      id: s.id,
-      label: s.label,
-      role: s.role,
-      installed: false,
-    }));
-  }
-
-  let res: Awaited<ReturnType<typeof fb.config.getComponents>>;
-  try {
-    res = await fb.config.getComponents();
-  } catch (err) {
-    logDiag('audio-console', 'Failed to query installed foobar2000 components', err);
-    throw err;
-  }
-
-  if (!res.success || !Array.isArray(res.components)) {
-    const err = new Error('Failed to load installed foobar2000 components');
-    logDiag('audio-console', 'Host returned unsuccessful components response', err);
-    throw err;
-  }
-
-  const list = res.components;
-  const results = AUDIOPHILE_COMPONENT_SPECS.map((spec) => {
-    const hit = list.find((c) => {
-      const hay = `${c.filename || c.fileName || ''} ${c.name || ''}`;
-      return spec.pattern.test(hay);
-    });
-    return {
-      id: spec.id,
-      label: spec.label,
-      role: spec.role,
-      installed: Boolean(hit),
-      version: hit?.version,
-    };
-  });
-  cachedComponents = results;
-  return results;
 }

@@ -21,7 +21,8 @@ vi.mock('@/components/SpectrumAnalyzer', () => ({
 
 import { AudioConsole, type AudioConsoleTab } from '@/components/AudioConsole';
 import { OutputDevicePopover } from '@/components/OutputDevicePopover';
-import { clearAudiophileComponentsCache } from '@/services/audioEngine';
+import { SignalPathPopover } from '@/components/SignalPathPopover';
+import { clearHostRuntimeCapabilitiesCache } from '@/services/audioEngine';
 import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
 import { resetVolumeState, syncVolumeState } from '@/services/volumeStore';
 
@@ -29,11 +30,13 @@ describe('AudioConsole', () => {
   beforeEach(() => {
     resetMockFbSdk(fbMock);
     resetVolumeState();
-    clearAudiophileComponentsCache();
+    clearHostRuntimeCapabilitiesCache();
     clearDiagLog();
     fbMock.isAvailable.mockReturnValue(true);
     fbMock.config.getOutputConfig.mockResolvedValue({
       success: true,
+      outputId: '{wasapi-excl}',
+      deviceId: '{dac-1}',
       outputName: 'WASAPI (exclusive)',
       deviceName: 'Topping E30 II',
       bitDepth: 24,
@@ -47,12 +50,68 @@ describe('AudioConsole', () => {
     vi.restoreAllMocks();
   });
 
-  it('fetches host snapshot exactly once when opening Engine tab even after components load', async () => {
-    fbMock.config.getComponents.mockResolvedValue({
+  it('shows Host Runtime & Capabilities (version, architecture, output capabilities, input formats, installed components) without Audiophile Components checklist', async () => {
+    const user = userEvent.setup();
+    fbMock.config.getVersionInfo.mockResolvedValue({
       success: true,
+      version: '2.24.3',
+      foobar2000: 'foobar2000 v2.24.3',
+      versionFull: 'foobar2000 v2.24.3 x64',
+      is64bit: true,
+      isPortable: true,
+      plugin: { name: 'foo_ui_webview2', version: '1.4.2' },
+    });
+    fbMock.output.getEntries.mockResolvedValue({
+      success: true,
+      count: 1,
+      entries: [
+        {
+          guid: '{wasapi-excl}',
+          name: 'WASAPI (exclusive)',
+          needsBitdepthConfig: true,
+          needsDitherConfig: true,
+          supportsMultipleStreams: false,
+          isHighLatency: false,
+          isLowLatency: true,
+        },
+      ],
+    });
+    fbMock.output.getDevices.mockResolvedValue({
+      success: true,
+      count: 1,
+      devices: [
+        {
+          guid: '{dac-1}',
+          name: 'Topping E30 II',
+          entry: 'WASAPI (exclusive)',
+          entryGuid: '{wasapi-excl}',
+        },
+      ],
+    });
+    fbMock.discovery.getComponents.mockResolvedValue({
+      success: true,
+      count: 2,
       components: [
-        { name: 'ASIO Output', fileName: 'foo_out_asio.dll', version: '2.2.4' },
-        { name: 'Super Audio CD Decoder', fileName: 'foo_input_sacd.dll', version: '1.5.11' },
+        {
+          name: 'ASIO Output',
+          filename: 'foo_out_asio.dll',
+          version: '2.2.4',
+          about: 'Native ASIO driver output',
+        },
+        {
+          name: 'Super Audio CD Decoder',
+          filename: 'foo_input_sacd.dll',
+          version: '1.5.11',
+          about: 'SACD ISO/DSF/DFF input',
+        },
+      ],
+    });
+    fbMock.discovery.getInputFormats.mockResolvedValue({
+      success: true,
+      count: 2,
+      fileTypes: [
+        { name: 'FLAC', mask: '*.FLAC', index: 0 },
+        { name: 'DSF', mask: '*.DSF', index: 1 },
       ],
     });
 
@@ -69,8 +128,22 @@ describe('AudioConsole', () => {
       />,
     );
 
-    expect(await screen.findByText(/Audiophile Components/i)).toBeInTheDocument();
-    expect(fbMock.config.getComponents).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText(/Host Runtime & Capabilities/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Audiophile Components/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Ready/i)).not.toBeInTheDocument();
+    expect(screen.getByText('foobar2000 v2.24.3')).toBeInTheDocument();
+    expect(screen.getByText('64-bit')).toBeInTheDocument();
+    expect(screen.getByText('Portable')).toBeInTheDocument();
+    expect(screen.getByText('Low Latency')).toBeInTheDocument();
+    expect(screen.getByText('Bit-Depth Control')).toBeInTheDocument();
+    expect(screen.getByText('Dither Control')).toBeInTheDocument();
+    expect(screen.getByText('2 input formats')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Installed Components/i }));
+    expect(screen.getByText('ASIO Output')).toBeInTheDocument();
+    expect(screen.getByText('foo_out_asio.dll')).toBeInTheDocument();
+    expect(screen.getByText('Native ASIO driver output')).toBeInTheDocument();
+    expect(fbMock.discovery.getComponents).toHaveBeenCalledTimes(1);
     expect(fbMock.config.getOutputConfig).toHaveBeenCalledTimes(1);
     expect(fbMock.dsp.getChain).toHaveBeenCalledTimes(1);
   });
@@ -203,22 +276,71 @@ describe('AudioConsole', () => {
     expect(onLockBitPerfectVolume).toHaveBeenCalled();
   });
 
-  it('bypasses and restores DSP chain while preserving bypassSnapshot across refreshes', async () => {
+  it('allows safe A/B toggle by preset name for saved DSP presets, and demands confirmation without fake Restore on unsaved DSP chains', async () => {
     const user = userEvent.setup();
     const onToast = vi.fn();
     let activeDsps = [{ index: 0, guid: '{sox-guid}', name: 'Resampler (SoX)' }];
+    let activePreset = 'Studio Reference';
+    let activePresetIndex = 0;
 
     fbMock.dsp.getChain.mockImplementation(async () => ({
       success: true,
-      activePreset: '',
-      activePresetIndex: -1,
+      activePreset,
+      activePresetIndex,
       dsps: activeDsps,
     }));
     fbMock.dsp.setChain.mockImplementation(async (entries) => {
-      activeDsps =
-        entries.length > 0 ? [{ index: 0, guid: entries[0].guid, name: 'Resampler (SoX)' }] : [];
+      if (entries.length === 0) {
+        activeDsps = [];
+        activePreset = '';
+        activePresetIndex = -1;
+      }
       return { success: true };
     });
+    fbMock.dsp.applyPreset.mockImplementation(async (nameOrIdx) => {
+      if (nameOrIdx === 'Studio Reference') {
+        activeDsps = [{ index: 0, guid: '{sox-guid}', name: 'Resampler (SoX)' }];
+        activePreset = 'Studio Reference';
+        activePresetIndex = 0;
+      }
+      return { success: true };
+    });
+
+    const { unmount } = render(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="engine"
+        onTabChange={vi.fn()}
+        playback={makePlayback()}
+        outputState={makeOutput()}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+        onToast={onToast}
+      />,
+    );
+
+    // 1) Saved preset: Bypass clears chain, Restore calls applyPreset by name (NEVER setChain(guids))
+    await user.click(await screen.findByRole('button', { name: 'Bypass' }));
+    await waitFor(() => {
+      expect(onToast).toHaveBeenCalledWith('DSP chain bypassed');
+    });
+    expect(fbMock.dsp.setChain).toHaveBeenCalledWith([]);
+
+    await user.click(await screen.findByRole('button', { name: 'Restore' }));
+    await waitFor(() => {
+      expect(onToast).toHaveBeenCalledWith('DSP restored (Studio Reference)');
+    });
+    expect(fbMock.dsp.applyPreset).toHaveBeenCalledWith('Studio Reference');
+    expect(fbMock.dsp.setChain).toHaveBeenCalledTimes(1);
+    unmount();
+
+    // 2) Unsaved DSP chain (activePresetIndex === -1): requires explicit confirmation & offers NO fake Restore
+    fbMock.dsp.setChain.mockClear();
+    onToast.mockClear();
+    activeDsps = [{ index: 0, guid: '{eq-guid}', name: 'Parametric EQ' }];
+    activePreset = '';
+    activePresetIndex = -1;
 
     render(
       <AudioConsole
@@ -234,21 +356,24 @@ describe('AudioConsole', () => {
       />,
     );
 
-    const bypassBtn = await screen.findByRole('button', { name: 'Bypass' });
-    await user.click(bypassBtn);
+    await user.click(await screen.findByRole('button', { name: 'Bypass' }));
+    // Must NOT have cleared chain yet
+    expect(fbMock.dsp.setChain).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(/no saved preset/i);
 
+    // Cancel aborts safely
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(fbMock.dsp.setChain).not.toHaveBeenCalled();
+
+    // Confirm clears chain and NEVER shows a fake Restore button
+    await user.click(screen.getByRole('button', { name: 'Bypass' }));
+    await user.click(screen.getByRole('button', { name: 'Clear DSP Chain' }));
     await waitFor(() => {
-      expect(onToast).toHaveBeenCalledWith('DSP chain bypassed');
+      expect(onToast).toHaveBeenCalledWith('DSP chain cleared');
     });
     expect(fbMock.dsp.setChain).toHaveBeenCalledWith([]);
-
-    const restoreBtn = await screen.findByRole('button', { name: 'Restore' });
-    await user.click(restoreBtn);
-
-    await waitFor(() => {
-      expect(onToast).toHaveBeenCalledWith('DSP restored (1 DSP)');
-    });
-    expect(fbMock.dsp.setChain).toHaveBeenCalledWith([{ guid: '{sox-guid}' }]);
+    expect(screen.queryByRole('button', { name: 'Restore' })).not.toBeInTheDocument();
   });
 
   it('refreshes on host DSP/ReplayGain events and cleans up listeners when closed or unmounted', async () => {
@@ -271,12 +396,20 @@ describe('AudioConsole', () => {
     });
     expect(fbMock.listenerCount('audio:dspPresetChanged')).toBe(1);
     expect(fbMock.listenerCount('audio:replaygainModeChanged')).toBe(1);
+    expect(fbMock.listenerCount('audio:outputDeviceChanged')).toBe(1);
 
     act(() => {
       fbMock.emit('audio:dspPresetChanged');
     });
     await waitFor(() => {
       expect(fbMock.dsp.getChain).toHaveBeenCalledTimes(2);
+    });
+
+    act(() => {
+      fbMock.emit('audio:outputDeviceChanged');
+    });
+    await waitFor(() => {
+      expect(fbMock.dsp.getChain).toHaveBeenCalledTimes(3);
     });
 
     rerender(
@@ -409,6 +542,7 @@ describe('AudioConsole', () => {
         onTabChange={vi.fn()}
         playback={makePlayback()}
         outputState={makeOutput()}
+        albumTrackPaths={['C:\\Music\\Test\\01 Track.flac', 'C:\\Music\\Test\\02 Track.flac']}
         onClose={vi.fn()}
         onLockBitPerfectVolume={vi.fn(async () => true)}
         onSetOutputBufferMs={onSetOutputBufferMs}
@@ -419,7 +553,7 @@ describe('AudioConsole', () => {
 
     await screen.findByText('Parametric EQ');
 
-    // ReplayGain source + processing + preamp + scan
+    // ReplayGain source + processing + preamp + scan track + scan album + clear RG
     await user.click(screen.getByRole('radio', { name: 'Track' }));
     await waitFor(() => {
       expect(fbMock.replaygain.setMode).toHaveBeenCalledWith('track', 'gain_and_peak');
@@ -437,7 +571,22 @@ describe('AudioConsole', () => {
 
     await user.click(screen.getByRole('button', { name: 'Scan' }));
     await waitFor(() => {
-      expect(fbMock.replaygain.scan).toHaveBeenCalledTimes(1);
+      expect(fbMock.replaygain.scan).toHaveBeenCalledWith(['C:\\Music\\Test\\01 Track.flac'], {
+        mode: 'track',
+      });
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Scan Album' }));
+    await waitFor(() => {
+      expect(fbMock.replaygain.scan).toHaveBeenCalledWith(
+        ['C:\\Music\\Test\\01 Track.flac', 'C:\\Music\\Test\\02 Track.flac'],
+        { mode: 'album' },
+      );
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Clear RG' }));
+    await waitFor(() => {
+      expect(fbMock.replaygain.clear).toHaveBeenCalledWith(['C:\\Music\\Test\\01 Track.flac']);
     });
 
     // Move DSP, remove DSP, open Add DSP & add Convolver, apply Preset
@@ -466,10 +615,10 @@ describe('AudioConsole', () => {
       expect(fbMock.dsp.applyPreset).toHaveBeenCalledWith(0);
     });
 
-    // Output buffer preset & Playback Order selection
-    await user.click(screen.getByRole('radio', { name: '500' }));
+    // Output buffer 2000 ms preset & Playback Order selection
+    await user.click(screen.getByRole('radio', { name: '2000' }));
     await waitFor(() => {
-      expect(onSetOutputBufferMs).toHaveBeenCalledWith(500);
+      expect(onSetOutputBufferMs).toHaveBeenCalledWith(2000);
     });
 
     await user.click(screen.getByRole('button', { name: /Playback Order/i }));
@@ -597,8 +746,8 @@ describe('AudioConsole', () => {
     let resolveClear!: (val: { success: boolean }) => void;
     fbMock.dsp.getChain.mockResolvedValue({
       success: true,
-      activePreset: '',
-      activePresetIndex: -1,
+      activePreset: 'SoX 192k',
+      activePresetIndex: 0,
       dsps: [{ index: 0, guid: '{sox}', name: 'Resampler (SoX)' }],
     });
     fbMock.dsp.setChain.mockImplementationOnce(
@@ -751,12 +900,32 @@ describe('AudioConsole', () => {
     expect(screen.getByText('-2.50 dB')).toBeInTheDocument();
   });
 
-  it('surfaces honest errors for dsp.getChain, getComponents retry, setReplayGainPreamp, and moveDspInChain', async () => {
+  it('surfaces honest errors for dsp.getChain, HostRuntimeCapabilities retry, setReplayGainPreamp, and moveDspInChain', async () => {
     const user = userEvent.setup();
     const onToast = vi.fn();
 
     // 1) dsp.getChain failure must NEVER declare Bit-Perfect
     fbMock.dsp.getChain.mockRejectedValueOnce(new Error('DSP host error'));
+    fbMock.discovery.getComponents
+      .mockResolvedValueOnce({ success: false })
+      .mockResolvedValueOnce({ success: false })
+      .mockResolvedValue({
+        success: true,
+        count: 1,
+        components: [
+          { name: 'ASIO Output', filename: 'foo_out_asio.dll', version: '2.2.4', about: 'ASIO' },
+        ],
+      });
+    fbMock.config.getVersionInfo.mockResolvedValue({
+      success: true,
+      version: '2.24.3',
+      foobar2000: 'foobar2000 v2.24.3',
+      versionFull: 'foobar2000 v2.24.3',
+      is64bit: false,
+      isPortable: false,
+      plugin: { name: 'foo_ui_webview2', version: '1.4.2' },
+    });
+
     const { rerender } = render(
       <AudioConsole
         isOpen
@@ -774,11 +943,7 @@ describe('AudioConsole', () => {
     expect(await screen.findByText('Telemetry Incomplete')).toBeInTheDocument();
     expect(screen.queryByText('Bit-Perfect')).not.toBeInTheDocument();
 
-    // 2) Switch to Engine with getComponents failing first, then succeeding on retry
-    fbMock.config.getComponents.mockResolvedValueOnce({ success: false }).mockResolvedValueOnce({
-      success: true,
-      components: [{ name: 'ASIO Output', fileName: 'foo_out_asio.dll', version: '2.2.4' }],
-    });
+    // 2) Switch to Engine after initial components failure -> Refresh retries capabilities and loads Installed Components
     fbMock.dsp.getChain.mockResolvedValue({
       success: true,
       activePreset: '',
@@ -811,13 +976,15 @@ describe('AudioConsole', () => {
     );
 
     await screen.findByText('Parametric EQ');
-    expect(fbMock.config.getComponents).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText(/Audiophile Components/i)).not.toBeInTheDocument();
+    expect(screen.getByText('32-bit')).toBeInTheDocument();
+    expect(screen.getByText('Standard')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Installed Components/i })).not.toBeInTheDocument();
 
-    // Clicking Refresh retries getComponents because failed load did not lock componentsLoadedRef
+    // Clicking Refresh retries host capabilities because failed domain prevented caching
     await user.click(screen.getByRole('button', { name: 'Refresh live state' }));
-    expect(await screen.findByText(/Audiophile Components/i)).toBeInTheDocument();
-    expect(fbMock.config.getComponents).toHaveBeenCalledTimes(2);
+    expect(
+      await screen.findByRole('button', { name: /Installed Components/i }),
+    ).toBeInTheDocument();
 
     // 3) Failing preamp step emits honest error toast
     fbMock.replaygain.setPreamp.mockResolvedValueOnce({ success: false });
@@ -916,5 +1083,247 @@ describe('AudioConsole', () => {
     expect(
       screen.queryByText('Start playing a track to inspect Signal Path'),
     ).not.toBeInTheDocument();
+  });
+
+  it('omits LosslessWaveGlyph on lossy tracks and omits Nyquist on DSD tracks in SignalPathTab', async () => {
+    const mp3Playback = makePlayback({
+      track: makeTrack({ codec: 'MP3', sampleRate: 44100, bitrate: 320 }),
+      tech: {
+        codec: 'MP3',
+        bitDepth: null,
+        sampleRate: 44100,
+        bitrate: 320,
+        channels: 2,
+        encoding: 'lossy',
+        profile: 'CBR',
+      },
+    });
+
+    const { container, rerender } = render(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="signal"
+        onTabChange={vi.fn()}
+        playback={mp3Playback}
+        outputState={makeOutput()}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+      />,
+    );
+
+    expect(await screen.findByText('Lossy Source')).toBeInTheDocument();
+    expect(container.querySelector('.signal-kicker-glyph')).toBeNull();
+
+    // Switch to DSD track -> LosslessWaveGlyph renders, but Nyquist MUST NOT be calculated/shown
+    const dsdPlayback = makePlayback({
+      track: makeTrack({ codec: 'DSD', sampleRate: 2_822_400, bitrate: 5644 }),
+      tech: {
+        codec: 'DSD',
+        bitDepth: 1,
+        sampleRate: 2_822_400,
+        bitrate: 5644,
+        channels: 2,
+        encoding: 'lossless',
+        profile: '',
+      },
+    });
+
+    rerender(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="signal"
+        onTabChange={vi.fn()}
+        playback={dsdPlayback}
+        outputState={makeOutput()}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+      />,
+    );
+
+    expect(await screen.findByText('Bit-Perfect')).toBeInTheDocument();
+    expect(container.querySelector('.signal-kicker-glyph')).not.toBeNull();
+    expect(screen.queryByText('Nyquist')).not.toBeInTheDocument();
+  });
+
+  it('never renders LosslessWaveGlyph on lossy tracks and never shows is-bit-perfect without verified DSP + RG + Output snapshot in SignalPathPopover', async () => {
+    // 1) Lossy WavPack track -> NO LosslessWaveGlyph and zero unnecessary host verification IPC
+    const lossyWv = makePlayback({
+      track: makeTrack({
+        path: 'C:\\Music\\Test\\01 Lossy.wv',
+        codec: 'WavPack',
+        sampleRate: 44100,
+        bitrate: 320,
+      }),
+      tech: {
+        codec: 'WavPack',
+        bitDepth: null,
+        sampleRate: 44100,
+        bitrate: 320,
+        channels: 2,
+        encoding: 'lossy',
+        profile: '',
+      },
+    });
+    const { container, rerender } = render(
+      <SignalPathPopover
+        variant="now-playing"
+        playback={lossyWv}
+        outputState={makeOutput()}
+        pillLabel="WAVPACK"
+        pillMeta="44.1 kHz"
+        isOpen={false}
+        onToggle={vi.fn()}
+      />,
+    );
+    expect(container.querySelector('.np-lossless-glyph')).toBeNull();
+
+    // 2) Lossless FLAC while DSP check is still pending -> MUST NOT show is-bit-perfect
+    const pendingDsp = createDeferred<{
+      success: true;
+      dsps: Array<{ index: number; guid: string; name: string }>;
+      activePreset: string;
+      activePresetIndex: number;
+    }>();
+    fbMock.dsp.getChain.mockImplementationOnce(() => pendingDsp.promise);
+
+    const flacPlayback = makePlayback();
+    rerender(
+      <SignalPathPopover
+        variant="now-playing"
+        playback={flacPlayback}
+        outputState={makeOutput()}
+        pillLabel="Hi-Res Lossless"
+        pillMeta="24-bit/96 kHz"
+        isOpen={false}
+        onToggle={vi.fn()}
+      />,
+    );
+
+    const glyphBefore = container.querySelector('.np-lossless-glyph');
+    expect(glyphBefore).not.toBeNull();
+    expect(glyphBefore?.classList.contains('is-bit-perfect')).toBe(false);
+    expect(glyphBefore?.classList.contains('is-neutral')).toBe(true);
+
+    // 3) Once verified snapshot resolves clean -> is-bit-perfect activates
+    await act(async () => {
+      pendingDsp.resolve({ success: true, dsps: [], activePreset: '', activePresetIndex: -1 });
+    });
+    await waitFor(() => {
+      expect(
+        container.querySelector('.np-lossless-glyph')?.classList.contains('is-bit-perfect'),
+      ).toBe(true);
+    });
+
+    // 4) External audio:dspPresetChanged invalidates immediately and refreshes to enhanced when DSP becomes active
+    fbMock.dsp.getChain.mockResolvedValueOnce({
+      success: true,
+      dsps: [{ index: 0, guid: '{eq}', name: 'Parametric EQ' }],
+      activePreset: 'EQ',
+      activePresetIndex: 0,
+    });
+    act(() => {
+      fbMock.emit('audio:dspPresetChanged');
+    });
+    await waitFor(() => {
+      expect(container.querySelector('.np-lossless-glyph')?.classList.contains('is-enhanced')).toBe(
+        true,
+      );
+      expect(
+        container.querySelector('.np-lossless-glyph')?.classList.contains('is-bit-perfect'),
+      ).toBe(false);
+    });
+
+    // 5) Subscribes to audio:outputDeviceChanged and audio:replaygainModeChanged as well
+    expect(fbMock.listenerCount('audio:dspPresetChanged')).toBe(1);
+    expect(fbMock.listenerCount('audio:replaygainModeChanged')).toBe(1);
+    expect(fbMock.listenerCount('audio:outputDeviceChanged')).toBe(1);
+  });
+
+  it('passes OutputDeviceLookupContext from fetchHostRuntimeCapabilities into OutputDevicePopover classification', async () => {
+    const user = userEvent.setup();
+    fbMock.output.getEntries.mockResolvedValue({
+      success: true,
+      count: 1,
+      entries: [
+        {
+          guid: '{wasapi-excl-guid}',
+          name: 'WASAPI (exclusive)',
+          needsBitdepthConfig: true,
+          needsDitherConfig: true,
+          supportsMultipleStreams: false,
+          isHighLatency: false,
+          isLowLatency: true,
+        },
+      ],
+    });
+    fbMock.output.getDevices.mockResolvedValue({
+      success: true,
+      count: 1,
+      devices: [
+        {
+          guid: '{dac-guid}',
+          name: 'Chord Qutest DAC',
+          entry: 'WASAPI (exclusive)',
+          entryGuid: '{wasapi-excl-guid}',
+        },
+      ],
+    });
+
+    const output = makeOutput({
+      devices: [
+        {
+          id: '{wasapi-excl-guid}:{dac-guid}',
+          outputId: '{wasapi-excl-guid}',
+          deviceId: '{dac-guid}',
+          // Deliberately lacks "[exclusive]" tag in string — must classify as Direct via OutputDeviceLookupContext
+          name: 'Chord Qutest DAC',
+          isCurrent: true,
+        },
+      ],
+    });
+
+    render(
+      <OutputDevicePopover
+        variant="bar"
+        outputState={output}
+        refreshOutputDevices={vi.fn(async () => {})}
+        selectOutputDevice={vi.fn(async () => true)}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
+    expect(await screen.findByText('Direct · Bit-Perfect')).toBeInTheDocument();
+    expect(screen.getByText('Exclusive')).toBeInTheDocument();
+  });
+
+  it('shows Unavailable instead of fabricating 1000 ms when output buffer length is 0', async () => {
+    fbMock.config.getOutputConfig.mockResolvedValue({
+      success: true,
+      outputName: 'WASAPI (exclusive)',
+      deviceName: 'Topping E30 II',
+      bitDepth: 24,
+      bufferLength: 0,
+      useDither: false,
+      useFades: false,
+    });
+
+    render(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="engine"
+        onTabChange={vi.fn()}
+        playback={makePlayback()}
+        outputState={makeOutput({ bufferLength: 0 })}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+        onSetOutputBufferMs={vi.fn(async () => true)}
+      />,
+    );
+
+    expect(await screen.findByText('Unavailable')).toBeInTheDocument();
+    expect(screen.queryByText('1000 ms')).not.toBeInTheDocument();
   });
 });

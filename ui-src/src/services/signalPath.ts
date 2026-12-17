@@ -1,11 +1,13 @@
 import fb from 'foo-webview-sdk';
 import type { ReplayGainTrackInfo } from 'foo-webview-sdk';
-import type { PlaybackSnapshot, Track, VolumeSnapshot } from '@/types/models';
+import type { HostOutputEntry, PlaybackSnapshot, Track, VolumeSnapshot } from '@/types/models';
 import { isUnityVolume } from '@/services/volumeStore';
 import type { OutputDeviceState } from '@/hooks/usePlayback';
 import {
+  fetchHostRuntimeCapabilities,
   INITIAL_AUDIO_ENGINE,
   type AudioEngineSnapshot,
+  type HostVersionInfo,
   type RgProcessingMode,
   type RgSourceMode,
 } from '@/services/audioEngine';
@@ -77,6 +79,30 @@ export function isExclusiveBackend(kind: OutputBackendKind): boolean {
   return kind !== 'shared';
 }
 
+export interface PostDspFormat {
+  sampleRate: number;
+  channels: number;
+}
+
+export function findMatchingOutputEntry(
+  outputId?: string | null,
+  outputModuleName?: string | null,
+  outputEntries?: readonly HostOutputEntry[],
+): HostOutputEntry | null {
+  if (!outputEntries || outputEntries.length === 0) return null;
+  const normId = (outputId || '').trim().toLowerCase();
+  if (normId) {
+    const byId = outputEntries.find((e) => e.guid.trim().toLowerCase() === normId);
+    if (byId) return byId;
+  }
+  const normName = (outputModuleName || '').trim().toLowerCase();
+  if (normName) {
+    const byName = outputEntries.find((e) => e.name.trim().toLowerCase() === normName);
+    if (byName) return byName;
+  }
+  return null;
+}
+
 /**
  * Lightweight synchronous verdict approximation used by pills/kickers before the full
  * async host DSP/ReplayGain snapshot resolves.
@@ -90,8 +116,9 @@ export function deriveQuickSignalVerdict(
   if (!track) return 'idle';
 
   const codec = (playback.tech?.codec || track.codec || 'AUDIO').toUpperCase();
+  const encoding = playback.tech?.encoding;
   const isDsd = isDsdCodec(codec);
-  if (!isLosslessCodec(codec)) return 'lossy';
+  if (!isLosslessCodec(codec, encoding)) return 'lossy';
 
   const backend = classifyOutputBackend(
     outputState.currentOutputModule,
@@ -104,18 +131,9 @@ export function deriveQuickSignalVerdict(
     return 'bit-truncated';
   }
 
-  const sampleRate = playback.tech?.sampleRate || track.sampleRate || 0;
-  const canCarryDop =
-    backend !== 'wasapi-exclusive' || outputState.bitDepth === 0 || outputState.bitDepth >= 24;
-  const isNativeDsdQuick = isDsd && sampleRate >= 2_000_000 && canCarryDop;
-  if (isDsd && !isNativeDsdQuick) {
-    return 'enhanced';
-  }
-
   const vol = volumeState ?? playback;
   const isUnity = isUnityVolume(vol);
-  const effectiveDither = outputState.useDither && !isNativeDsdQuick;
-  return isUnity && !outputState.useFades && !effectiveDither ? 'bit-perfect' : 'enhanced';
+  return isUnity && !outputState.useFades && !outputState.useDither ? 'bit-perfect' : 'enhanced';
 }
 
 export function formatBackendLabel(kind: OutputBackendKind): string {
@@ -164,6 +182,7 @@ export interface SignalPathReport {
 }
 
 export interface SignalPathHostData {
+  outputId?: string;
   outputBitDepth?: number;
   bufferLength?: number;
   useDither?: boolean;
@@ -179,6 +198,9 @@ export interface SignalPathHostData {
   rgTrackInfo: ReplayGainTrackInfo | null;
   dynamicRange: string;
   failedDomains?: string[];
+  versionInfo?: HostVersionInfo | null;
+  outputEntries?: HostOutputEntry[];
+  postDspFormat?: PostDspFormat | null;
 }
 
 export const EMPTY_SIGNAL_HOST_DATA: SignalPathHostData = {
@@ -261,6 +283,8 @@ export async function fetchAudioConsoleSnapshot(
 
   if (outCfgRes.status === 'fulfilled' && outCfgRes.value.success) {
     const cfg = outCfgRes.value;
+    hostData.outputId =
+      cfg.outputId || outputState.devices.find((d) => d.isCurrent)?.outputId || '';
     hostData.outputBitDepth = cfg.bitDepth || 0;
     hostData.bufferLength = cfg.bufferLength || 0;
     hostData.useDither = Boolean(cfg.useDither);
@@ -386,6 +410,7 @@ export function buildSignalPathReport(
   outputState: OutputDeviceState,
   hostData: SignalPathHostData = EMPTY_SIGNAL_HOST_DATA,
   volumeState?: VolumeSnapshot,
+  postDspFormat?: PostDspFormat | null,
 ): SignalPathReport {
   const track = playback.track;
   if (!track) {
@@ -400,14 +425,17 @@ export function buildSignalPathReport(
 
   const tech = playback.tech;
   const codec = (tech?.codec || track.codec || 'AUDIO').toUpperCase();
+  const encoding = tech?.encoding;
   const sampleRate = tech?.sampleRate || track.sampleRate || 0;
   const bitrate = tech?.bitrate || track.bitrate || 0;
   const bitDepth = tech?.bitDepth || null;
-  const channels = tech?.channels || track.channels || 2;
-  const isLossless = isLosslessCodec(codec);
+  const channels = tech?.channels || track.channels || 0;
+  const isLossless = isLosslessCodec(codec, encoding);
   const isDsd = isDsdCodec(codec);
   const isHiRes = (isLossless && sampleRate > 48000) || isDsd;
 
+  const outputId =
+    hostData.outputId || outputState.devices.find((d) => d.isCurrent)?.outputId || '';
   const outputBitDepth = hostData.outputBitDepth ?? outputState.bitDepth ?? 0;
   const bufferLength = hostData.bufferLength ?? outputState.bufferLength ?? 0;
   const useDither = hostData.useDither ?? outputState.useDither ?? false;
@@ -418,6 +446,19 @@ export function buildSignalPathReport(
     outputState.currentDeviceName ||
     outputState.currentOutputName ||
     'Default Output';
+
+  const matchedOutputEntry = findMatchingOutputEntry(
+    outputId,
+    outputModuleName,
+    hostData.outputEntries,
+  );
+  const supportsBitDepthConfig = matchedOutputEntry
+    ? matchedOutputEntry.needsBitdepthConfig
+    : outputBitDepth > 0;
+  const supportsDitherConfig = matchedOutputEntry
+    ? matchedOutputEntry.needsDitherConfig
+    : outputBitDepth > 0;
+  const effectiveDitherActive = supportsDitherConfig && useDither;
 
   const dsps = hostData.dsps;
   const dspPreset = hostData.dspPreset;
@@ -431,6 +472,17 @@ export function buildSignalPathReport(
   const dspFailed = failedDomains.includes('dsp');
   const rgFailed = failedDomains.includes('replaygain');
   const telemetryIncomplete = dspFailed || rgFailed;
+  const versionInfo = hostData.versionInfo ?? null;
+  const livePostDsp =
+    postDspFormat !== undefined ? postDspFormat : (hostData.postDspFormat ?? null);
+  const postDspRate = livePostDsp && livePostDsp.sampleRate > 0 ? livePostDsp.sampleRate : 0;
+  const postDspChannels = livePostDsp && livePostDsp.channels > 0 ? livePostDsp.channels : 0;
+  const verifiedResampled = Boolean(
+    postDspRate > 0 && sampleRate > 0 && postDspRate !== sampleRate,
+  );
+  const verifiedChannelChange = Boolean(
+    postDspChannels > 0 && channels > 0 && postDspChannels !== channels,
+  );
 
   const stages: SignalPathStage[] = [];
   const reasonsEnhanced: string[] = [];
@@ -438,12 +490,10 @@ export function buildSignalPathReport(
 
   const backendKind = classifyOutputBackend(outputModuleName, outputDeviceName);
   const isExclusive = isExclusiveBackend(backendKind);
-  const hasActiveDsps = dsps.length > 0;
-  const isNativeDsdRate = sampleRate >= 2_000_000;
   const vol = volumeState ?? playback;
   const isUnityVol = isUnityVolume(vol);
 
-  // Pre-evaluate ReplayGain so DSD native transport checks reflect real software scaling
+  // Evaluate ReplayGain with exact clip-prevention math: rawPeak * 10^(totalGain/20) > 1.0
   const isShuffled = playback.order.startsWith('shuffle') || playback.order === 'random';
   const effectiveSource = rgSourceMode === 'auto' ? (isShuffled ? 'track' : 'album') : rgSourceMode;
   const rgEnabled = rgSourceMode !== 'none' && rgProcMode !== 'none';
@@ -470,8 +520,27 @@ export function buildSignalPathReport(
       ? (hasTrackRg ? rawGain : 0) + (hasTrackRg ? rgPreampWith : rgPreampWithout)
       : 0;
     const modeLabel = effectiveSource === 'track' ? 'Track' : 'Album';
+    const hasValidPeak = typeof rawPeak === 'number' && Number.isFinite(rawPeak) && rawPeak > 0;
+    const projectedPeak = hasValidPeak ? rawPeak * Math.pow(10, totalGain / 20) : 0;
+    const clipPreventActive = usesPeak && hasValidPeak && projectedPeak > 1.0;
+    const effectiveGain =
+      clipPreventActive && hasValidPeak
+        ? Math.min(totalGain, -20 * Math.log10(rawPeak))
+        : totalGain;
+    const gainActive = usesGain && Math.abs(totalGain) >= 0.05;
 
-    if (usesGain && Math.abs(totalGain) >= 0.05) {
+    if (clipPreventActive) {
+      rgApplied = true;
+      const peakStr = hasValidPeak ? ` · Peak ${rawPeak.toFixed(3)}` : '';
+      if (gainActive) {
+        rgBadge = formatSignedDb(effectiveGain);
+        rgEnhancedReason = `ReplayGain ${formatSignedDb(effectiveGain)} (Clip prevention)`;
+      } else {
+        rgBadge = 'Limiter';
+        rgEnhancedReason = 'Peak Limiter';
+      }
+      rgSubtitle = `${modeLabel} mode · Clip prevention active${peakStr}`;
+    } else if (gainActive) {
       rgApplied = true;
       rgBadge = formatSignedDb(totalGain);
       rgEnhancedReason = `ReplayGain ${formatSignedDb(totalGain)}`;
@@ -479,11 +548,6 @@ export function buildSignalPathReport(
         ? ` · Peak ${Number(rgTrackInfo.trackPeak).toFixed(3)}`
         : '';
       rgSubtitle = `${modeLabel} mode active${peakStr}`;
-    } else if (usesPeak && typeof rawPeak === 'number' && rawPeak > 1.0) {
-      rgApplied = true;
-      rgBadge = 'Limiter';
-      rgEnhancedReason = 'Peak Limiter';
-      rgSubtitle = `${modeLabel} mode · Clip prevention active`;
     } else {
       rgBadge = '0.00 dB';
       rgSubtitle = hasTrackRg
@@ -497,34 +561,25 @@ export function buildSignalPathReport(
     rgSubtitle = `Bypassed (${parts.join(' · ')})`;
   }
 
-  const canCarryDop =
-    backendKind !== 'wasapi-exclusive' || outputBitDepth === 0 || outputBitDepth >= 24;
-  const isNativeDsdTransport =
-    isDsd &&
-    isExclusive &&
-    canCarryDop &&
-    !hasActiveDsps &&
-    isNativeDsdRate &&
-    isUnityVol &&
-    !rgApplied &&
-    !useFades;
-  const isWasapiDop = isNativeDsdTransport && backendKind === 'wasapi-exclusive';
   const pcmBitDepth = isDsd ? null : bitDepth;
   const isBitTruncated = Boolean(
-    !isDsd && pcmBitDepth && outputBitDepth > 0 && outputBitDepth < pcmBitDepth,
+    !isDsd &&
+    pcmBitDepth &&
+    supportsBitDepthConfig &&
+    outputBitDepth > 0 &&
+    outputBitDepth < pcmBitDepth,
   );
   const resamplerDsp = dsps.find((d) => RESAMPLER_DSP_RE.test(d.name));
 
   // Telemetry chips strip (DAC-style instant read)
   const telemetryChips: Array<{ label: string; highlight?: boolean; warn?: boolean }> = [];
   telemetryChips.push({ label: codec, highlight: isLossless });
-  if (isWasapiDop) {
-    telemetryChips.push({ label: 'DSD DoP', highlight: true });
-  } else if (isNativeDsdTransport) {
-    telemetryChips.push({ label: '1-bit DSD', highlight: true });
-  } else if (isDsd) {
-    telemetryChips.push({ label: 'DSD→PCM', highlight: isExclusive, warn: !isExclusive });
-  } else if (pcmBitDepth && outputBitDepth > 0) {
+  if (isDsd) {
+    telemetryChips.push({ label: '1-bit DSD Source', highlight: isExclusive, warn: !isExclusive });
+    if (supportsBitDepthConfig && outputBitDepth > 0) {
+      telemetryChips.push({ label: `${outputBitDepth}-bit Out` });
+    }
+  } else if (pcmBitDepth && supportsBitDepthConfig && outputBitDepth > 0) {
     telemetryChips.push({
       label:
         pcmBitDepth === outputBitDepth
@@ -545,8 +600,17 @@ export function buildSignalPathReport(
   if (dynamicRange) {
     telemetryChips.push({ label: dynamicRange });
   }
-  if (resamplerDsp) {
-    telemetryChips.push({ label: 'Resampled', warn: true });
+  if (verifiedResampled) {
+    telemetryChips.push({
+      label: `Resampled ${formatSampleRate(sampleRate)} → ${formatSampleRate(postDspRate)}`,
+      warn: true,
+    });
+  }
+  if (verifiedChannelChange) {
+    telemetryChips.push({
+      label: `${formatChannels(channels)} → ${formatChannels(postDspChannels)}`,
+      warn: true,
+    });
   }
 
   // 1. Source File stage
@@ -568,50 +632,45 @@ export function buildSignalPathReport(
     tone: isLossless ? 'pure' : 'muted',
   });
 
-  // 2. Decoder & Core Engine stage (foobar2000 v2 real internal 64-bit float pipeline or native DSD)
-  if (isNativeDsdTransport) {
+  // 2. Decoder & Core Engine stage (real host versionInfo architecture; zero fabricated bitness or DSD-to-hardware claims)
+  const hostVersionLabel = versionInfo?.foobar2000?.trim() || '';
+  const engineArchText =
+    versionInfo?.is64bit === true
+      ? '64-bit Float PCM'
+      : versionInfo?.is64bit === false
+        ? '32-bit Float PCM'
+        : '';
+  const engineSubtitle = engineArchText
+    ? hostVersionLabel
+      ? `${hostVersionLabel} · ${engineArchText}`
+      : `foobar2000 · ${engineArchText}`
+    : hostVersionLabel || 'foobar2000 Audio Engine';
+  const engineBadge =
+    versionInfo?.is64bit === true ? '64-bit' : versionInfo?.is64bit === false ? '32-bit' : 'Engine';
+
+  if (isDsd) {
+    const dsdDecoderSub = [
+      'DSD source',
+      engineArchText ? `Core ${engineArchText}` : hostVersionLabel,
+      'SDK does not expose whether foo_input_sacd outputs DSD/DoP or PCM to DAC',
+    ]
+      .filter(Boolean)
+      .join(' · ');
     stages.push({
       id: 'decoder',
       icon: 'decoder',
-      label: 'DSD Stream Engine',
-      subtitle: isWasapiDop
-        ? '1-bit DSD over PCM (DoP) · Bit-exact container'
-        : 'Direct 1-bit DSD · No PCM conversion',
-      badge: isWasapiDop ? 'DSD DoP' : '1-bit DSD',
-      tone: 'pure',
-    });
-  } else if (isDsd) {
-    const dsdConvertReason = !isExclusive
-      ? 'Windows Shared Mixer converts DSD to PCM'
-      : !canCarryDop
-        ? `WASAPI Exclusive ${outputBitDepth}-bit output cannot carry 24-bit DoP`
-        : hasActiveDsps
-          ? 'DSD decoded to 64-bit PCM for DSP chain'
-          : !isNativeDsdRate
-            ? 'SACD decoder outputting PCM stream'
-            : rgApplied
-              ? 'DSD converted to PCM for ReplayGain scaling'
-              : !isUnityVol
-                ? 'DSD converted to PCM for software volume'
-                : 'DSD converted to PCM for output fades';
-    if (isExclusive && !hasActiveDsps && !rgApplied && isUnityVol && !useFades) {
-      reasonsEnhanced.push('DSD→PCM conversion');
-    }
-    stages.push({
-      id: 'decoder',
-      icon: 'decoder',
-      label: 'DSD → PCM Engine',
-      subtitle: dsdConvertReason,
-      badge: 'DSD→PCM',
-      tone: isExclusive ? 'enhanced' : 'warn',
+      label: 'DSD Input Decoder',
+      subtitle: dsdDecoderSub,
+      badge: 'DSD',
+      tone: isExclusive ? 'pure' : 'warn',
     });
   } else {
     stages.push({
       id: 'decoder',
       icon: 'decoder',
       label: 'Core Audio Engine',
-      subtitle: 'foobar2000 v2 · 64-bit Float PCM',
-      badge: '64-bit',
+      subtitle: engineSubtitle,
+      badge: engineBadge,
       tone: 'pure',
     });
   }
@@ -635,33 +694,81 @@ export function buildSignalPathReport(
     target: 'engine',
   });
 
-  // 4. DSP Chain (single bypassed/unavailable node when empty, or one node per active DSP in execution order)
+  // 4. DSP Chain (with verified post-DSP rate/channel comparison when live stream format is available)
+  if (verifiedResampled) {
+    reasonsEnhanced.push(
+      `Resampled post-DSP (${formatSampleRate(sampleRate)} → ${formatSampleRate(postDspRate)})`,
+    );
+  }
+  if (verifiedChannelChange) {
+    reasonsEnhanced.push(
+      `Channels post-DSP (${formatChannels(channels)} → ${formatChannels(postDspChannels)})`,
+    );
+  }
+
   if (dsps.length === 0) {
+    const postDspDiffParts: string[] = [];
+    if (verifiedResampled) {
+      postDspDiffParts.push(
+        `Verified post-DSP rate: ${formatSampleRate(sampleRate)} → ${formatSampleRate(postDspRate)}`,
+      );
+    }
+    if (verifiedChannelChange) {
+      postDspDiffParts.push(
+        `Verified post-DSP channels: ${formatChannels(channels)} → ${formatChannels(postDspChannels)}`,
+      );
+    }
+    const hasPostDspDiff = postDspDiffParts.length > 0;
     stages.push({
       id: 'dsp',
       icon: 'dsp',
       label: 'DSP Chain',
-      subtitle: dspFailed ? 'Unable to verify active processors' : 'No active processors',
-      badge: dspFailed ? 'Unavailable' : 'Bypassed',
-      tone: dspFailed ? 'warn' : 'muted',
+      subtitle: dspFailed
+        ? 'Unable to verify active processors'
+        : hasPostDspDiff
+          ? postDspDiffParts.join(' · ')
+          : 'No active processors',
+      badge: dspFailed ? 'Unavailable' : hasPostDspDiff ? 'Changed' : 'Bypassed',
+      tone: dspFailed ? 'warn' : hasPostDspDiff ? 'enhanced' : 'muted',
       target: 'engine',
     });
   } else {
-    reasonsEnhanced.push(
-      resamplerDsp ? `Resampler (${resamplerDsp.name})` : `DSP (${dsps.length})`,
-    );
+    if (!verifiedResampled && !verifiedChannelChange) {
+      reasonsEnhanced.push(
+        resamplerDsp ? `Resampler in DSP chain (${resamplerDsp.name})` : `DSP (${dsps.length})`,
+      );
+    } else if (!resamplerDsp || dsps.length > 1) {
+      reasonsEnhanced.push(`DSP (${dsps.length})`);
+    }
     dsps.forEach((d, idx) => {
       const isResampler = RESAMPLER_DSP_RE.test(d.name);
+      let subtitle: string;
+      let badge: string;
+      if (isResampler) {
+        if (verifiedResampled) {
+          subtitle = `Verified post-DSP: ${formatSampleRate(sampleRate)} → ${formatSampleRate(postDspRate)}`;
+          badge = formatSampleRate(postDspRate);
+        } else if (livePostDsp && postDspRate > 0) {
+          subtitle = `Verified post-DSP: ${formatSampleRate(postDspRate)} (rate unchanged)`;
+          badge = 'Pass-through';
+        } else {
+          subtitle = 'Resampler in DSP chain (play to verify post-DSP rate)';
+          badge = 'In Chain';
+        }
+      } else {
+        const baseSub = dspPreset ? `Preset · ${dspPreset}` : 'Active DSP processor';
+        subtitle =
+          verifiedChannelChange && idx === dsps.length - 1
+            ? `${baseSub} · Post-DSP ${formatChannels(channels)} → ${formatChannels(postDspChannels)}`
+            : baseSub;
+        badge = 'Active';
+      }
       stages.push({
         id: `dsp-${d.index}-${idx}`,
         icon: 'dsp',
         label: dsps.length > 1 ? `DSP ${String(idx + 1).padStart(2, '0')} · ${d.name}` : d.name,
-        subtitle: isResampler
-          ? 'Sample-rate conversion active'
-          : dspPreset
-            ? `Preset · ${dspPreset}`
-            : 'Active DSP processor',
-        badge: isResampler ? 'Resampling' : 'Active',
+        subtitle,
+        badge,
         tone: 'enhanced',
         target: 'engine',
       });
@@ -694,20 +801,56 @@ export function buildSignalPathReport(
     action: !isUnityVol || vol.isMuted ? 'lock-volume' : undefined,
   });
 
-  // 6. Bit-Depth Quantization & Dither stage
-  if (useDither && !isNativeDsdTransport) {
+  // 6. Bit-Depth Quantization & Dither stage (strictly crossed against OutputEntry capabilities)
+  if (effectiveDitherActive) {
     reasonsEnhanced.push('Dither');
   }
 
-  if (isNativeDsdTransport) {
+  const ditherSuffix = supportsDitherConfig ? ` · ${useDither ? 'Dither on' : 'Dither off'}` : '';
+  const ditherLsbSuffix = supportsDitherConfig
+    ? ` · ${useDither ? 'Dither on (alters LSB)' : 'Dither off'}`
+    : '';
+
+  if (isDsd) {
+    if (supportsBitDepthConfig && outputBitDepth > 0) {
+      stages.push({
+        id: 'dither',
+        icon: 'dither',
+        label: 'Bit-Depth & Dither',
+        subtitle: `DSD source · ${outputBitDepth}-bit output config${ditherSuffix}`,
+        badge: `${outputBitDepth}-bit`,
+        tone: effectiveDitherActive ? 'enhanced' : 'pure',
+      });
+    } else if (supportsDitherConfig) {
+      stages.push({
+        id: 'dither',
+        icon: 'dither',
+        label: 'Bit-Depth & Dither',
+        subtitle: `DSD source · ${useDither ? 'Dither on' : 'Dither off'}`,
+        badge: useDither ? 'Dither' : 'Auto',
+        tone: effectiveDitherActive ? 'enhanced' : 'pure',
+      });
+    } else {
+      stages.push({
+        id: 'dither',
+        icon: 'dither',
+        label: 'Bit-Depth & Dither',
+        subtitle: matchedOutputEntry
+          ? 'DSD source · Format managed by output module'
+          : 'DSD source · Output bit-depth not configured',
+        badge: 'Auto',
+        tone: 'pure',
+      });
+    }
+  } else if (!supportsBitDepthConfig && !supportsDitherConfig) {
     stages.push({
       id: 'dither',
       icon: 'dither',
       label: 'Bit-Depth & Dither',
-      subtitle: isWasapiDop
-        ? '1-bit DoP stream · Dither bypassed'
-        : 'Native 1-bit stream · Dither bypassed',
-      badge: isWasapiDop ? 'DoP' : 'Native',
+      subtitle: matchedOutputEntry
+        ? 'Format managed by output module'
+        : 'Output bit-depth not configured',
+      badge: 'Auto',
       tone: 'pure',
     });
   } else if (isBitTruncated) {
@@ -715,36 +858,45 @@ export function buildSignalPathReport(
       id: 'dither',
       icon: 'dither',
       label: 'Bit-Depth & Dither',
-      subtitle: `${pcmBitDepth}→${outputBitDepth}-bit truncated · ${useDither ? 'Dither on' : 'Dither off'}`,
+      subtitle: `${pcmBitDepth}→${outputBitDepth}-bit truncated${ditherSuffix}`,
       badge: `${pcmBitDepth}→${outputBitDepth}-bit`,
       tone: 'warn',
     });
-  } else if (pcmBitDepth && outputBitDepth > pcmBitDepth) {
+  } else if (pcmBitDepth && supportsBitDepthConfig && outputBitDepth > pcmBitDepth) {
     stages.push({
       id: 'dither',
       icon: 'dither',
       label: 'Bit-Depth & Dither',
-      subtitle: `${pcmBitDepth}→${outputBitDepth}-bit zero-padded · ${useDither ? 'Dither on (alters LSB)' : 'Dither off'}`,
+      subtitle: `${pcmBitDepth}→${outputBitDepth}-bit zero-padded${ditherLsbSuffix}`,
       badge: `${pcmBitDepth}→${outputBitDepth}-bit`,
-      tone: useDither ? 'enhanced' : 'pure',
+      tone: effectiveDitherActive ? 'enhanced' : 'pure',
     });
-  } else if (pcmBitDepth && outputBitDepth === pcmBitDepth) {
+  } else if (pcmBitDepth && supportsBitDepthConfig && outputBitDepth === pcmBitDepth) {
     stages.push({
       id: 'dither',
       icon: 'dither',
       label: 'Bit-Depth & Dither',
-      subtitle: `${pcmBitDepth}-bit exact match · ${useDither ? 'Dither on (alters LSB)' : 'Dither off'}`,
+      subtitle: `${pcmBitDepth}-bit exact match${ditherLsbSuffix}`,
       badge: `${pcmBitDepth}-bit`,
-      tone: useDither ? 'enhanced' : 'pure',
+      tone: effectiveDitherActive ? 'enhanced' : 'pure',
+    });
+  } else if (supportsBitDepthConfig && outputBitDepth > 0) {
+    stages.push({
+      id: 'dither',
+      icon: 'dither',
+      label: 'Bit-Depth & Dither',
+      subtitle: `${outputBitDepth}-bit output${ditherSuffix}`,
+      badge: `${outputBitDepth}-bit`,
+      tone: effectiveDitherActive ? 'enhanced' : 'pure',
     });
   } else {
     stages.push({
       id: 'dither',
       icon: 'dither',
       label: 'Bit-Depth & Dither',
-      subtitle: `${outputBitDepth > 0 ? `${outputBitDepth}-bit output` : 'Float output'} · ${useDither ? 'Dither on' : 'Dither off'}`,
-      badge: outputBitDepth > 0 ? `${outputBitDepth}-bit` : 'PCM',
-      tone: useDither ? 'enhanced' : 'pure',
+      subtitle: `${supportsBitDepthConfig ? 'Output bit-depth not configured' : 'Format managed by output module'}${ditherSuffix}`,
+      badge: effectiveDitherActive ? 'Dither' : 'Auto',
+      tone: effectiveDitherActive ? 'enhanced' : 'pure',
     });
   }
 
@@ -829,11 +981,9 @@ export function buildSignalPathReport(
   } else {
     verdict = 'bit-perfect';
     verdictTitle = 'Bit-Perfect';
-    verdictSubtitle = isWasapiDop
-      ? 'Bit-exact 1-bit DSD over PCM (DoP) to hardware'
-      : isNativeDsdTransport
-        ? 'Direct 1-bit DSD stream to hardware'
-        : 'Unaltered lossless PCM direct to hardware';
+    verdictSubtitle = isDsd
+      ? `DSD source on ${backendLabel}${supportsBitDepthConfig && outputBitDepth > 0 ? ` (${outputBitDepth}-bit config)` : ''} · SDK cannot verify DSD/DoP vs PCM output from foo_input_sacd`
+      : 'Unaltered lossless PCM direct to hardware';
   }
 
   return {
@@ -849,10 +999,25 @@ export async function inspectSignalPath(
   playback: PlaybackSnapshot,
   outputState: OutputDeviceState,
   volumeState?: VolumeSnapshot,
+  postDspFormat?: PostDspFormat | null,
 ): Promise<SignalPathReport> {
   if (!playback.track) {
-    return buildSignalPathReport(playback, outputState, EMPTY_SIGNAL_HOST_DATA, volumeState);
+    return buildSignalPathReport(
+      playback,
+      outputState,
+      EMPTY_SIGNAL_HOST_DATA,
+      volumeState,
+      postDspFormat,
+    );
   }
-  const { hostData } = await fetchAudioConsoleSnapshot(playback.track, outputState, false);
-  return buildSignalPathReport(playback, outputState, hostData, volumeState);
+  const [{ hostData }, capabilities] = await Promise.all([
+    fetchAudioConsoleSnapshot(playback.track, outputState, false),
+    fetchHostRuntimeCapabilities(),
+  ]);
+  const enrichedHostData: SignalPathHostData = {
+    ...hostData,
+    versionInfo: capabilities.available ? capabilities.versionInfo : null,
+    outputEntries: capabilities.available ? capabilities.outputEntries : [],
+  };
+  return buildSignalPathReport(playback, outputState, enrichedHostData, volumeState, postDspFormat);
 }

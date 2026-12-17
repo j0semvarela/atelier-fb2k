@@ -225,8 +225,35 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
       return Array.from(discs.entries()).sort((a, b) => a[0] - b[0]);
     }, [album]);
 
-    const isLossless = album?.isLossless ?? false;
-    const isHiRes = album?.isHiRes ?? false;
+    const effectiveAlbum = useMemo(() => {
+      if (!album || !extraMeta || Object.keys(extraMeta.encodingByPath).length === 0) return album;
+      let losslessCount = 0;
+      let lossyCount = 0;
+      let dsdCount = 0;
+      for (let i = 0; i < album.tracks.length; i++) {
+        const tr = album.tracks[i];
+        const k = trackKey(tr);
+        const enc = extraMeta.encodingByPath[k] ?? extraMeta.encodingByPath[tr.path];
+        const trDsd = isDsdCodec(tr.codec);
+        const trLossless = isLosslessCodec(tr.codec, enc);
+        if (trDsd) dsdCount++;
+        if (trLossless) losslessCount++;
+        else lossyCount++;
+      }
+      const nextIsLossless = album.tracks.length > 0 && losslessCount === album.tracks.length;
+      const nextIsMixedQuality = losslessCount > 0 && lossyCount > 0;
+      const nextIsDsd =
+        nextIsLossless && album.tracks.length > 0 && dsdCount === album.tracks.length;
+      const nextIsHiRes =
+        nextIsLossless && (nextIsDsd || (album.isHiRes && album.maxSampleRate > 48000));
+      return {
+        ...album,
+        isLossless: nextIsLossless,
+        isMixedQuality: nextIsMixedQuality,
+        isDsd: nextIsDsd,
+        isHiRes: nextIsHiRes,
+      };
+    }, [album, extraMeta]);
 
     if (!album) return null;
 
@@ -313,7 +340,10 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
     const eyebrowParts = [album.genre, album.year, album.editionLabel].filter(Boolean);
     const firstTrackBps =
       album.tracks.length > 0 ? extraMeta?.bitDepthByPath[trackKey(album.tracks[0])] : undefined;
-    const heroQuality = getAlbumQualityInfo(album, firstTrackBps);
+    const resolvedAlbum = effectiveAlbum ?? album;
+    const heroQuality = getAlbumQualityInfo(resolvedAlbum, firstTrackBps);
+    const heroIsLossless = heroQuality.isLossless;
+    const heroIsHiRes = heroQuality.isHiRes;
     const heroSpec = heroQuality.spec;
     const heroTier = heroQuality.tier;
 
@@ -531,11 +561,11 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
                 </button>
 
                 <div className="album-hero-sub">
-                  {(isLossless || heroSpec) && (
+                  {(heroIsLossless || heroSpec) && (
                     <span
-                      className={`album-quality-inline ${isHiRes || album.isDsd ? 'is-hires' : ''}`}
+                      className={`album-quality-inline ${heroIsHiRes || resolvedAlbum.isDsd ? 'is-hires' : ''}`}
                     >
-                      {isLossless && (
+                      {heroIsLossless && (
                         <LosslessWaveGlyph className="album-lossless-wave" width={17} height={11} />
                       )}
                       {heroTier && <span className="album-quality-tier">{heroTier}</span>}
@@ -547,7 +577,7 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
                       {heroSpec && <span className="album-quality-spec">{heroSpec}</span>}
                     </span>
                   )}
-                  {(isLossless || heroSpec) && (
+                  {(heroIsLossless || heroSpec) && (
                     <span className="album-hero-sep" aria-hidden="true">
                       ·
                     </span>
@@ -612,13 +642,17 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
                     const isCurrent = currentKey === key;
                     const isExplicit = Boolean(extraMeta?.explicitByPath[key]);
                     const bps = extraMeta?.bitDepthByPath[key];
+                    const trackEncoding =
+                      extraMeta?.encodingByPath[key] ?? extraMeta?.encodingByPath[track.path];
                     const rating =
                       localRatings[key] !== undefined
                         ? localRatings[key]
                         : (extraMeta?.ratingByPath[key] ?? track.rating ?? 0);
                     const codecUpper = (track.codec || '').toUpperCase();
                     const isTrackDsd = isDsdCodec(codecUpper);
-                    const isTrackLossless = isTrackDsd || isLosslessCodec(codecUpper);
+                    const isTrackLossless =
+                      isLosslessCodec(codecUpper, trackEncoding) ||
+                      (isTrackDsd && trackEncoding?.trim().toLowerCase() !== 'lossy');
                     const isTrackHiRes =
                       isTrackDsd || (isTrackLossless && track.sampleRate > 48000);
                     const rateLabel =

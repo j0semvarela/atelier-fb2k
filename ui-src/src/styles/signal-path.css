@@ -609,11 +609,24 @@
   padding: 6px 10px;
 }
 
+.signal-meter-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 4px;
+}
+
+.signal-meter-title {
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.42);
+}
+
 .signal-meter {
   display: flex;
   align-items: center;
   gap: 13px;
-  padding-top: 4px;
 }
 
 .signal-meter-channels {
@@ -740,8 +753,153 @@
   border-bottom: none;
 }
 
-.engine-components-section {
+.engine-rg-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.engine-confirm-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(255, 168, 76, 0.09);
+  border: 1px solid rgba(255, 168, 76, 0.28);
+}
+
+.engine-confirm-text {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.engine-confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.engine-confirm-btn {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.engine-confirm-btn.is-danger {
+  border-color: rgba(255, 120, 120, 0.42);
+  background: rgba(255, 107, 107, 0.16);
+  color: #ffd0d0;
+}
+
+.engine-confirm-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.engine-runtime-section {
   margin-top: auto;
+}
+
+.engine-runtime-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.engine-runtime-primary {
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.engine-runtime-output {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.engine-runtime-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.engine-runtime-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.74);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.engine-runtime-components {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.engine-runtime-comp-list {
+  display: flex;
+  flex-direction: column;
+  padding-top: 4px;
+}
+
+.engine-runtime-comp-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+}
+
+.engine-runtime-comp-row:last-child {
+  border-bottom: none;
+}
+
+.engine-runtime-comp-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.engine-runtime-comp-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.9);
+}
+
+.engine-runtime-comp-ver {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.56);
+  flex-shrink: 0;
+}
+
+.engine-runtime-comp-file {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.engine-runtime-comp-about {
+  font-size: 11px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.54);
 }
 
 .engine-section-head {

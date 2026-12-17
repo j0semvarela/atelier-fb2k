@@ -13,12 +13,10 @@ import {
   addDsp,
   addDspToChain,
   applyDspPreset,
-  clearAudiophileComponentsCache,
   clearDspChain,
   clearHostRuntimeCapabilitiesCache,
   clearReplayGain,
   fetchAudioEngineSnapshot,
-  fetchAudiophileComponents,
   fetchHostRuntimeCapabilities,
   moveDspInChain,
   removeDspFromChain,
@@ -36,7 +34,6 @@ import {
 describe('audioEngine service', () => {
   beforeEach(() => {
     resetMockFbSdk(fbMock);
-    clearAudiophileComponentsCache();
     clearHostRuntimeCapabilitiesCache();
   });
 
@@ -55,10 +52,6 @@ describe('audioEngine service', () => {
     expect(await setOutputBufferMs(500)).toBe(false);
     expect(await scanReplayGain(['a.flac'])).toBe(false);
     expect(await clearReplayGain(['a.flac'])).toBe(false);
-
-    const offlineComps = await fetchAudiophileComponents();
-    expect(offlineComps.length).toBeGreaterThanOrEqual(5);
-    expect(offlineComps.every((c) => !c.installed)).toBe(true);
   });
 
   it('fetches engine snapshot and optional available DSP list', async () => {
@@ -159,58 +152,13 @@ describe('audioEngine service', () => {
     expect(await addDspToChain('{fail}')).toBe(false);
   });
 
-  it('detects installed audiophile components and caches the result', async () => {
-    fbMock.isAvailable.mockReturnValue(true);
-    fbMock.config.getComponents.mockResolvedValue({
-      success: true,
-      components: [
-        { filename: 'foo_out_asio.dll', name: 'ASIO Output', version: '2.2.1' },
-        { fileName: 'foo_input_sacd.dll', name: 'Super Audio CD Decoder', version: '1.5.10' },
-        { filename: 'foo_dsp_resampler.dll', name: 'SoX Resampler', version: '0.8.3' },
-      ],
-    });
-
-    const first = await fetchAudiophileComponents();
-    const second = await fetchAudiophileComponents();
-    expect(first).toBe(second);
-    expect(fbMock.config.getComponents).toHaveBeenCalledTimes(1);
-
-    const byId = new Map(first.map((c) => [c.id, c]));
-    expect(byId.get('asio')?.installed).toBe(true);
-    expect(byId.get('asio')?.version).toBe('2.2.1');
-    expect(byId.get('sacd')?.installed).toBe(true);
-    expect(byId.get('sox')?.installed).toBe(true);
-    expect(byId.get('convolver')?.installed).toBe(false);
-  });
-
-  it('reports failedDomains in fetchAudioEngineSnapshot and never caches failed getComponents responses', async () => {
+  it('reports failedDomains in fetchAudioEngineSnapshot', async () => {
     fbMock.isAvailable.mockReturnValue(true);
     fbMock.dsp.getChain.mockRejectedValueOnce(new Error('DSP timeout'));
     fbMock.replaygain.getSettings.mockResolvedValueOnce({ success: false });
 
     const degraded = await fetchAudioEngineSnapshot(false);
     expect(degraded.failedDomains).toEqual(expect.arrayContaining(['dsp', 'replaygain']));
-
-    // 1) Unsuccessful getComponents response must reject and NOT populate cache
-    fbMock.config.getComponents.mockResolvedValueOnce({ success: false });
-    await expect(fetchAudiophileComponents()).rejects.toThrow(/components/i);
-
-    // 2) Rejected getComponents must reject and NOT populate cache
-    fbMock.config.getComponents.mockRejectedValueOnce(new Error('Host busy'));
-    await expect(fetchAudiophileComponents()).rejects.toThrow('Host busy');
-
-    // 3) Subsequent healthy call succeeds and caches properly
-    fbMock.config.getComponents.mockResolvedValueOnce({
-      success: true,
-      components: [{ filename: 'foo_out_asio.dll', name: 'ASIO Output', version: '2.3.0' }],
-    });
-    const loaded = await fetchAudiophileComponents();
-    expect(loaded.find((c) => c.id === 'asio')?.installed).toBe(true);
-    expect(fbMock.config.getComponents).toHaveBeenCalledTimes(3);
-
-    const cached = await fetchAudiophileComponents();
-    expect(cached).toBe(loaded);
-    expect(fbMock.config.getComponents).toHaveBeenCalledTimes(3);
   });
 
   it('wraps audio spectrum/stream/console event subscriptions and logs setter IPC rejections safely', async () => {
@@ -236,10 +184,12 @@ describe('audioEngine service', () => {
     const unsubEvents = subscribeAudioConsoleEvents(onExternal);
     fbMock.emit('audio:dspPresetChanged');
     fbMock.emit('audio:replaygainModeChanged');
-    expect(onExternal).toHaveBeenCalledTimes(2);
+    fbMock.emit('audio:outputDeviceChanged');
+    expect(onExternal).toHaveBeenCalledTimes(3);
     unsubEvents();
     fbMock.emit('audio:dspPresetChanged');
-    expect(onExternal).toHaveBeenCalledTimes(2);
+    fbMock.emit('audio:outputDeviceChanged');
+    expect(onExternal).toHaveBeenCalledTimes(3);
 
     // Snapshot domain failure reporting for presets & availableDsps
     fbMock.dsp.getPresets.mockRejectedValueOnce(new Error('presets down'));

@@ -584,35 +584,82 @@ export function buildAlbumGroups(
 export function applyBitDepthsToAlbums(
   albums: AlbumGroup[],
   bitDepthByPath: ReadonlyMap<string, number>,
+  encodingByPath?: ReadonlyMap<string, string>,
 ): AlbumGroup[] {
-  if (bitDepthByPath.size === 0 || albums.length === 0) return albums;
+  const hasBitDepths = bitDepthByPath.size > 0;
+  const hasEncodings = Boolean(encodingByPath && encodingByPath.size > 0);
+  if ((!hasBitDepths && !hasEncodings) || albums.length === 0) return albums;
   let changed = false;
   const multiEditionBuckets = new Map<string, AlbumGroup[]>();
 
   const out = albums.map((alb) => {
     const hasMixedSampleRates = Boolean(alb.hasMixedSampleRates);
-    const bps = resolveAlbumBitDepth(alb.tracks, hasMixedSampleRates, bitDepthByPath, {
-      path: alb.coverTrackPath,
-      subsong: alb.coverTrackSubsong,
-    });
+    const bps = hasBitDepths
+      ? resolveAlbumBitDepth(alb.tracks, hasMixedSampleRates, bitDepthByPath, {
+          path: alb.coverTrackPath,
+          subsong: alb.coverTrackSubsong,
+        })
+      : alb.bitDepth;
+
+    let nextIsLossless = alb.isLossless;
+    let nextIsMixedQuality = Boolean(alb.isMixedQuality);
+    let nextIsDsd = alb.isDsd;
+    if (hasEncodings && encodingByPath) {
+      const coverKey = trackKey({ path: alb.coverTrackPath, subsong: alb.coverTrackSubsong });
+      const coverEnc = encodingByPath.get(coverKey);
+      let losslessCount = 0;
+      let lossyCount = 0;
+      let dsdCount = 0;
+      let matchedAnyEnc = false;
+      for (let i = 0; i < alb.tracks.length; i++) {
+        const tr = alb.tracks[i];
+        const trEnc = encodingByPath.get(trackKey(tr)) ?? (i === 0 ? coverEnc : undefined);
+        if (trEnc !== undefined) matchedAnyEnc = true;
+        const trIsDsd = isDsdCodec(tr.codec);
+        const trIsLossless = isLosslessCodec(tr.codec, trEnc ?? coverEnc);
+        if (trIsDsd) dsdCount++;
+        if (trIsLossless) losslessCount++;
+        else lossyCount++;
+      }
+      if (matchedAnyEnc && alb.tracks.length > 0) {
+        nextIsLossless = losslessCount === alb.tracks.length;
+        nextIsMixedQuality = losslessCount > 0 && lossyCount > 0;
+        nextIsDsd = nextIsLossless && dsdCount === alb.tracks.length;
+      }
+    }
+
     const nextIsHiRes = computeAlbumIsHiRes(
       alb.tracks,
-      alb.isLossless,
-      alb.isDsd,
+      nextIsLossless,
+      nextIsDsd,
       alb.maxSampleRate,
       bps,
       hasMixedSampleRates,
       bitDepthByPath,
     );
     let next = alb;
-    if (bps !== alb.bitDepth || nextIsHiRes !== alb.isHiRes) {
+    if (
+      bps !== alb.bitDepth ||
+      nextIsHiRes !== alb.isHiRes ||
+      nextIsLossless !== alb.isLossless ||
+      nextIsMixedQuality !== Boolean(alb.isMixedQuality) ||
+      nextIsDsd !== alb.isDsd
+    ) {
       changed = true;
-      const bitToken = bps && !alb.isDsd ? `${bps}-bit` : '';
+      const bitToken = bps && !nextIsDsd ? `${bps}-bit` : '';
       const nextBlob =
         bitToken && !alb.searchBlob.includes(bitToken)
           ? `${alb.searchBlob} ${bitToken}`
           : alb.searchBlob;
-      next = { ...alb, bitDepth: bps, isHiRes: nextIsHiRes, searchBlob: nextBlob };
+      next = {
+        ...alb,
+        bitDepth: bps,
+        isLossless: nextIsLossless,
+        isMixedQuality: nextIsMixedQuality,
+        isDsd: nextIsDsd,
+        isHiRes: nextIsHiRes,
+        searchBlob: nextBlob,
+      };
     }
     if (next.logicalAlbumId) {
       let bucket = multiEditionBuckets.get(next.logicalAlbumId);

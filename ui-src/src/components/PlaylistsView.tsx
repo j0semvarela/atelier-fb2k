@@ -19,6 +19,7 @@ import {
   createManagedAutoplaylist,
   createPlaylist,
   duplicatePlaylist,
+  fetchTrackEncodings,
   getAllPlaylists,
   getPlaylistTrackCount,
   getPlaylistTracks,
@@ -38,6 +39,8 @@ import {
 
 interface PlaylistsViewProps {
   currentTrack: Track | null;
+  currentTrackEncoding?: string;
+  encodingByPath?: ReadonlyMap<string, string>;
   isPlaying: boolean;
   cacheVersion: number;
   searchQuery: string;
@@ -50,11 +53,20 @@ interface PreferredSelection {
 }
 
 export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
-  ({ currentTrack, isPlaying, cacheVersion, searchQuery, onToast }) => {
+  ({
+    currentTrack,
+    currentTrackEncoding,
+    encodingByPath,
+    isPlaying,
+    cacheVersion,
+    searchQuery,
+    onToast,
+  }) => {
     const [playlists, setPlaylists] = useState<PlaylistInfo[]>([]);
     const [selectedGuid, setSelectedGuid] = useState<string | null>(null);
     const [selectedIndex, setSelectedIndex] = useState<number>(0);
     const [tracks, setTracks] = useState<PlaylistTrackPartial[]>([]);
+    const [localEncodings, setLocalEncodings] = useState<Record<string, string>>({});
     const [loadingTracks, setLoadingTracks] = useState(false);
     const [playlistsError, setPlaylistsError] = useState<string | null>(null);
     const [tracksError, setTracksError] = useState<string | null>(null);
@@ -261,6 +273,36 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
       !selectedPlaylist.isAutoplaylist &&
       !activeSearchQuery,
     );
+    useEffect(() => {
+      if (!isHostAvailable() || tracks.length === 0) {
+        setLocalEncodings({});
+        return;
+      }
+      const missing: string[] = [];
+      const seen = new Set<string>();
+      for (let i = 0; i < tracks.length && missing.length < 500; i++) {
+        const tr = tracks[i];
+        if (!tr.path) continue;
+        const k = trackKey({ path: tr.path, subsong: tr.subsong ?? 0 });
+        if (seen.has(k) || encodingByPath?.has(k)) continue;
+        seen.add(k);
+        missing.push(k);
+      }
+      if (missing.length === 0) return;
+
+      let active = true;
+      void fetchTrackEncodings(missing).then((next) => {
+        if (!active) return;
+        if (Object.keys(next).length > 0) {
+          setLocalEncodings(next);
+        }
+      });
+
+      return () => {
+        active = false;
+      };
+    }, [tracks, encodingByPath]);
+
     const currentKey = currentTrack ? trackKey(currentTrack) : null;
 
     const measureTracksOffset = useCallback(() => {
@@ -592,9 +634,14 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
                         ? trackKey({ path: track.path, subsong: track.subsong ?? 0 })
                         : '';
                       const isCurr = Boolean(currentKey && key === currentKey);
+                      const trackEncoding =
+                        (key ? (encodingByPath?.get(key) ?? localEncodings[key]) : undefined) ??
+                        (isCurr ? currentTrackEncoding : undefined);
                       const codecUpper = (track.codec || '').toUpperCase();
                       const isTrackDsd = isDsdCodec(codecUpper);
-                      const isTrackLossless = isTrackDsd || isLosslessCodec(codecUpper);
+                      const isTrackLossless =
+                        isLosslessCodec(codecUpper, trackEncoding) ||
+                        (isTrackDsd && trackEncoding?.trim().toLowerCase() !== 'lossy');
                       const isTrackHiRes =
                         isTrackDsd || (isTrackLossless && (track.sampleRate || 0) > 48000);
                       const rateLabel =
