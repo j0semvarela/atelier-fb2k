@@ -6,8 +6,13 @@ All notable changes to **Atelier for foobar2000** are documented in this file.
 
 ## [Unreleased]
 
+---
+
+## [1.5.0] - 2026-12-16
+
 ### Added
-- **Host Runtime & Capabilities Discovery (`audioEngine.ts`, `AudioEngineTab.tsx`, `signalPath.ts`):**
+- **Deterministic WASAPI Exclusive Detection & Host Runtime Discovery (`audioEngine.ts`, `AudioEngineTab.tsx`, `signalPath.ts`, `outputDevices.ts`, `OutputDevicePopover.tsx`, `SignalPathPopover.tsx`, `AudioConsole.tsx`):**
+  - Added deterministic WASAPI Exclusive classification using host `OutputEntry` capability flags (`!supportsMultipleStreams && (needsBitdepthConfig || needsDitherConfig)` vs. `supportsMultipleStreams && !needsBitdepthConfig`) alongside a dedicated `WASAPI Exclusive` group in the output device switcher, accurately resolving native foobar2000 v2.x WASAPI Exclusive vs. Shared modules that both expose `name: "Default"`.
   - Added live host inspection surfacing foobar2000 version, architecture (`64-bit` / `32-bit`), installation mode (`Portable` / `Standard`), active output module capability flags (`Low Latency`, `High Latency`, `Multi-Stream`, `Bit-Depth Control`, `Dither Control`), registered input format count, and collapsible installed component metadata.
 - **Single-Source Live PCM FFT Engine & Monotonic PCHIP Curves (`liveSpectrumFft.ts`, `canvasCurves.ts`, `SpectrumAnalyzer.tsx`):**
   - Added a dedicated real-time `LiveSpectrumFft` pipeline driven from the same `Post-DSP · Pre-RG / Pre-Vol` PCM stream as the live loudness/peak meters (with explicit `Post-RG Spectrum (PCM meters unavailable)` fallback disclosure when PCM streaming is unavailable).
@@ -18,14 +23,15 @@ All notable changes to **Atelier for foobar2000** are documented in this file.
 ### Changed
 - **Metadata Contracts & Honest Lossless / Hi-Res Badges (`fbActions.ts`, `usePlayback.ts`, `format.ts`, `outputDevices.ts`, `models.ts`):**
   - Hardened track metadata queries to propagate `$info(encoding)` (`lossless` / `lossy` / `hybrid`) alongside codec, bit depth, and sample rate, preventing lossy formats inside lossless containers (or misclassified codecs) from displaying false lossless or Hi-Res badges.
-  - Refined output device icon classification and host output capability matching (`findMatchingOutputEntry`) across `SignalPathPopover`, `OutputDevicePopover`, and `AudioConsole`.
-- **Truthful Signal Path & Removal of Prescriptive Component Checklist (`signalPath.ts`, `SignalPathTab.tsx`, `SignalOutputMeter.tsx`, `AudioEngineTab.tsx`):**
+  - Refined output device icon classification, host output capability matching (`findMatchingOutputEntry`), and output telemetry (`formatOutputTelemetry`) so `{bitDepth}-bit` is omitted on WASAPI Shared / non-exclusive outputs (`needsBitdepthConfig: false`) instead of displaying misleading fixed bit-depth labels.
+- **Truthful Signal Path & Refined Audio Engine UI (`signalPath.ts`, `SignalPathTab.tsx`, `SignalOutputMeter.tsx`, `AudioEngineTab.tsx`, `signal-path.css`):**
   - Replaced the static third-party "Audiophile Components" checklist with live **Host Runtime & Capabilities** telemetry and accurate DSD/DoP transport reporting (no unverified hardware claims such as direct 1-bit DSD or hardware DAC lock).
+  - Refined `AudioEngineTab` with a compact single-row 6-step `Output Buffer` selector and a pill-free typographic layout for `Host Runtime & Capabilities` and collapsible `Installed Components`.
   - Kept post-DSP sample-rate and channel telemetry synchronized between live PCM taps (`SignalOutputMeter`, `SpectrumAnalyzer`) and the Signal Path report.
 - **Live Metrology Accuracy (`audioMeters.ts`, `SpectrumAnalyzer.tsx`, `analyzerDraw.ts`, `analyzerMath.ts`):**
   - Unified live FFT and EBU R128 / ITU-R BS.1770-4 metering onto one PCM tap with accurate Nyquist bounds, `4× / 2× True Peak` oversampling labels (`2×` at `>= 176.4 kHz`, `4×` below), `Short-Term (3 s)` LUFS, and **`PSR (3 s)`** (replacing ambiguous `Crest Factor` / `Crest / PLR` labels).
-- **Forensic Honesty in Studio Analyzer (`hiresAuditCore.ts`, `hiresAudit.ts`, `audioDsp.ts`, `StudioAuditDossier.tsx`, `StudioAnalyzerModal.tsx`, `auditExport.ts`):**
-  - Reframed audit verdicts as **`Spectral Profile`** with an explicit caveat that decoded frequency energy cannot prove prior mastering provenance, and replaced subjective tonal targets with **`Octave Energy Distribution (0 dB/oct = Pink Slope)`**.
+- **Forensic Honesty in Studio Analyzer (`hiresAuditCore.ts`, `hiresAudit.ts`, `audioDsp.ts`, `StudioAuditDossier.tsx`, `StudioAnalyzerModal.tsx`, `auditExport.ts`, `analyzer.css`):**
+  - Reframed audit verdicts as **`Spectral Profile`** with an explicit caveat that decoded frequency energy cannot prove prior mastering provenance, replaced subjective tonal targets with **`Octave Energy Distribution (0 dB/oct = Pink Slope)`**, and aligned the `0 dB` reference line to the exact `50%` midpoint of the bar track in both the interactive modal and the `1600×900` PNG export (`computeOctaveZeroLineY`).
   - Renamed effective bit-depth inspection to **`PCM Bit-Plane Occupancy`** (Q23 active-LSB occupancy across 100% of decoded samples, distinguishing zero-padded containers without claiming analog ENOB), labeled narrowband spurious spikes as `Narrowband Tone`, and surfaced **`Incomplete Decode`** (host-truncated) and **`Host-Resampled`** integrity disclosures in both the dossier and PNG export.
   - Propagated `Sampled (~N s)` / `Est.` qualifiers consistently across Quick 5-passage metrics and clarified `BS.1770 Layout` assumptions on multichannel decodes.
 - **Reference x64 Documentation (`AUDIOPHILE_COMPONENTS.md`, `README.md`):**
@@ -140,3 +146,11 @@ All notable changes to **Atelier for foobar2000** are documented in this file.
 ## [1.0.0] — Initial Release
 
 - Initial open-source release of **Atelier for foobar2000** (Dark-Cinema Matte React 19 + TypeScript UI for `foo_ui_webview2` v2.2.0+, editorial Library & 3D Showcase, synced `.lrc` lyrics, Studio Analyzer, floating Mini-Player, and universal `Install.ps1` / CI release packaging).
+
+[Unreleased]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.4.0...v1.5.0
+[1.4.0]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.3.0...v1.4.0
+[1.3.0]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.2.0...v1.3.0
+[1.2.0]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/j0semvarela/atelier-fb2k/releases/tag/v1.0.0
