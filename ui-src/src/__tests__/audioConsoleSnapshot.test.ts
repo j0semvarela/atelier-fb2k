@@ -177,4 +177,30 @@ describe('fetchAudioConsoleSnapshot & pure buildSignalPathReport', () => {
     expect(fbMock.dsp.getChain).not.toHaveBeenCalled();
     expect(fbMock.replaygain.getSettings).not.toHaveBeenCalled();
   });
+
+  it('captures outputId and evaluates postDspFormat synchronously without extra IPC', async () => {
+    fbMock.config.getOutputConfig.mockResolvedValueOnce({
+      success: true,
+      outputId: '{wasapi-excl-guid}',
+      deviceId: '{dac-guid}',
+      outputName: 'WASAPI (exclusive)',
+      deviceName: 'Topping E30 II',
+      bitDepth: 24,
+      bufferLength: 250,
+      useDither: false,
+      useFades: false,
+    });
+    const { hostData } = await fetchAudioConsoleSnapshot(sampleTrack, sampleOutput, false);
+    expect(hostData.outputId).toBe('{wasapi-excl-guid}');
+
+    vi.clearAllMocks();
+    const resampled = buildSignalPathReport(makePlayback(), sampleOutput, hostData, undefined, {
+      sampleRate: 192000,
+      channels: 2,
+    });
+    expect(
+      resampled.telemetryChips.some((c) => c.label === 'Resampled 96 kHz → 192 kHz' && c.warn),
+    ).toBe(true);
+    expect(fbMock.dsp.getChain).not.toHaveBeenCalled();
+  });
 });

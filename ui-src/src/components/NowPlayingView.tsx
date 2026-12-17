@@ -250,10 +250,12 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
     const currentKey = track ? trackKey(track) : null;
 
     const codec = tech?.codec || track?.codec?.toUpperCase() || '';
+    const encoding = tech?.encoding;
     const sampleRate = tech?.sampleRate || track?.sampleRate || 0;
     const bitDepth = tech?.bitDepth || null;
     const isDsd = isDsdCodec(codec) || sampleRate >= 2_000_000;
-    const isLossless = isDsd || isLosslessCodec(codec);
+    const isLossless =
+      isLosslessCodec(codec, encoding) || (isDsd && encoding?.trim().toLowerCase() !== 'lossy');
     const qualityTierLabel = codec
       ? isDsd
         ? 'DSD'

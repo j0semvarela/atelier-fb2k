@@ -31,7 +31,10 @@ export interface StudioMeterSnapshot {
   maxTruePeakDb: number;
   momentaryLufs: number;
   shortTermLufs: number;
-  crestDb: number;
+  psrDb: number;
+  oversampleFactor: 2 | 4;
+  momentaryReady: boolean;
+  shortTermReady: boolean;
   phaseCorrelation: number;
   clipped: boolean;
   interSampleClip: boolean;
@@ -40,7 +43,7 @@ export interface StudioMeterSnapshot {
 const BLOCK_SECONDS = 0.1; // 100 ms EBU R128 hop
 const SHORT_TERM_BLOCKS = 30; // 3.0 s
 const MOMENTARY_BLOCKS = 4; // 400 ms
-const MAX_BURST_FRAMES = 65536; // Bounds per-call CPU after pause/background bursts
+const INTERNAL_SUBBLOCK_FRAMES = 16384; // Internal chunking size so long bursts are processed completely without truncation
 
 export function linearToDb(val: number, floorDb = -100): number {
   if (!Number.isFinite(val) || val <= 1e-6) return floorDb;
@@ -60,7 +63,6 @@ export class StudioAudioMeters {
   private channelWeights: Float64Array = new Float64Array(0);
   private channelCount = 0;
   private readonly stereoScratch: Float32Array[] = [];
-  private readonly activePlanesScratch: Float32Array[] = [];
 
   // 100ms K-weighted energy & True Peak parallel ring buffers (30 blocks = 3.0 s)
   private blockRing = new Float64Array(SHORT_TERM_BLOCKS);
@@ -94,9 +96,14 @@ export class StudioAudioMeters {
     this.configureSampleRate(initialSampleRate);
   }
 
+  private getOversampleFactor(): 2 | 4 {
+    return this.sampleRate >= 176400 ? 2 : 4;
+  }
+
   configureSampleRate(fs: number): void {
     const nextFs = Math.max(8000, Math.round(fs || 48000));
     if (nextFs === this.sampleRate && this.blockTargetSamples > 0) return;
+    const hadPreviousRate = this.sampleRate > 0;
     this.sampleRate = nextFs;
     const { shelf, highpass } = computeKWeightingCoeffs(nextFs);
     this.kShelfCoeffs = shelf;
@@ -106,6 +113,33 @@ export class StudioAudioMeters {
       this.highpasses[c].setCoeffs(highpass);
     }
     this.blockTargetSamples = Math.max(128, Math.round(nextFs * BLOCK_SECONDS));
+    if (hadPreviousRate) {
+      this.handleDiscontinuity();
+    }
+  }
+
+  /**
+   * Cleanly resets both True Peak overlap-save state and K-weighting biquad delay lines,
+   * and breaks 100 ms loudness/TP block contiguity so dropped frames or format changes
+   * never inject artificial filter transients into LUFS or True Peak readings.
+   */
+  handleDiscontinuity(): void {
+    for (let c = 0; c < this.shelves.length; c++) {
+      this.shelves[c].reset();
+      this.highpasses[c].reset();
+      this.tpStates[c].tail.fill(0);
+      this.tpStates[c].tailLen = 0;
+    }
+    this.blockRing.fill(0);
+    this.tpBlockRing.fill(0);
+    this.blockCursor = 0;
+    this.blockCount = 0;
+    this.curBlockSamples = 0;
+    this.curBlockEnergy = 0;
+    this.curBlockTp = 0;
+    this.shortTermPeakDb = -100;
+    this.momentaryLufs = -70;
+    this.shortTermLufs = -70;
   }
 
   private ensureChannels(count: number): void {
@@ -121,21 +155,17 @@ export class StudioAudioMeters {
       this.tpStates.push(createTruePeakState());
     }
 
-    if (this.channelCount > 0) {
-      for (let c = 0; c < count; c++) {
-        this.shelves[c].reset();
-        this.highpasses[c].reset();
-        this.tpStates[c].tail.fill(0);
-        this.tpStates[c].tailLen = 0;
-      }
-    }
-
+    const hadPreviousChannels = this.channelCount > 0;
     const weights = new Float64Array(count);
     for (let c = 0; c < count; c++) {
       weights[c] = bs1770ChannelWeight(c, count);
     }
     this.channelWeights = weights;
     this.channelCount = count;
+
+    if (hadPreviousChannels) {
+      this.handleDiscontinuity();
+    }
   }
 
   resetPeaks(): void {
@@ -147,29 +177,14 @@ export class StudioAudioMeters {
   }
 
   resetAll(sampleRate?: number): void {
-    if (sampleRate) this.configureSampleRate(sampleRate);
-    for (let c = 0; c < this.shelves.length; c++) {
-      this.shelves[c].reset();
-      this.highpasses[c].reset();
-      this.tpStates[c].tail.fill(0);
-      this.tpStates[c].tailLen = 0;
-    }
-    this.blockRing.fill(0);
-    this.tpBlockRing.fill(0);
-    this.blockCursor = 0;
-    this.blockCount = 0;
-    this.curBlockSamples = 0;
-    this.curBlockEnergy = 0;
-    this.curBlockTp = 0;
-    this.shortTermPeakDb = -100;
+    if (sampleRate && sampleRate > 0) this.configureSampleRate(sampleRate);
+    this.handleDiscontinuity();
     this.lPeakDb = -100;
     this.rPeakDb = -100;
     this.lRmsDb = -100;
     this.rRmsDb = -100;
     this.lTruePeakDb = -100;
     this.rTruePeakDb = -100;
-    this.momentaryLufs = -70;
-    this.shortTermLufs = -70;
     this.phaseCorrelation = 1;
     this.resetPeaks();
   }
@@ -196,112 +211,103 @@ export class StudioAudioMeters {
     }
     this.ensureChannels(chCount);
 
-    const maxFrames = Math.max(this.blockTargetSamples, MAX_BURST_FRAMES);
-    const truncated = rawLen > maxFrames;
-    const len = truncated ? maxFrames : rawLen;
-    const startOffset = truncated ? rawLen - len : 0;
-
-    this.activePlanesScratch.length = chCount;
-    for (let c = 0; c < chCount; c++) {
-      const plane = planes[c];
-      this.activePlanesScratch[c] =
-        truncated || plane.length !== len ? plane.subarray(startOffset, startOffset + len) : plane;
-      if (truncated) {
-        this.tpStates[c].tailLen = 0;
-      }
-    }
-
-    const activePlanes = this.activePlanesScratch;
-    const left = activePlanes[0];
+    const left = planes[0];
     const hasRight = chCount > 1;
-    const right = hasRight ? activePlanes[1] : left;
+    const right = hasRight ? planes[1] : left;
+    const oversample = this.getOversampleFactor();
 
     let lPk = 0;
     let rPk = 0;
+    let allChPk = 0;
     let lSq = 0;
     let rSq = 0;
     let dot = 0;
-
-    if (hasRight) {
-      for (let i = 0; i < len; i++) {
-        const l = left[i];
-        const r = right[i];
-        const al = Math.abs(l);
-        const ar = Math.abs(r);
-        if (al > lPk) lPk = al;
-        if (ar > rPk) rPk = ar;
-        lSq += l * l;
-        rSq += r * r;
-        dot += l * r;
-      }
-    } else {
-      for (let i = 0; i < len; i++) {
-        const l = left[i];
-        const al = Math.abs(l);
-        if (al > lPk) lPk = al;
-        lSq += l * l;
-      }
-      rPk = lPk;
-      rSq = lSq;
-      dot = lSq;
-    }
-
-    let allChPk = lPk > rPk ? lPk : rPk;
-    for (let c = 2; c < chCount; c++) {
-      const ch = activePlanes[c];
-      for (let i = 0; i < len; i++) {
-        const a = Math.abs(ch[i]);
-        if (a > allChPk) allChPk = a;
-      }
-    }
-
-    const oversample: 2 | 4 = this.sampleRate >= 176400 ? 2 : 4;
     let lTp = 0;
     let rTp = 0;
     let allChTp = 0;
 
-    // Process in 100ms hop-aligned segments so True Peak & K-weighted energy rings stay exact
-    let offset = 0;
-    while (offset < len) {
-      const needed = this.blockTargetSamples - this.curBlockSamples;
-      const segLen = Math.min(len - offset, needed);
-      const segEnd = offset + segLen;
+    // Process the full incoming chunk in bounded internal sub-blocks (never silently truncating long bursts)
+    for (let subStart = 0; subStart < rawLen; subStart += INTERNAL_SUBBLOCK_FRAMES) {
+      const subEnd = Math.min(rawLen, subStart + INTERNAL_SUBBLOCK_FRAMES);
 
-      let segMaxTp = 0;
-      for (let c = 0; c < chCount; c++) {
-        const plane = activePlanes[c];
-        const seg = offset === 0 && segEnd === len ? plane : plane.subarray(offset, segEnd);
-        const chTp = measureChannelTruePeakStreaming(seg, oversample, this.tpStates[c]);
-        if (chTp > segMaxTp) segMaxTp = chTp;
-        if (chTp > allChTp) allChTp = chTp;
-        if (c === 0 && chTp > lTp) lTp = chTp;
-        else if (c === 1 && chTp > rTp) rTp = chTp;
-      }
-      if (segMaxTp > this.curBlockTp) this.curBlockTp = segMaxTp;
-
-      for (let i = offset; i < segEnd; i++) {
-        let sampleEnergy = 0;
-        for (let c = 0; c < chCount; c++) {
-          const w = this.channelWeights[c];
-          if (w <= 0) continue;
-          const y = this.highpasses[c].process(this.shelves[c].process(activePlanes[c][i]));
-          sampleEnergy += w * y * y;
+      if (hasRight) {
+        for (let i = subStart; i < subEnd; i++) {
+          const l = left[i];
+          const r = right[i];
+          const al = Math.abs(l);
+          const ar = Math.abs(r);
+          if (al > lPk) lPk = al;
+          if (ar > rPk) rPk = ar;
+          lSq += l * l;
+          rSq += r * r;
+          dot += l * r;
         }
-        this.curBlockEnergy += sampleEnergy;
-      }
-      this.curBlockSamples += segLen;
-
-      if (this.curBlockSamples >= this.blockTargetSamples) {
-        this.blockRing[this.blockCursor] = this.curBlockEnergy / this.curBlockSamples;
-        this.tpBlockRing[this.blockCursor] = this.curBlockTp;
-        this.blockCursor = (this.blockCursor + 1) % SHORT_TERM_BLOCKS;
-        if (this.blockCount < SHORT_TERM_BLOCKS) this.blockCount++;
-        this.curBlockEnergy = 0;
-        this.curBlockSamples = 0;
-        this.curBlockTp = 0;
+      } else {
+        for (let i = subStart; i < subEnd; i++) {
+          const l = left[i];
+          const al = Math.abs(l);
+          if (al > lPk) lPk = al;
+          lSq += l * l;
+        }
+        rPk = lPk;
+        rSq = lSq;
+        dot = lSq;
       }
 
-      offset = segEnd;
+      if (lPk > allChPk) allChPk = lPk;
+      if (rPk > allChPk) allChPk = rPk;
+      for (let c = 2; c < chCount; c++) {
+        const ch = planes[c];
+        for (let i = subStart; i < subEnd; i++) {
+          const a = Math.abs(ch[i]);
+          if (a > allChPk) allChPk = a;
+        }
+      }
+
+      // Process in 100ms hop-aligned segments so True Peak & K-weighted energy rings stay exact
+      let offset = subStart;
+      while (offset < subEnd) {
+        const needed = this.blockTargetSamples - this.curBlockSamples;
+        const segLen = Math.min(subEnd - offset, needed);
+        const segEnd = offset + segLen;
+
+        let segMaxTp = 0;
+        for (let c = 0; c < chCount; c++) {
+          const plane = planes[c];
+          const seg =
+            offset === 0 && segEnd === plane.length ? plane : plane.subarray(offset, segEnd);
+          const chTp = measureChannelTruePeakStreaming(seg, oversample, this.tpStates[c]);
+          if (chTp > segMaxTp) segMaxTp = chTp;
+          if (chTp > allChTp) allChTp = chTp;
+          if (c === 0 && chTp > lTp) lTp = chTp;
+          else if (c === 1 && chTp > rTp) rTp = chTp;
+        }
+        if (segMaxTp > this.curBlockTp) this.curBlockTp = segMaxTp;
+
+        for (let i = offset; i < segEnd; i++) {
+          let sampleEnergy = 0;
+          for (let c = 0; c < chCount; c++) {
+            const w = this.channelWeights[c];
+            if (w <= 0) continue;
+            const y = this.highpasses[c].process(this.shelves[c].process(planes[c][i]));
+            sampleEnergy += w * y * y;
+          }
+          this.curBlockEnergy += sampleEnergy;
+        }
+        this.curBlockSamples += segLen;
+
+        if (this.curBlockSamples >= this.blockTargetSamples) {
+          this.blockRing[this.blockCursor] = this.curBlockEnergy / this.curBlockSamples;
+          this.tpBlockRing[this.blockCursor] = this.curBlockTp;
+          this.blockCursor = (this.blockCursor + 1) % SHORT_TERM_BLOCKS;
+          if (this.blockCount < SHORT_TERM_BLOCKS) this.blockCount++;
+          this.curBlockEnergy = 0;
+          this.curBlockSamples = 0;
+          this.curBlockTp = 0;
+        }
+
+        offset = segEnd;
+      }
     }
 
     if (!hasRight) {
@@ -311,8 +317,8 @@ export class StudioAudioMeters {
     const lPeakDb = linearToDb(lPk);
     const rPeakDb = linearToDb(rPk);
     const allChPeakDb = linearToDb(allChPk);
-    const lRmsDb = lSq > 1e-12 ? Math.max(-100, 10 * Math.log10(lSq / len)) : -100;
-    const rRmsDb = rSq > 1e-12 ? Math.max(-100, 10 * Math.log10(rSq / len)) : -100;
+    const lRmsDb = lSq > 1e-12 ? Math.max(-100, 10 * Math.log10(lSq / rawLen)) : -100;
+    const rRmsDb = rSq > 1e-12 ? Math.max(-100, 10 * Math.log10(rSq / rawLen)) : -100;
     const lTpDb = linearToDb(lTp);
     const rTpDb = linearToDb(rTp);
     const allChTpDb = linearToDb(allChTp);
@@ -395,7 +401,7 @@ export class StudioAudioMeters {
   }
 
   getSnapshot(): StudioMeterSnapshot {
-    const crestDb =
+    const psrDb =
       this.shortTermLufs > -65 && this.shortTermPeakDb > -65
         ? Math.max(0, this.shortTermPeakDb - this.shortTermLufs)
         : 0;
@@ -411,7 +417,10 @@ export class StudioAudioMeters {
       maxTruePeakDb: this.maxTruePeakDb,
       momentaryLufs: this.momentaryLufs,
       shortTermLufs: this.shortTermLufs,
-      crestDb,
+      psrDb,
+      oversampleFactor: this.getOversampleFactor(),
+      momentaryReady: this.blockCount >= MOMENTARY_BLOCKS,
+      shortTermReady: this.blockCount >= SHORT_TERM_BLOCKS,
       phaseCorrelation: this.phaseCorrelation,
       clipped: this.clipped,
       interSampleClip: this.interSampleClip,

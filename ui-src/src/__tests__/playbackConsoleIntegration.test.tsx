@@ -249,6 +249,8 @@ describe('usePlayback <-> AudioConsole real integration', () => {
     });
 
     await user.click(screen.getByRole('button', { name: /Restore Bit-Perfect/i }));
+    // Unsaved DSP chain requires explicit confirmation before clearing
+    await user.click(await screen.findByRole('button', { name: /Clear DSP & Continue/i }));
     await waitFor(() => {
       expect(onToast).toHaveBeenCalledWith('Failed to apply full Bit-Perfect mode');
     });

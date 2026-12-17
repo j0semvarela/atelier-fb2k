@@ -14,6 +14,7 @@ import { clearWaveformCache, invalidateWaveformPaths } from '@/services/waveform
 export interface LibraryHookResult {
   tracks: Track[];
   albums: AlbumGroup[];
+  encodingByPath: ReadonlyMap<string, string>;
   recentTrackKeys: string[];
   isLoading: boolean;
   isReloading: boolean;
@@ -85,6 +86,7 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
   const [libraryRevision, setLibraryRevision] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [bitDepthMap, setBitDepthMap] = useState<Map<string, number>>(() => new Map());
+  const [encodingMap, setEncodingMap] = useState<Map<string, string>>(() => new Map());
   const hostAvailable = fb.isAvailable();
   const mountedRef = useRef(true);
   const tracksRef = useRef<Track[]>([]);
@@ -416,6 +418,7 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
           bitDepthGenRef.current++;
           probedBitDepthKeysRef.current.clear();
           setBitDepthMap(new Map());
+          setEncodingMap(new Map());
           if (hadModifiedEvent) {
             artworkCache.clear(true, false);
             clearAmbientThumbCache();
@@ -519,6 +522,14 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
             }
             return copy;
           });
+          setEncodingMap((prev) => {
+            if (prev.size === 0) return prev;
+            const copy = new Map(prev);
+            for (let i = 0; i < invalidatedTracks.length; i++) {
+              copy.delete(trackKey(invalidatedTracks[i]));
+            }
+            return copy;
+          });
           if (hadModifiedEvent && updatedTracks.length > 0) {
             setCacheVersion((v) => v + 1);
           }
@@ -583,6 +594,7 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
       bitDepthGenRef.current++;
       probedBitDepthKeysRef.current.clear();
       setBitDepthMap(new Map());
+      setEncodingMap(new Map());
       syncCursorRef.current = null;
 
       if (fb.isAvailable()) {
@@ -714,10 +726,14 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
         if (!active || !mountedRef.current || probeGen !== bitDepthGenRef.current) return;
         const slice = missingKeys.slice(i, i + CHUNK);
         try {
-          const res = await fb.titleformat.evalFieldsBatch(slice, { bps: '$info(bitspersample)' });
+          const res = await fb.titleformat.evalFieldsBatch(slice, {
+            bps: '$info(bitspersample)',
+            encoding: '$info(encoding)',
+          });
           if (!active || !mountedRef.current || probeGen !== bitDepthGenRef.current) return;
           if (res.success && Array.isArray(res.results)) {
             const chunkFetched = new Map<string, number>();
+            const chunkEncodings = new Map<string, string>();
             const chunkProbed: string[] = [];
             for (let j = 0; j < res.results.length; j++) {
               const row = res.results[j];
@@ -728,6 +744,10 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
               if (Number.isFinite(bps) && bps > 0) {
                 chunkFetched.set(key, bps);
               }
+              const enc = (row.encoding || '').trim().toLowerCase();
+              if (enc) {
+                chunkEncodings.set(key, enc);
+              }
             }
             for (let k = 0; k < chunkProbed.length; k++) {
               probedBitDepthKeysRef.current.add(chunkProbed[k]);
@@ -736,6 +756,15 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
               setBitDepthMap((prev) => {
                 const merged = new Map(prev);
                 for (const [k, v] of chunkFetched.entries()) {
+                  merged.set(k, v);
+                }
+                return merged;
+              });
+            }
+            if (chunkEncodings.size > 0) {
+              setEncodingMap((prev) => {
+                const merged = new Map(prev);
+                for (const [k, v] of chunkEncodings.entries()) {
                   merged.set(k, v);
                 }
                 return merged;
@@ -754,8 +783,8 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
   }, [baseAlbums, isLoading, isHydratingPages, cacheVersion]);
 
   const albums = useMemo(
-    () => applyBitDepthsToAlbums(baseAlbums, bitDepthMap),
-    [baseAlbums, bitDepthMap],
+    () => applyBitDepthsToAlbums(baseAlbums, bitDepthMap, encodingMap),
+    [baseAlbums, bitDepthMap, encodingMap],
   );
 
   // Map every album track to its canonical cover key and gently prewarm uncached covers in IDB
@@ -794,6 +823,7 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
   return {
     tracks,
     albums,
+    encodingByPath: encodingMap,
     recentTrackKeys,
     isLoading,
     isReloading,

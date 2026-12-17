@@ -70,7 +70,7 @@ const INITIAL_OUTPUT: OutputDeviceState = {
   currentOutputModule: '',
   currentDeviceName: '',
   bitDepth: 0,
-  bufferLength: 1000,
+  bufferLength: 0,
   useDither: false,
   useFades: false,
 };
@@ -325,7 +325,8 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
         currentOutputModule: cfgRes.success ? cfgRes.outputName || '' : '',
         currentDeviceName: currentDev?.name || (cfgRes.success ? cfgRes.deviceName || '' : ''),
         bitDepth: cfgRes.success ? cfgRes.bitDepth : 0,
-        bufferLength: cfgRes.success ? cfgRes.bufferLength : 1000,
+        bufferLength:
+          cfgRes.success && Number.isFinite(cfgRes.bufferLength) ? cfgRes.bufferLength : 0,
         useDither: cfgRes.success ? Boolean(cfgRes.useDither) : false,
         useFades: cfgRes.success ? Boolean(cfgRes.useFades) : false,
       });
@@ -526,18 +527,26 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
         }
       }),
 
-      fb.on('playback:dynamicInfo', () => {
+      fb.on('playback:dynamicInfo', (data) => {
         const activeTrack = currentTrackRef.current;
         if (!activeTrack) return;
         const dynSeq = ++dynamicInfoSeqRef.current;
         const pathSnap = activeTrack.path;
         const subSnap = activeTrack.subsong;
-        void fetchTrackTechInfo(activeTrack)
+        const payloadBitrate =
+          typeof data?.bitrate === 'number' && Number.isFinite(data.bitrate) && data.bitrate > 0
+            ? Math.round(data.bitrate)
+            : 0;
+        void fetchTrackTechInfo(activeTrack, { useDynamicBitrate: true })
           .then((tech) => {
             if (!mountedRef.current || dynSeq !== dynamicInfoSeqRef.current) return;
+            const resolvedTech =
+              tech.bitrate > 0 || payloadBitrate === 0
+                ? tech
+                : { ...tech, bitrate: payloadBitrate };
             setPlayback((prev) => {
               if (prev.track?.path !== pathSnap || prev.track?.subsong !== subSnap) return prev;
-              return { ...prev, tech };
+              return { ...prev, tech: resolvedTech };
             });
           })
           .catch((err) => {

@@ -29,6 +29,7 @@ const sanitizePureArt = (v: unknown): boolean => v === true || v === '1' || v ==
 
 interface LibraryViewProps {
   albums: AlbumGroup[];
+  encodingByPath?: ReadonlyMap<string, string>;
   recentAlbums?: AlbumGroup[];
   totalTracks: number;
   matchingTracks: Track[];
@@ -69,6 +70,7 @@ const FILTER_TYPE_LABELS: Record<SidebarFilter['type'], string> = {
 export const LibraryView: React.FC<LibraryViewProps> = React.memo(
   ({
     albums,
+    encodingByPath,
     recentAlbums = [],
     totalTracks,
     matchingTracks,
@@ -464,6 +466,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(
         ) : isShowcaseActive ? (
           <AlbumShowcaseCarousel
             albums={albums}
+            encodingByPath={encodingByPath}
             sortMode={sortMode}
             playingAlbumKey={playingAlbumKey}
             isPlaying={isPlaying}

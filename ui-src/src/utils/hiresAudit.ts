@@ -243,11 +243,11 @@ class WorkerAuditSession {
 // ============================================================================
 
 /**
- * Decodes representative stereo passages (5 × 3.2 s in `quick` mode, or memory-bounded
- * chunked full-track stereo decode in `full` mode) via `fb.audio.decodePcm()`, then
- * offloads the 4096-pt Float64 Blackman-Harris FFT, 4× BS.1770 overlap-save True Peak,
- * streaming AES17 TT-DR, effective bit depth, tonal balance, and forensic verdict to
- * a dedicated Web Worker (with automatic in-process fallback when Workers are unavailable).
+ * Decodes representative passages (5 × 3.2 s in `quick` mode, or memory-bounded chunked
+ * full-track decode in `full` mode) via `fb.audio.decodePcm()`, then offloads the adaptive
+ * Blackman-Harris FFT, 2×/4× BS.1770 overlap-save True Peak, streaming AES17 TT-DR,
+ * 100%-sample Q23 PCM bit-plane occupancy, Octave Energy Distribution, and spectral profile
+ * classification to a dedicated Web Worker (with automatic in-process fallback).
  */
 export async function runHiResAudit(
   path: string,
@@ -277,8 +277,12 @@ export async function runHiResAudit(
     throw new DOMException('Aborted', 'AbortError');
   }
 
+  if (!Number.isFinite(durationSec) || durationSec <= 0) {
+    throw new Error('Track duration is unknown; offline spectral audit requires a known duration.');
+  }
+
   const requestPath = subsong > 0 ? `${path}|subsong:${subsong}` : path;
-  const dur = Math.max(3, durationSec || 60);
+  const dur = durationSec;
   const scheduled =
     mode === 'full'
       ? buildFullTrackWindows(dur, options.sampleRate, options.channels)
@@ -289,6 +293,7 @@ export async function runHiResAudit(
   const accOpts: AuditAccumulatorOptions = {
     mode,
     codec,
+    encoding: options.encoding,
     totalSpecCols,
     containerBitDepth: options.bitDepth,
   };
@@ -335,12 +340,19 @@ export async function runHiResAudit(
         pendingDecode = null;
         const pcm = await currentDecode;
 
-        let decodedSr = 44100;
+        let decodedSr = 0;
+        let decodedTruncated = false;
+        let decodedResampled = false;
         let transferredChannels: Float32Array[];
 
         try {
           const chCount = Math.max(1, pcm.channels || 1);
-          decodedSr = pcm.sampleRate || 44100;
+          decodedSr = Number.isFinite(pcm.sampleRate) && pcm.sampleRate > 0 ? pcm.sampleRate : 0;
+          decodedTruncated = Boolean(pcm.truncated);
+          decodedResampled = Boolean(pcm.resampled);
+          if (decodedSr <= 0) {
+            throw new Error('Decoded PCM reported an unknown sample rate.');
+          }
           // Copy out of host shared memory so pcm.release() frees C++ memory before next decode
           transferredChannels = [];
           for (let c = 0; c < chCount; c++) {
@@ -365,6 +377,8 @@ export async function runHiResAudit(
             endSec: win.endSec,
             sampleRate: decodedSr,
             channels: transferredChannels,
+            truncated: decodedTruncated,
+            resampled: decodedResampled,
           },
           colsPerWindow[wIdx],
         );
@@ -398,7 +412,13 @@ export async function runHiResAudit(
         const pcm = await decodeWindow(wIdx);
         try {
           const chCount = Math.max(1, pcm.channels || 1);
-          const decodedSr = pcm.sampleRate || 44100;
+          const decodedSr =
+            Number.isFinite(pcm.sampleRate) && pcm.sampleRate > 0 ? pcm.sampleRate : 0;
+          if (decodedSr <= 0) {
+            throw new Error('Decoded PCM reported an unknown sample rate.');
+          }
+          const decodedTruncated = Boolean(pcm.truncated);
+          const decodedResampled = Boolean(pcm.resampled);
           const views: Float32Array[] = [];
           for (let c = 0; c < chCount; c++) {
             views.push(pcm.getChannelView(c));
@@ -410,6 +430,8 @@ export async function runHiResAudit(
               endSec: win.endSec,
               sampleRate: decodedSr,
               channels: views,
+              truncated: decodedTruncated,
+              resampled: decodedResampled,
             },
             colsPerWindow[wIdx],
           );

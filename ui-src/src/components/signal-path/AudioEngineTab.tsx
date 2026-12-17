@@ -11,21 +11,22 @@ import {
   ScanLine,
   Search,
   ShieldCheck,
+  Trash2,
   X,
 } from 'lucide-react';
-import type { PlaybackOrder, PlaybackSnapshot } from '@/types/models';
+import type { HostOutputEntry, PlaybackOrder, PlaybackSnapshot } from '@/types/models';
 import type {
   AudioEngineSnapshot,
-  AudiophileComponentStatus,
+  HostRuntimeCapabilities,
+  HostVersionInfo,
   RgProcessingMode,
   RgSourceMode,
 } from '@/services/audioEngine';
+import { classifyOutputBackend } from '@/services/signalPath';
 import { ToggleSwitch } from '@/components/FloatingControls';
 
 export interface SavedBypassState {
-  presetIndex: number;
-  guids: string[];
-  label: string;
+  presetName: string;
 }
 
 export const RG_SOURCE_OPTIONS: Array<{ value: RgSourceMode; label: string }> = [
@@ -50,7 +51,7 @@ const RG_PROC_OPTIONS: Array<{ value: RgProcessingMode; label: string }> = [
   { value: 'peak', label: 'Peak Only' },
 ];
 
-const BUFFER_PRESETS_MS = [50, 150, 350, 500, 1000] as const;
+const BUFFER_PRESETS_MS = [50, 150, 350, 500, 1000, 2000] as const;
 
 function formatPreamp(db: number): string {
   const rounded = Math.round(db * 10) / 10;
@@ -58,24 +59,86 @@ function formatPreamp(db: number): string {
   return `${sign}${rounded.toFixed(1)} dB`;
 }
 
+const NON_WASAPI_NAMED_OUTPUT_RE = /\b(?:directsound|ds|upnp|null(?:\s+output)?|waveout)\b/i;
+
+function getOutputEntryCapabilityLabels(entry: HostOutputEntry): string[] {
+  const labels: string[] = [];
+  if (entry.isLowLatency) labels.push('Low Latency');
+  if (entry.isHighLatency) labels.push('High Latency');
+  if (entry.supportsMultipleStreams) labels.push('Multi-Stream');
+  if (entry.needsBitdepthConfig) labels.push('Bit-Depth');
+  if (entry.needsDitherConfig) labels.push('Dither');
+  return labels;
+}
+
+function formatHostRuntimeValue(versionInfo: HostVersionInfo): string {
+  const parts: string[] = [];
+  const label = versionInfo.foobar2000?.trim() || versionInfo.version?.trim() || '';
+  if (label) parts.push(label);
+  if (typeof versionInfo.is64bit === 'boolean') {
+    parts.push(versionInfo.is64bit ? '64-bit' : '32-bit');
+  }
+  if (typeof versionInfo.isPortable === 'boolean') {
+    parts.push(versionInfo.isPortable ? 'Portable' : 'Standard');
+  }
+  return parts.join(' · ');
+}
+
+function formatResolvedOutputEntryName(entry: HostOutputEntry): string {
+  const kind = classifyOutputBackend(entry.name, undefined, entry);
+  switch (kind) {
+    case 'asio':
+      return 'ASIO';
+    case 'ks':
+      return 'Kernel Streaming';
+    case 'wasapi-exclusive':
+      return 'WASAPI Exclusive';
+    default: {
+      const raw = entry.name.trim();
+      if (raw && NON_WASAPI_NAMED_OUTPUT_RE.test(raw)) {
+        return raw;
+      }
+      if (
+        (entry.supportsMultipleStreams && !entry.needsBitdepthConfig) ||
+        /^default$/i.test(raw) ||
+        /^wasapi(?:\s*\(\s*shared\s*\))?$/i.test(raw)
+      ) {
+        return 'WASAPI Shared';
+      }
+      return raw || 'Standard Output';
+    }
+  }
+}
+
+function formatComponentDllId(filename: string | undefined): string {
+  if (!filename) return '';
+  return filename.trim().replace(/\.dll$/i, '');
+}
+
 interface AudioEngineTabProps {
   playback: PlaybackSnapshot;
   engine: AudioEngineSnapshot;
   rgStageBadge?: string;
   isTrackRgUntagged?: boolean;
-  components: AudiophileComponentStatus[];
+  hostCapabilities: HostRuntimeCapabilities | null;
+  activeOutputEntry: HostOutputEntry | null;
   showComponents: boolean;
   onToggleShowComponents: () => void;
   mutating: boolean;
   showAddDsp: boolean;
   bypassSnapshot: SavedBypassState | null;
+  pendingDspClearAction: 'bypass' | 'pure' | null;
   pendingPureSteps: string[];
   currentBufferMs: number;
   hasSetOutputBufferMs: boolean;
   hasSetPlaybackOrder: boolean;
   hasToggleStopAfterCurrent: boolean;
   onPureBitPerfect: () => void;
+  onConfirmDspClear: () => void;
+  onCancelDspClear: () => void;
   onScanCurrentTrackRg: () => void;
+  onScanAlbumRg: () => void;
+  onClearCurrentTrackRg: () => void;
   onRgSource: (mode: RgSourceMode) => void;
   onRgProc: (proc: RgProcessingMode) => void;
   onPreampStep: (target: 'with' | 'without', nextVal: number) => void;
@@ -96,19 +159,25 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
     engine,
     rgStageBadge,
     isTrackRgUntagged,
-    components,
+    hostCapabilities,
+    activeOutputEntry,
     showComponents,
     onToggleShowComponents,
     mutating,
     showAddDsp,
     bypassSnapshot,
+    pendingDspClearAction,
     pendingPureSteps,
     currentBufferMs,
     hasSetOutputBufferMs,
     hasSetPlaybackOrder,
     hasToggleStopAfterCurrent,
     onPureBitPerfect,
+    onConfirmDspClear,
+    onCancelDspClear,
     onScanCurrentTrackRg,
+    onScanAlbumRg,
+    onClearCurrentTrackRg,
     onRgSource,
     onRgProc,
     onPreampStep,
@@ -124,7 +193,6 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
   }) => {
     const [dspQuery, setDspQuery] = useState('');
     const [orderExpanded, setOrderExpanded] = useState(false);
-    const installedCompCount = components.filter((c) => c.installed).length;
 
     const filteredAvailableDsps = useMemo(() => {
       const q = dspQuery.trim().toLowerCase();
@@ -134,6 +202,34 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
 
     const currentOrderLabel =
       ORDER_OPTIONS.find((o) => o.value === playback.order)?.label ?? 'Sequential';
+
+    const hasSavedPreset =
+      engine.activePresetIndex >= 0 &&
+      Boolean(engine.activePreset && engine.activePreset.trim().length > 0);
+
+    const outputCapabilityLabels = useMemo(
+      () => (activeOutputEntry ? getOutputEntryCapabilityLabels(activeOutputEntry) : []),
+      [activeOutputEntry],
+    );
+
+    const hostRuntimeValue = useMemo(
+      () =>
+        hostCapabilities?.versionInfo ? formatHostRuntimeValue(hostCapabilities.versionInfo) : '',
+      [hostCapabilities?.versionInfo],
+    );
+
+    const activeOutputLabel = useMemo(
+      () => (activeOutputEntry ? formatResolvedOutputEntryName(activeOutputEntry) : ''),
+      [activeOutputEntry],
+    );
+
+    const hasRuntimeData = Boolean(
+      hostCapabilities?.available &&
+      (hostCapabilities.versionInfo ||
+        activeOutputEntry ||
+        hostCapabilities.components.length > 0 ||
+        !hostCapabilities.failedDomains.includes('input-formats')),
+    );
 
     return (
       <div className="engine-body">
@@ -150,6 +246,34 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
               <span>Restore Bit-Perfect</span>
               <span className="signal-pure-hint">{pendingPureSteps.join(' · ')}</span>
             </button>
+            {pendingDspClearAction === 'pure' && (
+              <div className="engine-confirm-bar" role="alert">
+                <p className="engine-confirm-text">
+                  Active DSP chain has no saved preset. Clearing it will discard custom DSP
+                  parameters and cannot be restored via SDK.
+                </p>
+                <div className="engine-confirm-actions">
+                  <button
+                    type="button"
+                    className="engine-confirm-btn is-danger"
+                    disabled={mutating}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={onConfirmDspClear}
+                  >
+                    Clear DSP &amp; Continue
+                  </button>
+                  <button
+                    type="button"
+                    className="engine-confirm-btn"
+                    disabled={mutating}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={onCancelDspClear}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -158,19 +282,6 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
           <div className="engine-section-head">
             <span className="engine-section-title">ReplayGain</span>
             <div className="engine-head-actions">
-              {playback.track && (
-                <button
-                  type="button"
-                  className="engine-text-action"
-                  disabled={mutating}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={onScanCurrentTrackRg}
-                  title="Scan EBU R128 ReplayGain for the playing track"
-                >
-                  <ScanLine size={12} />
-                  <span>Scan</span>
-                </button>
-              )}
               <span className="engine-section-status">
                 {engine.rgSourceMode === 'none'
                   ? 'Bypassed'
@@ -200,6 +311,44 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
               );
             })}
           </div>
+
+          {playback.track && (
+            <div className="engine-rg-actions">
+              <button
+                type="button"
+                className="engine-text-action"
+                disabled={mutating}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={onScanCurrentTrackRg}
+                title="Scan EBU R128 ReplayGain for the playing track"
+              >
+                <ScanLine size={12} />
+                <span>Scan</span>
+              </button>
+              <button
+                type="button"
+                className="engine-text-action"
+                disabled={mutating}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={onScanAlbumRg}
+                title="Scan EBU R128 ReplayGain for the playing album"
+              >
+                <ScanLine size={12} />
+                <span>Scan Album</span>
+              </button>
+              <button
+                type="button"
+                className="engine-text-action"
+                disabled={mutating}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={onClearCurrentTrackRg}
+                title="Clear ReplayGain tags from the playing track"
+              >
+                <Trash2 size={12} />
+                <span>Clear RG</span>
+              </button>
+            </div>
+          )}
 
           {engine.rgSourceMode !== 'none' && (
             <div className="engine-rg-details">
@@ -316,7 +465,11 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
                   disabled={mutating}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={onBypassOrRestoreDsp}
-                  title="Temporarily bypass all DSPs for A/B comparison"
+                  title={
+                    hasSavedPreset
+                      ? `Bypass preset "${engine.activePreset}" for A/B comparison`
+                      : 'Clear unsaved DSP chain (confirmation required)'
+                  }
                 >
                   <span>Bypass</span>
                 </button>
@@ -327,7 +480,7 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
                   disabled={mutating}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={onBypassOrRestoreDsp}
-                  title={`Restore ${bypassSnapshot.label}`}
+                  title={`Restore preset "${bypassSnapshot.presetName}"`}
                 >
                   <RotateCcw size={11} />
                   <span>Restore</span>
@@ -351,6 +504,35 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
               </button>
             </div>
           </div>
+
+          {pendingDspClearAction === 'bypass' && (
+            <div className="engine-confirm-bar" role="alert">
+              <p className="engine-confirm-text">
+                This DSP chain has no saved preset. Clearing it will discard custom DSP parameters
+                and cannot be restored via SDK.
+              </p>
+              <div className="engine-confirm-actions">
+                <button
+                  type="button"
+                  className="engine-confirm-btn is-danger"
+                  disabled={mutating}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={onConfirmDspClear}
+                >
+                  Clear DSP Chain
+                </button>
+                <button
+                  type="button"
+                  className="engine-confirm-btn"
+                  disabled={mutating}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={onCancelDspClear}
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
 
           {engine.dsps.length === 0 ? (
             <div className="engine-empty-note">
@@ -480,17 +662,19 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
           )}
         </section>
 
-        {/* Output Buffer (Hi-Fi Horizontal Scale · Zero Boxes) */}
+        {/* Output Buffer (Hi-Fi Horizontal Scale · 50–2000 ms) */}
         {hasSetOutputBufferMs && (
           <section className="engine-section">
             <div className="engine-section-head">
               <span className="engine-section-title">Output Buffer</span>
-              <span className="engine-section-status">{currentBufferMs} ms</span>
+              <span className="engine-section-status">
+                {currentBufferMs > 0 ? `${currentBufferMs} ms` : 'Unavailable'}
+              </span>
             </div>
             <div className="engine-scale" role="radiogroup" aria-label="Output buffer length">
               <span className="engine-scale-rail" aria-hidden="true" />
               {BUFFER_PRESETS_MS.map((ms) => {
-                const isNear = Math.abs(currentBufferMs - ms) <= 20;
+                const isNear = currentBufferMs > 0 && Math.abs(currentBufferMs - ms) <= 20;
                 return (
                   <button
                     key={ms}
@@ -578,38 +762,88 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
           </section>
         )}
 
-        {/* Audiophile Component Readiness Strip */}
-        {components.length > 0 && (
-          <section className="engine-section engine-components-section">
-            <button
-              type="button"
-              className="engine-collapse-head"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={onToggleShowComponents}
-              aria-expanded={showComponents}
-            >
-              <span className="engine-section-title">Audiophile Components</span>
-              <span className="engine-collapse-meta">
-                <span>
-                  {installedCompCount}/{components.length} Ready
-                </span>
-                {showComponents ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-              </span>
-            </button>
-            {showComponents && (
-              <div className="engine-comp-list">
-                {components.map((c) => (
-                  <div key={c.id} className="engine-comp-row">
-                    <span
-                      className={`engine-comp-dot ${c.installed ? 'is-ok' : 'is-miss'}`}
-                      aria-hidden="true"
-                    />
-                    <span className="engine-comp-name">{c.label}</span>
-                    <span className="engine-comp-role">
-                      {c.installed ? c.version || 'Installed' : c.role}
-                    </span>
+        {/* Host Runtime & Capabilities (Pure Atelier Typographic Key-Value Ledger) */}
+        {hasRuntimeData && hostCapabilities && (
+          <section className="engine-section engine-runtime-section">
+            <div className="engine-section-head">
+              <span className="engine-section-title">Host Runtime &amp; Capabilities</span>
+            </div>
+
+            <dl className="engine-runtime-ledger">
+              <div className="engine-runtime-ledger-row">
+                <dt>Host</dt>
+                <dd className={hostRuntimeValue ? undefined : 'is-muted'}>
+                  {hostRuntimeValue || 'Unavailable'}
+                </dd>
+              </div>
+
+              {activeOutputEntry && (
+                <>
+                  <div className="engine-runtime-ledger-row">
+                    <dt>Active Output</dt>
+                    <dd>{activeOutputLabel}</dd>
                   </div>
-                ))}
+                  <div className="engine-runtime-ledger-row">
+                    <dt>Capabilities</dt>
+                    <dd className={outputCapabilityLabels.length > 0 ? undefined : 'is-muted'}>
+                      {outputCapabilityLabels.length > 0
+                        ? outputCapabilityLabels.join(' · ')
+                        : 'Standard'}
+                    </dd>
+                  </div>
+                </>
+              )}
+
+              {!hostCapabilities.failedDomains.includes('input-formats') && (
+                <div className="engine-runtime-ledger-row">
+                  <dt>Input Formats</dt>
+                  <dd>{hostCapabilities.inputFormats.length} supported</dd>
+                </div>
+              )}
+            </dl>
+
+            {hostCapabilities.components.length > 0 && (
+              <div className="engine-runtime-components">
+                <button
+                  type="button"
+                  className="engine-collapse-head"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={onToggleShowComponents}
+                  aria-expanded={showComponents}
+                >
+                  <span className="engine-sub-label">Installed Components</span>
+                  <span className="engine-collapse-meta">
+                    <span>{hostCapabilities.components.length}</span>
+                    {showComponents ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  </span>
+                </button>
+                {showComponents && (
+                  <div className="engine-runtime-comp-list">
+                    {hostCapabilities.components.map((c) => {
+                      const displayName = c.name?.trim() || c.filename?.trim() || 'Component';
+                      const dllId = formatComponentDllId(c.filename);
+                      const showDllId = Boolean(
+                        dllId && dllId.toLowerCase() !== displayName.toLowerCase(),
+                      );
+                      const rowTitle = c.about?.trim() || c.filename?.trim() || undefined;
+                      return (
+                        <div
+                          key={`${c.filename || c.name}-${c.version}`}
+                          className="engine-runtime-comp-row"
+                          title={rowTitle}
+                        >
+                          <div className="engine-runtime-comp-main">
+                            <span className="engine-runtime-comp-name">{displayName}</span>
+                            {showDllId && <span className="engine-runtime-comp-file">{dllId}</span>}
+                          </div>
+                          {c.version && (
+                            <span className="engine-runtime-comp-ver">{c.version}</span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </section>

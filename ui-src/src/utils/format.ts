@@ -102,17 +102,40 @@ export function getParentDir(path: string | undefined): string {
 }
 
 export const LOSSLESS_CODEC_RE =
-  /FLAC|ALAC|WAV|PCM|AIFF|DSD|DSF|DFF|SACD|WV|WAVPACK|APE|MONKEY|TAK|TTA|SHN/i;
-export const DSD_CODEC_RE = /DSD|DSF|DFF|SACD|DST/i;
+  /\b(?:FLAC|ALAC|WAV|L?PCM|AIFF?|DSD\d*|DSF|DFF|SACD|DST|WV|WAVPACK|APE|MONKEY(?:'?S)?(?:\s+AUDIO)?|TAK|TTA|SHN|SHORTEN|OPTIMFROG|MLP|TRUEHD|ALS|WMA(?:\s+[\d.]+)?\s+LOSSLESS|WINDOWS\s+MEDIA\s+AUDIO(?:\s+[\d.]+)?\s+LOSSLESS|DTS[- ]?HD\s*(?:MA|MASTER\s+AUDIO))\b/i;
+export const DSD_CODEC_RE = /\b(?:DSD\d*|DSF|DFF|SACD|DST)\b/i;
 const DISC_SUBFOLDER_RE =
   /^(?:cd|disc|disk|d|side|part|vol(?:ume)?|lp)[\s._-]*(?:\d+[a-z]?|[a-d])$/i;
 
-export function isLosslessCodec(codec: string | undefined | null): boolean {
+export function isLosslessCodec(
+  codec: string | undefined | null,
+  encoding?: string | null,
+): boolean {
+  const normEncoding = encoding?.trim().toLowerCase();
+  if (normEncoding === 'lossless') return true;
+  if (normEncoding === 'lossy') return false;
   return Boolean(codec && LOSSLESS_CODEC_RE.test(codec));
 }
 
+export const checkLosslessCodec = isLosslessCodec;
+
 export function isDsdCodec(codec: string | undefined | null): boolean {
   return Boolean(codec && DSD_CODEC_RE.test(codec));
+}
+
+export function isHiResQuality(
+  isLossless: boolean,
+  isDsd: boolean,
+  sampleRate: number,
+  bitDepth: number | null | undefined,
+): boolean {
+  if (!isLossless) return false;
+  if (isDsd) return true;
+  if (sampleRate <= 48000) return false;
+  if (bitDepth !== null && bitDepth !== undefined && bitDepth > 0) {
+    return bitDepth >= 24;
+  }
+  return true;
 }
 
 export interface AlbumQualityInfo {
@@ -120,28 +143,55 @@ export interface AlbumQualityInfo {
   spec: string;
   isLossless: boolean;
   isHiRes: boolean;
+  isMixedQuality?: boolean;
 }
 
 export function getAlbumQualityInfo(
   album: Pick<
     AlbumGroup,
     'isDsd' | 'isHiRes' | 'isLossless' | 'bitDepth' | 'maxSampleRate' | 'codecSummary'
-  >,
+  > &
+    Partial<Pick<AlbumGroup, 'minSampleRate' | 'isMixedQuality' | 'hasMixedSampleRates'>>,
   overrideBitDepth?: number | null,
 ): AlbumQualityInfo {
-  const isLossless = album.isLossless || album.isDsd || isLosslessCodec(album.codecSummary);
-  const isHiRes = album.isHiRes || album.isDsd;
-  const bps = album.bitDepth ?? overrideBitDepth ?? null;
-  const rate = album.maxSampleRate > 0 ? formatSampleRate(album.maxSampleRate) : '';
-  const spec = bps && rate ? `${bps}-bit/${rate}` : rate || (bps ? `${bps}-bit` : '');
-  const tier = album.isDsd
-    ? 'DSD'
-    : isHiRes
-      ? 'Hi-Res Lossless'
-      : isLossless
-        ? 'Lossless'
-        : album.codecSummary.split('/')[0]?.trim().toUpperCase() || '';
-  return { tier, spec, isLossless, isHiRes };
+  const isMixedQuality = Boolean(album.isMixedQuality);
+  const hasMixedSampleRates = Boolean(album.hasMixedSampleRates);
+  const isLossless = !isMixedQuality && (album.isLossless || album.isDsd);
+  // Never combine track 1's overrideBitDepth with another track's maxSampleRate on heterogeneous albums
+  const bps = hasMixedSampleRates
+    ? (album.bitDepth ?? null)
+    : (album.bitDepth ?? overrideBitDepth ?? null);
+  const isHiRes =
+    isLossless &&
+    (album.isDsd ||
+      (album.isHiRes &&
+        (bps === null || bps <= 0 || bps >= 24) &&
+        (album.maxSampleRate === 0 || album.maxSampleRate > 48000)));
+  const maxRate = album.maxSampleRate > 0 ? formatSampleRate(album.maxSampleRate) : '';
+  const minRate =
+    hasMixedSampleRates &&
+    album.minSampleRate &&
+    album.minSampleRate > 0 &&
+    album.minSampleRate !== album.maxSampleRate
+      ? formatSampleRate(album.minSampleRate)
+      : '';
+  const rate = minRate && maxRate ? `${minRate} – ${maxRate}` : maxRate;
+  const spec =
+    !hasMixedSampleRates && bps && maxRate
+      ? `${bps}-bit/${maxRate}`
+      : rate || (!hasMixedSampleRates && bps ? `${bps}-bit` : '');
+  const tier = isMixedQuality
+    ? 'Mixed'
+    : album.isDsd
+      ? 'DSD'
+      : isHiRes
+        ? 'Hi-Res Lossless'
+        : isLossless
+          ? 'Lossless'
+          : album.codecSummary.split('/')[0]?.trim().toUpperCase() || '';
+  return isMixedQuality
+    ? { tier, spec, isLossless, isHiRes, isMixedQuality: true }
+    : { tier, spec, isLossless, isHiRes };
 }
 
 export function getAlbumKey(track: Pick<Track, 'album' | 'albumArtist' | 'artist'>): string {
@@ -213,7 +263,7 @@ function buildEditionRawLabel(group: AlbumGroup, yearsDiffer: boolean): string {
   if (group.editionFolderHint) return group.editionFolderHint;
   const fmtParts = [
     group.codecSummary.split(' / ')[0] || '',
-    group.bitDepth && !group.isDsd ? `${group.bitDepth}-bit` : '',
+    !group.hasMixedSampleRates && group.bitDepth && !group.isDsd ? `${group.bitDepth}-bit` : '',
     formatCompactSampleRate(group.maxSampleRate),
   ].filter(Boolean);
   const formatTag = fmtParts.join(' ');
@@ -266,10 +316,70 @@ function assignEditionLabels(editions: AlbumGroup[]): void {
   });
 }
 
+function resolveAlbumBitDepth(
+  tracks: readonly Track[],
+  hasMixedSampleRates: boolean,
+  bitDepthByPath?: ReadonlyMap<string, number>,
+  fallbackCover?: Pick<Track, 'path' | 'subsong'>,
+): number | null {
+  if (!bitDepthByPath || bitDepthByPath.size === 0) return null;
+  if (hasMixedSampleRates) return null;
+
+  const seen = new Set<number>();
+  for (let i = 0; i < tracks.length; i++) {
+    const bps = bitDepthByPath.get(trackKey(tracks[i]));
+    if (bps !== undefined && Number.isFinite(bps) && bps > 0) {
+      seen.add(bps);
+    }
+  }
+  if (seen.size === 1) {
+    return seen.values().next().value ?? null;
+  }
+  if (seen.size > 1) {
+    return null;
+  }
+  if (fallbackCover) {
+    const fallback = bitDepthByPath.get(trackKey(fallbackCover));
+    if (fallback !== undefined && Number.isFinite(fallback) && fallback > 0) {
+      return fallback;
+    }
+  }
+  return null;
+}
+
+function computeAlbumIsHiRes(
+  tracks: readonly Track[],
+  isLossless: boolean,
+  isDsd: boolean,
+  maxSampleRate: number,
+  resolvedBitDepth: number | null,
+  hasMixedSampleRates: boolean,
+  bitDepthByPath?: ReadonlyMap<string, number>,
+): boolean {
+  if (!isLossless) return false;
+  if (isDsd) return true;
+  if (maxSampleRate <= 48000) return false;
+  if (!hasMixedSampleRates) {
+    return isHiResQuality(true, false, maxSampleRate, resolvedBitDepth);
+  }
+  for (let i = 0; i < tracks.length; i++) {
+    const tr = tracks[i];
+    const trIsDsd = isDsdCodec(tr.codec);
+    const sr = tr.sampleRate || 0;
+    if (!trIsDsd && sr <= 48000) continue;
+    const trBps = bitDepthByPath?.get(trackKey(tr)) ?? null;
+    if (isHiResQuality(true, trIsDsd, sr, trBps)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function buildSingleAlbumGroup(
   id: string,
   list: Track[],
   bitDepthByPath?: ReadonlyMap<string, number>,
+  encodingByPath?: ReadonlyMap<string, string>,
 ): AlbumGroup {
   list.sort((a, b) => {
     const discDiff = (a.discNumber || 1) - (b.discNumber || 1);
@@ -288,8 +398,11 @@ function buildSingleAlbumGroup(
   let maxDisc = 1;
   let totalDuration = 0;
   let maxSampleRate = 0;
-  let hasLossless = false;
-  let hasDsd = false;
+  let minSampleRate = 0;
+  let losslessCount = 0;
+  let lossyCount = 0;
+  let dsdCount = 0;
+  const distinctSampleRates = new Set<number>();
   const codecs = new Set<string>();
   const artistTokens = new Set<string>([artist.toLowerCase(), title.toLowerCase()]);
 
@@ -299,21 +412,41 @@ function buildSingleAlbumGroup(
     if (!genre && tr.genre) genre = tr.genre;
     if (tr.discNumber && tr.discNumber > maxDisc) maxDisc = tr.discNumber;
     totalDuration += tr.duration || 0;
-    if (tr.sampleRate && tr.sampleRate > maxSampleRate) maxSampleRate = tr.sampleRate;
-    if (tr.codec) {
-      const upper = tr.codec.toUpperCase();
-      codecs.add(upper);
-      if (LOSSLESS_CODEC_RE.test(upper)) hasLossless = true;
-      if (DSD_CODEC_RE.test(upper)) hasDsd = true;
+    if (tr.sampleRate && tr.sampleRate > 0) {
+      distinctSampleRates.add(tr.sampleRate);
+      if (tr.sampleRate > maxSampleRate) maxSampleRate = tr.sampleRate;
+      if (minSampleRate === 0 || tr.sampleRate < minSampleRate) minSampleRate = tr.sampleRate;
     }
+    const trKey = trackKey(tr);
+    const trEncoding = encodingByPath?.get(trKey);
+    const trIsDsd = isDsdCodec(tr.codec);
+    const trIsLossless = isLosslessCodec(tr.codec, trEncoding);
+    if (tr.codec) {
+      codecs.add(tr.codec.toUpperCase());
+    }
+    if (trIsDsd) dsdCount++;
+    if (trIsLossless) losslessCount++;
+    else lossyCount++;
     if (tr.artist) artistTokens.add(tr.artist.toLowerCase());
     if (tr.title) artistTokens.add(tr.title.toLowerCase());
   }
 
   const yearNum = year ? parseInt(year, 10) || 0 : 0;
   const codecSummary = Array.from(codecs).slice(0, 2).join(' / ');
-  const isHiRes = (hasLossless && maxSampleRate > 48000) || hasDsd;
-  const bitDepth = bitDepthByPath?.get(trackKey(first)) ?? null;
+  const isLossless = list.length > 0 && losslessCount === list.length;
+  const isMixedQuality = losslessCount > 0 && lossyCount > 0;
+  const isDsd = isLossless && list.length > 0 && dsdCount === list.length;
+  const hasMixedSampleRates = distinctSampleRates.size > 1;
+  const bitDepth = resolveAlbumBitDepth(list, hasMixedSampleRates, bitDepthByPath, first);
+  const isHiRes = computeAlbumIsHiRes(
+    list,
+    isLossless,
+    isDsd,
+    maxSampleRate,
+    bitDepth,
+    hasMixedSampleRates,
+    bitDepthByPath,
+  );
 
   if (year) artistTokens.add(year);
   if (genre) artistTokens.add(genre.toLowerCase());
@@ -334,10 +467,13 @@ function buildSingleAlbumGroup(
     totalDuration,
     codecSummary,
     maxSampleRate,
+    minSampleRate,
     bitDepth,
-    isLossless: hasLossless,
+    isLossless,
+    isMixedQuality,
+    hasMixedSampleRates,
     isHiRes,
-    isDsd: hasDsd,
+    isDsd,
     searchBlob: Array.from(artistTokens).join(' '),
   };
 }
@@ -345,6 +481,7 @@ function buildSingleAlbumGroup(
 export function buildAlbumGroups(
   tracks: Track[],
   bitDepthByPath?: ReadonlyMap<string, number>,
+  encodingByPath?: ReadonlyMap<string, string>,
 ): AlbumGroup[] {
   const byLogicalAlbum = new Map<string, Track[]>();
 
@@ -364,7 +501,7 @@ export function buildAlbumGroups(
   for (const [baseId, list] of byLogicalAlbum.entries()) {
     const isSinglesBucket = baseId.endsWith('|||singles & uncategorized');
     if (isSinglesBucket) {
-      albums.push(buildSingleAlbumGroup(baseId, list, bitDepthByPath));
+      albums.push(buildSingleAlbumGroup(baseId, list, bitDepthByPath, encodingByPath));
       continue;
     }
 
@@ -382,7 +519,7 @@ export function buildAlbumGroups(
     }
 
     if (byFolder.size <= 1) {
-      albums.push(buildSingleAlbumGroup(baseId, list, bitDepthByPath));
+      albums.push(buildSingleAlbumGroup(baseId, list, bitDepthByPath, encodingByPath));
       continue;
     }
 
@@ -410,7 +547,7 @@ export function buildAlbumGroups(
     }
 
     if (!hasCollidingTrackSlots) {
-      albums.push(buildSingleAlbumGroup(baseId, list, bitDepthByPath));
+      albums.push(buildSingleAlbumGroup(baseId, list, bitDepthByPath, encodingByPath));
       continue;
     }
 
@@ -419,7 +556,12 @@ export function buildAlbumGroups(
     const folderEntries = Array.from(byFolder.entries());
 
     for (const [folderKey, subTracks] of folderEntries) {
-      const group = buildSingleAlbumGroup(`${baseId}|||${folderKey}`, subTracks, bitDepthByPath);
+      const group = buildSingleAlbumGroup(
+        `${baseId}|||${folderKey}`,
+        subTracks,
+        bitDepthByPath,
+        encodingByPath,
+      );
       group.logicalAlbumId = baseId;
       group.editionFolderHint = extractFolderEditionHint(group.tracks[0]) || undefined;
       editions.push(group);
@@ -442,24 +584,82 @@ export function buildAlbumGroups(
 export function applyBitDepthsToAlbums(
   albums: AlbumGroup[],
   bitDepthByPath: ReadonlyMap<string, number>,
+  encodingByPath?: ReadonlyMap<string, string>,
 ): AlbumGroup[] {
-  if (bitDepthByPath.size === 0 || albums.length === 0) return albums;
+  const hasBitDepths = bitDepthByPath.size > 0;
+  const hasEncodings = Boolean(encodingByPath && encodingByPath.size > 0);
+  if ((!hasBitDepths && !hasEncodings) || albums.length === 0) return albums;
   let changed = false;
   const multiEditionBuckets = new Map<string, AlbumGroup[]>();
 
   const out = albums.map((alb) => {
-    const bps =
-      bitDepthByPath.get(trackKey({ path: alb.coverTrackPath, subsong: alb.coverTrackSubsong })) ??
-      null;
+    const hasMixedSampleRates = Boolean(alb.hasMixedSampleRates);
+    const bps = hasBitDepths
+      ? resolveAlbumBitDepth(alb.tracks, hasMixedSampleRates, bitDepthByPath, {
+          path: alb.coverTrackPath,
+          subsong: alb.coverTrackSubsong,
+        })
+      : alb.bitDepth;
+
+    let nextIsLossless = alb.isLossless;
+    let nextIsMixedQuality = Boolean(alb.isMixedQuality);
+    let nextIsDsd = alb.isDsd;
+    if (hasEncodings && encodingByPath) {
+      const coverKey = trackKey({ path: alb.coverTrackPath, subsong: alb.coverTrackSubsong });
+      const coverEnc = encodingByPath.get(coverKey);
+      let losslessCount = 0;
+      let lossyCount = 0;
+      let dsdCount = 0;
+      let matchedAnyEnc = false;
+      for (let i = 0; i < alb.tracks.length; i++) {
+        const tr = alb.tracks[i];
+        const trEnc = encodingByPath.get(trackKey(tr)) ?? (i === 0 ? coverEnc : undefined);
+        if (trEnc !== undefined) matchedAnyEnc = true;
+        const trIsDsd = isDsdCodec(tr.codec);
+        const trIsLossless = isLosslessCodec(tr.codec, trEnc ?? coverEnc);
+        if (trIsDsd) dsdCount++;
+        if (trIsLossless) losslessCount++;
+        else lossyCount++;
+      }
+      if (matchedAnyEnc && alb.tracks.length > 0) {
+        nextIsLossless = losslessCount === alb.tracks.length;
+        nextIsMixedQuality = losslessCount > 0 && lossyCount > 0;
+        nextIsDsd = nextIsLossless && dsdCount === alb.tracks.length;
+      }
+    }
+
+    const nextIsHiRes = computeAlbumIsHiRes(
+      alb.tracks,
+      nextIsLossless,
+      nextIsDsd,
+      alb.maxSampleRate,
+      bps,
+      hasMixedSampleRates,
+      bitDepthByPath,
+    );
     let next = alb;
-    if (bps !== alb.bitDepth) {
+    if (
+      bps !== alb.bitDepth ||
+      nextIsHiRes !== alb.isHiRes ||
+      nextIsLossless !== alb.isLossless ||
+      nextIsMixedQuality !== Boolean(alb.isMixedQuality) ||
+      nextIsDsd !== alb.isDsd
+    ) {
       changed = true;
-      const bitToken = bps && !alb.isDsd ? `${bps}-bit` : '';
+      const bitToken = bps && !nextIsDsd ? `${bps}-bit` : '';
       const nextBlob =
         bitToken && !alb.searchBlob.includes(bitToken)
           ? `${alb.searchBlob} ${bitToken}`
           : alb.searchBlob;
-      next = { ...alb, bitDepth: bps, searchBlob: nextBlob };
+      next = {
+        ...alb,
+        bitDepth: bps,
+        isLossless: nextIsLossless,
+        isMixedQuality: nextIsMixedQuality,
+        isDsd: nextIsDsd,
+        isHiRes: nextIsHiRes,
+        searchBlob: nextBlob,
+      };
     }
     if (next.logicalAlbumId) {
       let bucket = multiEditionBuckets.get(next.logicalAlbumId);

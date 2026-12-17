@@ -2,11 +2,11 @@
  * Pure, stateless audio DSP measurement primitives for Spectral Audit.
  *
  * Includes:
- * - 4096-pt radix-2 Cooley-Tukey FFT with 4-term minimum Blackman-Harris window (-92 dB sidelobes)
- * - ITU-R BS.1770-4 style 4× oversampled polyphase Kaiser-sinc True Peak detector (per channel)
+ * - Adaptive 4096/8192/16384-pt radix-2 Cooley-Tukey FFT with 4-term minimum Blackman-Harris window (-92 dB sidelobes)
+ * - ITU-R BS.1770-4 style 2×/4× oversampled polyphase Kaiser-sinc True Peak detector (per channel)
  * - Block-based TT-DR Dynamic Range estimator (3 s RMS blocks, top 20% RMS vs. 2nd-highest peak, AES17 calibrated)
- * - Effective Bit Depth analyzer (distinguishes active 24-bit vs. 16-bit / 20-bit zero-padded PCM)
- * - Pink-noise-calibrated 5-band Tonal Balance (exact fractional-bin power integration per octave)
+ * - PCM Bit-Plane Occupancy analyzer (Q23 integer bit-plane scan across 100% of samples, 8→12→16→20→24-bit)
+ * - Descriptive 5-band Octave Energy Distribution relative to Midband (0 dB/oct = Pink Slope)
  */
 
 export type AuditFftSize = 4096 | 8192 | 16384;
@@ -40,19 +40,27 @@ export interface DynamicRangeResult {
   blocksUsed: number;
 }
 
+export type EffectiveBitDepth = 8 | 12 | 16 | 20 | 24;
+
 export interface BitDepthStats {
   nonZeroSamples: number;
+  exact8Samples: number;
+  exact12Samples: number;
   exact16Samples: number;
   exact20Samples: number;
+  /** Bitwise OR of occupied lower 16 Q23 integer bit-planes across all inspected non-zero samples */
+  activeLsbMask: number;
 }
 
 export interface EffectiveBitDepthResult {
-  /** Detected active precision in bits (16, 20, or 24), or null if container is not 24-bit PCM / insufficient signal */
-  effectiveBits: 16 | 20 | 24 | null;
-  /** True when a 24-bit PCM container carries only 16-bit or 20-bit active data (zero-padded LSBs) */
+  /** Lowest integer PCM bit-plane tier containing all non-zero samples (8, 12, 16, 20, or 24), or null if N/A */
+  effectiveBits: EffectiveBitDepth | null;
+  /** True when lower bit-planes below the declared container depth are strictly zero-padded */
   isZeroPadded: boolean;
-  /** Number of non-silent samples inspected */
+  /** Number of non-silent Q23 samples inspected (100% scan, no stride) */
   samplesAnalyzed: number;
+  /** Physically rigorous explanation distinguishing zero-padding from active LSBs (incl. dither/DSP, not analog ENOB) */
+  note: string | null;
 }
 
 export interface TonalBandMetric {
@@ -60,9 +68,9 @@ export interface TonalBandMetric {
   range: string;
   /** Integrated band RMS energy in dBFS */
   db: number;
-  /** Deviation in dB from a neutral pink-noise (-3 dB/oct) balance centered on the track */
+  /** Energy per octave in dB relative to Midband (250 Hz–2 kHz); 0 dB across bands equals a flat 1/f pink slope */
   tiltDb: number;
-  /** Visual height normalized 0.08..1.0 (0.55 = neutral pink balance) */
+  /** Visual height normalized 0.08..1.0 (0.50 = 0 dB Midband / Pink Slope reference) */
   norm: number;
 }
 
@@ -83,6 +91,8 @@ export interface EbuR128LoudnessResult {
   momentaryBlocksUsed: number;
   /** Number of 3 s Short-Term blocks above the -70 LUFS absolute gate */
   shortTermBlocksUsed: number;
+  /** Explicit channel layout assumption notice for 4-ch / 5-ch streams when host SDK omits dwChannelMask */
+  channelLayoutAssumption: string | null;
 }
 
 // ============================================================================
@@ -648,80 +658,121 @@ export function computeDynamicRange(channelBlocks: DrBlock[][]): DynamicRangeRes
 }
 
 // ============================================================================
-// 4. Effective Bit Depth / Zero-Padding Analyzer (24-bit Containers)
+// 4. PCM Bit-Plane Occupancy Analyzer (Q23 Integer Planes, 100% Sample Scan)
 // ============================================================================
 
+const Q23_SCALE = 8388608; // 2^23
+
 export function createBitDepthStats(): BitDepthStats {
-  return { nonZeroSamples: 0, exact16Samples: 0, exact20Samples: 0 };
+  return {
+    nonZeroSamples: 0,
+    exact8Samples: 0,
+    exact12Samples: 0,
+    exact16Samples: 0,
+    exact20Samples: 0,
+    activeLsbMask: 0,
+  };
 }
 
 /**
- * Inspects float32 PCM samples to measure whether LSBs below 16-bit or 20-bit are populated.
- * IEEE 754 float32 has 24 bits of significand precision, representing every 24-bit integer
- * sample bit-for-bit losslessly.
+ * Inspects 100% of decoded float32 PCM samples (no stride) by mapping each sample to signed
+ * Q23 integer bit-planes (`Math.round(x * 8388608)`). IEEE 754 float32 has 24 bits of
+ * significand precision, representing every signed 24-bit integer sample bit-for-bit losslessly.
+ *
+ * Bit-plane zero-padding masks in Q23:
+ * -  8-bit: lowest 16 bits strictly zero (`(q23 & 0xffff) === 0`)
+ * - 12-bit: lowest 12 bits strictly zero (`(q23 & 0x0fff) === 0`)
+ * - 16-bit: lowest  8 bits strictly zero (`(q23 & 0x00ff) === 0`)
+ * - 20-bit: lowest  4 bits strictly zero (`(q23 & 0x000f) === 0`)
+ * - 24-bit: any of the lowest 4 bits active (or sub-Q23 float fractional activity)
  */
-export function accumulateBitDepthStats(
-  samples: Float32Array,
-  stats: BitDepthStats,
-  stride = 1,
-): void {
-  const step = Math.max(1, stride);
-  for (let i = 0; i < samples.length; i += step) {
+export function accumulateBitDepthStats(samples: Float32Array, stats: BitDepthStats): void {
+  const len = samples.length;
+  for (let i = 0; i < len; i++) {
     const s = samples[i];
-    if (Math.abs(s) < 1e-7) continue; // Ignore digital silence
+    if (s === 0 || !Number.isFinite(s)) continue;
+    const scaled = s * Q23_SCALE;
+    const q23 = Math.round(scaled);
+    if (q23 === 0) continue; // Below 24-bit LSB digital silence
     stats.nonZeroSamples++;
 
-    const v16 = s * 32768;
-    if (Math.abs(v16 - Math.round(v16)) < 1e-3) {
-      stats.exact16Samples++;
-      stats.exact20Samples++;
+    // Sub-Q23 fractional precision (e.g., floating-point processing / dithered float) occupies all lower planes
+    if (Math.abs(scaled - q23) > 1e-3) {
+      stats.activeLsbMask |= 0xffff;
       continue;
     }
 
-    const v20 = s * 524288;
-    if (Math.abs(v20 - Math.round(v20)) < 1e-2) {
+    const low16 = q23 & 0xffff;
+    stats.activeLsbMask |= low16;
+
+    if (low16 === 0) {
+      stats.exact8Samples++;
+      stats.exact12Samples++;
+      stats.exact16Samples++;
+      stats.exact20Samples++;
+    } else if ((low16 & 0x0fff) === 0) {
+      stats.exact12Samples++;
+      stats.exact16Samples++;
+      stats.exact20Samples++;
+    } else if ((low16 & 0x00ff) === 0) {
+      stats.exact16Samples++;
+      stats.exact20Samples++;
+    } else if ((low16 & 0x000f) === 0) {
       stats.exact20Samples++;
     }
   }
 }
 
+/**
+ * Evaluates Q23 PCM bit-plane occupancy in strictly ascending order (`8 → 12 → 16 → 20 → 24-bit`)
+ * so an 8-bit or 12-bit zero-padded stream is never misclassified as 16-bit.
+ *
+ * Physical interpretation:
+ * - Zero-padded: lower bits below `effectiveBits` are identically zero across 100% of inspected samples.
+ * - Active LSBs: lower bits contain non-zero data (which includes dither, noise shaping, or digital
+ *   gain/processing and does NOT prove analog effective number of bits / ENOB).
+ */
 export function classifyEffectiveBitDepth(
   stats: BitDepthStats,
   containerBitDepth?: number,
 ): EffectiveBitDepthResult {
   const n = stats.nonZeroSamples;
-  if (!containerBitDepth || containerBitDepth < 20 || containerBitDepth > 24 || n < 4096) {
-    return { effectiveBits: null, isZeroPadded: false, samplesAnalyzed: n };
+  if (!containerBitDepth || containerBitDepth < 8 || containerBitDepth > 24 || n < 64) {
+    return { effectiveBits: null, isZeroPadded: false, samplesAnalyzed: n, note: null };
   }
 
-  const ratio16 = stats.exact16Samples / n;
-  const ratio20 = stats.exact20Samples / n;
+  let detectedBits: EffectiveBitDepth;
+  if (stats.exact8Samples === n) {
+    detectedBits = 8;
+  } else if (stats.exact12Samples === n) {
+    detectedBits = 12;
+  } else if (stats.exact16Samples === n) {
+    detectedBits = 16;
+  } else if (stats.exact20Samples === n) {
+    detectedBits = 20;
+  } else {
+    detectedBits = 24;
+  }
 
-  // Require >= 99.95% grid exactness to prevent false zero-padding flags
-  if (ratio16 >= 0.9995) {
-    return {
-      effectiveBits: 16,
-      isZeroPadded: containerBitDepth > 16,
-      samplesAnalyzed: n,
-    };
-  }
-  if (containerBitDepth >= 24 && ratio20 >= 0.9995) {
-    return {
-      effectiveBits: 20,
-      isZeroPadded: true,
-      samplesAnalyzed: n,
-    };
-  }
+  const isZeroPadded = detectedBits < containerBitDepth;
+  const note = isZeroPadded
+    ? `Lower bits below ${detectedBits}-bit are strictly zero across all ${n.toLocaleString()} non-zero Q23 PCM samples.`
+    : `Active LSBs observed down to ${detectedBits}-bit across ${n.toLocaleString()} non-zero Q23 PCM samples (includes dither/processing; not analog ENOB).`;
+
   return {
-    effectiveBits: containerBitDepth >= 24 ? 24 : 20,
-    isZeroPadded: false,
+    effectiveBits: detectedBits,
+    isZeroPadded,
     samplesAnalyzed: n,
+    note,
   };
 }
 
 // ============================================================================
-// 5. Fractional-Bin Integrated Band Power & Pink-Calibrated Tonal Balance
+// 5. Fractional-Bin Integrated Band Power & Descriptive Octave Energy Distribution
 // ============================================================================
+
+/** Normalized bar height corresponding to 0 dB (Midband / Pink-Slope reference). */
+export const OCTAVE_REF_NORM = 0.5;
 
 /**
  * Computes exact Parseval integrated RMS power in a frequency band `[lowHz, highHz]`
@@ -755,16 +806,9 @@ export function integrateBandPower(
 }
 
 /**
- * Studio mastering tonal target offsets (in dB per octave relative to pure 1/f pink noise).
- * Real mastered music naturally tapers gently in Presence and Air above 2 kHz; normalizing
- * against this studio reference reveals each track's true warmth, air, and sub-bass balance.
- */
-export const STUDIO_TONAL_TARGET_DB = [-1.5, 0, 0, -3.5, -8.5] as const;
-
-/**
- * Computes 5-band tonal balance calibrated against a realistic studio mastering reference
- * curve (pink-noise slope with natural high-frequency taper). A neutral studio master yields
- * balanced bars (`tiltDb ≈ 0`, `norm ≈ 0.55`) across all 5 bands.
+ * Computes purely descriptive 5-band Octave Energy Distribution relative to Midband
+ * (`250 Hz–2 kHz`), normalized per octave so an ideal 1/f pink spectrum reads `0.0 dB`
+ * (`0 dB/oct = Pink Slope`, `norm = 0.50`) across every band without arbitrary curve offsets.
  */
 export function computeTonalBalance(
   meanMagSq: ArrayLike<number>,
@@ -773,23 +817,11 @@ export function computeTonalBalance(
 ): TonalBandMetric[] {
   const airTop = Math.min(20000, nyquist * 0.98);
   const defs = [
-    { label: 'Sub', range: '20–60 Hz', lo: 20, hi: 60, targetDb: STUDIO_TONAL_TARGET_DB[0] },
-    { label: 'Bass', range: '60–250 Hz', lo: 60, hi: 250, targetDb: STUDIO_TONAL_TARGET_DB[1] },
-    { label: 'Mid', range: '250–2 kHz', lo: 250, hi: 2000, targetDb: STUDIO_TONAL_TARGET_DB[2] },
-    {
-      label: 'Presence',
-      range: '2–8 kHz',
-      lo: 2000,
-      hi: 8000,
-      targetDb: STUDIO_TONAL_TARGET_DB[3],
-    },
-    {
-      label: 'Air',
-      range: '8–20 kHz',
-      lo: 8000,
-      hi: Math.max(8500, airTop),
-      targetDb: STUDIO_TONAL_TARGET_DB[4],
-    },
+    { label: 'Sub', range: '20–60 Hz', lo: 20, hi: 60 },
+    { label: 'Bass', range: '60–250 Hz', lo: 60, hi: 250 },
+    { label: 'Mid', range: '250–2 kHz', lo: 250, hi: 2000 },
+    { label: 'Presence', range: '2–8 kHz', lo: 2000, hi: 8000 },
+    { label: 'Air', range: '8–20 kHz', lo: 8000, hi: Math.max(8500, airTop) },
   ];
 
   const raw = defs.map((d) => {
@@ -800,18 +832,23 @@ export function computeTonalBalance(
     const perOctPwr = pwr / octaves;
     const db = pwr > 1e-12 ? 10 * Math.log10(pwr) : -120;
     const perOctDb = perOctPwr > 1e-12 ? 10 * Math.log10(perOctPwr) : -120;
-    const refAdjustedDb = perOctDb > -115 ? perOctDb - d.targetDb : -120;
-    return { label: d.label, range: d.range, db, refAdjustedDb };
+    return { label: d.label, range: d.range, db, perOctDb };
   });
 
-  // Anchor neutral center on active bands so deep brickwall silence in Air doesn't skew lower bands
-  const active = raw.filter((r) => r.refAdjustedDb > -108);
-  const meanAdjDb =
-    active.length > 0 ? active.reduce((acc, r) => acc + r.refAdjustedDb, 0) / active.length : -60;
+  // Reference purely against Midband (250–2 kHz); fall back to active-band mean if Midband is silent
+  const midPerOctDb = raw[2].perOctDb;
+  let refDb: number;
+  if (midPerOctDb > -115) {
+    refDb = midPerOctDb;
+  } else {
+    const active = raw.filter((r) => r.perOctDb > -108);
+    refDb =
+      active.length > 0 ? active.reduce((acc, r) => acc + r.perOctDb, 0) / active.length : -60;
+  }
 
   return raw.map((r) => {
-    const tiltDb = r.refAdjustedDb > -115 ? r.refAdjustedDb - meanAdjDb : -24;
-    const norm = Math.max(0.08, Math.min(1, 0.55 + tiltDb / 22));
+    const tiltDb = r.perOctDb > -115 ? r.perOctDb - refDb : -24;
+    const norm = Math.max(0.08, Math.min(1, OCTAVE_REF_NORM + tiltDb / 30));
     return {
       label: r.label,
       range: r.range,
@@ -899,7 +936,30 @@ export function computeKWeightingCoeffs(fs: number): {
   return { shelf, highpass };
 }
 
-/** ITU-R BS.1770-4 channel weighting factors (WAV/FLAC order: L, R, C, LFE, Ls, Rs, ...). */
+/**
+ * Returns an explicit channel-layout assumption notice for 4-channel and 5-channel streams.
+ * Because `foo-webview-sdk` / `decodePcm` does not expose `WAVEFORMATEXTENSIBLE.dwChannelMask`,
+ * 4-ch streams are weighted as Quad (`L, R, Ls, Rs`) and 5-ch streams as 5.0 (`L, R, C, Ls, Rs`).
+ */
+export function getBs1770LayoutAssumption(totalChannels: number): string | null {
+  if (totalChannels === 4) {
+    return 'Assumed 4.0 Quad (L/R/Ls/Rs); dwChannelMask unavailable';
+  }
+  if (totalChannels === 5) {
+    return 'Assumed 5.0 (L/R/C/Ls/Rs); dwChannelMask unavailable';
+  }
+  return null;
+}
+
+/**
+ * ITU-R BS.1770-4 channel weighting factors (WAV/FLAC order: L, R, C, LFE, Ls, Rs, ...).
+ *
+ * Channel-mask caveat (4-ch & 5-ch):
+ * `foo-webview-sdk` does not expose `dwChannelMask`, so:
+ * - `totalChannels === 4` assumes Quad (`L=1.0, R=1.0, Ls=1.41, Rs=1.41`), not `3.1` (`L/R/C/LFE`).
+ * - `totalChannels === 5` assumes 5.0 (`L=1.0, R=1.0, C=1.0, Ls=1.41, Rs=1.41`), not `4.1` (`L/R/LFE/Ls/Rs`).
+ * Callers should propagate `getBs1770LayoutAssumption(totalChannels)` into measurement results.
+ */
 export function bs1770ChannelWeight(channelIndex: number, totalChannels: number): number {
   if (totalChannels <= 3) return 1.0;
   if (totalChannels === 4) return channelIndex < 2 ? 1.0 : 1.41;
@@ -1090,6 +1150,7 @@ export class EbuR128LoudnessStream {
       loudnessRangeLu,
       momentaryBlocksUsed: mCount,
       shortTermBlocksUsed: sCount,
+      channelLayoutAssumption: getBs1770LayoutAssumption(this.weights.length),
     };
   }
 }

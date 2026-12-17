@@ -175,6 +175,12 @@ export const App: React.FC = () => {
     currentTrack: player.playback.track,
   });
 
+  const playingAlbumTrackPaths = useMemo(() => {
+    if (!playingAlbumKey) return undefined;
+    const alb = albumById.get(playingAlbumKey);
+    return alb && alb.tracks.length > 0 ? alb.tracks.map(trackKey) : undefined;
+  }, [albumById, playingAlbumKey]);
+
   const handleSelectAll = useCallback(() => {
     setActiveTab('library');
     setActiveFilter(null);
@@ -371,6 +377,7 @@ export const App: React.FC = () => {
                 <div className={`library-stage ${selectedAlbum ? 'is-album-open' : ''}`}>
                   <LibraryView
                     albums={filteredAlbums}
+                    encodingByPath={library.encodingByPath}
                     recentAlbums={recentAlbums}
                     totalTracks={library.tracks.length}
                     matchingTracks={matchingTracks}
@@ -413,6 +420,8 @@ export const App: React.FC = () => {
                     <Suspense fallback={null}>
                       <PlaylistsView
                         currentTrack={player.playback.track}
+                        currentTrackEncoding={player.playback.tech?.encoding}
+                        encodingByPath={library.encodingByPath}
                         isPlaying={player.playback.state === 'playing'}
                         cacheVersion={library.cacheVersion}
                         searchQuery={debouncedQuery}
@@ -438,6 +447,7 @@ export const App: React.FC = () => {
               onTabChange={setAudioConsoleTab}
               playback={player.playback}
               outputState={player.outputState}
+              albumTrackPaths={playingAlbumTrackPaths}
               onClose={handleCloseAudioConsole}
               onLockBitPerfectVolume={player.setBitPerfectVolume}
               onSetPlaybackOrder={player.setPlaybackOrder}

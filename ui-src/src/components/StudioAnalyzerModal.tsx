@@ -202,12 +202,29 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
         setAuditProgress(null);
 
         try {
+          const resolvedDuration =
+            Number.isFinite(playback.duration) && playback.duration > 0
+              ? playback.duration
+              : Number.isFinite(track.duration) && track.duration > 0
+                ? track.duration
+                : 0;
+
+          if (resolvedDuration <= 0) {
+            if (!ctrl.signal.aborted && mountedRef.current) {
+              setAuditError(
+                'Track duration is unknown; offline spectral audit requires a known duration.',
+              );
+            }
+            return;
+          }
+
           let resolvedBitDepth = tech?.bitDepth ?? undefined;
           let resolvedSampleRate = tech?.sampleRate || track.sampleRate || undefined;
           let resolvedChannels = tech?.channels || track.channels || undefined;
           let resolvedCodec = tech?.codec || track.codec || 'AUDIO';
+          let resolvedEncoding = tech?.encoding || undefined;
 
-          // Resolve authoritative bitDepth before auditing if track tech metadata is still hydrating
+          // Resolve authoritative bitDepth & encoding before auditing if track tech metadata is still hydrating
           if (tech === null) {
             try {
               const fetchedTech = await fetchTrackTechInfo(track);
@@ -217,6 +234,7 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
                 resolvedSampleRate = fetchedTech.sampleRate || resolvedSampleRate;
                 resolvedChannels = fetchedTech.channels || resolvedChannels;
                 resolvedCodec = fetchedTech.codec || resolvedCodec;
+                resolvedEncoding = fetchedTech.encoding || resolvedEncoding;
               }
             } catch (techErr) {
               logDiag('spectral-audit', 'Pre-audit track metadata probe failed', techErr);
@@ -226,13 +244,14 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
           const report = await runHiResAudit(
             track.path,
             track.subsong ?? 0,
-            playback.duration || track.duration || 120,
+            resolvedDuration,
             resolvedCodec,
             {
               mode: targetMode,
               bitDepth: resolvedBitDepth,
               sampleRate: resolvedSampleRate,
               channels: resolvedChannels,
+              encoding: resolvedEncoding,
               signal: ctrl.signal,
               bypassCache,
               onProgress: (prog) => {
@@ -416,11 +435,12 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
     };
 
     const codec = (tech?.codec || track?.codec || '').toUpperCase();
-    const sr = tech?.sampleRate || track?.sampleRate || 44100;
+    const sr = tech?.sampleRate || track?.sampleRate || auditReport?.sampleRate || 0;
     const bps = tech?.bitDepth;
-    const specSummary = [codec, bps ? `${bps}-bit/${formatSampleRate(sr)}` : formatSampleRate(sr)]
-      .filter(Boolean)
-      .join(' · ');
+    const rateLabel = sr > 0 ? formatSampleRate(sr) : '';
+    const formatSpec =
+      bps && rateLabel ? `${bps}-bit/${rateLabel}` : bps ? `${bps}-bit` : rateLabel;
+    const specSummary = [codec, formatSpec].filter(Boolean).join(' · ');
 
     const handleExportPng = useCallback(() => {
       if (!auditReport || exportState === 'saving') return;
@@ -566,10 +586,10 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
                     <div className="studio-viz-bar">
                       <span className="studio-viz-caption">
                         {auditVizMode === 'response'
-                          ? `Frequency Response · ${freqScale === 'log' ? '20 Hz' : '0'} – ${(auditReport.nyquist / 1000).toFixed(1)} kHz · ${auditReport.fftSize}-pt FFT`
-                          : auditReport.mode === 'full' || auditReport.passageCount <= 1
-                            ? `Time-Frequency Spectrogram · Full Track · ${auditReport.fftSize}-pt`
-                            : `Time-Frequency Spectrogram · ${auditReport.passageCount} Passages · ${auditReport.fftSize}-pt`}
+                          ? `Frequency Response · ${freqScale === 'log' ? '20 Hz' : '0'} – ${(auditReport.nyquist / 1000).toFixed(1)} kHz · ${auditReport.fftSize}-pt FFT${auditReport.isSampled ? ` · Sampled (~${Math.max(1, Math.round(auditReport.analyzedSec))} s)` : ''}`
+                          : auditReport.mode === 'full' || !auditReport.isSampled
+                            ? `Time-Frequency Spectrogram · Full Track (${auditReport.specHasTimeGaps ? 'Sampled Envelopes' : 'Peak-Pooled'}) · ${auditReport.fftSize}-pt`
+                            : `Time-Frequency Spectrogram · ${auditReport.passageCount} Passages (Sampled ~${Math.max(1, Math.round(auditReport.analyzedSec))} s) · ${auditReport.fftSize}-pt`}
                       </span>
 
                       <div className="studio-viz-controls">
@@ -671,7 +691,7 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
                     {auditing ? (
                       <>
                         <RefreshCw size={22} strokeWidth={1.6} className="spin-icon" />
-                        <div className="studio-empty-title">Auditing Master Spectrum…</div>
+                        <div className="studio-empty-title">Analyzing Decoded Spectrum…</div>
                         <div className="studio-empty-sub">
                           {auditProgress?.stageLabel ||
                             'Computing adaptive stereo Blackman-Harris FFT across 5 balanced passages'}

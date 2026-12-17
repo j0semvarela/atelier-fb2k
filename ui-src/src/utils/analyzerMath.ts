@@ -51,6 +51,13 @@ export interface SpectrogramProbeResult {
   passageLabel: string | null;
 }
 
+export const LIVE_SPECTRUM_PAD = {
+  left: 30,
+  right: 6,
+  top: 10,
+  bottom: 22,
+} as const;
+
 export const AUDIT_RESPONSE_PAD = {
   left: 40,
   right: 16,
@@ -93,11 +100,25 @@ export function formatDbfs(db: number): string {
   return `${db.toFixed(1)} dB`;
 }
 
+const RESPONSE_FLOOR_DB = -120;
+
+export function dbToLinearPower(db: number, floorDb = RESPONSE_FLOOR_DB): number {
+  if (!Number.isFinite(db) || db <= floorDb + 0.5) return 0;
+  return Math.pow(10, db / 10);
+}
+
+export function linearPowerToDb(power: number, floorDb = RESPONSE_FLOOR_DB): number {
+  if (!Number.isFinite(power) || power <= 1e-12) return floorDb;
+  return Math.max(floorDb, 10 * Math.log10(power));
+}
+
 /**
- * Computes RGBA spectrogram color for normalized intensity `t` in [0..1].
+ * Computes RGBA spectrogram color for normalized intensity `t` in [0..1] spanning
+ * `SPEC_MIN_DB (-108 dB)` to `SPEC_MAX_DB (0 dB)`.
  * - `silver-gold`: perceptual monochrome studio silver with warm champagne-gold ultrasonics (>22.05 kHz).
  * - `thermal`: obsidian dark-cinema forensic heatmap (indigo -> plum -> burnished amber -> ivory).
- * Silent floor (`t <= 0.05` / `0.09`) fades cleanly to transparent alpha = 0 so no milky box appears.
+ * Only values at or below `SPEC_MIN_DB` (`t <= 0`) are transparent (`alpha = 0`), eliminating
+ * any blind zone above `-108 dB`.
  */
 export function sampleSpecColor(
   t: number,
@@ -107,8 +128,7 @@ export function sampleSpecColor(
   const clamped = clamp01(t);
 
   if (palette === 'thermal') {
-    const alpha =
-      clamped <= 0.09 ? 0 : Math.round(Math.pow(clamp01((clamped - 0.09) / 0.91), 0.92) * 255);
+    const alpha = clamped <= 0 ? 0 : Math.max(1, Math.round(Math.pow(clamped, 0.72) * 255));
     for (let i = 0; i < THERMAL_STOPS.length - 1; i++) {
       const s0 = THERMAL_STOPS[i];
       const s1 = THERMAL_STOPS[i + 1];
@@ -126,13 +146,12 @@ export function sampleSpecColor(
     return [last[1], last[2], last[3], alpha];
   }
 
-  const alpha =
-    clamped <= 0.05 ? 0 : Math.round(Math.pow(clamp01((clamped - 0.05) / 0.95), 0.78) * 255);
-  const c = Math.pow(clamped, 1.18);
+  const alpha = clamped <= 0 ? 0 : Math.max(1, Math.round(Math.pow(clamped, 0.68) * 255));
+  const c = Math.pow(clamped, 1.12);
   if (isUltrasonic) {
-    return [Math.round(20 + c * 232), Math.round(16 + c * 208), Math.round(10 + c * 152), alpha];
+    return [Math.round(24 + c * 228), Math.round(19 + c * 205), Math.round(12 + c * 150), alpha];
   }
-  const lum = Math.round(12 + c * 236);
+  const lum = Math.round(16 + c * 232);
   return [lum, Math.min(255, lum + 1), Math.min(255, lum + 4), alpha];
 }
 
@@ -243,7 +262,10 @@ export function layoutNonOverlappingAnnotations(
 
 /**
  * Samples high-resolution FFT bin arrays (`fullPeakBinsDb` / `fullAvgBinsDb`) across `sampleCount`
- * horizontal display columns for either Linear or Logarithmic frequency scales.
+ * horizontal display columns for either Linear or Logarithmic frequency scales:
+ * - Exact bin spacing `binHz = sampleRate / fftSize`
+ * - Linear power (`10^(dB/10)`) interpolation when fewer bins than pixels (low frequencies)
+ * - Peak-hold (`max`) for Peak and linear-power mean for Average when multiple bins share a column
  */
 export function sampleResponseCurves(
   report: HiResAuditReport,
@@ -263,40 +285,44 @@ export function sampleResponseCurves(
   const srcAvg = hasFullBins ? report.fullAvgBinsDb : report.avgEnvelopeDb;
   const srcLen = srcPeak.length;
   const nyquist = Math.max(1, report.nyquist);
-  const binHz = nyquist / Math.max(1, srcLen - 1);
+  const sampleRate = report.sampleRate > 0 ? report.sampleRate : nyquist * 2;
+  const binHz = hasFullBins
+    ? report.fftSize > 0
+      ? sampleRate / report.fftSize
+      : nyquist / Math.max(1, srcLen)
+    : nyquist / Math.max(1, srcLen);
+
+  const denom = Math.max(1, sampleCount - 1);
 
   for (let i = 0; i < sampleCount; i++) {
-    const fCenter = auditNormToFreq(i / (sampleCount - 1), nyquist, freqScale);
-    const fLo =
-      i === 0 ? fCenter : auditNormToFreq((i - 0.5) / (sampleCount - 1), nyquist, freqScale);
+    const fCenter = auditNormToFreq(i / denom, nyquist, freqScale);
+    const fLo = i === 0 ? fCenter : auditNormToFreq((i - 0.5) / denom, nyquist, freqScale);
     const fHi =
-      i === sampleCount - 1
-        ? fCenter
-        : auditNormToFreq((i + 0.5) / (sampleCount - 1), nyquist, freqScale);
+      i === sampleCount - 1 ? fCenter : auditNormToFreq((i + 0.5) / denom, nyquist, freqScale);
 
-    const exactBin = Math.max(1, Math.min(srcLen - 1, fCenter / binHz));
-    const b0 = Math.max(1, Math.floor(fLo / binHz));
-    const b1 = Math.min(srcLen - 1, Math.ceil(fHi / binHz));
+    const bStart = Math.max(1, Math.ceil(fLo / binHz));
+    const bEnd = Math.min(srcLen - 1, Math.floor(fHi / binHz));
 
-    if (b1 <= b0 + 1) {
-      const i0 = Math.max(1, Math.floor(exactBin));
-      const i1 = Math.min(srcLen - 1, i0 + 1);
-      const frac = exactBin - i0;
-      peakVals[i] = srcPeak[i0] * (1 - frac) + srcPeak[i1] * frac;
-      avgVals[i] = srcAvg[i0] * (1 - frac) + srcAvg[i1] * frac;
-    } else {
-      let pk = -120;
+    if (bEnd >= bStart + 1) {
+      let pk = RESPONSE_FLOOR_DB;
       let pwrSum = 0;
       let cnt = 0;
-      for (let b = b0; b <= b1; b++) {
+      for (let b = bStart; b <= bEnd; b++) {
         if (srcPeak[b] > pk) pk = srcPeak[b];
-        const db = srcAvg[b];
-        pwrSum += db > -119.5 ? Math.pow(10, db / 10) : 0;
+        pwrSum += dbToLinearPower(srcAvg[b]);
         cnt++;
       }
       peakVals[i] = pk;
-      const meanPwr = cnt > 0 ? pwrSum / cnt : 0;
-      avgVals[i] = meanPwr > 1e-12 ? 10 * Math.log10(meanPwr) : -120;
+      avgVals[i] = linearPowerToDb(cnt > 0 ? pwrSum / cnt : 0);
+    } else {
+      const exactBin = Math.max(1, Math.min(srcLen - 1, fCenter / binHz));
+      const i0 = Math.max(1, Math.floor(exactBin));
+      const i1 = Math.min(srcLen - 1, i0 + 1);
+      const frac = exactBin - i0;
+      const pkPwr = dbToLinearPower(srcPeak[i0]) * (1 - frac) + dbToLinearPower(srcPeak[i1]) * frac;
+      const avgPwr = dbToLinearPower(srcAvg[i0]) * (1 - frac) + dbToLinearPower(srcAvg[i1]) * frac;
+      peakVals[i] = linearPowerToDb(pkPwr);
+      avgVals[i] = linearPowerToDb(avgPwr);
     }
   }
 
@@ -346,7 +372,7 @@ export function resolveSpectrogramPoint(
     db = specData[col * specRows + row] ?? -120;
   }
 
-  let timeSec = nx * Math.max(1, durationSec || 60);
+  let timeSec = Number.isFinite(durationSec) && durationSec > 0 ? nx * durationSec : 0;
   let passageLabel: string | null = null;
 
   if (passages && passages.length > 0) {

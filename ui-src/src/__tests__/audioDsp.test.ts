@@ -5,7 +5,7 @@ import {
   AUDIT_HALF_FFT,
   DrBlockStream,
   EbuR128LoudnessStream,
-  STUDIO_TONAL_TARGET_DB,
+  OCTAVE_REF_NORM,
   accumulateBitDepthStats,
   blackmanHarrisWindow,
   bs1770ChannelWeight,
@@ -20,6 +20,7 @@ import {
   extractDrBlocks,
   fftInPlace,
   getAuditFftPlan,
+  getBs1770LayoutAssumption,
   integrateBandPower,
   type AuditFftSize,
   linearToDbTp,
@@ -124,10 +125,35 @@ describe('audioDsp — pure spectral & mastering primitives', () => {
     expect(dynDr.dr).toBeLessThanOrEqual(21);
   });
 
-  it('distinguishes active 24-bit PCM from 16-bit and 20-bit zero-padded containers', () => {
+  it('evaluates Q23 PCM bit-plane occupancy in ascending 8->12->16->20->24-bit order across 100% of samples with zero stride', () => {
     const n = 8192;
 
-    // 16-bit quantized signal inside 24-bit container
+    // 8-bit zero-padded inside 24-bit container (must NEVER be misclassified as 16-bit)
+    const pcm8 = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const q = Math.round(Math.sin(i * 0.13) * 110);
+      pcm8[i] = q / 128;
+    }
+    const s8 = createBitDepthStats();
+    accumulateBitDepthStats(pcm8, s8);
+    const r8 = classifyEffectiveBitDepth(s8, 24);
+    expect(r8.effectiveBits).toBe(8);
+    expect(r8.isZeroPadded).toBe(true);
+    expect(r8.note).toMatch(/strictly zero/i);
+
+    // 12-bit zero-padded inside 24-bit container (must NEVER be misclassified as 16-bit)
+    const pcm12 = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const q = Math.round(Math.sin(i * 0.13) * 1900);
+      pcm12[i] = q / 2048;
+    }
+    const s12 = createBitDepthStats();
+    accumulateBitDepthStats(pcm12, s12);
+    const r12 = classifyEffectiveBitDepth(s12, 24);
+    expect(r12.effectiveBits).toBe(12);
+    expect(r12.isZeroPadded).toBe(true);
+
+    // 16-bit zero-padded inside 24-bit container
     const pcm16 = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       const q = Math.round(Math.sin(i * 0.13) * 30000);
@@ -139,7 +165,7 @@ describe('audioDsp — pure spectral & mastering primitives', () => {
     expect(r16.effectiveBits).toBe(16);
     expect(r16.isZeroPadded).toBe(true);
 
-    // 20-bit quantized signal inside 24-bit container
+    // 20-bit zero-padded inside 24-bit container
     const pcm20 = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       const q = Math.round(Math.sin(i * 0.13) * 500000);
@@ -151,7 +177,7 @@ describe('audioDsp — pure spectral & mastering primitives', () => {
     expect(r20.effectiveBits).toBe(20);
     expect(r20.isZeroPadded).toBe(true);
 
-    // Active 24-bit PCM
+    // Active 24-bit PCM (including TPDF dithered LSBs)
     const pcm24 = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       const q = Math.round(Math.sin(i * 0.13) * 8000000);
@@ -162,9 +188,30 @@ describe('audioDsp — pure spectral & mastering primitives', () => {
     const r24 = classifyEffectiveBitDepth(s24, 24);
     expect(r24.effectiveBits).toBe(24);
     expect(r24.isZeroPadded).toBe(false);
+    expect(r24.note).toMatch(/dither/i);
+    expect(r24.note).toMatch(/not analog ENOB/i);
 
-    // Standard 16-bit and 32-bit float containers report null (not 24-bit integer PCM)
-    expect(classifyEffectiveBitDepth(s16, 16).effectiveBits).toBeNull();
+    // 100% sample inspection (zero stride): a SINGLE active 24-bit LSB at index 7 (odd, non-multiple of 2 or 8)
+    // inside an otherwise 16-bit quantized buffer MUST be detected as active 24-bit!
+    const singleLsb = new Float32Array(pcm16);
+    const baseQ23 = Math.round(singleLsb[7] * 8388608);
+    singleLsb[7] = (baseQ23 + 1) / 8388608;
+    const sSingle = createBitDepthStats();
+    accumulateBitDepthStats(singleLsb, sSingle);
+    expect(sSingle.nonZeroSamples).toBe(s16.nonZeroSamples);
+    const rSingle = classifyEffectiveBitDepth(sSingle, 24);
+    expect(rSingle.effectiveBits).toBe(24);
+    expect(rSingle.isZeroPadded).toBe(false);
+
+    // 16-bit container: detects 8-bit zero-padding vs active 16-bit; 32-bit float returns null
+    expect(classifyEffectiveBitDepth(s8, 16)).toMatchObject({
+      effectiveBits: 8,
+      isZeroPadded: true,
+    });
+    expect(classifyEffectiveBitDepth(s16, 16)).toMatchObject({
+      effectiveBits: 16,
+      isZeroPadded: false,
+    });
     expect(classifyEffectiveBitDepth(s24, 32).effectiveBits).toBeNull();
   });
 
@@ -219,33 +266,39 @@ describe('audioDsp — pure spectral & mastering primitives', () => {
     );
   });
 
-  it('produces flat studio-calibrated tonal balance on reference spectra even at 192 kHz', () => {
-    const bandTarget = (hz: number): number => {
-      if (hz < 60) return STUDIO_TONAL_TARGET_DB[0];
-      if (hz < 250) return STUDIO_TONAL_TARGET_DB[1];
-      if (hz < 2000) return STUDIO_TONAL_TARGET_DB[2];
-      if (hz < 8000) return STUDIO_TONAL_TARGET_DB[3];
-      return STUDIO_TONAL_TARGET_DB[4];
-    };
-
+  it('computes purely descriptive Octave Energy Distribution relative to Midband (0 dB/oct = Pink Slope)', () => {
+    // Ideal 1/f pink spectrum has equal power per octave -> 0.0 dB across all 5 bands even at 192 kHz
     for (const sr of [44100, 192000]) {
       const binHz = sr / AUDIT_FFT_SIZE;
-      const studioMagSq = new Float64Array(AUDIT_HALF_FFT);
+      const pinkMagSq = new Float64Array(AUDIT_HALF_FFT);
       for (let b = 1; b < AUDIT_HALF_FFT; b++) {
-        const hz = b * binHz;
-        studioMagSq[b] = (1e-3 / b) * Math.pow(10, bandTarget(hz) / 10);
+        pinkMagSq[b] = 1e-3 / b;
       }
 
-      const bands = computeTonalBalance(studioMagSq, binHz, sr / 2);
+      const bands = computeTonalBalance(pinkMagSq, binHz, sr / 2);
       expect(bands).toHaveLength(5);
+      // Midband (index 2) is the exact 0 dB anchor
+      expect(bands[2].label).toBe('Mid');
+      expect(bands[2].tiltDb).toBe(0);
+      expect(bands[2].norm).toBeCloseTo(OCTAVE_REF_NORM, 6);
+
       for (const band of bands) {
         expect(Math.abs(band.tiltDb)).toBeLessThan(1.0);
-        expect(band.norm).toBeGreaterThan(0.49);
-        expect(band.norm).toBeLessThan(0.61);
+        expect(band.norm).toBeGreaterThan(OCTAVE_REF_NORM - 0.05);
+        expect(band.norm).toBeLessThan(OCTAVE_REF_NORM + 0.05);
       }
     }
 
-    // Bass-boosted spectrum must clearly separate Sub/Bass from Air
+    // With adaptive 16384-pt FFT at 192 kHz (~11.7 Hz/bin), pink slope holds within < 0.25 dB
+    const binHz192 = 192000 / 16384;
+    const pink192 = new Float64Array(8192);
+    for (let b = 1; b < 8192; b++) pink192[b] = 1e-3 / b;
+    const bands192 = computeTonalBalance(pink192, binHz192, 96000);
+    for (const band of bands192) {
+      expect(Math.abs(band.tiltDb)).toBeLessThan(0.25);
+    }
+
+    // Bass-boosted spectrum must clearly separate Sub/Bass from Air relative to Midband
     const sr = 48000;
     const binHz = sr / AUDIT_FFT_SIZE;
     const warmMagSq = new Float64Array(AUDIT_HALF_FFT);
@@ -255,8 +308,9 @@ describe('audioDsp — pure spectral & mastering primitives', () => {
       warmMagSq[b] = (1e-3 / b) * tilt;
     }
     const warmBands = computeTonalBalance(warmMagSq, binHz, sr / 2);
-    expect(warmBands[0].tiltDb).toBeGreaterThan(warmBands[4].tiltDb + 10);
-    expect(warmBands[0].norm).toBeGreaterThan(warmBands[4].norm + 0.35);
+    expect(warmBands[2].tiltDb).toBe(0);
+    expect(warmBands[0].tiltDb).toBeGreaterThan(warmBands[4].tiltDb + 15);
+    expect(warmBands[0].norm).toBeGreaterThan(warmBands[4].norm + 0.4);
   });
 
   it('selects adaptive FFT sizes (4096/8192/16384) maintaining <-90 dB sidelobes and exact Parseval RMS', () => {
@@ -424,12 +478,26 @@ describe('audioDsp — pure spectral & mastering primitives', () => {
     expect(dynRes.loudnessRangeLu!).toBeGreaterThan(13.5);
     expect(dynRes.loudnessRangeLu!).toBeLessThan(17.5);
 
-    // 5) 5.1 channel weighting excludes LFE (index 3) and applies +1.5 dB (1.41) to surrounds
+    // 5) 5.1 channel weighting excludes LFE (index 3) and applies +1.5 dB (1.41) to surrounds;
+    //    4-ch & 5-ch streams explicitly document layout assumptions when dwChannelMask is unavailable
     expect(bs1770ChannelWeight(0, 6)).toBe(1.0);
     expect(bs1770ChannelWeight(3, 6)).toBe(0.0);
     expect(bs1770ChannelWeight(4, 6)).toBe(1.41);
     expect(bs1770ChannelWeight(2, 4)).toBe(1.41);
     expect(bs1770ChannelWeight(3, 5)).toBe(1.41);
+    expect(getBs1770LayoutAssumption(2)).toBeNull();
+    expect(getBs1770LayoutAssumption(6)).toBeNull();
+    expect(getBs1770LayoutAssumption(4)).toMatch(/4\.0 Quad.*dwChannelMask/i);
+    expect(getBs1770LayoutAssumption(5)).toMatch(/5\.0.*dwChannelMask/i);
+    expect(stereoRes.channelLayoutAssumption).toBeNull();
+
+    const quadMeter = new EbuR128LoudnessStream(sr, 4);
+    quadMeter.push([sine, sine, sine, sine]);
+    expect(quadMeter.finish().channelLayoutAssumption).toMatch(/4\.0 Quad/i);
+
+    const fiveMeter = new EbuR128LoudnessStream(sr, 5);
+    fiveMeter.push([sine, sine, sine, sine, sine]);
+    expect(fiveMeter.finish().channelLayoutAssumption).toMatch(/5\.0/i);
 
     const zero = new Float32Array(sr * 2);
     const loudLfe = new Float32Array(sr * 2);

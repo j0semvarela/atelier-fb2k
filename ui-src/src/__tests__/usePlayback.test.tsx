@@ -30,6 +30,7 @@ import type { DynamicPalette, Track } from '@/types/models';
 import { DEFAULT_PALETTE } from '@/utils/colorExtract';
 import { artworkCache } from '@/services/artworkCache';
 import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
+import { TRACK_TECH_FIELD_SEP } from '@/services/fbActions';
 import { playbackClock } from '@/services/playbackClock';
 import { getVolumeSnapshot, resetVolumeState } from '@/services/volumeStore';
 import { usePlayback } from '@/hooks/usePlayback';
@@ -123,7 +124,7 @@ describe('usePlayback', () => {
     fbMock.player.getStopAfterCurrent.mockResolvedValue({ success: true, enabled: true });
     fbMock.titleformat.eval.mockResolvedValue({
       success: true,
-      result: '24|lossless||2742|88200|FLAC',
+      result: ['24', 'lossless', '', '2742', '88200', 'FLAC', '2'].join(TRACK_TECH_FIELD_SEP),
     });
     fbMock.artwork.getFb2kUrlByPath.mockResolvedValue({
       success: true,
@@ -369,7 +370,7 @@ describe('usePlayback', () => {
     fbMock.player.getCurrentTrack.mockResolvedValue({ success: true, found: true, track: track2 });
     fbMock.titleformat.eval.mockResolvedValue({
       success: true,
-      result: '24|lossless||2688|88200|FLAC',
+      result: ['24', 'lossless', '', '2688', '88200', 'FLAC', '2'].join(TRACK_TECH_FIELD_SEP),
     });
     act(() => {
       fbMock.emit('playback:trackChanged');
@@ -460,7 +461,7 @@ describe('usePlayback', () => {
     fbMock.player.getCurrentTrack.mockResolvedValue({ success: true, found: true, track: track1 });
     fbMock.titleformat.eval.mockResolvedValue({
       success: true,
-      result: '16|lossless||900|44100|FLAC',
+      result: ['16', 'lossless', '', '900', '44100', 'FLAC', '2'].join(TRACK_TECH_FIELD_SEP),
     });
 
     const { result } = renderHook(() => usePlayback(0));
@@ -474,19 +475,31 @@ describe('usePlayback', () => {
     fbMock.titleformat.eval.mockReturnValueOnce(dyn1.promise).mockReturnValueOnce(dyn2.promise);
 
     act(() => {
-      fbMock.emit('playback:dynamicInfo');
-      fbMock.emit('playback:dynamicInfo');
+      fbMock.emit('playback:dynamicInfo', { bitrate: 128 });
+      fbMock.emit('playback:dynamicInfo', { bitrate: 3200 });
     });
 
-    dyn2.resolve({ success: true, result: '24|lossless||3200|96000|FLAC' });
+    dyn2.resolve({
+      success: true,
+      result: ['24', 'lossless', '', '3200', '96000', 'FLAC', '2'].join(TRACK_TECH_FIELD_SEP),
+    });
     await waitFor(() => {
       expect(result.current.playback.tech?.bitrate).toBe(3200);
     });
 
-    dyn1.resolve({ success: true, result: '16|lossless||128|44100|MP3' });
+    dyn1.resolve({
+      success: true,
+      result: ['16', 'lossless', '', '128', '44100', 'MP3', '2'].join(TRACK_TECH_FIELD_SEP),
+    });
     await flushAct();
     expect(result.current.playback.tech?.bitrate).toBe(3200);
     expect(result.current.playback.tech?.codec).toBe('FLAC');
+
+    // Verify dynamicInfo queried live %bitrate% against the playing track (no static path arg)
+    const dynCalls = fbMock.titleformat.eval.mock.calls.filter(
+      ([pat, p]) => typeof pat === 'string' && pat.includes('%bitrate%') && p === undefined,
+    );
+    expect(dynCalls.length).toBeGreaterThanOrEqual(2);
 
     // 2) Out-of-order trackChanged: first getCurrentTrack resolves AFTER second
     const tr1 = createDeferred<{ success: boolean; found: boolean; track: Track }>();
@@ -779,5 +792,18 @@ describe('usePlayback', () => {
     });
     expect(result.current.coverUrl).toBe('http://fb2k/art/ram-1400.jpg');
     expect(fbMock.artwork.getFb2kUrlByPath).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not fabricate a 1000 ms bufferLength when getOutputConfig fails', async () => {
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.config.getOutputConfig.mockResolvedValue({ success: false });
+
+    const { result } = renderHook(() => usePlayback(0));
+    await waitFor(() => {
+      expect(fbMock.config.getOutputConfig).toHaveBeenCalledTimes(1);
+    });
+
+    expect(result.current.outputState.bufferLength).toBe(0);
+    expect(result.current.outputState.bitDepth).toBe(0);
   });
 });

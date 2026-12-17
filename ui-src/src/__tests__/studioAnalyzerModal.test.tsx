@@ -52,21 +52,30 @@ function makeReport(overrides: Partial<HiResAuditReport> = {}): HiResAuditReport
     midBandDb: -41.0,
     noiseFloorDb: -108.0,
     truePeakDb: -0.45,
+    truePeakOversample: 4,
     integratedLufs: -13.4,
     loudnessRangeLu: 8.1,
     loudnessIsEstimated: true,
+    loudnessLayoutAssumption: null,
     estimatedDr: 12,
     drExact: 12.1,
     drIsEstimated: true,
+    analyzedSec: 16,
+    isSampled: true,
+    decodeTruncated: false,
+    decodeResampled: false,
+    specHasTimeGaps: true,
     effectiveBitDepth: 24,
     isZeroPaddedBitDepth: false,
+    bitDepthNote:
+      'Active LSBs observed down to 24-bit (includes dither/processing; not analog ENOB).',
     brickwallCutoffHz: null,
     spuriousToneHz: null,
     isDsdNoiseShaped: false,
     isAnalogRollOff: false,
     verdict: 'authentic-hires',
-    verdictTitle: 'Authentic Hi-Res',
-    verdictDetail: 'Verified ultrasonic harmonic extension above 22.05 kHz.',
+    verdictTitle: 'Ultrasonic Content Observed',
+    verdictDetail: 'Broadband ultrasonic energy observed above 22.05 kHz, extending to ~34.2 kHz.',
     specCols: 16,
     specRows: 16,
     passageCount: 5,
@@ -76,7 +85,13 @@ function makeReport(overrides: Partial<HiResAuditReport> = {}): HiResAuditReport
     avgEnvelopeDb: new Float32Array(16),
     fullPeakBinsDb: new Float32Array(4096),
     fullAvgBinsDb: new Float32Array(4096),
-    tonalBands: [],
+    tonalBands: [
+      { label: 'Sub', range: '20–60 Hz', db: -42, tiltDb: 1.2, norm: 0.54 },
+      { label: 'Bass', range: '60–250 Hz', db: -38, tiltDb: 0.8, norm: 0.53 },
+      { label: 'Mid', range: '250–2 kHz', db: -35, tiltDb: 0, norm: 0.5 },
+      { label: 'Presence', range: '2–8 kHz', db: -40, tiltDb: -3.1, norm: 0.4 },
+      { label: 'Air', range: '8–20 kHz', db: -48, tiltDb: -8.4, norm: 0.22 },
+    ],
     ...overrides,
   };
 }
@@ -142,14 +157,19 @@ describe('StudioAnalyzerModal', () => {
       />,
     );
 
-    expect(await screen.findByText('Authentic Hi-Res')).toBeInTheDocument();
+    expect(await screen.findByText('Ultrasonic Content Observed')).toBeInTheDocument();
     expect(runHiResAuditMock).toHaveBeenCalledTimes(1);
     expect(runHiResAuditMock).toHaveBeenCalledWith(
       playback.track!.path,
       0,
       240,
       'FLAC',
-      expect.objectContaining({ mode: 'quick', bitDepth: 24, bypassCache: false }),
+      expect.objectContaining({
+        mode: 'quick',
+        bitDepth: 24,
+        encoding: 'lossless',
+        bypassCache: false,
+      }),
     );
     await waitFor(() => {
       expect(drawAuditCanvasMock).toHaveBeenCalledWith(
@@ -372,7 +392,7 @@ describe('StudioAnalyzerModal', () => {
       <StudioAnalyzerModal isOpen playback={makePlayback()} onClose={vi.fn()} />,
     );
 
-    await screen.findByText('Authentic Hi-Res');
+    await screen.findByText('Ultrasonic Content Observed');
 
     // Switch to Full Track -> starts full scan and displays Cancel button
     await user.click(screen.getByRole('radio', { name: 'Full Track' }));
@@ -443,7 +463,7 @@ describe('StudioAnalyzerModal', () => {
       showToast,
     );
 
-    await screen.findByText('Authentic Hi-Res');
+    await screen.findByText('Ultrasonic Content Observed');
 
     // 1) Export PNG success -> button transitions to Saved PNG
     await user.click(screen.getByRole('button', { name: /Export PNG/i }));
@@ -503,7 +523,7 @@ describe('StudioAnalyzerModal', () => {
         <StudioAnalyzerModal isOpen playback={makePlayback()} onClose={vi.fn()} />,
       );
 
-      await screen.findByText('Authentic Hi-Res');
+      await screen.findByText('Ultrasonic Content Observed');
 
       const canvas = document.querySelector<HTMLCanvasElement>('canvas.spectrogram-canvas');
       expect(canvas).not.toBeNull();
@@ -574,5 +594,97 @@ describe('StudioAnalyzerModal', () => {
     } finally {
       vi.stubGlobal('ResizeObserver', OrigRO);
     }
+  });
+
+  it('displays 2x vs 4x True Peak, Sampled Quick markers, Incomplete Decode & Host-Resampled alerts, and rejects unknown duration without fabricating 120s/44100Hz', async () => {
+    const report192Quick = makeReport({
+      sampleRate: 192000,
+      nyquist: 96000,
+      truePeakOversample: 2,
+      analyzedSec: 16,
+      isSampled: true,
+      decodeTruncated: true,
+      decodeResampled: true,
+      spuriousToneHz: 29000,
+      loudnessLayoutAssumption: 'Assumed 4.0 Quad (L/R/Ls/Rs); dwChannelMask unavailable',
+    });
+    runHiResAuditMock.mockResolvedValueOnce(report192Quick);
+
+    const { rerenderWithActions } = renderWithAppActions(
+      <StudioAnalyzerModal isOpen playback={makePlayback()} onClose={vi.fn()} />,
+    );
+
+    expect(await screen.findByText('Spectral Profile')).toBeInTheDocument();
+    expect(screen.getByText('2× True Peak')).toBeInTheDocument();
+    expect(screen.getByText('Incomplete Decode')).toBeInTheDocument();
+    expect(screen.getByText('Host-Resampled')).toBeInTheDocument();
+    expect(screen.getByText('Narrowband Tone')).toBeInTheDocument();
+    expect(screen.getByText('Bit-Plane Occupancy')).toBeInTheDocument();
+    expect(screen.getByText('Octave Distribution')).toBeInTheDocument();
+    expect(screen.getAllByText(/Sampled \(~16 s\)/).length).toBeGreaterThanOrEqual(3);
+    expect(screen.getAllByText('Est.').length).toBeGreaterThanOrEqual(4);
+    expect(screen.getByText(/0 dB\/oct = Pink Slope/)).toBeInTheDocument();
+    expect(screen.getByText('0 dB')).toBeInTheDocument();
+    const zeroLine = document.querySelector<HTMLDivElement>(
+      '.dossier-tonal-stage > .dossier-tonal-zero-line',
+    );
+    expect(zeroLine).not.toBeNull();
+    expect(zeroLine?.style.top).toBe('50%');
+    expect(document.querySelectorAll('.dossier-tonal-stage > .dossier-tonal-track')).toHaveLength(
+      5,
+    );
+    expect(
+      screen.getByText('Assumed 4.0 Quad (L/R/Ls/Rs); dwChannelMask unavailable'),
+    ).toBeInTheDocument();
+
+    // Verify 48 kHz Full Track shows 4x True Peak and omits Quick Sampled tags
+    const report48Full = makeReport({
+      mode: 'full',
+      sampleRate: 48000,
+      nyquist: 24000,
+      truePeakOversample: 4,
+      isSampled: false,
+      drIsEstimated: false,
+      loudnessIsEstimated: false,
+      specHasTimeGaps: false,
+      verdict: 'clean-lossless',
+      verdictTitle: 'Full-Band Spectrum (No Brickwall Cutoff)',
+    });
+    runHiResAuditMock.mockResolvedValueOnce(report48Full);
+    const track48 = makeTrack({
+      handle: 't48',
+      path: 'C:\\Music\\48k.flac',
+      sampleRate: 48000,
+      duration: 180,
+    });
+    rerenderWithActions(
+      <StudioAnalyzerModal
+        isOpen
+        playback={makePlayback({ track: track48, duration: 180 })}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText('4× True Peak')).toBeInTheDocument();
+    expect(screen.queryByText(/Sampled \(~/)).not.toBeInTheDocument();
+
+    // Unknown duration (0) and unknown sampleRate (0) must NOT fabricate 120 s or 44.1 kHz
+    runHiResAuditMock.mockClear();
+    const unknownTrack = makeTrack({
+      handle: 't-unk',
+      path: 'C:\\Music\\stream.flac',
+      sampleRate: 0,
+      duration: 0,
+      codec: 'FLAC',
+    });
+    rerenderWithActions(
+      <StudioAnalyzerModal
+        isOpen
+        playback={makePlayback({ track: unknownTrack, duration: 0, tech: null })}
+        onClose={vi.fn()}
+      />,
+    );
+    expect((await screen.findAllByText(/duration is unknown/i)).length).toBeGreaterThanOrEqual(1);
+    expect(runHiResAuditMock).not.toHaveBeenCalled();
+    expect(screen.queryByText(/44\.1 kHz/)).not.toBeInTheDocument();
   });
 });

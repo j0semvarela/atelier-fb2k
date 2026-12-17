@@ -609,11 +609,24 @@
   padding: 6px 10px;
 }
 
+.signal-meter-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 4px;
+}
+
+.signal-meter-title {
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.42);
+}
+
 .signal-meter {
   display: flex;
   align-items: center;
   gap: 13px;
-  padding-top: 4px;
 }
 
 .signal-meter-channels {
@@ -740,8 +753,163 @@
   border-bottom: none;
 }
 
-.engine-components-section {
+.engine-rg-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.engine-confirm-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(255, 168, 76, 0.09);
+  border: 1px solid rgba(255, 168, 76, 0.28);
+}
+
+.engine-confirm-text {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.engine-confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.engine-confirm-btn {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.engine-confirm-btn.is-danger {
+  border-color: rgba(255, 120, 120, 0.42);
+  background: rgba(255, 107, 107, 0.16);
+  color: #ffd0d0;
+}
+
+.engine-confirm-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.engine-runtime-section {
   margin-top: auto;
+}
+
+.engine-runtime-ledger {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-floating-subtle);
+}
+
+.engine-runtime-ledger-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.055);
+  font-variant-numeric: tabular-nums;
+}
+
+.engine-runtime-ledger-row:last-child {
+  border-bottom: none;
+}
+
+.engine-runtime-ledger-row dt {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.44);
+  flex-shrink: 0;
+}
+
+.engine-runtime-ledger-row dd {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.88);
+  text-align: right;
+  min-width: 0;
+}
+
+.engine-runtime-ledger-row dd.is-muted {
+  color: rgba(255, 255, 255, 0.42);
+}
+
+.engine-runtime-components {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-floating-subtle);
+}
+
+.engine-runtime-comp-list {
+  display: flex;
+  flex-direction: column;
+  padding-top: 2px;
+}
+
+.engine-runtime-comp-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+}
+
+.engine-runtime-comp-row:last-child {
+  border-bottom: none;
+}
+
+.engine-runtime-comp-main {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.engine-runtime-comp-name {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.88);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.engine-runtime-comp-file {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.36);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 1;
+}
+
+.engine-runtime-comp-ver {
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.52);
+  flex-shrink: 0;
 }
 
 .engine-section-head {
@@ -931,19 +1099,19 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Hi-Fi Horizontal Buffer Scale (Zero Boxes) */
+/* Hi-Fi Horizontal Buffer Scale (Zero Boxes · Single 6-Stop Row) */
 .engine-scale {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   padding-top: 2px;
 }
 
 .engine-scale-rail {
   position: absolute;
   top: 9px;
-  left: 10%;
-  right: 10%;
+  left: calc(100% / 12);
+  right: calc(100% / 12);
   height: 1px;
   background: rgba(255, 255, 255, 0.12);
   pointer-events: none;

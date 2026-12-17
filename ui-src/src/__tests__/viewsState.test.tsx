@@ -4,7 +4,13 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { advanceTimersAndFlush } from '@/__tests__/helpers/asyncTestUtils';
-import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
+import {
+  mockFbSdk as fbMock,
+  resetMockFbSdk,
+  type MockPcmStream,
+} from '@/__tests__/helpers/mockFbSdk';
+import type { PcmStreamFormat } from 'foo-webview-sdk';
+import type { PostDspFormat } from '@/services/signalPath';
 import {
   makeOutput as makeBaseOutput,
   makeTrack as makeBaseTrack,
@@ -568,21 +574,29 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       midBandDb: -42,
       noiseFloorDb: -108,
       truePeakDb: -0.62,
+      truePeakOversample: 4,
       integratedLufs: -13.4,
       loudnessRangeLu: 8.2,
       loudnessIsEstimated: false,
+      loudnessLayoutAssumption: null,
       estimatedDr: 12,
       drExact: 12.1,
       drIsEstimated: false,
+      analyzedSec: 240,
+      isSampled: false,
+      decodeTruncated: false,
+      decodeResampled: false,
+      specHasTimeGaps: false,
       effectiveBitDepth: 24,
       isZeroPaddedBitDepth: false,
+      bitDepthNote: null,
       brickwallCutoffHz: null,
       spuriousToneHz: null,
       isDsdNoiseShaped: false,
       isAnalogRollOff: false,
       verdict: 'authentic-hires',
-      verdictTitle: 'Authentic Hi-Res',
-      verdictDetail: 'Verified ultrasonic harmonic content.',
+      verdictTitle: 'Ultrasonic Content Observed',
+      verdictDetail: 'Broadband ultrasonic energy observed above 22.05 kHz.',
       specCols: 10,
       specRows: 16,
       passageCount: 1,
@@ -592,7 +606,13 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       avgEnvelopeDb: new Float32Array(16),
       fullPeakBinsDb: new Float32Array(4096),
       fullAvgBinsDb: new Float32Array(4096),
-      tonalBands: [],
+      tonalBands: [
+        { label: 'Sub', range: '20–60 Hz', db: -42, tiltDb: 1.0, norm: 0.54 },
+        { label: 'Bass', range: '60–250 Hz', db: -38, tiltDb: 0.4, norm: 0.52 },
+        { label: 'Mid', range: '250–2 kHz', db: -35, tiltDb: 0, norm: 0.5 },
+        { label: 'Presence', range: '2–8 kHz', db: -40, tiltDb: -2.0, norm: 0.42 },
+        { label: 'Air', range: '8–20 kHz', db: -48, tiltDb: -6.0, norm: 0.25 },
+      ],
     } as HiResAuditReport;
 
     const { container, rerender } = render(
@@ -614,6 +634,12 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
     );
     expect(container).toHaveTextContent('-13.4 LUFS');
     expect(container).toHaveTextContent('LRA 8.2 LU');
+    const zeroLine = container.querySelector<HTMLDivElement>(
+      '.dossier-tonal-stage > .dossier-tonal-zero-line',
+    );
+    expect(zeroLine).not.toBeNull();
+    expect(zeroLine?.style.top).toBe('50%');
+    expect(zeroLine?.style.bottom).toBe('');
 
     rerender(
       <StudioAuditDossier
@@ -743,7 +769,7 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
         <SignalOutputMeter trackPath="C:\\Music\\A.flac" sampleRate={44100} isPlaying={false} />,
       );
 
-      expect(fbMock.audio.subscribeSpectrum).toHaveBeenCalledTimes(1);
+      expect(fbMock.audio.subscribeSpectrum).toHaveBeenCalledTimes(0);
       expect(fbMock.audio.subscribeStream).toHaveBeenCalledTimes(2);
       expect(rafSpy).toHaveBeenCalledTimes(0);
 
@@ -761,7 +787,7 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
         <SignalOutputMeter trackPath="C:\\Music\\C.flac" sampleRate={192000} isPlaying={true} />,
       );
 
-      expect(fbMock.audio.subscribeSpectrum).toHaveBeenCalledTimes(1);
+      expect(fbMock.audio.subscribeSpectrum).toHaveBeenCalledTimes(0);
       expect(fbMock.audio.subscribeStream).toHaveBeenCalledTimes(2);
       expect(rafQueue.size).toBe(2);
 
@@ -836,5 +862,85 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
     } finally {
       Object.defineProperty(document, 'hidden', { configurable: true, value: false });
     }
+  });
+
+  it('labels SignalOutputMeter as Post-DSP Level (Pre-RG / Pre-Vol), opens 1 PCM stream, and lifts postDspFormat on play/change/pause/unmount', () => {
+    fbMock.isAvailable.mockReturnValue(true);
+    let formatListener: ((fmt: PcmStreamFormat) => void) | null = null;
+    let currentFormat: PcmStreamFormat | null = {
+      sampleRate: 96000,
+      channels: 2,
+      capacityFrames: 16384,
+      epoch: 1,
+    };
+    const mockStream: MockPcmStream = {
+      subscriptionId: 'stream-meter-1',
+      ready: Promise.resolve({ ok: true as const, subscriptionId: 'stream-meter-1' }),
+      get format() {
+        return currentFormat;
+      },
+      ended: false,
+      onFormat: vi.fn((cb: (fmt: PcmStreamFormat) => void) => {
+        formatListener = cb;
+        return () => {
+          formatListener = null;
+        };
+      }),
+      onEnded: vi.fn(() => () => {}),
+      read: vi.fn(() => null),
+      unsubscribe: vi.fn(),
+    };
+    fbMock.audio.subscribeStream.mockReturnValue(mockStream);
+
+    const observed: Array<PostDspFormat | null> = [];
+    const onFormatChange = vi.fn((fmt: PostDspFormat | null) => {
+      observed.push(fmt);
+    });
+
+    const { rerender, unmount } = render(
+      <SignalOutputMeter
+        isPlaying
+        sampleRate={96000}
+        trackPath="C:\\Music\\Test.flac"
+        onPostDspFormatChange={onFormatChange}
+      />,
+    );
+
+    expect(screen.getByText('Post-DSP Level (Pre-RG / Pre-Vol)')).toBeInTheDocument();
+    expect(screen.getByLabelText('Post-DSP Level (Pre-RG / Pre-Vol)')).toBeInTheDocument();
+    expect(fbMock.audio.subscribeStream).toHaveBeenCalledTimes(1);
+    expect(observed[observed.length - 1]).toEqual({ sampleRate: 96000, channels: 2 });
+
+    act(() => {
+      formatListener?.({ sampleRate: 192000, channels: 6, capacityFrames: 32768, epoch: 2 });
+    });
+    expect(observed[observed.length - 1]).toEqual({ sampleRate: 192000, channels: 6 });
+    expect(fbMock.audio.subscribeStream).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <SignalOutputMeter
+        isPlaying={false}
+        sampleRate={96000}
+        trackPath="C:\\Music\\Test.flac"
+        onPostDspFormatChange={onFormatChange}
+      />,
+    );
+    expect(observed[observed.length - 1]).toBeNull();
+
+    currentFormat = { sampleRate: 192000, channels: 6, capacityFrames: 32768, epoch: 2 };
+    rerender(
+      <SignalOutputMeter
+        isPlaying
+        sampleRate={96000}
+        trackPath="C:\\Music\\Test.flac"
+        onPostDspFormatChange={onFormatChange}
+      />,
+    );
+    expect(observed[observed.length - 1]).toEqual({ sampleRate: 192000, channels: 6 });
+    expect(fbMock.audio.subscribeStream).toHaveBeenCalledTimes(1);
+
+    unmount();
+    expect(observed[observed.length - 1]).toBeNull();
+    expect(mockStream.unsubscribe).toHaveBeenCalledTimes(1);
   });
 });

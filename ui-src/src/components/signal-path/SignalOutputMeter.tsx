@@ -1,11 +1,14 @@
 import React, { useEffect, useRef } from 'react';
+import type { PcmStream } from 'foo-webview-sdk';
 import { subscribeAudioStream } from '@/services/audioEngine';
+import type { PostDspFormat } from '@/services/signalPath';
 import { linearToDb } from '@/utils/audioMeters';
 
 interface SignalOutputMeterProps {
   isPlaying: boolean;
   sampleRate: number;
   trackPath?: string;
+  onPostDspFormatChange?: (fmt: PostDspFormat | null) => void;
 }
 
 const METER_FLOOR_DB = -60;
@@ -96,14 +99,30 @@ function foldPlanesPeak(planes: readonly Float32Array[]): { lPk: number; rPk: nu
 }
 
 export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
-  ({ isPlaying, sampleRate, trackPath }) => {
+  ({ isPlaying, sampleRate, trackPath, onPostDspFormatChange }) => {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const readoutRef = useRef<HTMLSpanElement>(null);
     const isPlayingRef = useRef(isPlaying);
     isPlayingRef.current = isPlaying;
     const sampleRateRef = useRef(sampleRate);
     sampleRateRef.current = sampleRate;
+    const onPostDspFormatChangeRef = useRef(onPostDspFormatChange);
+    onPostDspFormatChangeRef.current = onPostDspFormatChange;
+    const lastReportedFmtRef = useRef<PostDspFormat | null>(null);
+    const pcmStreamRef = useRef<PcmStream | null>(null);
     const startLoopRef = useRef<(() => void) | null>(null);
+
+    const emitPostDspFormat = (next: PostDspFormat | null) => {
+      const prev = lastReportedFmtRef.current;
+      if (
+        prev === next ||
+        (prev && next && prev.sampleRate === next.sampleRate && prev.channels === next.channels)
+      ) {
+        return;
+      }
+      lastReportedFmtRef.current = next;
+      onPostDspFormatChangeRef.current?.(next);
+    };
 
     const stateRef = useRef({
       lDb: METER_FLOOR_DB,
@@ -234,17 +253,49 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
 
       const pcmStream = subscribeAudioStream({ bufferSeconds: 0.2, interval: 0.033 });
       if (!pcmStream) {
+        emitPostDspFormat(null);
         return () => {
           alive = false;
           ro?.disconnect();
         };
       }
+      pcmStreamRef.current = pcmStream;
+
+      const publishCurrentStreamFormat = () => {
+        if (!alive || !isPlayingRef.current || pcmStream.ended) {
+          emitPostDspFormat(null);
+          return;
+        }
+        const fmt = pcmStream.format;
+        if (fmt && fmt.sampleRate > 0 && fmt.channels > 0) {
+          emitPostDspFormat({ sampleRate: fmt.sampleRate, channels: fmt.channels });
+        }
+      };
+
+      const offFormat = pcmStream.onFormat((fmt) => {
+        if (!alive) return;
+        if (isPlayingRef.current && fmt.sampleRate > 0 && fmt.channels > 0) {
+          emitPostDspFormat({ sampleRate: fmt.sampleRate, channels: fmt.channels });
+        }
+      });
+
+      const offEnded = pcmStream.onEnded(() => {
+        if (!alive) return;
+        emitPostDspFormat(null);
+      });
 
       let pcmReady = false;
       void pcmStream.ready.then((outcome) => {
         if (!alive) return;
         pcmReady = outcome.ok;
+        if (outcome.ok) {
+          publishCurrentStreamFormat();
+        } else {
+          emitPostDspFormat(null);
+        }
       });
+
+      publishCurrentStreamFormat();
 
       const isCurrentlySettledIdle = () => {
         const s = stateRef.current;
@@ -356,30 +407,46 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
       return () => {
         alive = false;
         startLoopRef.current = null;
+        pcmStreamRef.current = null;
         document.removeEventListener('visibilitychange', onVisibilityChange);
         ro?.disconnect();
         if (rafId !== null) cancelAnimationFrame(rafId);
+        offFormat();
+        offEnded();
+        emitPostDspFormat(null);
         pcmStream.unsubscribe();
       };
     }, []);
 
-    // Wake animation loop whenever playback starts (and let it glide down to idle on pause)
+    // Wake animation loop whenever playback starts; report null post-DSP format immediately on pause
     useEffect(() => {
       if (isPlaying) {
         startLoopRef.current?.();
+        const stream = pcmStreamRef.current;
+        if (stream && !stream.ended && stream.format) {
+          const { sampleRate: sr, channels: ch } = stream.format;
+          if (sr > 0 && ch > 0) {
+            emitPostDspFormat({ sampleRate: sr, channels: ch });
+          }
+        }
+      } else {
+        emitPostDspFormat(null);
       }
     }, [isPlaying]);
 
     return (
-      <div className="signal-meter" aria-label="Live stereo output level">
-        <div className="signal-meter-channels" aria-hidden="true">
-          <span>L</span>
-          <span>R</span>
+      <div className="signal-meter-wrap">
+        <div className="signal-meter-title">Post-DSP Level (Pre-RG / Pre-Vol)</div>
+        <div className="signal-meter" aria-label="Post-DSP Level (Pre-RG / Pre-Vol)">
+          <div className="signal-meter-channels" aria-hidden="true">
+            <span>L</span>
+            <span>R</span>
+          </div>
+          <canvas ref={canvasRef} className="signal-meter-canvas" />
+          <span ref={readoutRef} className="signal-meter-readout">
+            −∞ dB
+          </span>
         </div>
-        <canvas ref={canvasRef} className="signal-meter-canvas" />
-        <span ref={readoutRef} className="signal-meter-readout">
-          −∞ dB
-        </span>
       </div>
     );
   },

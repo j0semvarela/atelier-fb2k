@@ -1,10 +1,19 @@
-import React from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity } from 'lucide-react';
 import type { PlaybackSnapshot } from '@/types/models';
 import type { OutputDeviceState } from '@/hooks/usePlayback';
 import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
-import { deriveQuickSignalVerdict } from '@/services/signalPath';
+import { fetchHostRuntimeCapabilities, subscribeAudioConsoleEvents } from '@/services/audioEngine';
+import { isHostAvailable } from '@/services/fbActions';
+import {
+  buildSignalPathReport,
+  deriveQuickSignalVerdict,
+  fetchAudioConsoleSnapshot,
+  type SignalPathHostData,
+  type SignalVerdictKind,
+} from '@/services/signalPath';
 import { useVolumeState } from '@/services/volumeStore';
+import { isLosslessCodec, trackKey } from '@/utils/format';
 
 interface SignalPathPopoverProps {
   variant: 'now-playing' | 'bar';
@@ -16,11 +25,93 @@ interface SignalPathPopoverProps {
   onToggle: () => void;
 }
 
+type PillTone = SignalVerdictKind | 'neutral';
+
 export const SignalPathPopover: React.FC<SignalPathPopoverProps> = React.memo(
   ({ variant, playback, outputState, pillLabel, pillMeta, isOpen, onToggle }) => {
     const volumeState = useVolumeState();
-    const hasTrack = Boolean(playback.track);
-    const quickTone = deriveQuickSignalVerdict(playback, outputState, volumeState);
+    const track = playback.track;
+    const hasTrack = Boolean(track);
+    const codec = (playback.tech?.codec || track?.codec || '').toUpperCase();
+    const encoding = playback.tech?.encoding;
+    const isLossless = Boolean(track && isLosslessCodec(codec, encoding));
+
+    const [verifiedHostData, setVerifiedHostData] = useState<SignalPathHostData | null>(null);
+    const mountedRef = useRef(true);
+    const seqRef = useRef(0);
+    const trackRef = useRef(track);
+    trackRef.current = track;
+    const outputStateRef = useRef(outputState);
+    outputStateRef.current = outputState;
+
+    const trackSig = track ? trackKey(track) : '';
+    const outputSig = `${outputState.currentOutputModule}|${outputState.currentDeviceName}|${outputState.currentOutputName}|${outputState.bitDepth}|${outputState.bufferLength}|${outputState.useDither ? 1 : 0}|${outputState.useFades ? 1 : 0}`;
+    const shouldVerify = variant === 'now-playing' && hasTrack && isLossless;
+
+    useEffect(() => {
+      mountedRef.current = true;
+      return () => {
+        mountedRef.current = false;
+      };
+    }, []);
+
+    const refreshVerification = useCallback(async () => {
+      const seq = ++seqRef.current;
+      if (!shouldVerify || !trackRef.current || !isHostAvailable()) {
+        if (mountedRef.current) setVerifiedHostData(null);
+        return;
+      }
+      if (mountedRef.current) {
+        setVerifiedHostData(null);
+      }
+      try {
+        const [snap, caps] = await Promise.all([
+          fetchAudioConsoleSnapshot(trackRef.current, outputStateRef.current, false),
+          fetchHostRuntimeCapabilities(false),
+        ]);
+        if (!mountedRef.current || seq !== seqRef.current) return;
+        const failed = snap.failedDomains;
+        const verified =
+          !failed.includes('dsp') && !failed.includes('replaygain') && !failed.includes('output');
+        setVerifiedHostData(
+          verified
+            ? {
+                ...snap.hostData,
+                outputEntries: caps.available ? caps.outputEntries : [],
+              }
+            : null,
+        );
+      } catch {
+        if (mountedRef.current && seq === seqRef.current) {
+          setVerifiedHostData(null);
+        }
+      }
+    }, [shouldVerify]);
+
+    useEffect(() => {
+      if (!shouldVerify) {
+        seqRef.current++;
+        setVerifiedHostData(null);
+        return;
+      }
+      void refreshVerification();
+    }, [shouldVerify, trackSig, outputSig, refreshVerification]);
+
+    useEffect(() => {
+      if (!shouldVerify) return;
+      return subscribeAudioConsoleEvents(() => {
+        void refreshVerification();
+      });
+    }, [shouldVerify, refreshVerification]);
+
+    const pillTone = useMemo<PillTone>(() => {
+      if (!hasTrack) return 'idle';
+      if (verifiedHostData) {
+        return buildSignalPathReport(playback, outputState, verifiedHostData, volumeState).verdict;
+      }
+      const quick = deriveQuickSignalVerdict(playback, outputState, volumeState);
+      return quick === 'bit-perfect' ? 'neutral' : quick;
+    }, [hasTrack, verifiedHostData, playback, outputState, volumeState]);
 
     if (variant === 'now-playing') {
       return (
@@ -33,11 +124,13 @@ export const SignalPathPopover: React.FC<SignalPathPopoverProps> = React.memo(
           aria-label="Inspect Signal Path and Audio Engine"
           aria-expanded={isOpen}
         >
-          <LosslessWaveGlyph
-            className={`np-lossless-glyph is-${quickTone}`}
-            width={18}
-            height={12}
-          />
+          {isLossless && (
+            <LosslessWaveGlyph
+              className={`np-lossless-glyph is-${pillTone}`}
+              width={18}
+              height={12}
+            />
+          )}
           <span className="np-lossless-tier">{pillLabel}</span>
           {pillMeta && (
             <>

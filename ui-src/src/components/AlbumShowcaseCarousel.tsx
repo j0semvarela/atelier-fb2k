@@ -5,13 +5,20 @@ import { CoverArt } from '@/components/CoverArt';
 import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
 import { useArtwork } from '@/hooks/useArtwork';
 import { useAmbientThumbUrl } from '@/utils/ambientThumb';
-import { formatTotalDuration, getAlbumQualityInfo } from '@/utils/format';
+import {
+  formatTotalDuration,
+  getAlbumQualityInfo,
+  isDsdCodec,
+  isLosslessCodec,
+  trackKey,
+} from '@/utils/format';
 import { ALPHABET, getBucketLetter } from '@/utils/libraryQueries';
 import { clamp, clamp01, shuffleCopy } from '@/utils/math';
 import { playAlbumTracks, showNativeContextMenu } from '@/services/fbActions';
 
 interface AlbumShowcaseCarouselProps {
   albums: AlbumGroup[];
+  encodingByPath?: ReadonlyMap<string, string>;
   sortMode: AlbumSortMode;
   playingAlbumKey: string | null;
   isPlaying: boolean;
@@ -22,7 +29,15 @@ interface AlbumShowcaseCarouselProps {
 const VISIBLE_RADIUS = 5;
 
 export const AlbumShowcaseCarousel: React.FC<AlbumShowcaseCarouselProps> = React.memo(
-  ({ albums, sortMode, playingAlbumKey, isPlaying, cacheVersion, onSelectAlbum }) => {
+  ({
+    albums,
+    encodingByPath,
+    sortMode,
+    playingAlbumKey,
+    isPlaying,
+    cacheVersion,
+    onSelectAlbum,
+  }) => {
     const stageRef = useRef<HTMLDivElement>(null);
     const scrubTrackRef = useRef<HTMLDivElement>(null);
     const wheelAccumRef = useRef(0);
@@ -81,6 +96,42 @@ export const AlbumShowcaseCarousel: React.FC<AlbumShowcaseCarouselProps> = React
     }, []);
 
     const focusedAlbum = albums[activeIndex] ?? null;
+    const resolvedFocusedAlbum = useMemo(() => {
+      if (!focusedAlbum || !encodingByPath || encodingByPath.size === 0) return focusedAlbum;
+      const coverKey = trackKey({
+        path: focusedAlbum.coverTrackPath,
+        subsong: focusedAlbum.coverTrackSubsong,
+      });
+      const coverEnc = encodingByPath.get(coverKey);
+      let matched = false;
+      let losslessCount = 0;
+      let lossyCount = 0;
+      let dsdCount = 0;
+      for (let i = 0; i < focusedAlbum.tracks.length; i++) {
+        const tr = focusedAlbum.tracks[i];
+        const trEnc = encodingByPath.get(trackKey(tr)) ?? (i === 0 ? coverEnc : undefined);
+        if (trEnc !== undefined) matched = true;
+        const trDsd = isDsdCodec(tr.codec);
+        const trLossless = isLosslessCodec(tr.codec, trEnc ?? coverEnc);
+        if (trDsd) dsdCount++;
+        if (trLossless) losslessCount++;
+        else lossyCount++;
+      }
+      if (!matched || focusedAlbum.tracks.length === 0) return focusedAlbum;
+      const nextIsLossless = losslessCount === focusedAlbum.tracks.length;
+      const nextIsMixedQuality = losslessCount > 0 && lossyCount > 0;
+      const nextIsDsd = nextIsLossless && dsdCount === focusedAlbum.tracks.length;
+      const nextIsHiRes =
+        nextIsLossless &&
+        (nextIsDsd || (focusedAlbum.isHiRes && focusedAlbum.maxSampleRate > 48000));
+      return {
+        ...focusedAlbum,
+        isLossless: nextIsLossless,
+        isMixedQuality: nextIsMixedQuality,
+        isDsd: nextIsDsd,
+        isHiRes: nextIsHiRes,
+      };
+    }, [focusedAlbum, encodingByPath]);
     const focusedCoverUrl = useArtwork(focusedAlbum?.coverTrackPath, cacheVersion);
     const focusedThumbUrl = useAmbientThumbUrl(focusedCoverUrl);
 
@@ -362,7 +413,7 @@ export const AlbumShowcaseCarousel: React.FC<AlbumShowcaseCarouselProps> = React
       isHiRes,
       tier: qualityTier,
       spec: qualitySpec,
-    } = getAlbumQualityInfo(focusedAlbum);
+    } = getAlbumQualityInfo(resolvedFocusedAlbum ?? focusedAlbum);
     const durationText =
       focusedAlbum.totalDuration > 0 ? formatTotalDuration(focusedAlbum.totalDuration) : '';
 

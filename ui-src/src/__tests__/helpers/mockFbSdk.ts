@@ -228,10 +228,13 @@ export interface MockFbSdk {
     | 'getOutputDevices'
     | 'setOutputDevice'
     | 'getComponents'
+    | 'getVersionInfo'
     | 'showLibraryPreferences'
   > & {
     setOutputBuffer: SetOutputBufferMock;
   };
+  output: MockedNamespace<'output', 'getEntries' | 'getDevices'>;
+  discovery: MockedNamespace<'discovery', 'getComponents' | 'getInputFormats'>;
   dsp: MockedNamespace<
     'dsp',
     | 'getChain'
@@ -584,7 +587,16 @@ export function createMockFbSdk(): MockFbSdk {
       setOutputDevice: vi.fn(async () => ({ success: true as const })),
       setOutputBuffer: vi.fn(async () => ({ success: true as const })),
       getComponents: vi.fn(async () => ({ success: true as const, components: [] })),
+      getVersionInfo: vi.fn(async () => ({ success: false as const })),
       showLibraryPreferences: vi.fn(async () => ({ success: true as const })),
+    },
+    output: {
+      getEntries: vi.fn(async () => ({ success: true as const, entries: [], count: 0 })),
+      getDevices: vi.fn(async () => ({ success: true as const, devices: [], count: 0 })),
+    },
+    discovery: {
+      getComponents: vi.fn(async () => ({ success: true as const, components: [], count: 0 })),
+      getInputFormats: vi.fn(async () => ({ success: true as const, fileTypes: [], count: 0 })),
     },
     dsp: {
       getChain: vi.fn(async () => ({
@@ -803,7 +815,17 @@ export function resetMockFbSdk(sdk: MockFbSdk = mockFbSdk): void {
   sdk.config.setOutputDevice.mockReset().mockResolvedValue({ success: true });
   sdk.config.setOutputBuffer.mockReset().mockResolvedValue({ success: true });
   sdk.config.getComponents.mockReset().mockResolvedValue({ success: true, components: [] });
+  sdk.config.getVersionInfo.mockReset().mockResolvedValue({ success: false });
   sdk.config.showLibraryPreferences.mockReset().mockResolvedValue({ success: true });
+
+  sdk.output.getEntries.mockReset().mockResolvedValue({ success: true, entries: [], count: 0 });
+  sdk.output.getDevices.mockReset().mockResolvedValue({ success: true, devices: [], count: 0 });
+  sdk.discovery.getComponents
+    .mockReset()
+    .mockResolvedValue({ success: true, components: [], count: 0 });
+  sdk.discovery.getInputFormats
+    .mockReset()
+    .mockResolvedValue({ success: true, fileTypes: [], count: 0 });
 
   sdk.dsp.getChain.mockReset().mockResolvedValue({
     success: true,

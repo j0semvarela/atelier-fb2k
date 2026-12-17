@@ -19,6 +19,7 @@ import {
   clearAlbumExtraMetaCache,
   fetchAlbumExtraMeta,
   fetchTrackExplicit,
+  fetchTrackTechInfo,
   invalidateAlbumExtraMetaPaths,
   LIBRARY_PLAYBACK_PLAYLIST,
   playAlbumTracks,
@@ -26,6 +27,7 @@ import {
   pruneInternalQueuePlaylistIfIdle,
   queueTracks,
   setTrackRating,
+  TRACK_TECH_FIELD_SEP,
   WEBVIEW_QUEUE_PLAYLIST,
 } from '@/services/fbActions';
 
@@ -259,5 +261,102 @@ describe('fbActions — serialization, cancellation, cache bounds & wrappers', (
     const ok = await setTrackRating(tr.path, 4);
     expect(ok).toBe(false);
     expect(getDiagEntries().some((e) => e.detail === 'Rating DB locked')).toBe(true);
+  });
+
+  it('uses safe delimiter in fetchTrackTechInfo so pipes inside codec_profile never shift fields, extracts $info(channels), and avoids fabricating AUDIO', async () => {
+    const tr = makeTrack({
+      handle: 'h-pipe',
+      path: 'C:\\Music\\pipe.wv',
+      codec: '',
+      sampleRate: 0,
+      bitrate: 0,
+      channels: 0,
+    });
+
+    fbMock.titleformat.eval.mockResolvedValueOnce({
+      success: true,
+      result: [
+        '24',
+        'lossless',
+        'High | Extra | 6ch',
+        '2810',
+        '96000',
+        'WavPack | Hybrid',
+        '6',
+      ].join(TRACK_TECH_FIELD_SEP),
+    });
+
+    const tech = await fetchTrackTechInfo(tr);
+    expect(fbMock.titleformat.eval).toHaveBeenCalledWith(
+      expect.stringContaining('$info(channels)'),
+      tr.path,
+    );
+    expect(tech).toEqual({
+      codec: 'WAVPACK | HYBRID',
+      bitDepth: 24,
+      sampleRate: 96000,
+      bitrate: 2810,
+      channels: 6,
+      encoding: 'lossless',
+      profile: 'High | Extra | 6ch',
+    });
+
+    // Empty codec from both track and host MUST remain empty string, never fabricated 'AUDIO'
+    fbMock.titleformat.eval.mockResolvedValueOnce({
+      success: true,
+      result: ['', '', '', '', '', '', ''].join(TRACK_TECH_FIELD_SEP),
+    });
+    const missingCodecTech = await fetchTrackTechInfo(tr);
+    expect(missingCodecTech.codec).toBe('');
+    expect(missingCodecTech.bitDepth).toBeNull();
+    expect(missingCodecTech.channels).toBe(0);
+  });
+
+  it('evaluates dynamic %bitrate% against the playing track when useDynamicBitrate is enabled', async () => {
+    const tr = makeTrack({
+      handle: 'h-vbr',
+      path: 'C:\\Music\\vbr.mp3',
+      codec: 'MP3',
+      sampleRate: 44100,
+      bitrate: 192,
+      channels: 2,
+    });
+
+    fbMock.titleformat.eval.mockResolvedValueOnce({
+      success: true,
+      result: ['', 'lossy', 'MP3 VBR V0', '278', '44100', 'MP3', '2'].join(TRACK_TECH_FIELD_SEP),
+    });
+
+    const tech = await fetchTrackTechInfo(tr, { useDynamicBitrate: true });
+    expect(fbMock.titleformat.eval).toHaveBeenCalledTimes(1);
+    const [pattern, pathArg] = fbMock.titleformat.eval.mock.calls[0];
+    expect(pattern).toContain('%bitrate%');
+    expect(pathArg).toBeUndefined();
+    expect(tech.bitrate).toBe(278);
+    expect(tech.encoding).toBe('lossy');
+    expect(tech.channels).toBe(2);
+  });
+
+  it('connects $info(encoding) in fetchAlbumExtraMeta and populates encodingByPath', async () => {
+    const t1 = makeTrack({ handle: 'h-enc-1', path: 'C:\\Music\\WV\\01.wv', codec: 'WavPack' });
+    const t2 = makeTrack({ handle: 'h-enc-2', path: 'C:\\Music\\WV\\02.wv', codec: 'WavPack' });
+
+    fbMock.titleformat.evalFieldsBatch.mockResolvedValueOnce({
+      success: true,
+      results: [
+        { path: t1.path, success: true, bitDepth: '24', encoding: 'Lossy' },
+        { path: t2.path, success: true, bitDepth: '24', encoding: 'lossless' },
+      ],
+    });
+
+    const meta = await fetchAlbumExtraMeta('alb-wv', [t1, t2]);
+    expect(fbMock.titleformat.evalFieldsBatch).toHaveBeenCalledWith(
+      [t1.path, t2.path],
+      expect.objectContaining({ encoding: '$info(encoding)' }),
+    );
+    expect(meta.encodingByPath).toEqual({
+      [t1.path]: 'lossy',
+      [t2.path]: 'lossless',
+    });
   });
 });

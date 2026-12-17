@@ -6,8 +6,8 @@ Security fixes are applied to the latest minor release line of Atelier for fooba
 
 | Version | Supported |
 | :--- | :--- |
-| `1.4.x` | Yes |
-| `< 1.4.0` | No |
+| `1.5.x` | Yes |
+| `< 1.5.0` | No |
 
 ## Security Architecture
 
