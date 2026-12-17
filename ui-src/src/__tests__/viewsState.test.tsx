@@ -749,7 +749,7 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
         <SignalOutputMeter trackPath="C:\\Music\\A.flac" sampleRate={44100} isPlaying={false} />,
       );
 
-      expect(fbMock.audio.subscribeSpectrum).toHaveBeenCalledTimes(1);
+      expect(fbMock.audio.subscribeSpectrum).toHaveBeenCalledTimes(0);
       expect(fbMock.audio.subscribeStream).toHaveBeenCalledTimes(2);
       expect(rafSpy).toHaveBeenCalledTimes(0);
 
@@ -767,7 +767,7 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
         <SignalOutputMeter trackPath="C:\\Music\\C.flac" sampleRate={192000} isPlaying={true} />,
       );
 
-      expect(fbMock.audio.subscribeSpectrum).toHaveBeenCalledTimes(1);
+      expect(fbMock.audio.subscribeSpectrum).toHaveBeenCalledTimes(0);
       expect(fbMock.audio.subscribeStream).toHaveBeenCalledTimes(2);
       expect(rafQueue.size).toBe(2);
 

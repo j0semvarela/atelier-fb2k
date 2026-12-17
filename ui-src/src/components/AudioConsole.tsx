@@ -156,9 +156,13 @@ export const AudioConsole: React.FC<AudioConsoleProps> = React.memo(
       }));
     }, [trackSig]);
 
-    // Clear live post-DSP stream format whenever console closes, leaves Signal tab, or stops playing
+    // Clear live post-DSP stream format whenever console closes, leaves Signal/Spectrum tabs, or stops playing
     useEffect(() => {
-      if (!isOpen || activeTab !== 'signal' || playback.state !== 'playing') {
+      if (
+        !isOpen ||
+        (activeTab !== 'signal' && activeTab !== 'spectrum') ||
+        playback.state !== 'playing'
+      ) {
         setPostDspFormat(null);
       }
     }, [isOpen, activeTab, playback.state]);
@@ -817,6 +821,7 @@ export const AudioConsole: React.FC<AudioConsoleProps> = React.memo(
                 sampleRate={playback.tech?.sampleRate || playback.track?.sampleRate || 0}
                 isPlaying={playback.state === 'playing'}
                 onExpand={onOpenStudioAnalyzer}
+                onPostDspFormatChange={setPostDspFormat}
               />
             </Suspense>
           ) : activeTab === 'signal' ? (

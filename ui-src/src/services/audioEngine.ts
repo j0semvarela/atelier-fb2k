@@ -91,6 +91,10 @@ export const INITIAL_AUDIO_ENGINE: AudioEngineSnapshot = {
   failedDomains: [],
 };
 
+export function hasAudioStreamSupport(): boolean {
+  return fb.isAvailable() && typeof fb.audio?.subscribeStream === 'function';
+}
+
 export function subscribeAudioSpectrum(
   callback: (frame: SpectrumBinsFrame) => void,
   options: AudioSubscribeSpectrumParams & { output: 'bins' },
@@ -103,7 +107,7 @@ export function subscribeAudioSpectrum(
   callback: ((frame: SpectrumBinsFrame) => void) | ((frame: AudioSpectrumPayload) => void),
   options?: AudioSubscribeSpectrumParams,
 ): SpectrumSubscription | null {
-  if (!fb.isAvailable()) return null;
+  if (!fb.isAvailable() || typeof fb.audio?.subscribeSpectrum !== 'function') return null;
   if (options?.output === 'bins') {
     return fb.audio.subscribeSpectrum(
       callback as (frame: SpectrumBinsFrame) => void,
@@ -114,7 +118,7 @@ export function subscribeAudioSpectrum(
 }
 
 export function subscribeAudioStream(options?: PcmStreamOptions): PcmStream | null {
-  if (!fb.isAvailable()) return null;
+  if (!hasAudioStreamSupport()) return null;
   return fb.audio.subscribeStream(options);
 }
 

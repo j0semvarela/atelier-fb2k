@@ -178,34 +178,37 @@ describe('StudioAudioMeters', () => {
     );
   });
 
-  it('keeps 3.0 s PSR (crestDb) coherent after 2.5 s of signal followed by 0.5 s of silence', () => {
+  it('keeps 3.0 s PSR (psrDb) coherent after 2.5 s of signal followed by 0.5 s of silence and tracks shortTermReady', () => {
     const fs = 48000;
     const meters = new StudioAudioMeters(fs);
     const hop = 4800; // 100 ms
     const quietTone = new Float32Array(hop);
-    // Steady -12 dBFS bed with a brief 0 dBFS peak each hop -> ~12 dB crest/PSR
+    // Steady -12 dBFS bed with a brief 0 dBFS peak each hop -> ~12 dB PSR
     const bedAmp = Math.pow(10, -12 / 20);
     for (let i = 0; i < hop; i++) {
       quietTone[i] = bedAmp * Math.sin((2 * Math.PI * 500 * i) / fs);
     }
     quietTone[100] = 1.0;
 
-    // 2.5 s (25 hops) of signal
+    // 2.5 s (25 hops) of signal -> momentaryReady true, shortTermReady still false (< 3.0 s)
     for (let h = 0; h < 25; h++) {
       meters.processPlanes([quietTone, quietTone], fs, h * 100);
     }
     const duringSignal = meters.getSnapshot();
-    expect(duringSignal.crestDb).toBeGreaterThan(10);
+    expect(duringSignal.momentaryReady).toBe(true);
+    expect(duringSignal.shortTermReady).toBe(false);
+    expect(duringSignal.psrDb).toBeGreaterThan(10);
 
-    // 0.5 s (5 hops) of digital silence -> instantaneous True Peak decays, but 3.0 s PSR stays coherent!
+    // 0.5 s (5 hops) of digital silence -> reaches 3.0 s (shortTermReady true), PSR stays coherent
     const silence = new Float32Array(hop);
     for (let h = 0; h < 5; h++) {
       meters.processPlanes([silence, silence], fs, (25 + h) * 100);
     }
     const afterBriefSilence = meters.getSnapshot();
+    expect(afterBriefSilence.shortTermReady).toBe(true);
     expect(afterBriefSilence.lTruePeakDb).toBeLessThan(-25);
-    expect(afterBriefSilence.crestDb).toBeGreaterThan(10);
-    expect(Math.abs(afterBriefSilence.crestDb - (duringSignal.crestDb + 0.79))).toBeLessThan(0.5);
+    expect(afterBriefSilence.psrDb).toBeGreaterThan(10);
+    expect(Math.abs(afterBriefSilence.psrDb - (duringSignal.psrDb + 0.79))).toBeLessThan(0.5);
   });
 
   it('matches audioDsp Kaiser-sinc True Peak within ±0.01 dB and switches to 2× oversampling at >= 176.4 kHz', () => {
@@ -231,8 +234,9 @@ describe('StudioAudioMeters', () => {
     }
     const refDb = linearToDbTp(refMax);
     expect(Math.abs(meters48.getSnapshot().maxTruePeakDb - refDb)).toBeLessThan(0.01);
+    expect(meters48.getSnapshot().oversampleFactor).toBe(4);
 
-    // 2) 176.4 kHz uses 2× midpoint branch (matches measureChannelTruePeak(sig, 2) within ±0.01 dB)
+    // 2) 176.4 kHz & 192 kHz report oversampleFactor === 2 and match 2× midpoint branch within ±0.01 dB
     const quarterShift = new Float32Array(2048);
     for (let i = 0; i < quarterShift.length; i++) {
       quarterShift[i] = Math.sin((Math.PI / 2) * i + Math.PI / 8);
@@ -241,17 +245,134 @@ describe('StudioAudioMeters', () => {
     meters176.processPlanes([quarterShift, quarterShift], 176400, 100);
     const ref2xDb = linearToDbTp(measureChannelTruePeak(quarterShift, 2));
     const ref4xDb = linearToDbTp(measureChannelTruePeak(quarterShift, 4));
+    expect(meters176.getSnapshot().oversampleFactor).toBe(2);
     expect(Math.abs(meters176.getSnapshot().maxTruePeakDb - ref2xDb)).toBeLessThan(0.01);
     expect(ref4xDb - meters176.getSnapshot().maxTruePeakDb).toBeGreaterThan(0.4);
 
-    // 3) Oversized post-pause burst at 384 kHz is safely bounded without crashing
-    const burst = new Float32Array(180_000);
-    for (let i = 0; i < burst.length; i++) {
-      burst[i] = 0.5 * Math.sin((2 * Math.PI * 1000 * i) / 384000);
+    const meters192 = new StudioAudioMeters(192000);
+    expect(meters192.getSnapshot().oversampleFactor).toBe(2);
+
+    // 3) Oversized burst (> 65536 frames, e.g. 0.8 s @ 192 kHz = 153600 frames) is processed completely without truncation
+    const burstLen = 153_600; // 0.8 s @ 192 kHz (8 full 100 ms blocks)
+    const burst = new Float32Array(burstLen);
+    // Place an inter-sample clipping burst in the FIRST 256 samples (would have been discarded by old 65536 truncation!)
+    const pattern = [0.99, 0.99, -0.99, -0.99];
+    for (let i = 0; i < 256; i++) {
+      burst[i] = pattern[i & 3];
     }
-    const meters384 = new StudioAudioMeters(384000);
-    meters384.processPlanes([burst, burst], 384000, 500);
-    expect(Number.isFinite(meters384.getSnapshot().maxTruePeakDb)).toBe(true);
-    expect(meters384.getSnapshot().momentaryLufs).toBeGreaterThan(-10);
+    // Fill remaining 153,344 samples with a steady -12 dBFS sine so loudness blocks stay active
+    const amp = Math.pow(10, -12 / 20);
+    for (let i = 256; i < burstLen; i++) {
+      burst[i] = amp * Math.sin((2 * Math.PI * 1000 * i) / 192000);
+    }
+    meters192.processPlanes([burst, burst], 192000, 500);
+    const burstSnap = meters192.getSnapshot();
+    expect(burstSnap.interSampleClip).toBe(true);
+    expect(burstSnap.maxTruePeakDb).toBeGreaterThan(1.0);
+    expect(burstSnap.momentaryReady).toBe(true);
+    expect(burstSnap.shortTermReady).toBe(false);
+    expect(burstSnap.momentaryLufs).toBeGreaterThan(-16);
+    expect(burstSnap.momentaryLufs).toBeLessThan(-10);
+  });
+
+  it('resets both tpStates and K-weighting biquads on handleDiscontinuity() and breaks block contiguity', () => {
+    const fs = 48000;
+    const hop = 4800; // 100 ms
+
+    // Part A: K-weighting biquad state + block contiguity reset
+    const metersA = new StudioAudioMeters(fs);
+    const loud = new Float32Array(hop);
+    for (let i = 0; i < hop; i++) {
+      loud[i] = Math.sin((2 * Math.PI * 1000 * i) / fs);
+    }
+    for (let h = 0; h < 6; h++) {
+      metersA.processPlanes([loud, loud], fs, h * 100);
+    }
+    expect(metersA.getSnapshot().momentaryReady).toBe(true);
+    expect(metersA.getSnapshot().momentaryLufs).toBeGreaterThan(-3);
+
+    // Trigger discontinuity, then push 100 ms of pure silence
+    metersA.handleDiscontinuity();
+    expect(metersA.getSnapshot().momentaryReady).toBe(false);
+    expect(metersA.getSnapshot().shortTermReady).toBe(false);
+    expect(metersA.getSnapshot().momentaryLufs).toBe(-70);
+
+    const silence = new Float32Array(hop);
+    metersA.processPlanes([silence, silence], fs, 700);
+    // Zero filter transient leakage from pre-discontinuity K-weighting biquads
+    expect(metersA.getSnapshot().momentaryLufs).toBe(-70);
+    expect(metersA.getSnapshot().momentaryReady).toBe(false);
+
+    // Part B: True Peak overlap-save state reset prevents artificial cross-gap overshoot
+    const chunk1 = new Float32Array(64).fill(0);
+    chunk1[60] = 0.99;
+    chunk1[61] = 0.99;
+    chunk1[62] = 0.99;
+    chunk1[63] = 0.99;
+
+    const chunk2 = new Float32Array(64).fill(0);
+    chunk2[0] = -0.99;
+    chunk2[1] = -0.99;
+    chunk2[2] = -0.99;
+    chunk2[3] = -0.99;
+
+    const contiguous = new StudioAudioMeters(fs);
+    contiguous.processPlanes([chunk1, chunk1], fs, 100);
+    contiguous.processPlanes([chunk2, chunk2], fs, 200);
+
+    const discontinuous = new StudioAudioMeters(fs);
+    discontinuous.processPlanes([chunk1, chunk1], fs, 100);
+    discontinuous.handleDiscontinuity();
+    discontinuous.processPlanes([chunk2, chunk2], fs, 200);
+
+    // Contiguous stream sees the genuine inter-sample step overshoot across the boundary
+    expect(contiguous.getSnapshot().maxTruePeakDb).toBeGreaterThan(0.5);
+    // Discontinuous stream reset tpStates, so no artificial overshoot is fabricated across the gap
+    expect(discontinuous.getSnapshot().maxTruePeakDb).toBeLessThan(0.2);
+  });
+
+  it('handles dynamic format changes, decayIdle, resetPeaks, resetAll, and empty planes cleanly', () => {
+    const meters = new StudioAudioMeters(48000);
+    // Empty planes or zero-length planes are safe no-ops
+    meters.processPlanes([], 48000, 0);
+    meters.processPlanes([new Float32Array(0)], 48000, 0);
+    expect(meters.getSnapshot().momentaryLufs).toBe(-70);
+
+    // Feed loud 48 kHz stereo audio (1.0 s)
+    const hop48 = new Float32Array(4800);
+    for (let i = 0; i < hop48.length; i++) {
+      hop48[i] = Math.sin((2 * Math.PI * 1000 * i) / 48000);
+    }
+    for (let h = 0; h < 5; h++) {
+      meters.processPlanes([hop48, hop48], 48000, h * 100);
+    }
+    expect(meters.getSnapshot().oversampleFactor).toBe(4);
+    expect(meters.getSnapshot().momentaryReady).toBe(true);
+    expect(meters.getSnapshot().clipped).toBe(true);
+
+    // Decay when idle/paused drops live peaks and releases peak hold after 1200 ms
+    const beforeDecay = meters.getSnapshot();
+    meters.decayIdle(2500, false);
+    const afterDecay = meters.getSnapshot();
+    expect(afterDecay.lPeakDb).toBeLessThan(beforeDecay.lPeakDb);
+    expect(afterDecay.rPeakDb).toBeLessThan(beforeDecay.rPeakDb);
+    expect(afterDecay.lHoldDb).toBeLessThan(beforeDecay.lHoldDb);
+    expect(afterDecay.rHoldDb).toBeLessThan(beforeDecay.rHoldDb);
+
+    // Format change: sample rate 48 kHz -> 192 kHz & stereo -> mono triggers discontinuity + 2x True Peak
+    const shortMono = new Float32Array(512).fill(0);
+    meters.processPlanes([shortMono], 192000, 2600);
+    expect(meters.getSnapshot().oversampleFactor).toBe(2);
+    expect(meters.getSnapshot().momentaryReady).toBe(false);
+
+    // resetPeaks clears latched peak/clip indicators; resetAll resets everything cleanly
+    meters.resetPeaks();
+    expect(meters.getSnapshot().clipped).toBe(false);
+    expect(meters.getSnapshot().maxTruePeakDb).toBe(-100);
+
+    meters.resetAll(44100);
+    expect(meters.getSnapshot().oversampleFactor).toBe(4);
+    expect(meters.getSnapshot().lPeakDb).toBe(-100);
+    expect(meters.getSnapshot().momentaryLufs).toBe(-70);
   });
 });

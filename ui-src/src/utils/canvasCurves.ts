@@ -51,18 +51,161 @@ export function smoothEnvelope(values: ArrayLike<number>, passes = 1): Float32Ar
   return smoothEnvelopeInto(values, out, scratch, passes);
 }
 
+let pchipH = new Float64Array(256);
+let pchipDelta = new Float64Array(256);
+let pchipSlopes = new Float64Array(256);
+
+function ensurePchipScratch(n: number): void {
+  if (pchipSlopes.length < n) {
+    const nextCap = Math.max(n, pchipSlopes.length * 2);
+    pchipH = new Float64Array(nextCap);
+    pchipDelta = new Float64Array(nextCap);
+    pchipSlopes = new Float64Array(nextCap);
+  }
+}
+
 /**
- * Traces a silky Catmull-Rom cubic Bezier spline through `points` (FabFilter Pro-Q aesthetic).
- * Assumes caller has already called `ctx.beginPath()` (or passes `moveToFirst = false` when continuing a closed fill path).
+ * Computes Fritsch-Carlson monotonic cubic Hermite (PCHIP) tangents into caller-owned
+ * `outSlopes` using pre-allocated `scratchH` and `scratchDelta` (zero heap allocations).
+ * Guarantees strict monotonicity on every interval (zero overshoot, zero undershoot) for
+ * both ascending and descending `x` sequences.
  */
-export function traceSmoothSpline(
-  ctx: CanvasRenderingContext2D,
-  points: CurvePoint[],
-  moveToFirst = true,
-  tension = 0.22,
+export function computePchipSlopesInto(
+  points: ArrayLike<CurvePoint>,
+  count: number,
+  outSlopes: Float64Array,
+  scratchH: Float64Array,
+  scratchDelta: Float64Array,
 ): void {
-  const n = points.length;
-  if (n === 0) return;
+  if (count <= 0) return;
+  if (count === 1) {
+    outSlopes[0] = 0;
+    return;
+  }
+
+  const segCount = count - 1;
+  for (let i = 0; i < segCount; i++) {
+    const h = points[i + 1].x - points[i].x;
+    scratchH[i] = h;
+    scratchDelta[i] = Math.abs(h) > 1e-12 ? (points[i + 1].y - points[i].y) / h : 0;
+  }
+
+  if (count === 2) {
+    outSlopes[0] = scratchDelta[0];
+    outSlopes[1] = scratchDelta[0];
+    return;
+  }
+
+  // Interior tangents via Brodlie weighted harmonic mean (preserves monotonicity on non-uniform grids)
+  for (let i = 1; i < segCount; i++) {
+    const dPrev = scratchDelta[i - 1];
+    const dCurr = scratchDelta[i];
+    if (dPrev === 0 || dCurr === 0 || dPrev * dCurr <= 0) {
+      outSlopes[i] = 0;
+    } else {
+      const ahPrev = Math.abs(scratchH[i - 1]);
+      const ahCurr = Math.abs(scratchH[i]);
+      const w1 = 2 * ahCurr + ahPrev;
+      const w2 = ahCurr + 2 * ahPrev;
+      outSlopes[i] = (w1 + w2) / (w1 / dPrev + w2 / dCurr);
+    }
+  }
+
+  // Shape-preserving non-centered endpoint tangents
+  const ah0 = Math.abs(scratchH[0]);
+  const ah1 = Math.abs(scratchH[1]);
+  let m0 = ((2 * ah0 + ah1) * scratchDelta[0] - ah0 * scratchDelta[1]) / Math.max(1e-12, ah0 + ah1);
+  if (m0 * scratchDelta[0] <= 0) {
+    m0 = 0;
+  } else if (Math.abs(m0) > 3 * Math.abs(scratchDelta[0])) {
+    m0 = 3 * scratchDelta[0];
+  }
+  outSlopes[0] = m0;
+
+  const ahLast = Math.abs(scratchH[segCount - 1]);
+  const ahPenult = Math.abs(scratchH[segCount - 2]);
+  let mLast =
+    ((2 * ahLast + ahPenult) * scratchDelta[segCount - 1] - ahLast * scratchDelta[segCount - 2]) /
+    Math.max(1e-12, ahLast + ahPenult);
+  if (mLast * scratchDelta[segCount - 1] <= 0) {
+    mLast = 0;
+  } else if (Math.abs(mLast) > 3 * Math.abs(scratchDelta[segCount - 1])) {
+    mLast = 3 * scratchDelta[segCount - 1];
+  }
+  outSlopes[segCount] = mLast;
+
+  // Fritsch-Carlson alpha^2 + beta^2 <= 9 sufficient monotonicity condition on every segment
+  for (let i = 0; i < segCount; i++) {
+    const d = scratchDelta[i];
+    if (d === 0) {
+      outSlopes[i] = 0;
+      outSlopes[i + 1] = 0;
+      continue;
+    }
+    let alpha = outSlopes[i] / d;
+    let beta = outSlopes[i + 1] / d;
+    if (alpha < 0) {
+      alpha = 0;
+      outSlopes[i] = 0;
+    }
+    if (beta < 0) {
+      beta = 0;
+      outSlopes[i + 1] = 0;
+    }
+    const r2 = alpha * alpha + beta * beta;
+    if (r2 > 9) {
+      const tau = 3 / Math.sqrt(r2);
+      outSlopes[i] = tau * alpha * d;
+      outSlopes[i + 1] = tau * beta * d;
+    }
+  }
+}
+
+/** Allocates and returns Fritsch-Carlson PCHIP slopes for `points` (for analysis & testing). */
+export function computePchipSlopes(
+  points: ArrayLike<CurvePoint>,
+  count = points.length,
+): Float64Array {
+  const n = Math.max(0, Math.min(count, points.length));
+  const slopes = new Float64Array(n);
+  if (n === 0) return slopes;
+  const h = new Float64Array(Math.max(1, n - 1));
+  const delta = new Float64Array(Math.max(1, n - 1));
+  computePchipSlopesInto(points, n, slopes, h, delta);
+  return slopes;
+}
+
+/**
+ * Evaluates a single PCHIP cubic Hermite segment in exact Bézier form at `t` in `[0, 1]`.
+ */
+export function evaluatePchipSegment(
+  y0: number,
+  y1: number,
+  m0: number,
+  m1: number,
+  h: number,
+  t: number,
+): number {
+  const u = 1 - t;
+  const cp1y = y0 + (h * m0) / 3;
+  const cp2y = y1 - (h * m1) / 3;
+  return u * u * u * y0 + 3 * u * u * t * cp1y + 3 * u * t * t * cp2y + t * t * t * y1;
+}
+
+/**
+ * Traces a Fritsch-Carlson monotonic cubic spline (PCHIP) through `points[0..count-1]` using
+ * exact cubic Bézier segments with zero overshoot/undershoot and zero per-frame allocations.
+ * Assumes caller has already called `ctx.beginPath()` (or passes `moveToFirst = false` when
+ * continuing a closed fill path).
+ */
+export function traceMonotonicSpline(
+  ctx: CanvasRenderingContext2D,
+  points: ArrayLike<CurvePoint>,
+  moveToFirst = true,
+  count = points.length,
+): void {
+  const n = Math.min(count, points.length);
+  if (n <= 0) return;
 
   if (moveToFirst) {
     ctx.moveTo(points[0].x, points[0].y);
@@ -76,17 +219,17 @@ export function traceSmoothSpline(
     return;
   }
 
+  ensurePchipScratch(n);
+  computePchipSlopesInto(points, n, pchipSlopes, pchipH, pchipDelta);
+
   for (let i = 0; i < n - 1; i++) {
-    const p0 = points[Math.max(0, i - 1)];
     const p1 = points[i];
     const p2 = points[i + 1];
-    const p3 = points[Math.min(n - 1, i + 2)];
-
-    const cp1x = p1.x + (p2.x - p0.x) * tension;
-    const cp1y = p1.y + (p2.y - p0.y) * tension;
-    const cp2x = p2.x - (p3.x - p1.x) * tension;
-    const cp2y = p2.y - (p3.y - p1.y) * tension;
-
+    const thirdH = pchipH[i] / 3;
+    const cp1x = p1.x + thirdH;
+    const cp1y = p1.y + thirdH * pchipSlopes[i];
+    const cp2x = p2.x - thirdH;
+    const cp2y = p2.y - thirdH * pchipSlopes[i + 1];
     ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, p2.x, p2.y);
   }
 }

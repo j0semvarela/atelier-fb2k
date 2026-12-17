@@ -7,7 +7,9 @@ import {
   SPEC_MIN_DB,
   auditFreqToNorm,
   auditNormToFreq,
+  dbToLinearPower,
   formatFreq,
+  linearPowerToDb,
   resolveSpectrogramPoint,
   sampleSpecColor,
   type AuditFreqScale,
@@ -115,12 +117,16 @@ function getSpectrogramBitmap(
         }
       } else {
         const frac = rowSrcFrac[y];
-        db =
-          r0 === r1
-            ? specData[colBase + r0]
-            : specData[colBase + r0] * (1 - frac) + specData[colBase + r1] * frac;
+        if (r0 === r1) {
+          db = specData[colBase + r0];
+        } else {
+          const pwr =
+            dbToLinearPower(specData[colBase + r0]) * (1 - frac) +
+            dbToLinearPower(specData[colBase + r1]) * frac;
+          db = linearPowerToDb(pwr);
+        }
       }
-      const norm = (db - SPEC_MIN_DB) / dbSpan;
+      const norm = clamp01((db - SPEC_MIN_DB) / dbSpan);
       const [red, grn, blu, alpha] = sampleSpecColor(norm, palette, rowUltrasonic[y] === 1);
       const idx = (y * specCols + c) * 4;
       px[idx] = red;
@@ -362,7 +368,7 @@ export function drawSpectrogram(
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
-  for (const dbTick of [0, -25, -50, -75, -100]) {
+  for (const dbTick of [0, -24, -48, -72, -96, -108]) {
     const t = clamp01((dbTick - SPEC_MIN_DB) / (SPEC_MAX_DB - SPEC_MIN_DB));
     const y = padTop + (1 - t) * plotH;
     const clampedY = Math.max(padTop + 5, Math.min(padTop + plotH - 5, y));
@@ -396,7 +402,7 @@ export function drawSpectrogram(
     ctx.stroke();
     ctx.restore();
 
-    const dbStr = probe.db <= SPEC_MIN_DB + 0.5 ? '−∞ dB' : `${probe.db.toFixed(1)} dB`;
+    const dbStr = probe.db <= -119.5 ? '−∞ dB' : `${probe.db.toFixed(1)} dB`;
     const label = `${formatFreq(probe.hz)}  ·  ${formatDuration(probe.timeSec)}  ·  ${dbStr}`;
 
     ctx.font = '600 10.5px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
