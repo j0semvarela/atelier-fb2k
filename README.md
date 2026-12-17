@@ -88,12 +88,12 @@ combining editorial typography, artwork-calibrated dark atmosphere, and off-main
     <td width="50%" align="center">
       <img src="./docs/screenshots/console-signal-path.png" alt="Atelier — Album Detail & 8-Stage Signal Path" />
       <br/>
-      <sub><strong>8-Stage Signal Path</strong> — Bit-Perfect telemetry, DAC lock, and live output diagnostics</sub>
+      <sub><strong>8-Stage Signal Path</strong> — Bit-Perfect transport telemetry, Safe DSP A/B &amp; Host Runtime &amp; Capabilities</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/console-spectrum.png" alt="Atelier — Album Detail & Live Bezier FFT Spectrum" />
+      <img src="./docs/screenshots/console-spectrum.png" alt="Atelier — Album Detail & Live PCHIP Monotonic FFT Spectrum" />
       <br/>
-      <sub><strong>Live Studio Spectrum</strong> — 60 fps Bezier FFT curve, EBU R128 LUFS, True Peak &amp; Crest Factor</sub>
+      <sub><strong>Live Studio Spectrum</strong> — Single-Source Post-DSP · Pre-RG / Pre-Vol PCHIP monotonic FFT, EBU R128 LUFS, 4× / 2× True Peak &amp; PSR (3 s)</sub>
     </td>
   </tr>
 </table>
@@ -105,7 +105,7 @@ combining editorial typography, artwork-calibrated dark atmosphere, and off-main
     <td width="50%" align="center">
       <img src="./docs/screenshots/audit-frequency-response.png" alt="Atelier — Forensic Spectral Audit (Frequency Response)" />
       <br/>
-      <sub><strong>Frequency Response &amp; Mastering Dossier</strong> — Adaptive 4096/8192/16384-pt Blackman-Harris FFT, ITU-R BS.1770-4 LUFS/LRA, True Peak, TT-DR &amp; Effective Bit Depth</sub>
+      <sub><strong>Frequency Response &amp; Spectral Profile Dossier</strong> — Adaptive 4096/8192/16384-pt Blackman-Harris FFT, ITU-R BS.1770-4 LUFS/LRA, 4× / 2× True Peak, TT-DR, PCM Bit-Plane Occupancy &amp; Octave Energy Distribution (0 dB/oct = Pink Slope)</sub>
     </td>
     <td width="50%" align="center">
       <img src="./docs/screenshots/audit-thermal-spectrogram.png" alt="Atelier — Forensic Spectral Audit (Thermal Spectrogram)" />
@@ -121,18 +121,18 @@ combining editorial typography, artwork-calibrated dark atmosphere, and off-main
 
 - **Editorial Library & 3D Showcase** — Full-bleed *Rediscover / Now Playing* hero, *Recently Added* cinema shelf, virtualized album grid scaling smoothly across thousands of albums, CSS-driven *Pure Art* hover spotlight, 3-tier zero-flicker HiDPI artwork pipeline with cached `96×96` GPU ambient textures, and a 3D perspective *Showcase* view with drag scrubbing and A–Z jumping.
 - **Dark-Cinema Now Playing** — Luminance-calibrated blurred artwork backdrop with micro-grain, frameless synced `.lrc` lyrics (embedded tags, sidecar files, and optional on-demand [LRCLIB](https://lrclib.net) lookup), virtualized *Playing Next* queue, Zen idle mode, and full-resolution artwork/booklet lightbox.
-- **Docked Audio Console (Signal Path, Engine & Spectrum)** — Persistent side console across all views backed by deduplicated host snapshot polling (zero IPC storms during volume drags or playback-order switches), 8-stage signal chain telemetry (*Source → Core/DSD → ReplayGain → DSP → Volume → Bit-Depth → Transport → Output Endpoint*), live 60 fps stereo `L/R` meter, 1-click *Restore Bit-Perfect* lock, live ReplayGain/DSP/buffer/output switching, and Bezier FFT spectrum with EBU R128 LUFS, True Peak, and Crest Factor.
-- **Forensic Spectral Audit Lab** — Double-buffered host-decode + off-main-thread **Web Worker** PCM auditor for high-resolution FFT inspection, True Peak, LUFS/LRA, TT-DR dynamic range, Effective Bit Depth, and mastering/upsampling diagnostics. Includes `Quick (5 Passages)` vs. exact `Full Track` scan modes, `Lin / Log` scales, `Silver / Thermal` spectrograms, and 1-click `1600×900` PNG dossier export.
+- **Docked Audio Console (Signal Path, Engine & Spectrum)** — Persistent side console across all views backed by deduplicated host snapshot polling (zero IPC storms during volume drags or playback-order switches), 8-stage signal chain telemetry (*Source → Core/DSD → ReplayGain → DSP → Volume → Bit-Depth → Transport → Output Endpoint*), live 60 fps stereo `L/R` meter, **Host Runtime & Capabilities** inspection, **Safe DSP A/B** (preserves saved presets and prompts for confirmation before clearing unsaved DSP chains), 1-click *Restore Bit-Perfect* / *Lock 0 dB* controls, live ReplayGain/DSP/buffer/output switching, and a **Single-Source Post-DSP · Pre-RG / Pre-Vol** live spectrum with a **PCHIP monotonic FFT** curve, EBU R128 LUFS, **4× / 2× True Peak**, and **PSR (3 s)**.
+- **Forensic Spectral Audit Lab** — Double-buffered host-decode + off-main-thread **Web Worker** PCM auditor for high-resolution FFT inspection, **Spectral Profile** classification, **4× / 2× True Peak**, ITU-R BS.1770-4 LUFS/LRA, AES17 TT-DR dynamic range, **PCM Bit-Plane Occupancy**, and **Octave Energy Distribution (0 dB/oct = Pink Slope)**. Includes `Quick (5 Passages)` vs. exact `Full Track` scan modes, `Lin / Log` scales, `Silver / Thermal` spectrograms, and 1-click `1600×900` PNG dossier export.
 - **Dual-Mode Floating Mini-Player** — DPI-aware *Cinema Pill* and square *Album Jewel* popup modes (`Ctrl+Shift+M`).
 - **Unified Playlists & Album Detail** — 2×2 mosaic covers, smart autoplaylists, track reordering, inline metadata/tag editor, recoverable view Error Boundaries, and native foobar2000 context menus (Convert, Properties, File Operations).
 
 <details>
 <summary>Technical DSP &amp; Forensic Audit Specifications</summary>
 
-- **FFT Engine**: Adaptive `4096 / 8192 / 16384-pt` `Float64Array` periodic 4-term Blackman-Harris window (`< -90 dB` sidelobes) with single-pass `L + jR` Hermitian stereo FFT running in a dedicated Web Worker.
-- **True Peak**: Overlap-save ITU-R BS.1770-4 Kaiser-sinc `4×` polyphase FIR oversampling detector.
-- **Loudness & Dynamics**: ITU-R BS.1770-4 / EBU R128 Integrated LUFS, EBU Tech 3342 Loudness Range (LRA), and continuous AES17 TT-DR blocks (`Quick (5 Passages)` transparently tags estimates as `~DR / ~LUFS · Est.` vs. exact `Full Track` scans).
-- **Mastering & Container Forensics**: Effective Bit Depth detection distinguishing active 24-bit PCM from 16/20-bit zero-padded containers, brickwall / upsampling / DSD noise-shaping & hardware-tone classification, and studio-calibrated 5-band Tonal Balance.
+- **FFT Engine**: Adaptive `4096 / 8192 / 16384-pt` `Float64Array` periodic 4-term Blackman-Harris window (`< -90 dB` sidelobes) with single-pass `L + jR` Hermitian stereo FFT running in a dedicated Web Worker; live console spectrum uses **Single-Source Post-DSP · Pre-RG / Pre-Vol** PCM frames with **PCHIP monotonic FFT** interpolation.
+- **True Peak**: Overlap-save ITU-R BS.1770-4 Kaiser-sinc **`4× / 2× True Peak`** polyphase FIR oversampling detector (`2×` at `>= 176.4 kHz`, `4×` below).
+- **Loudness & Dynamics**: ITU-R BS.1770-4 / EBU R128 Integrated LUFS, EBU Tech 3342 Loudness Range (LRA), live **`PSR (3 s)`**, and continuous AES17 TT-DR blocks (`Quick (5 Passages)` transparently tags sampled estimates as `~` / `Est.` vs. exact `Full Track` scans, and discloses truncated or host-resampled decodes).
+- **Spectral Profile & PCM Forensics**: **`Spectral Profile`** decoded-energy classification (observing frequency energy without claiming prior mastering provenance), **`PCM Bit-Plane Occupancy`** (Q23 active-LSB inspection distinguishing active 24-bit PCM from 16/20-bit zero-padded containers), brickwall / DSD noise-shaping / narrowband tone exclusion, and **`Octave Energy Distribution (0 dB/oct = Pink Slope)`**.
 
 </details>
 
@@ -145,7 +145,7 @@ See [CHANGELOG.md](./CHANGELOG.md) for the complete version history.
 - **Windows 10 / 11 (x64)** with Microsoft Edge WebView2 Runtime (preinstalled on Windows 11).
 - **[foobar2000 v2.x (64-bit)](https://www.foobar2000.org/download)** (standard or portable install).
 - **[`foo_ui_webview2` v2.2.0+](https://github.com/NereaFantasia/foo_ui_webview2/releases)** (installed automatically by the Atelier GUI installer, or manually via `Preferences → Components → Install...`).
-- *(Optional)* See [AUDIOPHILE_COMPONENTS.md](./AUDIOPHILE_COMPONENTS.md) for recommended x64 DSP/output components (ASIO, SACD/DSD, SoX Resampler, Convolver, Playback Statistics).
+- *(Optional)* See [AUDIOPHILE_COMPONENTS.md](./AUDIOPHILE_COMPONENTS.md) for the zero-plugin WASAPI Exclusive bit-perfect setup guide and verified x64 optional modules (acoustic correction via `foo_dsp_vst3` / `foo_dsp_xgeq` / x64 FIR convolvers, niche SACD/HDCD decoders, and non-destructive `foo_truepeak` / `foo_playcount`).
 
 ---
 

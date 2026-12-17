@@ -4,6 +4,36 @@ All notable changes to **Atelier for foobar2000** are documented in this file.
 
 ---
 
+## [Unreleased]
+
+### Added
+- **Host Runtime & Capabilities Discovery (`audioEngine.ts`, `AudioEngineTab.tsx`, `signalPath.ts`):**
+  - Added live host inspection surfacing foobar2000 version, architecture (`64-bit` / `32-bit`), installation mode (`Portable` / `Standard`), active output module capability flags (`Low Latency`, `High Latency`, `Multi-Stream`, `Bit-Depth Control`, `Dither Control`), registered input format count, and collapsible installed component metadata.
+- **Single-Source Live PCM FFT Engine & Monotonic PCHIP Curves (`liveSpectrumFft.ts`, `canvasCurves.ts`, `SpectrumAnalyzer.tsx`):**
+  - Added a dedicated real-time `LiveSpectrumFft` pipeline driven from the same `Post-DSP · Pre-RG / Pre-Vol` PCM stream as the live loudness/peak meters (with explicit `Post-RG Spectrum (PCM meters unavailable)` fallback disclosure when PCM streaming is unavailable).
+  - Replaced Bezier/Catmull-Rom curve smoothing with Fritsch–Carlson monotonic **PCHIP** interpolation (`canvasCurves.ts`), preventing artificial visual overshoot or ringing on steep spectral transitions.
+- **Safe DSP A/B Guardrails (`AudioConsole.tsx`, `AudioEngineTab.tsx`, `SignalPathTab.tsx`):**
+  - Preserved saved DSP presets for lossless 1-click A/B bypass/restore, and added an inline confirmation guard before clearing active DSP chains that have no saved preset (preventing accidental loss of unsaved DSP parameters).
+
+### Changed
+- **Metadata Contracts & Honest Lossless / Hi-Res Badges (`fbActions.ts`, `usePlayback.ts`, `format.ts`, `outputDevices.ts`, `models.ts`):**
+  - Hardened track metadata queries to propagate `$info(encoding)` (`lossless` / `lossy` / `hybrid`) alongside codec, bit depth, and sample rate, preventing lossy formats inside lossless containers (or misclassified codecs) from displaying false lossless or Hi-Res badges.
+  - Refined output device icon classification and host output capability matching (`findMatchingOutputEntry`) across `SignalPathPopover`, `OutputDevicePopover`, and `AudioConsole`.
+- **Truthful Signal Path & Removal of Prescriptive Component Checklist (`signalPath.ts`, `SignalPathTab.tsx`, `SignalOutputMeter.tsx`, `AudioEngineTab.tsx`):**
+  - Replaced the static third-party "Audiophile Components" checklist with live **Host Runtime & Capabilities** telemetry and accurate DSD/DoP transport reporting (no unverified hardware claims such as direct 1-bit DSD or hardware DAC lock).
+  - Kept post-DSP sample-rate and channel telemetry synchronized between live PCM taps (`SignalOutputMeter`, `SpectrumAnalyzer`) and the Signal Path report.
+- **Live Metrology Accuracy (`audioMeters.ts`, `SpectrumAnalyzer.tsx`, `analyzerDraw.ts`, `analyzerMath.ts`):**
+  - Unified live FFT and EBU R128 / ITU-R BS.1770-4 metering onto one PCM tap with accurate Nyquist bounds, `4× / 2× True Peak` oversampling labels (`2×` at `>= 176.4 kHz`, `4×` below), `Short-Term (3 s)` LUFS, and **`PSR (3 s)`** (replacing ambiguous `Crest Factor` / `Crest / PLR` labels).
+- **Forensic Honesty in Studio Analyzer (`hiresAuditCore.ts`, `hiresAudit.ts`, `audioDsp.ts`, `StudioAuditDossier.tsx`, `StudioAnalyzerModal.tsx`, `auditExport.ts`):**
+  - Reframed audit verdicts as **`Spectral Profile`** with an explicit caveat that decoded frequency energy cannot prove prior mastering provenance, and replaced subjective tonal targets with **`Octave Energy Distribution (0 dB/oct = Pink Slope)`**.
+  - Renamed effective bit-depth inspection to **`PCM Bit-Plane Occupancy`** (Q23 active-LSB occupancy across 100% of decoded samples, distinguishing zero-padded containers without claiming analog ENOB), labeled narrowband spurious spikes as `Narrowband Tone`, and surfaced **`Incomplete Decode`** (host-truncated) and **`Host-Resampled`** integrity disclosures in both the dossier and PNG export.
+  - Propagated `Sampled (~N s)` / `Est.` qualifiers consistently across Quick 5-passage metrics and clarified `BS.1770 Layout` assumptions on multichannel decodes.
+- **Reference x64 Documentation (`AUDIOPHILE_COMPONENTS.md`, `README.md`):**
+  - Rewrote `AUDIOPHILE_COMPONENTS.md` around foobar2000 v2.x (x64)'s zero-plugin bit-perfect WASAPI Exclusive baseline (`[exclusive]`, `0.00 dB`, `1000 ms` buffer, accurate `Bit-Depth` behavior, `Lock 0 dB` in `Audio Console → Signal`), debunked legacy ASIO / SoX / built-in decoder / 32-bit plugin myths, and documented verified x64 optional modules and exact standard/portable `user-components-x64\` paths.
+  - Aligned `README.md` screenshots, highlights, technical specifications, and requirements with the actual audio engine, live spectrum, and forensic audit implementation.
+
+---
+
 ## [1.4.0] — Architectural Consolidation, DSP & UI Hardening, Dark WPF Installer & Strict QA
 
 ### Added
