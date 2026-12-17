@@ -182,11 +182,19 @@ describe('analyzerDraw & math utilities', () => {
       estimatedDr: 12,
       drIsEstimated: false,
       truePeakDb: -0.45,
+      truePeakOversample: 4,
       integratedLufs: -14.2,
       loudnessRangeLu: 7.6,
       loudnessIsEstimated: false,
+      loudnessLayoutAssumption: null,
+      analyzedSec: 240,
+      isSampled: false,
+      decodeTruncated: false,
+      decodeResampled: false,
+      specHasTimeGaps: false,
       effectiveBitDepth: 24,
       isZeroPaddedBitDepth: false,
+      bitDepthNote: null,
       ultrasonicDb: -82.4,
       brickwallCutoffHz: null,
       spuriousToneHz: null,
@@ -194,13 +202,35 @@ describe('analyzerDraw & math utilities', () => {
 
     const fullRows = buildAuditLedgerRows(baseReport);
     expect(fullRows.find((r) => r.label === 'Loudness')?.value).toBe('-14.2 LUFS · LRA 7.6 LU');
+    expect(fullRows.find((r) => r.label === '4× True Peak')?.value).toBe('-0.45 dBTP');
+    expect(fullRows.find((r) => r.label === 'Bit-Plane Occupancy')?.value).toBe(
+      '24-bit · Active LSBs',
+    );
 
     const quickRows = buildAuditLedgerRows({
       ...baseReport,
+      sampleRate: 192000,
+      truePeakOversample: 2,
       drIsEstimated: true,
       loudnessIsEstimated: true,
+      isSampled: true,
+      decodeTruncated: true,
+      decodeResampled: true,
+      spuriousToneHz: 29000,
+      loudnessLayoutAssumption: 'Assumed 5.0 (L/R/C/Ls/Rs); dwChannelMask unavailable',
     });
+    expect(quickRows.find((r) => r.label === 'Incomplete Decode')?.value).toBe('Truncated by host');
+    expect(quickRows.find((r) => r.label === 'Host-Resampled')?.value).toBe('Not native PCM');
+    expect(quickRows.find((r) => r.label === '2× True Peak')?.value).toBe('~-0.45 dBTP · Est.');
+    expect(quickRows.find((r) => r.label === 'Effective Ceiling')?.value).toBe('~32.5 kHz · Est.');
+    expect(quickRows.find((r) => r.label === 'Ultrasonic (22–30k)')?.value).toBe(
+      '~-82.4 dB · Est.',
+    );
     expect(quickRows.find((r) => r.label === 'Loudness')?.value).toBe('~-14.2 LUFS · Est.');
+    expect(quickRows.find((r) => r.label === 'Narrowband Tone')?.value).toBe(
+      '~29.0 kHz · Excluded',
+    );
+    expect(quickRows.find((r) => r.label === 'BS.1770 Layout')?.value).toMatch(/Assumed 5\.0/);
 
     const silentRows = buildAuditLedgerRows({
       ...baseReport,
@@ -770,6 +800,7 @@ describe('analyzerDraw & math utilities', () => {
     vi.useFakeTimers();
     clearAuditDrawCaches();
 
+    const drawnTexts: string[] = [];
     const makeMockExportCtx = () => {
       const grad = { addColorStop: vi.fn() };
       return {
@@ -790,7 +821,7 @@ describe('analyzerDraw & math utilities', () => {
         stroke: vi.fn(),
         fill: vi.fn(),
         setLineDash: vi.fn(),
-        fillText: vi.fn(),
+        fillText: vi.fn((txt: string) => drawnTexts.push(txt)),
         measureText: vi.fn((text: string) => ({ width: text.length * 6 })),
         createLinearGradient: vi.fn(() => grad),
         createRadialGradient: vi.fn(() => grad),
@@ -886,21 +917,29 @@ describe('analyzerDraw & math utilities', () => {
       midBandDb: -40,
       noiseFloorDb: -102,
       truePeakDb: -0.5,
+      truePeakOversample: 2,
       integratedLufs: -14.0,
       loudnessRangeLu: 7.2,
       loudnessIsEstimated: true,
+      loudnessLayoutAssumption: null,
       estimatedDr: 12,
       drExact: 12.1,
       drIsEstimated: true,
+      analyzedSec: 16,
+      isSampled: true,
+      decodeTruncated: true,
+      decodeResampled: true,
+      specHasTimeGaps: true,
       effectiveBitDepth: 24,
       isZeroPaddedBitDepth: false,
+      bitDepthNote: null,
       brickwallCutoffHz: null,
       spuriousToneHz: null,
       isDsdNoiseShaped: false,
       isAnalogRollOff: false,
       verdict: 'authentic-hires',
-      verdictTitle: 'Authentic Hi-Res',
-      verdictDetail: 'Verified ultrasonic harmonic content.',
+      verdictTitle: 'Ultrasonic Content Observed',
+      verdictDetail: 'Broadband ultrasonic energy observed above 22.05 kHz.',
       specCols: 16,
       specRows: 256,
       passageCount: 5,
@@ -910,7 +949,7 @@ describe('analyzerDraw & math utilities', () => {
       avgEnvelopeDb: new Float32Array(256).fill(-55),
       fullPeakBinsDb: new Float32Array(4096).fill(-40),
       fullAvgBinsDb: new Float32Array(4096).fill(-55),
-      tonalBands: [{ label: 'Sub', range: '20–60 Hz', db: -40, tiltDb: 0, norm: 0.55 }],
+      tonalBands: [{ label: 'Sub', range: '20–60 Hz', db: -40, tiltDb: 0, norm: 0.5 }],
     } as unknown as HiResAuditReport;
 
     try {
@@ -930,6 +969,17 @@ describe('analyzerDraw & math utilities', () => {
 
       expect(clickSpy).toHaveBeenCalledTimes(1);
       expect(removeChildSpy).toHaveBeenCalledTimes(1);
+      // Verify PNG forensic parity strings (Spectral Profile, 2x True Peak, Incomplete Decode, Host-Resampled, Pink Slope)
+      expect(drawnTexts.some((t) => t.includes('Spectral Profile · Sampled (~16 s)'))).toBe(true);
+      expect(drawnTexts).toContain('2× True Peak');
+      expect(drawnTexts).toContain('Incomplete Decode');
+      expect(drawnTexts).toContain('Host-Resampled');
+      expect(
+        drawnTexts.some((t) =>
+          t.includes('Octave Distribution (0 dB/oct = Pink Slope) · Sampled (~16 s)'),
+        ),
+      ).toBe(true);
+      expect(drawnTexts).toContain('0 dB');
       // Export canvases must have their backing stores released to 0x0
       expect(createdCanvases[0].width).toBe(0);
       expect(createdCanvases[0].height).toBe(0);

@@ -372,7 +372,7 @@ export function resolveSpectrogramPoint(
     db = specData[col * specRows + row] ?? -120;
   }
 
-  let timeSec = nx * Math.max(1, durationSec || 60);
+  let timeSec = Number.isFinite(durationSec) && durationSec > 0 ? nx * durationSec : 0;
   let passageLabel: string | null = null;
 
   if (passages && passages.length > 0) {

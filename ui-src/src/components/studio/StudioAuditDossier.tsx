@@ -3,8 +3,13 @@ import { AlertTriangle, Check, CheckCircle2, Download, RefreshCw } from 'lucide-
 import type { Track } from '@/types/models';
 import { CoverArt } from '@/components/CoverArt';
 import { formatSignedDb } from '@/utils/format';
+import { OCTAVE_REF_NORM } from '@/utils/audioDsp';
 import type { AuditMode, AuditProgress, HiResAuditReport, TonalBand } from '@/utils/hiresAudit';
 import { clamp, clamp01 } from '@/utils/math';
+
+function formatSampledBadge(analyzedSec: number): string {
+  return `Sampled (~${Math.max(1, Math.round(analyzedSec))} s)`;
+}
 
 function describeDynamicCharacter(dr: number): string {
   if (dr >= 12) return 'Wide';
@@ -105,6 +110,9 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
     const progressPct = auditProgress
       ? clamp(Math.round(auditProgress.fraction * 100), 4, 100)
       : 12;
+    const sampledLabel = auditReport?.isSampled
+      ? formatSampledBadge(auditReport.analyzedSec)
+      : null;
 
     return (
       <aside className="studio-dossier">
@@ -128,13 +136,13 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
 
         {!track ? (
           <div className="dossier-status-msg">
-            Play a track to generate its spectral authenticity dossier.
+            Play a track to inspect its decoded spectral profile.
           </div>
         ) : auditing && !auditReport ? (
           <div className="dossier-progress-block">
             <div className="dossier-status-msg is-loading">
               <RefreshCw size={15} strokeWidth={1.7} className="spin-icon" />
-              <span>{auditProgress?.stageLabel || 'Decoding stereo 32-bit float PCM…'}</span>
+              <span>{auditProgress?.stageLabel || 'Decoding 32-bit float PCM…'}</span>
             </div>
             <div className="dossier-progress-track">
               <div className="dossier-progress-fill" style={{ width: `${progressPct}%` }} />
@@ -158,16 +166,20 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
                 ) : (
                   <AlertTriangle size={14} strokeWidth={2} />
                 )}
-                <span>Master Authenticity</span>
+                <span>Spectral Profile</span>
+                {sampledLabel && <span className="dossier-sampled-tag">{sampledLabel}</span>}
               </div>
               <h3 className="dossier-verdict-title">{auditReport.verdictTitle}</h3>
               <p className="dossier-verdict-detail">{auditReport.verdictDetail}</p>
+              <p className="dossier-verdict-caveat">
+                Observes decoded frequency energy only; does not prove prior mastering chain.
+              </p>
             </div>
 
             <div className="dossier-gauge">
               <div className="dossier-gauge-head">
                 <span>{gauge.label}</span>
-                <strong>{gauge.valueText}</strong>
+                <strong>{auditReport.isSampled ? `~${gauge.valueText}` : gauge.valueText}</strong>
               </div>
               <div className="dossier-gauge-track">
                 <div
@@ -185,9 +197,38 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
             </div>
 
             <dl className="dossier-ledger">
-              <div className="dossier-ledger-row">
+              {auditReport.decodeTruncated && (
+                <div
+                  className="dossier-ledger-row is-warn"
+                  title="The host truncated one or more decoded PCM windows; results reflect a partial decode."
+                >
+                  <dt>Incomplete Decode</dt>
+                  <dd>Truncated by host</dd>
+                </div>
+              )}
+              {auditReport.decodeResampled && (
+                <div
+                  className="dossier-ledger-row is-amber"
+                  title="The host resampled the decoded PCM stream; spectral ceiling and bit-plane metrics reflect resampled output."
+                >
+                  <dt>Host-Resampled</dt>
+                  <dd>Not native PCM</dd>
+                </div>
+              )}
+              <div
+                className="dossier-ledger-row"
+                title={
+                  auditReport.isSampled
+                    ? `Estimated broadband ceiling across ${auditReport.passageCount} sampled passages (~${Math.max(1, Math.round(auditReport.analyzedSec))} s)`
+                    : 'Observed broadband spectral ceiling across full decoded track'
+                }
+              >
                 <dt>Effective Ceiling</dt>
-                <dd>{(auditReport.ceilingHz / 1000).toFixed(1)} kHz</dd>
+                <dd>
+                  {auditReport.isSampled ? '~' : ''}
+                  {(auditReport.ceilingHz / 1000).toFixed(1)} kHz
+                  {auditReport.isSampled && <span className="dossier-dd-tag">Est.</span>}
+                </dd>
               </div>
               <div className="dossier-ledger-row">
                 <dt>Nyquist Limit</dt>
@@ -213,22 +254,32 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
               </div>
               <div
                 className={`dossier-ledger-row ${auditReport.truePeakDb > 0.05 ? 'is-warn' : ''}`}
+                title={
+                  auditReport.isSampled
+                    ? `Estimated ${auditReport.truePeakOversample}× oversampled BS.1770 True Peak across ${auditReport.passageCount} sampled passages — run Full Track for exact True Peak`
+                    : `${auditReport.truePeakOversample}× oversampled BS.1770 True Peak across full decoded track`
+                }
               >
-                <dt>4× True Peak</dt>
+                <dt>{auditReport.truePeakOversample}× True Peak</dt>
                 <dd>
+                  {auditReport.isSampled ? '~' : ''}
                   {auditReport.truePeakDb >= 0.005 ? '+' : ''}
                   {auditReport.truePeakDb.toFixed(2)} dBTP
+                  {auditReport.isSampled && <span className="dossier-dd-tag">Est.</span>}
                 </dd>
               </div>
               {auditReport.integratedLufs !== null && (
                 <div
                   className="dossier-ledger-row"
                   title={
-                    auditReport.loudnessIsEstimated
+                    (auditReport.loudnessIsEstimated
                       ? `Estimated ITU-R BS.1770-4 / EBU R128 Integrated Loudness across ${auditReport.passageCount} passages — run Full Track for exact LUFS & LRA`
                       : auditReport.loudnessRangeLu !== null
                         ? `Exact EBU R128 Integrated Loudness (${auditReport.integratedLufs.toFixed(1)} LUFS) · Loudness Range (EBU Tech 3342): ${auditReport.loudnessRangeLu.toFixed(1)} LU`
-                        : `Exact EBU R128 Integrated Loudness: ${auditReport.integratedLufs.toFixed(1)} LUFS`
+                        : `Exact EBU R128 Integrated Loudness: ${auditReport.integratedLufs.toFixed(1)} LUFS`) +
+                    (auditReport.loudnessLayoutAssumption
+                      ? ` · ${auditReport.loudnessLayoutAssumption}`
+                      : '')
                   }
                 >
                   <dt>Loudness</dt>
@@ -245,41 +296,63 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
                   </dd>
                 </div>
               )}
+              {auditReport.loudnessLayoutAssumption && (
+                <div className="dossier-ledger-row is-amber">
+                  <dt>BS.1770 Layout</dt>
+                  <dd>{auditReport.loudnessLayoutAssumption}</dd>
+                </div>
+              )}
               {auditReport.effectiveBitDepth !== null && (
                 <div
                   className={`dossier-ledger-row ${auditReport.isZeroPaddedBitDepth ? 'is-amber' : ''}`}
+                  title={
+                    auditReport.bitDepthNote ??
+                    'Q23 integer PCM bit-plane occupancy across 100% of decoded samples (active LSBs include dither/processing; not analog ENOB).'
+                  }
                 >
-                  <dt>Effective Bit Depth</dt>
+                  <dt>Bit-Plane Occupancy</dt>
                   <dd>
                     {auditReport.effectiveBitDepth}-bit
                     <span className="dossier-dd-tag">
-                      {auditReport.isZeroPaddedBitDepth ? 'Zero-padded' : 'Active'}
+                      {auditReport.isZeroPaddedBitDepth ? 'Zero-padded' : 'Active LSBs'}
+                      {auditReport.isSampled ? ' · Est.' : ''}
                     </span>
                   </dd>
                 </div>
               )}
               {auditReport.nyquist > 24500 && (
-                <div className="dossier-ledger-row">
+                <div
+                  className="dossier-ledger-row"
+                  title={
+                    auditReport.isSampled
+                      ? `Estimated 22.5–30 kHz broadband energy across ${auditReport.passageCount} sampled passages`
+                      : 'Observed 22.5–30 kHz broadband energy across full track'
+                  }
+                >
                   <dt>Ultrasonic (22–30k)</dt>
                   <dd>
                     {auditReport.ultrasonicDb > -115
-                      ? `${auditReport.ultrasonicDb.toFixed(1)} dB`
+                      ? `${auditReport.isSampled ? '~' : ''}${auditReport.ultrasonicDb.toFixed(1)} dB`
                       : 'Noise floor'}
+                    {auditReport.isSampled && <span className="dossier-dd-tag">Est.</span>}
                   </dd>
                 </div>
               )}
               {auditReport.brickwallCutoffHz !== null && (
                 <div className="dossier-ledger-row is-amber">
                   <dt>Brickwall Cutoff</dt>
-                  <dd>{(auditReport.brickwallCutoffHz / 1000).toFixed(1)} kHz</dd>
+                  <dd>
+                    ~{(auditReport.brickwallCutoffHz / 1000).toFixed(1)} kHz
+                    {auditReport.isSampled && <span className="dossier-dd-tag">Est.</span>}
+                  </dd>
                 </div>
               )}
               {auditReport.spuriousToneHz !== null && (
                 <div className="dossier-ledger-row">
-                  <dt>Hardware Tone</dt>
+                  <dt>Narrowband Tone</dt>
                   <dd>
-                    {(auditReport.spuriousToneHz / 1000).toFixed(1)} kHz
-                    <span className="dossier-dd-tag">Ignored</span>
+                    ~{(auditReport.spuriousToneHz / 1000).toFixed(1)} kHz
+                    <span className="dossier-dd-tag">Excluded</span>
                   </dd>
                 </div>
               )}
@@ -287,21 +360,32 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
 
             <div className="dossier-tonal">
               <div className="dossier-tonal-head">
-                <span className="dossier-section-label">Tonal Balance</span>
+                <span className="dossier-section-label">Octave Distribution</span>
                 {hoveredBand ? (
                   <span className="dossier-tonal-readout">
                     {hoveredBand.range} · {formatSignedDb(hoveredBand.tiltDb, 1)}
                   </span>
                 ) : (
-                  <span className="dossier-tonal-ref">vs. Studio Ref</span>
+                  <span className="dossier-tonal-ref">
+                    {sampledLabel
+                      ? `${sampledLabel} · 0 dB/oct = Pink Slope`
+                      : '0 dB/oct = Pink Slope'}
+                  </span>
                 )}
               </div>
               <div className="dossier-tonal-bars">
+                <div
+                  className="dossier-tonal-zero-line"
+                  style={{ bottom: `${Math.round(OCTAVE_REF_NORM * 100)}%` }}
+                  aria-hidden="true"
+                >
+                  <span>0 dB</span>
+                </div>
                 {auditReport.tonalBands.map((b) => (
                   <div
                     key={b.label}
                     className={`dossier-tonal-col ${hoveredBand?.label === b.label ? 'is-hovered' : ''}`}
-                    title={`${b.label} (${b.range}): ${formatSignedDb(b.tiltDb, 1)} vs. studio ref (${b.db.toFixed(1)} dBFS)`}
+                    title={`${b.label} (${b.range}): ${formatSignedDb(b.tiltDb, 1)} vs. Midband (${b.db.toFixed(1)} dBFS)`}
                     onMouseEnter={() => setHoveredBand(b)}
                     onMouseLeave={() => setHoveredBand(null)}
                   >
@@ -368,7 +452,7 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
                         className={`studio-inline-opt ${auditMode === 'full' ? 'is-active' : ''}`}
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => onSwitchAuditMode('full')}
-                        title="Full-track stereo scan (exact TT-DR, EBU R128 LUFS/LRA, True Peak & continuous spectrogram)"
+                        title="Full-track scan (exact TT-DR, EBU R128 LUFS/LRA, True Peak & peak-pooled spectrogram)"
                       >
                         Full Track
                       </button>

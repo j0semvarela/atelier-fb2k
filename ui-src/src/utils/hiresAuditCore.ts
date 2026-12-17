@@ -14,12 +14,14 @@ import {
   extractDrBlocks,
   fftInPlace,
   getAuditFftPlan,
+  getBs1770LayoutAssumption,
   linearToDbTp,
   measureChannelTruePeak,
   measureChannelTruePeakStreaming,
   type AuditFftPlan,
   type AuditFftSize,
   type DrBlock,
+  type EffectiveBitDepth,
   type TonalBandMetric,
   type TruePeakChannelState,
 } from '@/utils/audioDsp';
@@ -56,6 +58,7 @@ export interface HiResAuditOptions {
   bitDepth?: number;
   sampleRate?: number;
   channels?: number;
+  encoding?: string;
   signal?: AbortSignal;
   bypassCache?: boolean;
   onProgress?: (progress: AuditProgress) => void;
@@ -67,6 +70,10 @@ export interface PcmAuditWindow {
   endSec: number;
   sampleRate: number;
   channels: Float32Array[];
+  /** True when the host reported a truncated decode for this window */
+  truncated?: boolean;
+  /** True when the host resampled this decoded PCM window */
+  resampled?: boolean;
 }
 
 export interface ScheduledWindow {
@@ -92,18 +99,34 @@ export interface HiResAuditReport {
   midBandDb: number;
   noiseFloorDb: number;
   truePeakDb: number;
+  /** Actual oversampling factor used for True Peak FIR (`2` for >= 176.4 kHz, `4` below) */
+  truePeakOversample: 2 | 4;
   /** ITU-R BS.1770-4 / EBU R128 gated Integrated Loudness in LUFS, or null for silence */
   integratedLufs: number | null;
   /** EBU Tech 3342 Loudness Range (LRA) in LU, or null when insufficient 3 s blocks exist */
   loudnessRangeLu: number | null;
   /** True when Loudness was estimated from sampled Quick passages rather than a Full Track scan */
   loudnessIsEstimated: boolean;
+  /** Explicit 4-ch / 5-ch channel layout assumption notice when host SDK omits dwChannelMask */
+  loudnessLayoutAssumption: string | null;
   estimatedDr: number;
   drExact: number;
-  /** True when DR was estimated from sampled Quick passages rather than a continuous Full Track scan */
+  /** True when DR was estimated from sampled Quick passages rather than a Full Track scan */
   drIsEstimated: boolean;
-  effectiveBitDepth: 16 | 20 | 24 | null;
+  /** Total decoded seconds analyzed across all passages */
+  analyzedSec: number;
+  /** True when metrics come from sampled Quick passages rather than full-track coverage */
+  isSampled: boolean;
+  /** True when host reported truncation (`pcm.truncated`) on any decoded window */
+  decodeTruncated: boolean;
+  /** True when host reported resampling (`pcm.resampled`) on any decoded window */
+  decodeResampled: boolean;
+  /** True when spectrogram columns do not cover 100% of track time continuously (sampled or capped pooling) */
+  specHasTimeGaps: boolean;
+  effectiveBitDepth: EffectiveBitDepth | null;
   isZeroPaddedBitDepth: boolean;
+  /** Physical interpretation note for PCM Bit-Plane Occupancy */
+  bitDepthNote: string | null;
   brickwallCutoffHz: number | null;
   spuriousToneHz: number | null;
   isDsdNoiseShaped: boolean;
@@ -121,11 +144,11 @@ export interface HiResAuditReport {
   peakEnvelopeDb: Float32Array;
   /** Mean spectral energy envelope across `specRows` linear bands (0..nyquist) in dB */
   avgEnvelopeDb: Float32Array;
-  /** Full 2048-bin peak magnitude spectrum in dB (0..nyquist) for high-precision Log/Lin rendering */
+  /** Full FFT-bin peak magnitude spectrum in dB (0..nyquist) for high-precision Log/Lin rendering */
   fullPeakBinsDb: Float32Array;
-  /** Full 2048-bin mean power spectrum in dB (0..nyquist) for high-precision Log/Lin rendering */
+  /** Full FFT-bin mean power spectrum in dB (0..nyquist) for high-precision Log/Lin rendering */
   fullAvgBinsDb: Float32Array;
-  /** 5-band pink-calibrated tonal balance signature across audible spectrum */
+  /** 5-band descriptive Octave Energy Distribution relative to Midband (0 dB/oct = Pink Slope) */
   tonalBands: TonalBand[];
 }
 
@@ -157,7 +180,7 @@ function percentileOf(values: number[], p: number): number {
 
 /**
  * Computes a median-guarded band average in dB from `binsDb` over `[lowHz, highHz]`.
- * Trimming isolated narrowband outliers prevents single-frequency hardware tones
+ * Trimming isolated narrowband outliers prevents single-frequency narrowband tones
  * (e.g., 29 kHz switching noise) from masquerading as broadband musical energy.
  */
 function robustBandDb(
@@ -249,7 +272,7 @@ function detectSpuriousUltrasonicTone(
 
 /**
  * Adaptive broadband ceiling detector: anchored to track level & noise floor, requiring
- * >= 400 Hz of sustained broadband energy so isolated hardware tones cannot spoof it.
+ * >= 400 Hz of sustained broadband energy so isolated narrowband tones cannot spoof it.
  */
 function detectBroadbandCeilingHz(
   peakBinsDb: Float32Array,
@@ -399,9 +422,12 @@ function detectBrickwallCutoff(
 export interface AuditAccumulatorOptions {
   mode: AuditMode;
   codec: string;
+  encoding?: string;
   totalSpecCols: number;
   containerBitDepth?: number;
 }
+
+const MAX_FULL_POOL_FRAMES_PER_COL = 8;
 
 export class AuditAccumulator {
   private readonly mode: AuditMode;
@@ -424,10 +450,13 @@ export class AuditAccumulator {
   private avgBinsLin: Float64Array | null = null;
   private readonly bitDepthStats = createBitDepthStats();
 
-  private sampleRate = 44100;
+  private sampleRate = 0;
   private channelCount = 2;
   private totalFramesAnalyzed = 0;
   private globalTruePeak = 0;
+  private decodeTruncated = false;
+  private decodeResampled = false;
+  private specHasTimeGaps = false;
   private perChannelDrBlocks: DrBlock[][] = [];
   private perChannelDrStreams: DrBlockStream[] = [];
   private perChannelTpStates: TruePeakChannelState[] = [];
@@ -437,10 +466,10 @@ export class AuditAccumulator {
   constructor(opts: AuditAccumulatorOptions) {
     this.mode = opts.mode;
     this.codec = (opts.codec || 'AUDIO').toUpperCase();
-    this.isLossless = checkLosslessCodec(this.codec);
+    this.isLossless = checkLosslessCodec(this.codec, opts.encoding);
     this.containerBitDepth = opts.containerBitDepth;
     this.inspectBitDepth =
-      this.isLossless && (opts.containerBitDepth ?? 0) >= 20 && (opts.containerBitDepth ?? 0) <= 24;
+      this.isLossless && (opts.containerBitDepth ?? 0) >= 8 && (opts.containerBitDepth ?? 0) <= 24;
     this.totalSpecCols = opts.totalSpecCols;
     this.specData = new Float32Array(opts.totalSpecCols * SPEC_ROWS).fill(MIN_DB);
   }
@@ -590,10 +619,19 @@ export class AuditAccumulator {
   }
 
   addWindow(win: PcmAuditWindow, numCols: number): void {
+    if (win.truncated) this.decodeTruncated = true;
+    if (win.resampled) this.decodeResampled = true;
+
     const chans = win.channels;
     if (chans.length === 0) return;
 
-    this.sampleRate = win.sampleRate || this.sampleRate;
+    if (Number.isFinite(win.sampleRate) && win.sampleRate > 0) {
+      this.sampleRate = win.sampleRate;
+    }
+    if (this.sampleRate <= 0) {
+      throw new Error('PCM window sample rate is unknown');
+    }
+
     const isContinuous = this.mode === 'full';
     let frames = chans[0].length;
     for (let c = 1; c < chans.length; c++) {
@@ -627,7 +665,7 @@ export class AuditAccumulator {
     // 1. EBU R128 / BS.1770-4 K-weighted Loudness + LRA across all active channels
     this.loudnessStream?.push(chans);
 
-    // 2. Per-channel True Peak (4× FIR with seam overlap-save in full mode), TT-DR, Effective Bit Depth
+    // 2. Per-channel True Peak (2×/4× FIR with seam overlap-save in full mode), TT-DR, 100% Q23 Bit-Plane scan
     for (let c = 0; c < chans.length; c++) {
       const ch = chans[c];
       const chTp = isContinuous
@@ -647,8 +685,7 @@ export class AuditAccumulator {
       }
 
       if (this.inspectBitDepth) {
-        const stride = this.mode === 'full' ? 8 : 2;
-        accumulateBitDepthStats(ch, this.bitDepthStats, stride);
+        accumulateBitDepthStats(ch, this.bitDepthStats);
       }
     }
 
@@ -656,13 +693,30 @@ export class AuditAccumulator {
     const maxStart = Math.max(0, frames - fftSize);
 
     if (numCols <= 0) {
-      // Merged window (> FULL_TRACK_TARGET_COLS): analyze 1 midpoint FFT frame and max-merge into active col
+      // Merged window (> FULL_TRACK_TARGET_COLS): peak-pool FFT frames into active col with zero extra RAM
       const targetCol = Math.min(this.totalSpecCols - 1, Math.max(0, this.specColCursor - 1));
-      const offset = Math.floor(maxStart * 0.5);
-      if (this.totalSpecCols > 0 && offset + fftSize <= frames) {
-        this.computeFramePower(chans, offset, plan);
-        this.totalFramesAnalyzed++;
-        this.writeSpecColumn(targetCol, halfSize, true);
+      if (this.totalSpecCols > 0 && frames >= fftSize) {
+        const neededFrames = Math.max(1, Math.ceil(frames / fftSize));
+        const poolFrames = Math.min(neededFrames, MAX_FULL_POOL_FRAMES_PER_COL);
+        if (poolFrames * fftSize < frames) {
+          this.specHasTimeGaps = true;
+        }
+        let lastOffset = -1;
+        for (let f = 0; f < poolFrames; f++) {
+          const offset =
+            poolFrames === 1
+              ? Math.floor(maxStart * 0.5)
+              : Math.min(maxStart, Math.floor((f * maxStart) / (poolFrames - 1)));
+          if (offset + fftSize > frames) continue;
+          if (offset !== lastOffset) {
+            lastOffset = offset;
+            this.computeFramePower(chans, offset, plan);
+          }
+          this.totalFramesAnalyzed++;
+          this.writeSpecColumn(targetCol, halfSize, true);
+        }
+      } else if (frames > 0) {
+        this.specHasTimeGaps = true;
       }
       if (
         this.passages.length > 0 &&
@@ -681,28 +735,85 @@ export class AuditAccumulator {
       return;
     }
 
-    const step = numCols > 1 ? maxStart / (numCols - 1) : 0;
+    if (isContinuous) {
+      // Peak-pool computed FFT frames inside each of the <= 420 spectrogram columns (zero extra RAM)
+      let lastOffset = -1;
+      for (let col = 0; col < numCols; col++) {
+        if (frames < fftSize) {
+          if (frames > 0) this.specHasTimeGaps = true;
+          if (this.specColCursor < this.totalSpecCols) this.specColCursor++;
+          continue;
+        }
 
-    let lastOffset = -1;
-    for (let col = 0; col < numCols; col++) {
-      const offset =
-        numCols === 1 ? Math.floor(maxStart * 0.5) : Math.min(maxStart, Math.floor(col * step));
-      if (offset + fftSize > frames) {
-        if (this.specColCursor < this.totalSpecCols) this.specColCursor++;
-        continue;
+        const colStart = Math.floor((col * frames) / numCols);
+        const colEnd = Math.floor(((col + 1) * frames) / numCols);
+        const colSpan = Math.max(0, colEnd - colStart);
+        const neededFrames = Math.max(1, Math.ceil(colSpan / fftSize));
+        const poolFrames = Math.min(neededFrames, MAX_FULL_POOL_FRAMES_PER_COL);
+        if (poolFrames * fftSize < colSpan) {
+          this.specHasTimeGaps = true;
+        }
+
+        const targetCol =
+          this.specColCursor < this.totalSpecCols
+            ? this.specColCursor
+            : Math.max(0, this.totalSpecCols - 1);
+        const overflow = this.specColCursor >= this.totalSpecCols;
+        const spanStart = Math.min(maxStart, colStart);
+        const spanEnd = Math.min(maxStart, Math.max(spanStart, colEnd - fftSize));
+
+        for (let f = 0; f < poolFrames; f++) {
+          const offset =
+            poolFrames === 1
+              ? Math.min(maxStart, Math.floor((spanStart + spanEnd) * 0.5))
+              : Math.min(
+                  maxStart,
+                  Math.floor(spanStart + (f * (spanEnd - spanStart)) / (poolFrames - 1)),
+                );
+          if (offset + fftSize > frames) continue;
+
+          if (offset !== lastOffset) {
+            lastOffset = offset;
+            this.computeFramePower(chans, offset, plan);
+          }
+
+          this.totalFramesAnalyzed++;
+          if (this.totalSpecCols > 0) {
+            this.writeSpecColumn(targetCol, halfSize, overflow || f > 0);
+          }
+        }
+
+        if (this.specColCursor < this.totalSpecCols) {
+          this.specColCursor++;
+        }
+      }
+    } else {
+      const step = numCols > 1 ? maxStart / (numCols - 1) : 0;
+      if (numCols * fftSize < frames) {
+        this.specHasTimeGaps = true;
       }
 
-      if (offset !== lastOffset) {
-        lastOffset = offset;
-        this.computeFramePower(chans, offset, plan);
-      }
+      let lastOffset = -1;
+      for (let col = 0; col < numCols; col++) {
+        const offset =
+          numCols === 1 ? Math.floor(maxStart * 0.5) : Math.min(maxStart, Math.floor(col * step));
+        if (offset + fftSize > frames) {
+          if (this.specColCursor < this.totalSpecCols) this.specColCursor++;
+          continue;
+        }
 
-      this.totalFramesAnalyzed++;
-      if (this.specColCursor < this.totalSpecCols) {
-        this.writeSpecColumn(this.specColCursor, halfSize, false);
-        this.specColCursor++;
-      } else if (this.totalSpecCols > 0) {
-        this.writeSpecColumn(this.totalSpecCols - 1, halfSize, true);
+        if (offset !== lastOffset) {
+          lastOffset = offset;
+          this.computeFramePower(chans, offset, plan);
+        }
+
+        this.totalFramesAnalyzed++;
+        if (this.specColCursor < this.totalSpecCols) {
+          this.writeSpecColumn(this.specColCursor, halfSize, false);
+          this.specColCursor++;
+        } else if (this.totalSpecCols > 0) {
+          this.writeSpecColumn(this.totalSpecCols - 1, halfSize, true);
+        }
       }
     }
 
@@ -716,14 +827,16 @@ export class AuditAccumulator {
   }
 
   finalize(durationSec: number): HiResAuditReport {
+    const safeDuration = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 0;
     const sampleRate = this.sampleRate;
     const nyquist = sampleRate / 2;
     const plan = this.ensureFftPlan(sampleRate, AUDIT_FFT_SIZE);
     const { size: fftSize, halfSize } = plan;
     const fullPeakBinsDb = this.fullPeakBinsDb!;
     const avgBinsLin = this.avgBinsLin!;
-    const binHz = sampleRate / fftSize;
+    const binHz = sampleRate > 0 ? sampleRate / fftSize : 0;
     const invFrames = this.totalFramesAnalyzed > 0 ? 1 / this.totalFramesAnalyzed : 1;
+    const truePeakOversample: 2 | 4 = sampleRate >= 176400 ? 2 : 4;
 
     const meanMagSq = new Float64Array(halfSize);
     const fullAvgBinsDb = new Float32Array(halfSize);
@@ -751,39 +864,44 @@ export class AuditAccumulator {
       avgEnvelopeDb[r] = meanBandPwr > 1e-12 ? 10 * Math.log10(meanBandPwr) : MIN_DB;
     }
 
-    const midBandDb = robustBandDb(fullAvgBinsDb, binHz, 1000, 10000, 0.05);
-    const midBandPeakDb = robustBandDb(fullPeakBinsDb, binHz, 1000, 10000, 0.05);
-    const noiseFloorDb = estimateNoiseFloorDb(fullAvgBinsDb, binHz, nyquist);
-    const peakFloorDb = estimateNoiseFloorDb(fullPeakBinsDb, binHz, nyquist, -86);
+    const hasRate = binHz > 0 && nyquist > 0;
+    const midBandDb = hasRate ? robustBandDb(fullAvgBinsDb, binHz, 1000, 10000, 0.05) : MIN_DB;
+    const midBandPeakDb = hasRate ? robustBandDb(fullPeakBinsDb, binHz, 1000, 10000, 0.05) : MIN_DB;
+    const noiseFloorDb = hasRate ? estimateNoiseFloorDb(fullAvgBinsDb, binHz, nyquist) : MIN_DB;
+    const peakFloorDb = hasRate
+      ? estimateNoiseFloorDb(fullPeakBinsDb, binHz, nyquist, -86)
+      : MIN_DB;
     const isHiResContainer = nyquist > 24500;
 
-    const ultrasonicDb = isHiResContainer
-      ? robustBandDb(fullAvgBinsDb, binHz, 22500, Math.min(nyquist * 0.94, 30000), 0.16)
-      : MIN_DB;
-    const ultrasonicPeakDb = isHiResContainer
-      ? robustBandDb(fullPeakBinsDb, binHz, 22500, Math.min(nyquist * 0.94, 30000), 0.16)
-      : MIN_DB;
+    const ultrasonicDb =
+      hasRate && isHiResContainer
+        ? robustBandDb(fullAvgBinsDb, binHz, 22500, Math.min(nyquist * 0.94, 30000), 0.16)
+        : MIN_DB;
+    const ultrasonicPeakDb =
+      hasRate && isHiResContainer
+        ? robustBandDb(fullPeakBinsDb, binHz, 22500, Math.min(nyquist * 0.94, 30000), 0.16)
+        : MIN_DB;
     const farUltrasonicDb =
-      nyquist > 35000
+      hasRate && nyquist > 35000
         ? robustBandDb(fullAvgBinsDb, binHz, 32000, Math.min(nyquist * 0.92, 44000), 0.12)
         : MIN_DB;
 
-    const spuriousToneHz = detectSpuriousUltrasonicTone(fullAvgBinsDb, binHz, nyquist);
-    const ceilingHz = detectBroadbandCeilingHz(
-      fullPeakBinsDb,
-      fullAvgBinsDb,
-      binHz,
-      nyquist,
-      midBandPeakDb,
-      noiseFloorDb,
-    );
-    const brickwall = detectBrickwallCutoff(
-      fullPeakBinsDb,
-      fullAvgBinsDb,
-      binHz,
-      nyquist,
-      noiseFloorDb,
-    );
+    const spuriousToneHz = hasRate
+      ? detectSpuriousUltrasonicTone(fullAvgBinsDb, binHz, nyquist)
+      : null;
+    const ceilingHz = hasRate
+      ? detectBroadbandCeilingHz(
+          fullPeakBinsDb,
+          fullAvgBinsDb,
+          binHz,
+          nyquist,
+          midBandPeakDb,
+          noiseFloorDb,
+        )
+      : 0;
+    const brickwall: BrickwallResult = hasRate
+      ? detectBrickwallCutoff(fullPeakBinsDb, fullAvgBinsDb, binHz, nyquist, noiseFloorDb)
+      : { cutoffHz: null, kind: null, dropDb: 0 };
 
     const dsdFloorRise = farUltrasonicDb - ultrasonicDb;
     const isDsdNoiseShaped =
@@ -807,18 +925,22 @@ export class AuditAccumulator {
           loudnessRangeLu: null,
           momentaryBlocksUsed: 0,
           shortTermBlocksUsed: 0,
+          channelLayoutAssumption: getBs1770LayoutAssumption(this.channelCount),
         };
 
     const analyzedSec = this.passages.reduce(
       (sum, p) => sum + Math.max(0, p.endSec - p.startSec),
       0,
     );
-    const drIsEstimated =
-      this.mode === 'quick' && (this.passages.length > 1 || analyzedSec < durationSec * 0.85);
-    const loudnessIsEstimated = drIsEstimated;
+    const isSampled =
+      this.mode === 'quick' &&
+      (this.passages.length > 1 || (safeDuration > 0 && analyzedSec < safeDuration * 0.85));
+    const drIsEstimated = isSampled;
+    const loudnessIsEstimated = isSampled;
+    const specHasTimeGaps = this.specHasTimeGaps || isSampled || this.decodeTruncated;
 
     const bitDepthResult = classifyEffectiveBitDepth(this.bitDepthStats, this.containerBitDepth);
-    const tonalBands = computeTonalBalance(meanMagSq, binHz, nyquist);
+    const tonalBands = hasRate ? computeTonalBalance(meanMagSq, binHz, nyquist) : [];
 
     let verdict: HiResAuditVerdict;
     let verdictTitle: string;
@@ -827,26 +949,28 @@ export class AuditAccumulator {
 
     const fmtKhz = (hz: number) => `${(hz / 1000).toFixed(1)}\u00A0kHz`;
     const spuriousNote =
-      spuriousToneHz !== null ? ` Isolated ${fmtKhz(spuriousToneHz)} hardware tone ignored.` : '';
+      spuriousToneHz !== null
+        ? ` Narrowband Tone (~${fmtKhz(spuriousToneHz)}) excluded from broadband ceiling.`
+        : '';
 
     if (!this.isLossless) {
       verdict = 'lossy-source';
-      verdictTitle = `Lossy (${this.codec})`;
-      verdictDetail = `Compressed audio with effective ceiling near ${fmtKhz(ceilingHz)}.`;
+      verdictTitle = 'Lossy Codec Container';
+      verdictDetail = `${this.codec} lossy container; observed broadband energy extends to ~${fmtKhz(ceilingHz)}.`;
     } else if (isDsdNoiseShaped) {
       verdict = 'dsd-noise-shaped';
-      verdictTitle = 'DSD / Noise-Shaped Hi-Res';
-      verdictDetail = `Authentic Hi-Res stream with sigma-delta ultrasonic noise shaping rising above 30\u00A0kHz (${farUltrasonicDb.toFixed(1)}\u00A0dB).`;
+      verdictTitle = 'Rising Ultrasonic Noise Floor';
+      verdictDetail = `Ultrasonic noise floor rises above 30\u00A0kHz (${farUltrasonicDb.toFixed(1)}\u00A0dB), consistent with sigma-delta noise shaping.${spuriousNote}`;
     } else if (isHiResContainer) {
       if (brickwall.kind === 'lossy' && brickwall.cutoffHz !== null) {
         verdict = 'suspected-transcode';
-        verdictTitle = 'Suspected Lossy Transcode';
-        verdictDetail = `Steep lossy-style brickwall cutoff near ${fmtKhz(brickwall.cutoffHz)} inside a ${fmtKhz(sampleRate)} container.`;
+        verdictTitle = `Sharp Cutoff Pattern (~${fmtKhz(brickwall.cutoffHz)})`;
+        verdictDetail = `Steep spectral drop near ${fmtKhz(brickwall.cutoffHz)} inside a ${fmtKhz(sampleRate)} container; consistent with prior band-limiting or lossy encoding.${spuriousNote}`;
       } else if (brickwall.kind === 'cd-44k' || brickwall.kind === 'pcm-48k') {
         verdict = 'upsampled';
-        verdictTitle = 'Band-Limited / Upsampled';
-        const srcRate = brickwall.kind === 'cd-44k' ? '44.1\u00A0kHz' : '48\u00A0kHz';
-        verdictDetail = `Sharp ${fmtKhz(brickwall.cutoffHz ?? 22050)} brickwall inside a ${fmtKhz(sampleRate)} container (likely ${srcRate} source).${spuriousNote}`;
+        const cutoff = brickwall.cutoffHz ?? 22050;
+        verdictTitle = `Band-Limited Above ~${fmtKhz(cutoff)}`;
+        verdictDetail = `Sharp spectral shelf near ${fmtKhz(cutoff)} inside a ${fmtKhz(sampleRate)} container (Nyquist ${fmtKhz(nyquist)}).${spuriousNote}`;
       } else if (
         ceilingHz >= 23200 &&
         (ultrasonicDb > noiseFloorDb + 3.5 ||
@@ -854,26 +978,26 @@ export class AuditAccumulator {
           ultrasonicDb > -98)
       ) {
         verdict = 'authentic-hires';
-        verdictTitle = 'Authentic Hi-Res';
+        verdictTitle = 'Ultrasonic Content Observed';
         const highReach = ceilingHz >= 34000 || ultrasonicDb > -88;
         isAnalogRollOff = !highReach;
         verdictDetail = isAnalogRollOff
-          ? `Organic Hi-Res master rolling off smoothly near ${fmtKhz(ceilingHz)} with no 22\u00A0kHz brickwall.`
-          : `Verified ultrasonic harmonic content extending cleanly to ${fmtKhz(ceilingHz)}.`;
+          ? `Smooth high-frequency roll-off reaching ~${fmtKhz(ceilingHz)} with no 22\u00A0kHz brickwall shelf.${spuriousNote}`
+          : `Broadband ultrasonic energy observed above 22.05\u00A0kHz, extending to ~${fmtKhz(ceilingHz)}.${spuriousNote}`;
       } else {
         verdict = 'upsampled';
-        verdictTitle = 'Band-Limited / Upsampled';
-        verdictDetail = `Container Nyquist is ${fmtKhz(nyquist)}, but musical energy terminates near ${fmtKhz(ceilingHz)}.${spuriousNote}`;
+        verdictTitle = `Band-Limited Above ~${fmtKhz(ceilingHz)}`;
+        verdictDetail = `Container Nyquist is ${fmtKhz(nyquist)}, while observed broadband energy falls to the floor near ${fmtKhz(ceilingHz)}.${spuriousNote}`;
       }
     } else {
       if (brickwall.kind === 'lossy' && brickwall.cutoffHz !== null) {
         verdict = 'suspected-transcode';
-        verdictTitle = 'Suspected Lossy Transcode';
-        verdictDetail = `Steep brickwall shelf near ${fmtKhz(brickwall.cutoffHz)} (typical of MP3/AAC upconverted to lossless).`;
+        verdictTitle = `Sharp Cutoff Pattern (~${fmtKhz(brickwall.cutoffHz)})`;
+        verdictDetail = `Steep spectral drop near ${fmtKhz(brickwall.cutoffHz)} inside a ${fmtKhz(sampleRate)} lossless container; consistent with prior band-limiting or lossy encoding.`;
       } else {
         verdict = 'clean-lossless';
-        verdictTitle = 'Verified Lossless';
-        verdictDetail = `Clean lossless bandwidth extending to ${fmtKhz(ceilingHz)} with no lossy brickwall cutoff.`;
+        verdictTitle = 'Full-Band Spectrum (No Brickwall Cutoff)';
+        verdictDetail = `Observed broadband energy extends to ~${fmtKhz(ceilingHz)} within ${fmtKhz(nyquist)} Nyquist with no steep brickwall shelf.`;
       }
     }
 
@@ -881,7 +1005,7 @@ export class AuditAccumulator {
       mode: this.mode,
       sampleRate,
       channels: this.channelCount,
-      durationSec,
+      durationSec: safeDuration,
       nyquist,
       fftSize,
       codec: this.codec,
@@ -891,14 +1015,22 @@ export class AuditAccumulator {
       midBandDb,
       noiseFloorDb,
       truePeakDb,
+      truePeakOversample,
       integratedLufs: loudnessResult.integratedLufs,
       loudnessRangeLu: loudnessResult.loudnessRangeLu,
       loudnessIsEstimated,
+      loudnessLayoutAssumption: loudnessResult.channelLayoutAssumption,
       estimatedDr: drResult.dr,
       drExact: drResult.drExact,
       drIsEstimated,
+      analyzedSec,
+      isSampled,
+      decodeTruncated: this.decodeTruncated,
+      decodeResampled: this.decodeResampled,
+      specHasTimeGaps,
       effectiveBitDepth: bitDepthResult.effectiveBits,
       isZeroPaddedBitDepth: bitDepthResult.isZeroPadded,
+      bitDepthNote: bitDepthResult.note,
       brickwallCutoffHz: brickwall.cutoffHz,
       spuriousToneHz,
       isDsdNoiseShaped,
@@ -922,6 +1054,7 @@ export class AuditAccumulator {
 
 const DSD_RATE_THRESHOLD_HZ = 1_000_000;
 const DSD_DECODED_PCM_CEILING_HZ = 352800;
+const PLANNING_BUDGET_SR_HZ = 96000;
 
 export function allocateSpecCols(
   mode: AuditMode,
@@ -973,10 +1106,14 @@ export function buildQuickWindows(
   sampleRate?: number,
   channels?: number,
 ): ScheduledWindow[] {
-  const dur = Math.max(3, durationSec || 60);
-  const rawSr = sampleRate || 96000;
+  if (!Number.isFinite(durationSec) || durationSec <= 0) return [];
+  const dur = durationSec;
+  const rawSr =
+    typeof sampleRate === 'number' && Number.isFinite(sampleRate) && sampleRate > 0
+      ? sampleRate
+      : PLANNING_BUDGET_SR_HZ;
   const effectiveSr = rawSr >= DSD_RATE_THRESHOLD_HZ ? DSD_DECODED_PCM_CEILING_HZ : rawSr;
-  const safeSr = Math.max(44100, effectiveSr);
+  const safeSr = Math.max(8000, effectiveSr);
   const safeCh = Math.max(1, channels || 2);
   const bytesPerSec = safeSr * safeCh * 4;
   const maxWindowSec = Math.max(
@@ -1016,18 +1153,23 @@ export function buildQuickWindows(
 /**
  * Plans contiguous full-track PCM decode segments strictly bounded to `<= 20 MiB` per chunk
  * based on the track's actual decoded PCM `sampleRate` and `channels`, aligned to exact 3 s
- * TT-DR multiples. 1-bit DSD stream rates (>= 1 MHz) are planned against the conservative
- * 352.8 kHz DXD PCM decode ceiling so DSD tracks do not fragment into 1 s IPC bursts.
+ * TT-DR multiples and covering the exact track end (`dur`) without truncating the final 250 ms.
+ * 1-bit DSD stream rates (>= 1 MHz) are planned against the conservative 352.8 kHz DXD PCM
+ * decode ceiling so DSD tracks do not fragment into 1 s IPC bursts.
  */
 export function buildFullTrackWindows(
   durationSec: number,
-  sampleRate = 96000,
+  sampleRate?: number,
   channels = 2,
 ): ScheduledWindow[] {
-  const dur = Math.max(1, durationSec || 60);
-  const rawSr = sampleRate || 96000;
+  if (!Number.isFinite(durationSec) || durationSec <= 0) return [];
+  const dur = durationSec;
+  const rawSr =
+    typeof sampleRate === 'number' && Number.isFinite(sampleRate) && sampleRate > 0
+      ? sampleRate
+      : PLANNING_BUDGET_SR_HZ;
   const effectiveSr = rawSr >= DSD_RATE_THRESHOLD_HZ ? DSD_DECODED_PCM_CEILING_HZ : rawSr;
-  const safeSr = Math.max(44100, effectiveSr);
+  const safeSr = Math.max(8000, effectiveSr);
   const safeCh = Math.max(1, channels || 2);
   const bytesPerSec = safeSr * safeCh * 4;
   const rawMaxSec = Math.floor(MAX_FULL_CHUNK_BYTES / bytesPerSec);
@@ -1037,7 +1179,7 @@ export function buildFullTrackWindows(
   const out: ScheduledWindow[] = [];
   let t = 0;
   let idx = 1;
-  while (t < dur - 0.25) {
+  while (t < dur - 1e-6) {
     const endSec = Math.min(dur, t + chunkSec);
     out.push({ label: `Segment ${idx}`, startSec: t, endSec });
     t = endSec;
@@ -1054,6 +1196,7 @@ export function auditPcmWindows(
   windows: PcmAuditWindow[],
   opts: {
     codec: string;
+    encoding?: string;
     mode?: AuditMode;
     durationSec?: number;
     containerBitDepth?: number;
@@ -1065,6 +1208,7 @@ export function auditPcmWindows(
   const acc = new AuditAccumulator({
     mode,
     codec: opts.codec,
+    encoding: opts.encoding,
     totalSpecCols,
     containerBitDepth: opts.containerBitDepth,
   });

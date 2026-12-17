@@ -92,6 +92,8 @@ describe('hiresAudit — forensic spectral classifier', () => {
     });
 
     expect(report.verdict).toBe('clean-lossless');
+    expect(report.verdictTitle).toBe('Full-Band Spectrum (No Brickwall Cutoff)');
+    expect(report.truePeakOversample).toBe(4);
     expect(report.brickwallCutoffHz).toBeNull();
     expect(report.ceilingHz).toBeGreaterThan(18500);
     expect(report.specRows).toBe(256);
@@ -113,12 +115,13 @@ describe('hiresAudit — forensic spectral classifier', () => {
     });
 
     expect(report.verdict).toBe('suspected-transcode');
+    expect(report.verdictTitle).toMatch(/^Sharp Cutoff Pattern \(~\d+\.\d+\u00A0kHz\)$/);
     expect(report.brickwallCutoffHz).not.toBeNull();
     expect(report.brickwallCutoffHz!).toBeGreaterThan(15000);
     expect(report.brickwallCutoffHz!).toBeLessThan(17000);
   });
 
-  it('detects 44.1->96 kHz upsampling and catches a 29 kHz hardware tone even with a -118 dB Nyquist tail', () => {
+  it('detects 44.1->96 kHz band-limiting and catches a 29 kHz narrowband tone even with a -118 dB Nyquist tail', () => {
     const sr = 96000;
     // Models Vivid Light: 44.1 kHz brickwall, -104 dB floor around 24-38 kHz, dropping to -118 dB at 42-48 kHz
     const base = synthesizeSpectrum(sr, 8, (hz) => {
@@ -128,7 +131,7 @@ describe('hiresAudit — forensic spectral classifier', () => {
       return -35 - 6 * Math.log2(Math.max(1, hz / 100));
     });
 
-    // Inject a persistent narrowband 29 kHz switching tone (-82 dB, +22 dB above its -104 dB flanks)
+    // Inject a persistent narrowband 29 kHz tone (-82 dB, +22 dB above its -104 dB flanks)
     const toneAmp = Math.pow(10, -82 / 20);
     const withTone = new Float32Array(base.length);
     for (let i = 0; i < base.length; i++) {
@@ -142,15 +145,17 @@ describe('hiresAudit — forensic spectral classifier', () => {
     });
 
     expect(report.verdict).toBe('upsampled');
+    expect(report.verdictTitle).toMatch(/^Band-Limited Above ~22\.1\u00A0kHz$/);
     expect(report.brickwallCutoffHz).toBe(22050);
     expect(report.spuriousToneHz).not.toBeNull();
     expect(report.spuriousToneHz!).toBeGreaterThan(28500);
     expect(report.spuriousToneHz!).toBeLessThan(29500);
     expect(report.ceilingHz).toBeLessThan(23000);
+    expect(report.verdictDetail).toContain('Narrowband Tone');
     expect(report.verdictDetail).toContain('\u00A0kHz');
   });
 
-  it('recognizes authentic organic analog Hi-Res masters at 96 kHz and 192 kHz without false upsampling flags', () => {
+  it('observes ultrasonic roll-off at 96 kHz and 192 kHz without false band-limiting flags and reports truePeakOversample', () => {
     // Models analog tape / studio masters (Juna 24/96, Shine On 24/192): smooth rolloff past 22.05 kHz
     for (const sr of [96000, 192000]) {
       const pcm = synthesizeSpectrum(sr, 8, (hz) => {
@@ -168,12 +173,14 @@ describe('hiresAudit — forensic spectral classifier', () => {
       });
 
       expect(report.verdict).toBe('authentic-hires');
+      expect(report.verdictTitle).toBe('Ultrasonic Content Observed');
+      expect(report.truePeakOversample).toBe(sr >= 176400 ? 2 : 4);
       expect(report.brickwallCutoffHz).toBeNull();
       expect(report.ceilingHz).toBeGreaterThan(24000);
     }
   }, 15_000);
 
-  it('identifies DSD / sigma-delta ultrasonic noise shaping above 30 kHz', () => {
+  it('identifies rising ultrasonic noise floor consistent with sigma-delta shaping above 30 kHz', () => {
     const sr = 96000;
     const pcm = synthesizeSpectrum(sr, 8, (hz) => {
       if (hz < 30) return -120;
@@ -192,6 +199,7 @@ describe('hiresAudit — forensic spectral classifier', () => {
 
     expect(report.isDsdNoiseShaped).toBe(true);
     expect(report.verdict).toBe('dsd-noise-shaped');
+    expect(report.verdictTitle).toBe('Rising Ultrasonic Noise Floor');
   });
 
   it('preserves anti-phase stereo ultrasonic content and flags 16-bit zero-padded 24-bit containers', () => {
@@ -237,7 +245,7 @@ describe('hiresAudit — forensic spectral classifier', () => {
     expect(report.isZeroPaddedBitDepth).toBe(true);
   });
 
-  it('classifies compressed codecs directly as lossy-source', () => {
+  it('classifies compressed codecs directly as Lossy Codec Container and honors $info(encoding)', () => {
     const sr = 44100;
     const pcm = synthesizeSpectrum(sr, 4, (hz) => (hz > 17000 ? -118 : -40));
     const report = auditPcmWindows(makeStereoWindows(sr, pcm), {
@@ -245,8 +253,30 @@ describe('hiresAudit — forensic spectral classifier', () => {
       durationSec: 180,
     });
     expect(report.verdict).toBe('lossy-source');
-    expect(report.verdictTitle).toContain('MP3');
+    expect(report.verdictTitle).toBe('Lossy Codec Container');
+    expect(report.verdictDetail).toContain('MP3');
     expect(report.fftSize).toBe(4096);
+
+    // Hybrid codec with explicit lossy $info(encoding) -> lossy-source even though WavPack is normally lossless
+    const lossyWv = auditPcmWindows(makeStereoWindows(sr, pcm), {
+      codec: 'WavPack',
+      encoding: 'lossy',
+      durationSec: 180,
+    });
+    expect(lossyWv.verdict).toBe('lossy-source');
+    expect(lossyWv.verdictTitle).toBe('Lossy Codec Container');
+
+    // Ambiguous container codec with explicit lossless $info(encoding) -> lossless spectral path
+    const cleanPcm = synthesizeSpectrum(sr, 4, (hz) =>
+      hz < 30 ? -120 : -34 - 6 * Math.log2(Math.max(1, hz / 100)),
+    );
+    const losslessM4a = auditPcmWindows(makeStereoWindows(sr, cleanPcm), {
+      codec: 'M4A',
+      encoding: 'lossless',
+      durationSec: 180,
+    });
+    expect(losslessM4a.verdict).toBe('clean-lossless');
+    expect(losslessM4a.verdictTitle).toBe('Full-Band Spectrum (No Brickwall Cutoff)');
   });
 
   it('scales FFT size adaptively across 44.1 / 96 / 192 / 384 kHz and measures EBU R128 LUFS + LRA', () => {
@@ -432,5 +462,39 @@ describe('hiresAudit — forensic spectral classifier', () => {
     expect(rep50Odd.verdict).toBe('authentic-hires');
     expect(rep50Odd.ceilingHz).toBeGreaterThan(28000);
     expect(rep50Odd.effectiveBitDepth).toBe(24);
+    expect(rep50Odd.loudnessLayoutAssumption).toMatch(/5\.0.*dwChannelMask/i);
+  });
+
+  it('peak-pools multi-frame Full Track spectrogram columns and flags time gaps honestly when pooling caps', () => {
+    const sr = 44100;
+    // Create a 1-window Full Track buffer with 4096 * 4 = 16384 frames mapped across 2 columns (8192 frames/col)
+    // Inject a brief 4096-sample 6 kHz tone burst ONLY in the second half of column 0 (samples 4096..8191)
+    const frames = 16384;
+    const ch = new Float32Array(frames);
+    for (let i = 4096; i < 8192; i++) {
+      ch[i] = 0.7 * Math.sin((2 * Math.PI * 6000 * i) / sr);
+    }
+
+    const repFull = auditPcmWindows(
+      [
+        {
+          label: 'Full Track',
+          startSec: 0,
+          endSec: frames / sr,
+          sampleRate: sr,
+          channels: [ch, ch],
+        },
+      ],
+      { codec: 'FLAC', mode: 'full', durationSec: frames / sr },
+    );
+    expect(repFull.specHasTimeGaps).toBe(false);
+    expect(repFull.isSampled).toBe(false);
+    const row6k = Math.floor((6000 / (sr / 2)) * repFull.specRows);
+    let maxRowDb = -120;
+    for (let c = 0; c < repFull.specCols; c++) {
+      const v = repFull.specData[c * repFull.specRows + row6k];
+      if (v > maxRowDb) maxRowDb = v;
+    }
+    expect(maxRowDb).toBeGreaterThan(-10);
   });
 });

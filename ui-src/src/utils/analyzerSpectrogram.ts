@@ -333,16 +333,18 @@ export function drawSpectrogram(
       const label = colW >= 115 ? `${p.label} · ${ts}` : ts;
       ctx.fillText(label, cx, padTop + plotH + 8);
     }
-  } else {
-    const dur = Math.max(1, durationSec || 60);
+  } else if (Number.isFinite(durationSec) && durationSec > 0) {
     const tickCount = Math.max(4, Math.min(7, Math.floor(plotW / 120) + 1));
     for (let i = 0; i <= tickCount; i++) {
       const frac = i / tickCount;
       const x = padLeft + frac * plotW;
-      const label = formatDuration(frac * dur);
+      const label = formatDuration(frac * durationSec);
       ctx.textAlign = i === 0 ? 'left' : i === tickCount ? 'right' : 'center';
       ctx.fillText(label, x, padTop + plotH + 8);
     }
+  } else {
+    ctx.textAlign = 'center';
+    ctx.fillText('Duration unknown', padLeft + plotW * 0.5, padTop + plotH + 8);
   }
 
   // 6. Sleek vertical dB color scale bar on right gutter (0 to -108 dB)

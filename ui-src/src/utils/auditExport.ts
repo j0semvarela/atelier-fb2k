@@ -1,6 +1,11 @@
 import type { HiResAuditReport } from '@/utils/hiresAudit';
+import { OCTAVE_REF_NORM } from '@/utils/audioDsp';
 import { drawAuditCanvas, type AuditFreqScale, type AuditSpecPalette } from '@/utils/analyzerDraw';
 import { formatSampleRate } from '@/utils/format';
+
+function formatSampledBadge(analyzedSec: number): string {
+  return `Sampled (~${Math.max(1, Math.round(analyzedSec))} s)`;
+}
 
 export interface AuditExportParams {
   report: HiResAuditReport;
@@ -113,8 +118,33 @@ export interface AuditLedgerRow {
 
 /** Builds the deterministic forensic ledger rows rendered in the 1600×900 PNG dossier card. */
 export function buildAuditLedgerRows(report: HiResAuditReport): AuditLedgerRow[] {
-  const rows: AuditLedgerRow[] = [
-    { label: 'Effective Ceiling', value: `${(report.ceilingHz / 1000).toFixed(1)} kHz` },
+  const isSampled = Boolean(report.isSampled);
+  const estPrefix = isSampled ? '~' : '';
+  const estSuffix = isSampled ? ' · Est.' : '';
+  const tpFactor = report.truePeakOversample === 2 ? 2 : 4;
+
+  const rows: AuditLedgerRow[] = [];
+
+  if (report.decodeTruncated) {
+    rows.push({
+      label: 'Incomplete Decode',
+      value: 'Truncated by host',
+      accent: '#ff9c9c',
+    });
+  }
+  if (report.decodeResampled) {
+    rows.push({
+      label: 'Host-Resampled',
+      value: 'Not native PCM',
+      accent: '#e8c27a',
+    });
+  }
+
+  rows.push(
+    {
+      label: 'Effective Ceiling',
+      value: `${estPrefix}${(report.ceilingHz / 1000).toFixed(1)} kHz${estSuffix}`,
+    },
     { label: 'Nyquist Limit', value: `${(report.nyquist / 1000).toFixed(1)} kHz` },
     {
       label: 'Dynamic Range',
@@ -123,11 +153,11 @@ export function buildAuditLedgerRows(report: HiResAuditReport): AuditLedgerRow[]
         : `DR${report.estimatedDr} · ${describeDrShort(report.estimatedDr)}`,
     },
     {
-      label: '4× True Peak',
-      value: `${report.truePeakDb >= 0.005 ? '+' : ''}${report.truePeakDb.toFixed(2)} dBTP`,
+      label: `${tpFactor}× True Peak`,
+      value: `${estPrefix}${report.truePeakDb >= 0.005 ? '+' : ''}${report.truePeakDb.toFixed(2)} dBTP${estSuffix}`,
       accent: report.truePeakDb > 0.05 ? '#ff9c9c' : undefined,
     },
-  ];
+  );
 
   if (report.integratedLufs !== null) {
     const prefix = report.loudnessIsEstimated ? '~' : '';
@@ -142,30 +172,41 @@ export function buildAuditLedgerRows(report: HiResAuditReport): AuditLedgerRow[]
     });
   }
 
+  if (report.loudnessLayoutAssumption) {
+    rows.push({
+      label: 'BS.1770 Layout',
+      value: report.loudnessLayoutAssumption,
+      accent: '#e8c27a',
+    });
+  }
+
   if (report.effectiveBitDepth !== null) {
     rows.push({
-      label: 'Effective Bit Depth',
-      value: `${report.effectiveBitDepth}-bit · ${report.isZeroPaddedBitDepth ? 'Zero-padded' : 'Active'}`,
+      label: 'Bit-Plane Occupancy',
+      value: `${report.effectiveBitDepth}-bit · ${report.isZeroPaddedBitDepth ? 'Zero-padded' : 'Active LSBs'}${estSuffix}`,
       accent: report.isZeroPaddedBitDepth ? '#e8c27a' : undefined,
     });
   }
   if (report.nyquist > 24500) {
     rows.push({
       label: 'Ultrasonic (22–30k)',
-      value: report.ultrasonicDb > -115 ? `${report.ultrasonicDb.toFixed(1)} dB` : 'Noise floor',
+      value:
+        report.ultrasonicDb > -115
+          ? `${estPrefix}${report.ultrasonicDb.toFixed(1)} dB${estSuffix}`
+          : `Noise floor${estSuffix}`,
     });
   }
   if (report.brickwallCutoffHz !== null) {
     rows.push({
       label: 'Brickwall Cutoff',
-      value: `${(report.brickwallCutoffHz / 1000).toFixed(1)} kHz`,
+      value: `~${(report.brickwallCutoffHz / 1000).toFixed(1)} kHz${estSuffix}`,
       accent: '#e8c27a',
     });
   }
   if (report.spuriousToneHz !== null) {
     rows.push({
-      label: 'Hardware Tone',
-      value: `${(report.spuriousToneHz / 1000).toFixed(1)} kHz · Ignored`,
+      label: 'Narrowband Tone',
+      value: `~${(report.spuriousToneHz / 1000).toFixed(1)} kHz · Excluded`,
     });
   }
 
@@ -173,8 +214,8 @@ export function buildAuditLedgerRows(report: HiResAuditReport): AuditLedgerRow[]
 }
 
 /**
- * Composes a self-contained 1600×900 Dark-Cinema Matte PNG forensic report card
- * combining track metadata, authenticity verdict, mastering ledger, tonal signature,
+ * Composes a self-contained 1600×900 Dark-Cinema Matte PNG spectral report card
+ * combining track metadata, spectral profile, mastering ledger, Octave Energy Distribution,
  * and the active Frequency Response or Spectrogram chart, then triggers a PNG download.
  */
 export async function exportAuditReportPng(params: AuditExportParams): Promise<void> {
@@ -225,7 +266,11 @@ export async function exportAuditReportPng(params: AuditExportParams): Promise<v
     ctx.fillText(leftHead, padX, padTop);
 
     ctx.textAlign = 'right';
-    const modeLabel = report.mode === 'full' ? 'Full Track' : `${report.passageCount} Passages`;
+    const sampledLabel = report.isSampled ? formatSampledBadge(report.analyzedSec) : null;
+    const modeLabel =
+      report.mode === 'full' || !report.isSampled
+        ? `Full Track (${report.specHasTimeGaps ? 'Sampled Envelopes' : 'Peak-Pooled'})`
+        : `${report.passageCount} Passages (${sampledLabel})`;
     const vizLabel = vizMode === 'response' ? 'Frequency Response' : 'Spectrogram';
     const scaleLabel = freqScale === 'log' ? 'Log' : 'Linear';
     const rightHead =
@@ -294,27 +339,43 @@ export async function exportAuditReportPng(params: AuditExportParams): Promise<v
     ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
     ctx.fillText(specLine, metaX, artistY + 21);
 
-    // Verdict block
-    let cursorY = bodyTop + coverSize + 34;
+    // Spectral Profile block
+    let cursorY = bodyTop + coverSize + 30;
     ctx.font = '600 12px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
     ctx.fillStyle = verdictAccentColor(report.verdict);
-    ctx.fillText('Master Authenticity', colLeft, cursorY);
+    ctx.fillText(
+      sampledLabel ? `Spectral Profile · ${sampledLabel}` : 'Spectral Profile',
+      colLeft,
+      cursorY,
+    );
 
     cursorY += 20;
-    ctx.font = '700 30px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+    ctx.font = '700 24px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
     ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
-    ctx.fillText(report.verdictTitle, colLeft, cursorY);
+    const titleProfileLines = wrapTextLines(ctx, report.verdictTitle, colW, 2);
+    titleProfileLines.forEach((line, idx) => {
+      ctx.fillText(line, colLeft, cursorY + idx * 29);
+    });
 
-    cursorY += 40;
-    ctx.font = '400 13.5px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.54)';
+    cursorY += titleProfileLines.length * 29 + 8;
+    ctx.font = '400 13px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.56)';
     const detailLines = wrapTextLines(ctx, report.verdictDetail, colW, 3);
     detailLines.forEach((line, idx) => {
-      ctx.fillText(line, colLeft, cursorY + idx * 20);
+      ctx.fillText(line, colLeft, cursorY + idx * 19);
     });
-    cursorY += detailLines.length * 20 + 26;
+    cursorY += detailLines.length * 19 + 6;
 
-    // Precision Spec Ledger (dynamically spaced so even 9 rows never collide with Tonal Balance)
+    ctx.font = '400 11px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
+    ctx.fillText(
+      'Observes decoded frequency energy only; does not prove prior mastering chain.',
+      colLeft,
+      cursorY,
+    );
+    cursorY += 22;
+
+    // Precision Spec Ledger (dynamically spaced so rows never collide with Octave Distribution)
     const rows = buildAuditLedgerRows(report);
 
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
@@ -325,17 +386,17 @@ export async function exportAuditReportPng(params: AuditExportParams): Promise<v
 
     const maxLedgerBottom = height - 158;
     const availLedgerH = Math.max(180, maxLedgerBottom - cursorY);
-    const rowH = Math.max(28, Math.min(38, Math.floor(availLedgerH / Math.max(1, rows.length))));
+    const rowH = Math.max(24, Math.min(36, Math.floor(availLedgerH / Math.max(1, rows.length))));
     for (const row of rows) {
       const midY = cursorY + rowH * 0.5;
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'left';
-      ctx.font = '500 13px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+      ctx.font = '500 12.5px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
       ctx.fillStyle = 'rgba(255, 255, 255, 0.48)';
       ctx.fillText(row.label, colLeft, midY);
 
       ctx.textAlign = 'right';
-      ctx.font = '600 13.5px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+      ctx.font = '600 13px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
       ctx.fillStyle = row.accent ?? 'rgba(255, 255, 255, 0.92)';
       ctx.fillText(row.value, colLeft + colW, midY);
 
@@ -347,18 +408,39 @@ export async function exportAuditReportPng(params: AuditExportParams): Promise<v
       ctx.stroke();
     }
 
-    // Pink-calibrated 5-band Tonal Balance mini bars near bottom of left rail
-    const tonalTop = Math.max(cursorY + 26, height - 140);
+    // Descriptive 5-band Octave Energy Distribution (0 dB/oct = Pink Slope) with explicit 0 dB line
+    const tonalTop = Math.max(cursorY + 24, height - 140);
     if (tonalTop + 76 <= height - 36 && report.tonalBands.length > 0) {
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.font = '600 12px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.44)';
-      ctx.fillText('Tonal Balance (vs. Studio Ref)', colLeft, tonalTop);
+      ctx.font = '600 11.5px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.46)';
+      const octHeader = sampledLabel
+        ? `Octave Distribution (0 dB/oct = Pink Slope) · ${sampledLabel}`
+        : 'Octave Distribution (0 dB/oct = Pink Slope)';
+      ctx.fillText(octHeader, colLeft, tonalTop);
 
       const barAreaTop = tonalTop + 26;
       const barMaxH = 44;
       const slotW = colW / report.tonalBands.length;
+
+      // Explicit 0 dB Midband / Pink-Slope horizontal reference line
+      const zeroLineY = Math.round(barAreaTop + barMaxH * (1 - OCTAVE_REF_NORM)) + 0.5;
+      ctx.save();
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(colLeft, zeroLineY);
+      ctx.lineTo(colLeft + colW, zeroLineY);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'bottom';
+      ctx.font = '500 9.5px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
+      ctx.fillText('0 dB', colLeft + colW, zeroLineY - 2);
 
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
       ctx.beginPath();

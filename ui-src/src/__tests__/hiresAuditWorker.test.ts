@@ -101,7 +101,11 @@ describe('hiresAudit.worker — direct worker protocol, Transferable buffers & e
     });
     expect(scope.postMessage).toHaveBeenLastCalledWith({ type: 'ack', seq: 10 });
 
-    const win = makeSineWindow(96000, 0.25, 1000);
+    const win: PcmAuditWindow = {
+      ...makeSineWindow(192000, 0.25, 1000),
+      truncated: true,
+      resampled: true,
+    };
     dispatch({
       type: 'addWindow',
       seq: 11,
@@ -124,7 +128,11 @@ describe('hiresAudit.worker — direct worker protocol, Transferable buffers & e
       throw new Error('Expected result message from worker');
     }
 
-    expect(response.report.sampleRate).toBe(96000);
+    expect(response.report.sampleRate).toBe(192000);
+    expect(response.report.truePeakOversample).toBe(2);
+    expect(response.report.decodeTruncated).toBe(true);
+    expect(response.report.decodeResampled).toBe(true);
+    expect(response.report.isSampled).toBe(true);
     expect(response.report.specCols).toBe(12);
     expect(response.report.truePeakDb).toBeCloseTo(-6.02, 1);
     expect(transfers).toEqual([
