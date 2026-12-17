@@ -18,9 +18,11 @@ import type { HostOutputEntry, PlaybackOrder, PlaybackSnapshot } from '@/types/m
 import type {
   AudioEngineSnapshot,
   HostRuntimeCapabilities,
+  HostVersionInfo,
   RgProcessingMode,
   RgSourceMode,
 } from '@/services/audioEngine';
+import { classifyOutputBackend } from '@/services/signalPath';
 import { ToggleSwitch } from '@/components/FloatingControls';
 
 export interface SavedBypassState {
@@ -57,14 +59,60 @@ function formatPreamp(db: number): string {
   return `${sign}${rounded.toFixed(1)} dB`;
 }
 
+const NON_WASAPI_NAMED_OUTPUT_RE = /\b(?:directsound|ds|upnp|null(?:\s+output)?|waveout)\b/i;
+
 function getOutputEntryCapabilityLabels(entry: HostOutputEntry): string[] {
   const labels: string[] = [];
   if (entry.isLowLatency) labels.push('Low Latency');
   if (entry.isHighLatency) labels.push('High Latency');
   if (entry.supportsMultipleStreams) labels.push('Multi-Stream');
-  if (entry.needsBitdepthConfig) labels.push('Bit-Depth Control');
-  if (entry.needsDitherConfig) labels.push('Dither Control');
+  if (entry.needsBitdepthConfig) labels.push('Bit-Depth');
+  if (entry.needsDitherConfig) labels.push('Dither');
   return labels;
+}
+
+function formatHostRuntimeValue(versionInfo: HostVersionInfo): string {
+  const parts: string[] = [];
+  const label = versionInfo.foobar2000?.trim() || versionInfo.version?.trim() || '';
+  if (label) parts.push(label);
+  if (typeof versionInfo.is64bit === 'boolean') {
+    parts.push(versionInfo.is64bit ? '64-bit' : '32-bit');
+  }
+  if (typeof versionInfo.isPortable === 'boolean') {
+    parts.push(versionInfo.isPortable ? 'Portable' : 'Standard');
+  }
+  return parts.join(' · ');
+}
+
+function formatResolvedOutputEntryName(entry: HostOutputEntry): string {
+  const kind = classifyOutputBackend(entry.name, undefined, entry);
+  switch (kind) {
+    case 'asio':
+      return 'ASIO';
+    case 'ks':
+      return 'Kernel Streaming';
+    case 'wasapi-exclusive':
+      return 'WASAPI Exclusive';
+    default: {
+      const raw = entry.name.trim();
+      if (raw && NON_WASAPI_NAMED_OUTPUT_RE.test(raw)) {
+        return raw;
+      }
+      if (
+        (entry.supportsMultipleStreams && !entry.needsBitdepthConfig) ||
+        /^default$/i.test(raw) ||
+        /^wasapi(?:\s*\(\s*shared\s*\))?$/i.test(raw)
+      ) {
+        return 'WASAPI Shared';
+      }
+      return raw || 'Standard Output';
+    }
+  }
+}
+
+function formatComponentDllId(filename: string | undefined): string {
+  if (!filename) return '';
+  return filename.trim().replace(/\.dll$/i, '');
 }
 
 interface AudioEngineTabProps {
@@ -161,6 +209,17 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
 
     const outputCapabilityLabels = useMemo(
       () => (activeOutputEntry ? getOutputEntryCapabilityLabels(activeOutputEntry) : []),
+      [activeOutputEntry],
+    );
+
+    const hostRuntimeValue = useMemo(
+      () =>
+        hostCapabilities?.versionInfo ? formatHostRuntimeValue(hostCapabilities.versionInfo) : '',
+      [hostCapabilities?.versionInfo],
+    );
+
+    const activeOutputLabel = useMemo(
+      () => (activeOutputEntry ? formatResolvedOutputEntryName(activeOutputEntry) : ''),
       [activeOutputEntry],
     );
 
@@ -703,54 +762,45 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
           </section>
         )}
 
-        {/* Host Runtime & Capabilities */}
+        {/* Host Runtime & Capabilities (Pure Atelier Typographic Key-Value Ledger) */}
         {hasRuntimeData && hostCapabilities && (
           <section className="engine-section engine-runtime-section">
             <div className="engine-section-head">
               <span className="engine-section-title">Host Runtime &amp; Capabilities</span>
-              {!hostCapabilities.failedDomains.includes('input-formats') && (
-                <span className="engine-section-status">
-                  {hostCapabilities.inputFormats.length} input formats
-                </span>
-              )}
             </div>
 
-            {hostCapabilities.versionInfo ? (
-              <div className="engine-runtime-row">
-                <span className="engine-runtime-primary">
-                  {hostCapabilities.versionInfo.foobar2000 ||
-                    hostCapabilities.versionInfo.version ||
-                    'foobar2000'}
-                </span>
-                <div className="engine-runtime-tags">
-                  <span className="engine-runtime-tag">
-                    {hostCapabilities.versionInfo.is64bit ? '64-bit' : '32-bit'}
-                  </span>
-                  <span className="engine-runtime-tag">
-                    {hostCapabilities.versionInfo.isPortable ? 'Portable' : 'Standard'}
-                  </span>
-                </div>
+            <dl className="engine-runtime-ledger">
+              <div className="engine-runtime-ledger-row">
+                <dt>Host</dt>
+                <dd className={hostRuntimeValue ? undefined : 'is-muted'}>
+                  {hostRuntimeValue || 'Unavailable'}
+                </dd>
               </div>
-            ) : (
-              <div className="engine-empty-note">Host version unavailable</div>
-            )}
 
-            {activeOutputEntry && (
-              <div className="engine-runtime-output">
-                <div className="engine-sub-label">Active Output · {activeOutputEntry.name}</div>
-                {outputCapabilityLabels.length > 0 ? (
-                  <div className="engine-runtime-tags">
-                    {outputCapabilityLabels.map((cap) => (
-                      <span key={cap} className="engine-runtime-tag">
-                        {cap}
-                      </span>
-                    ))}
+              {activeOutputEntry && (
+                <>
+                  <div className="engine-runtime-ledger-row">
+                    <dt>Active Output</dt>
+                    <dd>{activeOutputLabel}</dd>
                   </div>
-                ) : (
-                  <div className="engine-empty-note">Standard output module</div>
-                )}
-              </div>
-            )}
+                  <div className="engine-runtime-ledger-row">
+                    <dt>Capabilities</dt>
+                    <dd className={outputCapabilityLabels.length > 0 ? undefined : 'is-muted'}>
+                      {outputCapabilityLabels.length > 0
+                        ? outputCapabilityLabels.join(' · ')
+                        : 'Standard'}
+                    </dd>
+                  </div>
+                </>
+              )}
+
+              {!hostCapabilities.failedDomains.includes('input-formats') && (
+                <div className="engine-runtime-ledger-row">
+                  <dt>Input Formats</dt>
+                  <dd>{hostCapabilities.inputFormats.length} supported</dd>
+                </div>
+              )}
+            </dl>
 
             {hostCapabilities.components.length > 0 && (
               <div className="engine-runtime-components">
@@ -769,22 +819,29 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
                 </button>
                 {showComponents && (
                   <div className="engine-runtime-comp-list">
-                    {hostCapabilities.components.map((c) => (
-                      <div
-                        key={`${c.filename || c.name}-${c.version}`}
-                        className="engine-runtime-comp-row"
-                        title={c.about || c.filename || undefined}
-                      >
-                        <div className="engine-runtime-comp-head">
-                          <span className="engine-runtime-comp-name">{c.name || c.filename}</span>
+                    {hostCapabilities.components.map((c) => {
+                      const displayName = c.name?.trim() || c.filename?.trim() || 'Component';
+                      const dllId = formatComponentDllId(c.filename);
+                      const showDllId = Boolean(
+                        dllId && dllId.toLowerCase() !== displayName.toLowerCase(),
+                      );
+                      const rowTitle = c.about?.trim() || c.filename?.trim() || undefined;
+                      return (
+                        <div
+                          key={`${c.filename || c.name}-${c.version}`}
+                          className="engine-runtime-comp-row"
+                          title={rowTitle}
+                        >
+                          <div className="engine-runtime-comp-main">
+                            <span className="engine-runtime-comp-name">{displayName}</span>
+                            {showDllId && <span className="engine-runtime-comp-file">{dllId}</span>}
+                          </div>
                           {c.version && (
                             <span className="engine-runtime-comp-ver">{c.version}</span>
                           )}
                         </div>
-                        {c.filename && <div className="engine-runtime-comp-file">{c.filename}</div>}
-                        {c.about && <div className="engine-runtime-comp-about">{c.about}</div>}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

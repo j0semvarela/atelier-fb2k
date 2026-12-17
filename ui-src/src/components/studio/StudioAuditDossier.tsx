@@ -374,30 +374,42 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
                 )}
               </div>
               <div className="dossier-tonal-bars">
-                <div
-                  className="dossier-tonal-zero-line"
-                  style={{ bottom: `${Math.round(OCTAVE_REF_NORM * 100)}%` }}
-                  aria-hidden="true"
-                >
-                  <span>0 dB</span>
-                </div>
-                {auditReport.tonalBands.map((b) => (
+                <div className="dossier-tonal-stage">
                   <div
-                    key={b.label}
-                    className={`dossier-tonal-col ${hoveredBand?.label === b.label ? 'is-hovered' : ''}`}
-                    title={`${b.label} (${b.range}): ${formatSignedDb(b.tiltDb, 1)} vs. Midband (${b.db.toFixed(1)} dBFS)`}
-                    onMouseEnter={() => setHoveredBand(b)}
-                    onMouseLeave={() => setHoveredBand(null)}
+                    className="dossier-tonal-zero-line"
+                    style={{ top: `${Math.round((1 - OCTAVE_REF_NORM) * 100)}%` }}
+                    aria-hidden="true"
                   >
-                    <div className="dossier-tonal-track">
+                    <span>0 dB</span>
+                  </div>
+                  {auditReport.tonalBands.map((b) => (
+                    <div
+                      key={b.label}
+                      className={`dossier-tonal-track ${hoveredBand?.label === b.label ? 'is-hovered' : ''}`}
+                      title={`${b.label} (${b.range}): ${formatSignedDb(b.tiltDb, 1)} vs. Midband (${b.db.toFixed(1)} dBFS)`}
+                      onMouseEnter={() => setHoveredBand(b)}
+                      onMouseLeave={() => setHoveredBand(null)}
+                    >
                       <div
                         className="dossier-tonal-fill"
                         style={{ height: `${Math.round(b.norm * 100)}%` }}
                       />
                     </div>
-                    <span>{b.label}</span>
-                  </div>
-                ))}
+                  ))}
+                </div>
+                <div className="dossier-tonal-labels">
+                  {auditReport.tonalBands.map((b) => (
+                    <span
+                      key={b.label}
+                      className={`dossier-tonal-label ${hoveredBand?.label === b.label ? 'is-hovered' : ''}`}
+                      title={`${b.label} (${b.range}): ${formatSignedDb(b.tiltDb, 1)} vs. Midband (${b.db.toFixed(1)} dBFS)`}
+                      onMouseEnter={() => setHoveredBand(b)}
+                      onMouseLeave={() => setHoveredBand(null)}
+                    >
+                      {b.label}
+                    </span>
+                  ))}
+                </div>
               </div>
             </div>
 

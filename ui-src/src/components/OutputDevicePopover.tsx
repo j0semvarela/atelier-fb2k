@@ -16,7 +16,11 @@ import { useDismissable } from '@/hooks/useDismissable';
 import { logDiag } from '@/services/diagLog';
 import { fetchHostRuntimeCapabilities } from '@/services/audioEngine';
 import { openPreferences } from '@/services/fbActions';
-import { classifyOutputBackend, isExclusiveBackend } from '@/services/signalPath';
+import {
+  classifyOutputBackend,
+  findMatchingOutputEntry,
+  isExclusiveBackend,
+} from '@/services/signalPath';
 import {
   formatOutputTelemetry,
   groupOutputDevices,
@@ -84,9 +88,21 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
       else setInternalOpen(next);
     };
 
+    const activeOutputId = outputState.devices.find((d) => d.isCurrent)?.outputId ?? '';
+    const activeOutputEntry = useMemo(
+      () =>
+        findMatchingOutputEntry(
+          activeOutputId,
+          outputState.currentOutputModule,
+          outputLookup?.outputEntries,
+        ),
+      [activeOutputId, outputState.currentOutputModule, outputLookup?.outputEntries],
+    );
+
     const activeBackend = classifyOutputBackend(
       outputState.currentOutputModule,
       outputState.currentDeviceName || outputState.currentOutputName,
+      activeOutputEntry,
     );
     const isExclusiveOut = isExclusiveBackend(activeBackend);
 
@@ -95,7 +111,10 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
       [outputState.devices, outputLookup],
     );
 
-    const telemetry = useMemo(() => formatOutputTelemetry(outputState), [outputState]);
+    const telemetry = useMemo(
+      () => formatOutputTelemetry(outputState, activeOutputEntry),
+      [outputState, activeOutputEntry],
+    );
 
     const loadOutputLookup = useCallback(async (forceRefresh = false) => {
       try {

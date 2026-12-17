@@ -3,7 +3,7 @@ import { Activity } from 'lucide-react';
 import type { PlaybackSnapshot } from '@/types/models';
 import type { OutputDeviceState } from '@/hooks/usePlayback';
 import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
-import { subscribeAudioConsoleEvents } from '@/services/audioEngine';
+import { fetchHostRuntimeCapabilities, subscribeAudioConsoleEvents } from '@/services/audioEngine';
 import { isHostAvailable } from '@/services/fbActions';
 import {
   buildSignalPathReport,
@@ -65,16 +65,22 @@ export const SignalPathPopover: React.FC<SignalPathPopoverProps> = React.memo(
         setVerifiedHostData(null);
       }
       try {
-        const snap = await fetchAudioConsoleSnapshot(
-          trackRef.current,
-          outputStateRef.current,
-          false,
-        );
+        const [snap, caps] = await Promise.all([
+          fetchAudioConsoleSnapshot(trackRef.current, outputStateRef.current, false),
+          fetchHostRuntimeCapabilities(false),
+        ]);
         if (!mountedRef.current || seq !== seqRef.current) return;
         const failed = snap.failedDomains;
         const verified =
           !failed.includes('dsp') && !failed.includes('replaygain') && !failed.includes('output');
-        setVerifiedHostData(verified ? snap.hostData : null);
+        setVerifiedHostData(
+          verified
+            ? {
+                ...snap.hostData,
+                outputEntries: caps.available ? caps.outputEntries : [],
+              }
+            : null,
+        );
       } catch {
         if (mountedRef.current && seq === seqRef.current) {
           setVerifiedHostData(null);

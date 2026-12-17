@@ -122,6 +122,43 @@ describe('classifyOutputBackend', () => {
     expect(classifyOutputBackend(undefined, 'Exclusive Audio DAC')).toBe('shared');
     expect(classifyOutputBackend(undefined, 'KS Studio Monitor')).toBe('shared');
   });
+
+  it('classifies generic "Default" entries deterministically via OutputEntry capability flags while excluding DS, UPnP, and Null', () => {
+    expect(
+      classifyOutputBackend('Default', 'Speakers (Realtek(R) Audio)', {
+        supportsMultipleStreams: false,
+        needsBitdepthConfig: true,
+        needsDitherConfig: false,
+      }),
+    ).toBe('wasapi-exclusive');
+
+    expect(
+      classifyOutputBackend('Default', 'Speakers (Realtek(R) Audio)', {
+        supportsMultipleStreams: false,
+        needsBitdepthConfig: false,
+        needsDitherConfig: true,
+      }),
+    ).toBe('wasapi-exclusive');
+
+    expect(
+      classifyOutputBackend('Default', 'Speakers (Realtek(R) Audio)', {
+        supportsMultipleStreams: true,
+        needsBitdepthConfig: false,
+        needsDitherConfig: false,
+      }),
+    ).toBe('shared');
+
+    // Non-WASAPI modules (DirectSound/DS, UPnP, Null) must NEVER become wasapi-exclusive via capability flags
+    const exclLikeFlags = {
+      supportsMultipleStreams: false,
+      needsBitdepthConfig: true,
+      needsDitherConfig: true,
+    };
+    expect(classifyOutputBackend('DirectSound', 'Speakers', exclLikeFlags)).toBe('shared');
+    expect(classifyOutputBackend('DS', 'Speakers', exclLikeFlags)).toBe('shared');
+    expect(classifyOutputBackend('UPnP', 'Living Room Renderer', exclLikeFlags)).toBe('shared');
+    expect(classifyOutputBackend('Null Output', 'Null Output', exclLikeFlags)).toBe('shared');
+  });
 });
 
 describe('inspectSignalPath', () => {
@@ -296,6 +333,81 @@ describe('inspectSignalPath', () => {
       },
     );
     expect(repByName.stages.find((s) => s.id === 'dither')?.subtitle).toContain(
+      'Format managed by output module',
+    );
+  });
+
+  it('produces Bit-Perfect verdict for generic "Default" WASAPI Exclusive entry via capability flags and OS Mixer Active for generic "Default" WASAPI Shared entry', () => {
+    const sharedDefaultEntry: HostOutputEntry = {
+      guid: '{default-shared-guid}',
+      name: 'Default',
+      needsBitdepthConfig: false,
+      needsDitherConfig: false,
+      supportsMultipleStreams: true,
+      isHighLatency: false,
+      isLowLatency: true,
+    };
+    const exclusiveDefaultEntry: HostOutputEntry = {
+      guid: '{default-excl-guid}',
+      name: 'Default',
+      needsBitdepthConfig: true,
+      needsDitherConfig: true,
+      supportsMultipleStreams: false,
+      isHighLatency: false,
+      isLowLatency: true,
+    };
+
+    const exclusiveReport = buildSignalPathReport(
+      makePlayback(),
+      makeOutput({
+        currentOutputModule: 'Default',
+        currentDeviceName: 'Speakers (Realtek(R) Audio)',
+        currentOutputName: 'Speakers (Realtek(R) Audio)',
+        bitDepth: 24,
+        useDither: false,
+        useFades: false,
+      }),
+      {
+        ...EMPTY_SIGNAL_HOST_DATA,
+        outputId: '{default-excl-guid}',
+        outputModuleName: 'Default',
+        outputDeviceName: 'Speakers (Realtek(R) Audio)',
+        outputBitDepth: 24,
+        outputEntries: [sharedDefaultEntry, exclusiveDefaultEntry],
+      },
+    );
+    expect(exclusiveReport.verdict).toBe('bit-perfect');
+    expect(exclusiveReport.verdictTitle).toBe('Bit-Perfect');
+    expect(exclusiveReport.stages.find((s) => s.id === 'transport')?.label).toBe(
+      'WASAPI Exclusive',
+    );
+    expect(exclusiveReport.stages.find((s) => s.id === 'transport')?.subtitle).toContain(
+      'OS mixer bypassed',
+    );
+    expect(exclusiveReport.stages.find((s) => s.id === 'output')?.badge).toBe('Direct');
+
+    const sharedReport = buildSignalPathReport(
+      makePlayback(),
+      makeOutput({
+        currentOutputModule: 'Default',
+        currentDeviceName: 'Speakers (Realtek(R) Audio)',
+        currentOutputName: 'Speakers (Realtek(R) Audio)',
+        bitDepth: 16,
+      }),
+      {
+        ...EMPTY_SIGNAL_HOST_DATA,
+        outputId: '{default-shared-guid}',
+        outputModuleName: 'Default',
+        outputDeviceName: 'Speakers (Realtek(R) Audio)',
+        outputBitDepth: 16,
+        outputEntries: [sharedDefaultEntry, exclusiveDefaultEntry],
+      },
+    );
+    expect(sharedReport.verdict).toBe('os-mixer');
+    expect(sharedReport.stages.find((s) => s.id === 'transport')?.label).toBe(
+      'Windows Shared Mixer',
+    );
+    expect(sharedReport.stages.find((s) => s.id === 'dither')?.subtitle).toContain(
       'Format managed by output module',
     );
   });

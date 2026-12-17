@@ -37,7 +37,15 @@ export type StageIconKind =
 export type StageTarget = 'engine' | 'output';
 export type OutputBackendKind = 'asio' | 'ks' | 'wasapi-exclusive' | 'shared';
 
+export interface OutputEntryCapabilityFlags {
+  needsBitdepthConfig: boolean;
+  needsDitherConfig: boolean;
+  supportsMultipleStreams: boolean;
+}
+
 const RESAMPLER_DSP_RE = /resampl|sox|ssrc|pggb|r8brain/i;
+const NON_WASAPI_SHARED_MODULE_RE = /\b(?:directsound|ds|upnp|null(?:\s+output)?|waveout)\b/i;
+const NON_WASAPI_SHARED_DEVICE_RE = /^(?:ds|directsound|upnp)\s*[:-]|\bnull\s+output\b/i;
 const EXPLICIT_SHARED_MODULE_RE =
   /^(?:default|primary\s+sound(?:\s+driver)?|directsound|ds|wasapi(?:\s*\(\s*shared\s*\))?|waveout)\b|\bshared\b/i;
 const DEVICE_ASIO_TAG_RE = /^asio\s*[:-]|\[\s*asio\s*\]\s*$/i;
@@ -46,22 +54,55 @@ const DEVICE_EXCL_TAG_RE =
   /^(?:wasapi\s*\([^)]*exclusive[^)]*\)|exclusive)\s*[:-]|(?:\[\s*exclusive\s*\]|\(\s*exclusive\s*\))\s*$/i;
 
 /**
- * Inspects the foobar2000 output module (`outputName`) with priority, falling back to
- * structural foobar2000 driver prefix/suffix tags in `deviceName` (e.g. `ASIO :`, `KS :`,
- * `[exclusive]`). Hardware brand names containing words like "KS" or "Exclusive" on a
- * Windows Shared output are never misclassified as Bit-Perfect exclusive transports.
+ * Classifies the foobar2000 output backend deterministically.
+ *
+ * Priority:
+ * 1. Explicit non-WASAPI exclusive drivers (`ASIO`, `KS` / `Kernel Streaming`).
+ * 2. Explicit non-WASAPI non-exclusive modules (`DS` / `DirectSound`, `UPnP`, `Null`, `WaveOut`).
+ * 3. Host `OutputEntry` capability flags when available (foobar2000 v2.x exposes both native
+ *    WASAPI Shared and WASAPI Exclusive modules with `name: "Default"`):
+ *    - `!supportsMultipleStreams && (needsBitdepthConfig || needsDitherConfig)` -> `wasapi-exclusive`
+ *    - `supportsMultipleStreams && !needsBitdepthConfig` -> `shared`
+ * 4. Structural module/device text fallback when capability flags are absent (`null`/`undefined`).
  */
 export function classifyOutputBackend(
   outputName?: string | null,
   deviceName?: string | null,
+  entryCapabilities?: OutputEntryCapabilityFlags | null,
 ): OutputBackendKind {
   const mod = (outputName || '').trim();
   const dev = (deviceName || '').trim();
-  if (!mod && !dev) return 'shared';
+  if (!mod && !dev && !entryCapabilities) return 'shared';
 
   if (mod) {
     if (/\basio\b/i.test(mod)) return 'asio';
     if (/kernel\s*streaming|\bks\b/i.test(mod)) return 'ks';
+  }
+  if (!mod && dev) {
+    if (DEVICE_ASIO_TAG_RE.test(dev)) return 'asio';
+    if (DEVICE_KS_TAG_RE.test(dev)) return 'ks';
+  }
+
+  if (
+    (mod && NON_WASAPI_SHARED_MODULE_RE.test(mod)) ||
+    (dev && NON_WASAPI_SHARED_DEVICE_RE.test(dev))
+  ) {
+    return 'shared';
+  }
+
+  if (entryCapabilities) {
+    if (
+      !entryCapabilities.supportsMultipleStreams &&
+      (entryCapabilities.needsBitdepthConfig || entryCapabilities.needsDitherConfig)
+    ) {
+      return 'wasapi-exclusive';
+    }
+    if (entryCapabilities.supportsMultipleStreams && !entryCapabilities.needsBitdepthConfig) {
+      return 'shared';
+    }
+  }
+
+  if (mod) {
     if (/exclusive/i.test(mod)) return 'wasapi-exclusive';
     if (EXPLICIT_SHARED_MODULE_RE.test(mod)) return 'shared';
   }
@@ -97,8 +138,8 @@ export function findMatchingOutputEntry(
   }
   const normName = (outputModuleName || '').trim().toLowerCase();
   if (normName) {
-    const byName = outputEntries.find((e) => e.name.trim().toLowerCase() === normName);
-    if (byName) return byName;
+    const byNameMatches = outputEntries.filter((e) => e.name.trim().toLowerCase() === normName);
+    if (byNameMatches.length === 1) return byNameMatches[0];
   }
   return null;
 }
@@ -111,6 +152,7 @@ export function deriveQuickSignalVerdict(
   playback: PlaybackSnapshot,
   outputState: OutputDeviceState,
   volumeState?: VolumeSnapshot,
+  activeOutputEntry?: OutputEntryCapabilityFlags | null,
 ): SignalVerdictKind {
   const track = playback.track;
   if (!track) return 'idle';
@@ -123,6 +165,7 @@ export function deriveQuickSignalVerdict(
   const backend = classifyOutputBackend(
     outputState.currentOutputModule,
     outputState.currentDeviceName || outputState.currentOutputName,
+    activeOutputEntry,
   );
   if (!isExclusiveBackend(backend)) return 'os-mixer';
 
@@ -488,7 +531,7 @@ export function buildSignalPathReport(
   const reasonsEnhanced: string[] = [];
   const reasonsWarn: string[] = [];
 
-  const backendKind = classifyOutputBackend(outputModuleName, outputDeviceName);
+  const backendKind = classifyOutputBackend(outputModuleName, outputDeviceName, matchedOutputEntry);
   const isExclusive = isExclusiveBackend(backendKind);
   const vol = volumeState ?? playback;
   const isUnityVol = isUnityVolume(vol);

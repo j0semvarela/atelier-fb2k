@@ -608,7 +608,14 @@
 }
 
 .dossier-tonal-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dossier-tonal-stage {
   position: relative;
+  height: 44px;
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px;
@@ -619,37 +626,31 @@
   position: absolute;
   left: 0;
   right: 0;
-  margin-bottom: 18px;
-  border-top: 1px dashed rgba(255, 255, 255, 0.18);
+  height: 0;
+  border-top: 1px dashed rgba(255, 255, 255, 0.2);
   pointer-events: none;
-  display: flex;
-  justify-content: flex-end;
+  z-index: 1;
 }
 
 .dossier-tonal-zero-line span {
-  position: relative;
-  top: -11px;
+  position: absolute;
+  right: 0;
+  bottom: 2px;
   font-size: 9px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.34);
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.36);
   font-variant-numeric: tabular-nums;
-}
-
-.dossier-tonal-col {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  cursor: default;
 }
 
 .dossier-tonal-track {
   width: 100%;
-  height: 44px;
+  height: 100%;
   display: flex;
   align-items: flex-end;
   justify-content: center;
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  cursor: default;
 }
 
 .dossier-tonal-fill {
@@ -661,18 +662,26 @@
     background 0.16s ease;
 }
 
-.dossier-tonal-col.is-hovered .dossier-tonal-fill {
+.dossier-tonal-track.is-hovered .dossier-tonal-fill {
   background: linear-gradient(180deg, #ffffff 0%, rgba(246, 224, 174, 0.52) 100%);
 }
 
-.dossier-tonal-col span {
+.dossier-tonal-labels {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.dossier-tonal-label {
+  text-align: center;
   font-size: 10px;
   font-weight: 500;
   color: rgba(255, 255, 255, 0.44);
+  cursor: default;
   transition: color 0.14s ease;
 }
 
-.dossier-tonal-col.is-hovered span {
+.dossier-tonal-label.is-hovered {
   color: rgba(255, 255, 255, 0.88);
 }
 

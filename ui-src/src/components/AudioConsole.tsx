@@ -723,7 +723,7 @@ export const AudioConsole: React.FC<AudioConsoleProps> = React.memo(
     const isUnityQuick = isUnityVolume(volumeState);
     const quickTone: SignalVerdictKind = report
       ? report.verdict
-      : deriveQuickSignalVerdict(playback, outputState, volumeState);
+      : deriveQuickSignalVerdict(playback, outputState, volumeState, activeOutputEntry);
 
     const rgStage = report?.stages.find((s) => s.id === 'replaygain');
     const rgAlteringSignal = rgStage ? rgStage.tone === 'enhanced' : engine.rgSourceMode !== 'none';

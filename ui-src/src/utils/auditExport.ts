@@ -213,6 +213,11 @@ export function buildAuditLedgerRows(report: HiResAuditReport): AuditLedgerRow[]
   return rows;
 }
 
+/** Computes the exact pixel-aligned 0 dB reference Y coordinate at the 50% mark of the Octave Distribution bar track. */
+export function computeOctaveZeroLineY(barAreaTop: number, barMaxH: number): number {
+  return barAreaTop + Math.round(barMaxH * (1 - OCTAVE_REF_NORM)) + 0.5;
+}
+
 /**
  * Composes a self-contained 1600×900 Dark-Cinema Matte PNG spectral report card
  * combining track metadata, spectral profile, mastering ledger, Octave Energy Distribution,
@@ -424,8 +429,8 @@ export async function exportAuditReportPng(params: AuditExportParams): Promise<v
       const barMaxH = 44;
       const slotW = colW / report.tonalBands.length;
 
-      // Explicit 0 dB Midband / Pink-Slope horizontal reference line
-      const zeroLineY = Math.round(barAreaTop + barMaxH * (1 - OCTAVE_REF_NORM)) + 0.5;
+      // Explicit 0 dB Midband / Pink-Slope horizontal reference line (exact 50% of bar track)
+      const zeroLineY = computeOctaveZeroLineY(barAreaTop, barMaxH);
       ctx.save();
       ctx.setLineDash([3, 3]);
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
@@ -442,10 +447,11 @@ export async function exportAuditReportPng(params: AuditExportParams): Promise<v
       ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
       ctx.fillText('0 dB', colLeft + colW, zeroLineY - 2);
 
+      const baselineY = barAreaTop + barMaxH + 0.5;
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.1)';
       ctx.beginPath();
-      ctx.moveTo(colLeft, barAreaTop + barMaxH);
-      ctx.lineTo(colLeft + colW, barAreaTop + barMaxH);
+      ctx.moveTo(colLeft, baselineY);
+      ctx.lineTo(colLeft + colW, baselineY);
       ctx.stroke();
 
       report.tonalBands.forEach((b, idx) => {

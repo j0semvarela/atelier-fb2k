@@ -119,7 +119,8 @@ describe('outputDevices utils', () => {
     ];
 
     const groups = groupOutputDevices(configDevices, { outputDevices, outputEntries });
-    expect(groups.map((g) => g.id)).toEqual(['direct', 'shared']);
+    expect(groups.map((g) => g.id)).toEqual(['wasapi-exclusive', 'shared']);
+    expect(groups[0].label).toBe('WASAPI Exclusive');
 
     const dac = groups[0].items[0];
     expect(dac.moduleName).toBe('WASAPI (exclusive)');
@@ -154,7 +155,88 @@ describe('outputDevices utils', () => {
     expect(unmatched.entryCapabilities).toBeNull();
   });
 
-  it('groups devices into Direct, System Shared, and Virtual in priority order', () => {
+  it('distinguishes identical generic "Default" WASAPI Exclusive and WASAPI Shared entries via OutputEntry capability flags', () => {
+    const outputEntries: HostOutputEntry[] = [
+      {
+        guid: '{native-wasapi-shared}',
+        name: 'Default',
+        needsBitdepthConfig: false,
+        needsDitherConfig: false,
+        supportsMultipleStreams: true,
+        isHighLatency: false,
+        isLowLatency: true,
+      },
+      {
+        guid: '{native-wasapi-excl}',
+        name: 'Default',
+        needsBitdepthConfig: true,
+        needsDitherConfig: true,
+        supportsMultipleStreams: false,
+        isHighLatency: false,
+        isLowLatency: true,
+      },
+      {
+        guid: '{ds-guid}',
+        name: 'DS',
+        needsBitdepthConfig: true,
+        needsDitherConfig: true,
+        supportsMultipleStreams: false,
+        isHighLatency: true,
+        isLowLatency: false,
+      },
+    ];
+    const outputDevices: HostOutputDevice[] = [
+      {
+        guid: '{spk-guid}',
+        name: 'Speakers (Realtek(R) Audio)',
+        entry: 'Default',
+        entryGuid: '{native-wasapi-shared}',
+      },
+      {
+        guid: '{spk-guid}',
+        name: 'Speakers (Realtek(R) Audio)',
+        entry: 'Default',
+        entryGuid: '{native-wasapi-excl}',
+      },
+      {
+        guid: '{spk-guid}',
+        name: 'Speakers (Realtek(R) Audio)',
+        entry: 'DS',
+        entryGuid: '{ds-guid}',
+      },
+    ];
+    const configDevices: ConfigOutputDevice[] = [
+      makeDev('Speakers (Realtek(R) Audio)', false, 0, {
+        outputId: '{native-wasapi-shared}',
+        deviceId: '{spk-guid}',
+      }),
+      makeDev('Speakers (Realtek(R) Audio)', true, 1, {
+        outputId: '{native-wasapi-excl}',
+        deviceId: '{spk-guid}',
+      }),
+      makeDev('Speakers (Realtek(R) Audio)', false, 2, {
+        outputId: '{ds-guid}',
+        deviceId: '{spk-guid}',
+      }),
+    ];
+
+    const groups = groupOutputDevices(configDevices, { outputDevices, outputEntries });
+    expect(groups.map((g) => ({ id: g.id, label: g.label }))).toEqual([
+      { id: 'wasapi-exclusive', label: 'WASAPI Exclusive' },
+      { id: 'shared', label: 'System Shared' },
+    ]);
+
+    expect(groups[0].items).toHaveLength(1);
+    expect(groups[0].items[0].backend).toBe('wasapi-exclusive');
+    expect(groups[0].items[0].isExclusive).toBe(true);
+    expect(groups[0].items[0].modeTag).toBe('Exclusive');
+
+    // Both WASAPI Shared and DS stay in System Shared (DS never misclassified as WASAPI Exclusive)
+    expect(groups[1].items).toHaveLength(2);
+    expect(groups[1].items.every((i) => !i.isExclusive && i.backend === 'shared')).toBe(true);
+  });
+
+  it('groups devices into Direct (ASIO/KS), WASAPI Exclusive, System Shared, and Virtual in priority order', () => {
     const groups = groupOutputDevices([
       makeDev('Null Output', false, 0),
       makeDev('Primary Sound Driver', false, 1),
@@ -162,22 +244,27 @@ describe('outputDevices utils', () => {
       makeDev('Primary Sound Driver [exclusive]', false, 3),
       makeDev('Speakers (Realtek(R) Audio) [exclusive]', true, 4),
       makeDev('HDMI Display Audio', false, 5),
+      makeDev('ASIO : Topping USB Audio Device', false, 6),
     ]);
 
-    expect(groups.map((g) => g.id)).toEqual(['direct', 'shared', 'virtual']);
-    expect(groups[0].items.map((i) => i.primaryLabel)).toEqual([
+    expect(groups.map((g) => g.id)).toEqual(['direct', 'wasapi-exclusive', 'shared', 'virtual']);
+    expect(groups[0].label).toBe('Direct · Bit-Perfect');
+    expect(groups[0].items.map((i) => i.primaryLabel)).toEqual(['Topping USB Audio Device']);
+    expect(groups[1].label).toBe('WASAPI Exclusive');
+    expect(groups[1].items.map((i) => i.primaryLabel)).toEqual([
       'Primary Sound Driver',
       'Speakers',
     ]);
-    expect(groups[1].items.map((i) => i.primaryLabel)).toEqual([
+    expect(groups[2].label).toBe('System Shared');
+    expect(groups[2].items.map((i) => i.primaryLabel)).toEqual([
       'Primary Sound Driver',
       'Speakers',
       'HDMI Display Audio',
     ]);
-    expect(groups[2].items.map((i) => i.primaryLabel)).toEqual(['Null Output']);
+    expect(groups[3].items.map((i) => i.primaryLabel)).toEqual(['Null Output']);
   });
 
-  it('formats output telemetry cleanly with backend, bit depth and buffer ms', () => {
+  it('formats output telemetry cleanly and omits bit depth when active OutputEntry has needsBitdepthConfig === false', () => {
     expect(
       formatOutputTelemetry({
         currentOutputModule: 'WASAPI (exclusive)',
@@ -187,6 +274,40 @@ describe('outputDevices utils', () => {
         bufferLength: 1000,
       }),
     ).toBe('WASAPI Exclusive · 24-bit · 1000 ms');
+
+    expect(
+      formatOutputTelemetry(
+        {
+          currentOutputModule: 'Default',
+          currentDeviceName: 'Speakers (Realtek(R) Audio)',
+          currentOutputName: 'Speakers (Realtek(R) Audio)',
+          bitDepth: 16,
+          bufferLength: 1000,
+        },
+        {
+          needsBitdepthConfig: false,
+          needsDitherConfig: false,
+          supportsMultipleStreams: true,
+        },
+      ),
+    ).toBe('Windows Shared Mixer · 1000 ms');
+
+    expect(
+      formatOutputTelemetry(
+        {
+          currentOutputModule: 'Default',
+          currentDeviceName: 'Speakers (Realtek(R) Audio)',
+          currentOutputName: 'Speakers (Realtek(R) Audio)',
+          bitDepth: 24,
+          bufferLength: 500,
+        },
+        {
+          needsBitdepthConfig: true,
+          needsDitherConfig: true,
+          supportsMultipleStreams: false,
+        },
+      ),
+    ).toBe('WASAPI Exclusive · 24-bit · 500 ms');
 
     expect(
       formatOutputTelemetry({

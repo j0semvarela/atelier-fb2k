@@ -115,7 +115,7 @@ describe('AudioConsole', () => {
       ],
     });
 
-    render(
+    const { container } = render(
       <AudioConsole
         isOpen
         variant="docked"
@@ -125,24 +125,36 @@ describe('AudioConsole', () => {
         outputState={makeOutput()}
         onClose={vi.fn()}
         onLockBitPerfectVolume={vi.fn(async () => true)}
+        onSetOutputBufferMs={vi.fn(async () => true)}
       />,
     );
 
     expect(await screen.findByText(/Host Runtime & Capabilities/i)).toBeInTheDocument();
     expect(screen.queryByText(/Audiophile Components/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Ready/i)).not.toBeInTheDocument();
-    expect(screen.getByText('foobar2000 v2.24.3')).toBeInTheDocument();
-    expect(screen.getByText('64-bit')).toBeInTheDocument();
-    expect(screen.getByText('Portable')).toBeInTheDocument();
-    expect(screen.getByText('Low Latency')).toBeInTheDocument();
-    expect(screen.getByText('Bit-Depth Control')).toBeInTheDocument();
-    expect(screen.getByText('Dither Control')).toBeInTheDocument();
-    expect(screen.getByText('2 input formats')).toBeInTheDocument();
 
+    // Pure Atelier typographic key-value ledger: zero pills/chips
+    expect(container.querySelectorAll('.engine-runtime-tag')).toHaveLength(0);
+    expect(container.querySelectorAll('.engine-runtime-tags')).toHaveLength(0);
+    expect(screen.getByText('foobar2000 v2.24.3 · 64-bit · Portable')).toBeInTheDocument();
+    expect(screen.getByText('WASAPI Exclusive')).toBeInTheDocument();
+    expect(screen.getByText('Low Latency · Bit-Depth · Dither')).toBeInTheDocument();
+    expect(screen.getByText('2 supported')).toBeInTheDocument();
+
+    // All 6 Output Buffer steps present in a single horizontal scale
+    for (const ms of ['50', '150', '350', '500', '1000', '2000']) {
+      expect(screen.getByRole('radio', { name: ms })).toBeInTheDocument();
+    }
+
+    // Compact Installed Components: name + subtle DLL id + tabular version, comp.about NEVER in visible DOM text
     await user.click(screen.getByRole('button', { name: /Installed Components/i }));
     expect(screen.getByText('ASIO Output')).toBeInTheDocument();
-    expect(screen.getByText('foo_out_asio.dll')).toBeInTheDocument();
-    expect(screen.getByText('Native ASIO driver output')).toBeInTheDocument();
+    expect(screen.getByText('foo_out_asio')).toBeInTheDocument();
+    expect(screen.getByText('2.2.4')).toBeInTheDocument();
+    expect(screen.queryByText('Native ASIO driver output')).not.toBeInTheDocument();
+    expect(screen.queryByText('SACD ISO/DSF/DFF input')).not.toBeInTheDocument();
+    const asioRow = screen.getByText('ASIO Output').closest('.engine-runtime-comp-row');
+    expect(asioRow).toHaveAttribute('title', 'Native ASIO driver output');
     expect(fbMock.discovery.getComponents).toHaveBeenCalledTimes(1);
     expect(fbMock.config.getOutputConfig).toHaveBeenCalledTimes(1);
     expect(fbMock.dsp.getChain).toHaveBeenCalledTimes(1);
@@ -976,8 +988,7 @@ describe('AudioConsole', () => {
     );
 
     await screen.findByText('Parametric EQ');
-    expect(screen.getByText('32-bit')).toBeInTheDocument();
-    expect(screen.getByText('Standard')).toBeInTheDocument();
+    expect(screen.getByText('foobar2000 v2.24.3 · 32-bit · Standard')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Installed Components/i })).not.toBeInTheDocument();
 
     // Clicking Refresh retries host capabilities because failed domain prevented caching
@@ -1294,8 +1305,182 @@ describe('AudioConsole', () => {
     );
 
     await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
-    expect(await screen.findByText('Direct · Bit-Perfect')).toBeInTheDocument();
+    expect(await screen.findByText('WASAPI Exclusive')).toBeInTheDocument();
     expect(screen.getByText('Exclusive')).toBeInTheDocument();
+  });
+
+  it('groups generic "Default" WASAPI Exclusive under WASAPI Exclusive and omits 16-bit in OutputDevicePopover subtitle for WASAPI Shared', async () => {
+    const user = userEvent.setup();
+    fbMock.output.getEntries.mockResolvedValue({
+      success: true,
+      count: 2,
+      entries: [
+        {
+          guid: '{wasapi-shared-guid}',
+          name: 'Default',
+          needsBitdepthConfig: false,
+          needsDitherConfig: false,
+          supportsMultipleStreams: true,
+          isHighLatency: false,
+          isLowLatency: true,
+        },
+        {
+          guid: '{wasapi-excl-guid}',
+          name: 'Default',
+          needsBitdepthConfig: true,
+          needsDitherConfig: true,
+          supportsMultipleStreams: false,
+          isHighLatency: false,
+          isLowLatency: true,
+        },
+      ],
+    });
+    fbMock.output.getDevices.mockResolvedValue({
+      success: true,
+      count: 2,
+      devices: [
+        {
+          guid: '{spk-guid}',
+          name: 'Speakers (Realtek(R) Audio)',
+          entry: 'Default',
+          entryGuid: '{wasapi-shared-guid}',
+        },
+        {
+          guid: '{spk-guid}',
+          name: 'Speakers (Realtek(R) Audio)',
+          entry: 'Default',
+          entryGuid: '{wasapi-excl-guid}',
+        },
+      ],
+    });
+
+    const output = makeOutput({
+      currentOutputModule: 'Default',
+      currentDeviceName: 'Speakers (Realtek(R) Audio)',
+      currentOutputName: 'Speakers (Realtek(R) Audio)',
+      bitDepth: 16,
+      bufferLength: 1000,
+      devices: [
+        {
+          id: '{wasapi-shared-guid}:{spk-guid}',
+          outputId: '{wasapi-shared-guid}',
+          deviceId: '{spk-guid}',
+          name: 'Speakers (Realtek(R) Audio)',
+          isCurrent: true,
+        },
+        {
+          id: '{wasapi-excl-guid}:{spk-guid}',
+          outputId: '{wasapi-excl-guid}',
+          deviceId: '{spk-guid}',
+          name: 'Speakers (Realtek(R) Audio)',
+          isCurrent: false,
+        },
+      ],
+    });
+
+    const { container } = render(
+      <OutputDevicePopover
+        variant="bar"
+        outputState={output}
+        refreshOutputDevices={vi.fn(async () => {})}
+        selectOutputDevice={vi.fn(async () => true)}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
+    expect(await screen.findByText('WASAPI Exclusive')).toBeInTheDocument();
+    expect(screen.getByText('System Shared')).toBeInTheDocument();
+    const sub = container.querySelector('.output-popover-sub');
+    expect(sub?.textContent).toBe('Windows Shared Mixer · 1000 ms');
+    expect(sub?.textContent).not.toContain('16-bit');
+  });
+
+  it('resolves generic "Default" WASAPI Exclusive as Bit-Perfect in Signal Path and readable Active Output in Engine tab', async () => {
+    fbMock.config.getOutputConfig.mockResolvedValue({
+      success: true,
+      outputId: '{default-excl}',
+      deviceId: '{spk-1}',
+      outputName: 'Default',
+      deviceName: 'Speakers (Realtek(R) Audio)',
+      bitDepth: 24,
+      bufferLength: 500,
+      useDither: false,
+      useFades: false,
+    });
+    fbMock.output.getEntries.mockResolvedValue({
+      success: true,
+      count: 2,
+      entries: [
+        {
+          guid: '{default-shared}',
+          name: 'Default',
+          needsBitdepthConfig: false,
+          needsDitherConfig: false,
+          supportsMultipleStreams: true,
+          isHighLatency: false,
+          isLowLatency: true,
+        },
+        {
+          guid: '{default-excl}',
+          name: 'Default',
+          needsBitdepthConfig: true,
+          needsDitherConfig: true,
+          supportsMultipleStreams: false,
+          isHighLatency: false,
+          isLowLatency: true,
+        },
+      ],
+    });
+
+    const sharedNamedOutput = makeOutput({
+      currentOutputModule: 'Default',
+      currentDeviceName: 'Speakers (Realtek(R) Audio)',
+      currentOutputName: 'Speakers (Realtek(R) Audio)',
+      bitDepth: 24,
+      bufferLength: 500,
+      devices: [
+        {
+          id: '{default-excl}:{spk-1}',
+          outputId: '{default-excl}',
+          deviceId: '{spk-1}',
+          name: 'Speakers (Realtek(R) Audio)',
+          isCurrent: true,
+        },
+      ],
+    });
+
+    const { rerender } = render(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="signal"
+        onTabChange={vi.fn()}
+        playback={makePlayback()}
+        outputState={sharedNamedOutput}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+      />,
+    );
+
+    expect(await screen.findByText('Bit-Perfect')).toBeInTheDocument();
+    expect(screen.getByText('WASAPI Exclusive')).toBeInTheDocument();
+
+    rerender(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="engine"
+        onTabChange={vi.fn()}
+        playback={makePlayback()}
+        outputState={sharedNamedOutput}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+      />,
+    );
+
+    expect(await screen.findByText('Active Output')).toBeInTheDocument();
+    expect(screen.getByText('WASAPI Exclusive')).toBeInTheDocument();
+    expect(screen.getByText('Low Latency · Bit-Depth · Dither')).toBeInTheDocument();
   });
 
   it('shows Unavailable instead of fabricating 1000 ms when output buffer length is 0', async () => {

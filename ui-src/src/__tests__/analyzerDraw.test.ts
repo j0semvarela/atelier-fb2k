@@ -18,6 +18,7 @@ import { SPEC_MAX_DB, SPEC_MIN_DB } from '@/utils/analyzerMath';
 import {
   buildAuditExportFilename,
   buildAuditLedgerRows,
+  computeOctaveZeroLineY,
   exportAuditReportPng,
 } from '@/utils/auditExport';
 import {
@@ -174,6 +175,7 @@ describe('analyzerDraw & math utilities', () => {
       'atelier-audit-Pink Floyd - Shine On Pts. 15-spectrogram.png',
     );
     expect(buildAuditExportFilename('', '', 'response')).toBe('atelier-audit-track-response.png');
+    expect(computeOctaveZeroLineY(786, 44)).toBe(808.5);
 
     const baseReport = {
       ceilingHz: 32500,

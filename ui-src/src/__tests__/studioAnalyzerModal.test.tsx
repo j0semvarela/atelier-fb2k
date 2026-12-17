@@ -625,6 +625,14 @@ describe('StudioAnalyzerModal', () => {
     expect(screen.getAllByText('Est.').length).toBeGreaterThanOrEqual(4);
     expect(screen.getByText(/0 dB\/oct = Pink Slope/)).toBeInTheDocument();
     expect(screen.getByText('0 dB')).toBeInTheDocument();
+    const zeroLine = document.querySelector<HTMLDivElement>(
+      '.dossier-tonal-stage > .dossier-tonal-zero-line',
+    );
+    expect(zeroLine).not.toBeNull();
+    expect(zeroLine?.style.top).toBe('50%');
+    expect(document.querySelectorAll('.dossier-tonal-stage > .dossier-tonal-track')).toHaveLength(
+      5,
+    );
     expect(
       screen.getByText('Assumed 4.0 Quad (L/R/Ls/Rs); dwChannelMask unavailable'),
     ).toBeInTheDocument();

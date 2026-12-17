@@ -606,7 +606,13 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       avgEnvelopeDb: new Float32Array(16),
       fullPeakBinsDb: new Float32Array(4096),
       fullAvgBinsDb: new Float32Array(4096),
-      tonalBands: [],
+      tonalBands: [
+        { label: 'Sub', range: '20–60 Hz', db: -42, tiltDb: 1.0, norm: 0.54 },
+        { label: 'Bass', range: '60–250 Hz', db: -38, tiltDb: 0.4, norm: 0.52 },
+        { label: 'Mid', range: '250–2 kHz', db: -35, tiltDb: 0, norm: 0.5 },
+        { label: 'Presence', range: '2–8 kHz', db: -40, tiltDb: -2.0, norm: 0.42 },
+        { label: 'Air', range: '8–20 kHz', db: -48, tiltDb: -6.0, norm: 0.25 },
+      ],
     } as HiResAuditReport;
 
     const { container, rerender } = render(
@@ -628,6 +634,12 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
     );
     expect(container).toHaveTextContent('-13.4 LUFS');
     expect(container).toHaveTextContent('LRA 8.2 LU');
+    const zeroLine = container.querySelector<HTMLDivElement>(
+      '.dossier-tonal-stage > .dossier-tonal-zero-line',
+    );
+    expect(zeroLine).not.toBeNull();
+    expect(zeroLine?.style.top).toBe('50%');
+    expect(zeroLine?.style.bottom).toBe('');
 
     rerender(
       <StudioAuditDossier

@@ -6,6 +6,7 @@ import {
   formatBackendLabel,
   isExclusiveBackend,
   type OutputBackendKind,
+  type OutputEntryCapabilityFlags,
 } from '@/services/signalPath';
 import { normalizeBufferMs } from '@/utils/format';
 
@@ -42,7 +43,7 @@ export interface ParsedOutputDevice {
 }
 
 export interface OutputDeviceGroup {
-  id: 'direct' | 'shared' | 'virtual';
+  id: 'direct' | 'wasapi-exclusive' | 'shared' | 'virtual';
   label: string;
   items: ParsedOutputDevice[];
 }
@@ -169,7 +170,9 @@ function parseOutputDeviceWithIndex(
   const displaySource = deviceName || device.name;
   const isNull =
     NULL_DEVICE_RE.test(displaySource) || (moduleName !== null && NULL_DEVICE_RE.test(moduleName));
-  const backend = isNull ? 'shared' : classifyOutputBackend(moduleName ?? undefined, device.name);
+  const backend = isNull
+    ? 'shared'
+    : classifyOutputBackend(moduleName ?? undefined, device.name, entryCapabilities);
   const isExclusive = !isNull && isExclusiveBackend(backend);
   const { primaryLabel, secondaryLabel } = cleanDeviceDisplayName(displaySource);
 
@@ -201,12 +204,14 @@ export function groupOutputDevices(
 ): OutputDeviceGroup[] {
   const index = buildOutputLookupIndex(context);
   const direct: ParsedOutputDevice[] = [];
+  const wasapiExclusive: ParsedOutputDevice[] = [];
   const shared: ParsedOutputDevice[] = [];
   const virtual: ParsedOutputDevice[] = [];
 
   for (const dev of devices) {
     const parsed = parseOutputDeviceWithIndex(dev, index);
     if (parsed.isNull) virtual.push(parsed);
+    else if (parsed.backend === 'wasapi-exclusive') wasapiExclusive.push(parsed);
     else if (parsed.isExclusive) direct.push(parsed);
     else shared.push(parsed);
   }
@@ -214,6 +219,9 @@ export function groupOutputDevices(
   const groups: OutputDeviceGroup[] = [];
   if (direct.length > 0) {
     groups.push({ id: 'direct', label: 'Direct · Bit-Perfect', items: direct });
+  }
+  if (wasapiExclusive.length > 0) {
+    groups.push({ id: 'wasapi-exclusive', label: 'WASAPI Exclusive', items: wasapiExclusive });
   }
   if (shared.length > 0) {
     groups.push({ id: 'shared', label: 'System Shared', items: shared });
@@ -229,13 +237,16 @@ export function formatOutputTelemetry(
     OutputDeviceState,
     'currentOutputModule' | 'currentDeviceName' | 'currentOutputName' | 'bitDepth' | 'bufferLength'
   >,
+  activeEntry?: OutputEntryCapabilityFlags | null,
 ): string {
   const backend = classifyOutputBackend(
     outputState.currentOutputModule,
     outputState.currentDeviceName || outputState.currentOutputName,
+    activeEntry,
   );
   const parts: string[] = [formatBackendLabel(backend)];
-  if (outputState.bitDepth > 0) {
+  const supportsBitDepth = activeEntry ? activeEntry.needsBitdepthConfig : true;
+  if (supportsBitDepth && outputState.bitDepth > 0) {
     parts.push(`${outputState.bitDepth}-bit`);
   }
   const ms = normalizeBufferMs(outputState.bufferLength);
