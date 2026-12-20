@@ -3,11 +3,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlaylistInfo } from 'foo-webview-sdk';
 import { createDeferred } from '@/__tests__/helpers/asyncTestUtils';
 import {
+  createDefaultPcmStream,
+  createFailedSpectrumSub,
   mockFbSdk as fbMock,
   resetMockFbSdk,
   type MockEvalFieldsBatchResponse,
 } from '@/__tests__/helpers/mockFbSdk';
-import { makeTrack } from '@/__tests__/helpers/testFixtures';
+import { makeOutput, makePlayback, makeTrack } from '@/__tests__/helpers/testFixtures';
 
 vi.mock('foo-webview-sdk', async () => {
   const { mockFbSdk } = await import('@/__tests__/helpers/mockFbSdk');
@@ -16,12 +18,19 @@ vi.mock('foo-webview-sdk', async () => {
 
 import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
 import {
+  addTracksToPlaylist,
+  checkTrackLyricsExists,
   clearAlbumExtraMetaCache,
   fetchAlbumExtraMeta,
+  fetchTrackEncodings,
   fetchTrackExplicit,
   fetchTrackTechInfo,
+  httpGetText,
   invalidateAlbumExtraMetaPaths,
+  isInternalPlaylist,
   LIBRARY_PLAYBACK_PLAYLIST,
+  openLibraryPreferences,
+  openPreferences,
   playAlbumTracks,
   playTracksNext,
   pruneInternalQueuePlaylistIfIdle,
@@ -29,6 +38,7 @@ import {
   setTrackRating,
   TRACK_TECH_FIELD_SEP,
   WEBVIEW_QUEUE_PLAYLIST,
+  writeTrackMetadata,
 } from '@/services/fbActions';
 
 describe('fbActions — serialization, cancellation, cache bounds & wrappers', () => {
@@ -358,5 +368,534 @@ describe('fbActions — serialization, cancellation, cache bounds & wrappers', (
       [t1.path]: 'lossy',
       [t2.path]: 'lossless',
     });
+  });
+
+  // --- Ola 1A: TM-006 / 11.7B:M13 ---
+  it('[TM-006] identifies internal queue playlist case-insensitively and prunes only unlocked non-autoplaylist [WebView Queue] when idle', async () => {
+    expect(isInternalPlaylist('  [webview queue]  ')).toBe(true);
+    expect(isInternalPlaylist('Favorites')).toBe(false);
+
+    fbMock.queue.getCount.mockResolvedValueOnce({ success: true, count: 0 });
+    fbMock.playlist.getAll.mockResolvedValueOnce({
+      success: true,
+      playlists: [
+        {
+          index: 0,
+          guid: 'wv-locked-guid',
+          name: WEBVIEW_QUEUE_PLAYLIST,
+          trackCount: 3,
+          isActive: false,
+          isPlaying: false,
+          isLocked: true,
+          isAutoplaylist: false,
+        },
+        {
+          index: 1,
+          guid: 'wv-auto-guid',
+          name: WEBVIEW_QUEUE_PLAYLIST,
+          trackCount: 4,
+          isActive: false,
+          isPlaying: false,
+          isLocked: false,
+          isAutoplaylist: true,
+        },
+        {
+          index: 2,
+          guid: 'wv-idle-guid',
+          name: '  [webview queue]  ',
+          trackCount: 2,
+          isActive: false,
+          isPlaying: false,
+          isLocked: false,
+          isAutoplaylist: false,
+        },
+      ],
+    });
+
+    await pruneInternalQueuePlaylistIfIdle();
+
+    expect(fbMock.playlist.clear).toHaveBeenCalledTimes(1);
+    expect(fbMock.playlist.clear).toHaveBeenCalledWith('wv-idle-guid');
+  });
+
+  // --- Ola 1A: TM-007 / 11.7B:M14 ---
+  it('[TM-007] falls back on { success: false } and IPC rejections across queueTracks, playTracksNext, and addTracksToPlaylist', async () => {
+    const t1 = makeTrack({ handle: 'h-fb-1', path: 'C:\\Music\\Fallback\\01.flac' });
+    const stagingPl: PlaylistInfo = {
+      index: 1,
+      guid: 'wv-q-guid',
+      name: WEBVIEW_QUEUE_PLAYLIST,
+      trackCount: 0,
+      isActive: false,
+      isPlaying: false,
+      isLocked: false,
+      isAutoplaylist: false,
+    };
+
+    // 1) queueTracks: queue.add returns { success: false } -> falls back to queue.addPaths (kills 11.7B:M14)
+    fbMock.playlist.getAll.mockResolvedValue({ success: true, playlists: [stagingPl] });
+    fbMock.playlist.addHandles.mockResolvedValue({
+      success: true,
+      addedCount: 1,
+      countBefore: 0,
+    });
+    fbMock.queue.add.mockResolvedValueOnce({ success: false, error: 'busy' });
+    fbMock.queue.addPaths.mockResolvedValueOnce({ success: true });
+
+    expect(await queueTracks([t1])).toBe(true);
+    expect(fbMock.queue.addPaths).toHaveBeenCalledWith([t1.path]);
+
+    // Both queue.add and queue.addPaths failing -> returns false
+    fbMock.queue.add.mockResolvedValueOnce({ success: false, error: 'busy' });
+    fbMock.queue.addPaths.mockResolvedValueOnce({ success: false, error: 'queue full' });
+    expect(await queueTracks([t1])).toBe(false);
+
+    // 2) playTracksNext: queue.insertNext returns { success: false } -> falls back to path array; both failing -> false
+    fbMock.queue.insertNext
+      .mockResolvedValueOnce({ success: false, error: 'busy' })
+      .mockResolvedValueOnce({ success: true });
+    expect(await playTracksNext([t1])).toBe(true);
+    expect(fbMock.queue.insertNext).toHaveBeenNthCalledWith(2, [t1.path], 0);
+
+    fbMock.queue.insertNext
+      .mockRejectedValueOnce(new Error('IPC down'))
+      .mockRejectedValueOnce(new Error('IPC still down'));
+    expect(await playTracksNext([t1])).toBe(false);
+
+    // 3) addTracksToPlaylist: playlist.addHandles { success: false } -> falls back to playlist.add; rejection + failure -> false
+    fbMock.playlist.addHandles.mockResolvedValueOnce({ success: false, error: 'invalid handle' });
+    fbMock.playlist.add.mockResolvedValueOnce({ success: true });
+    expect(await addTracksToPlaylist('pl-target', [t1])).toBe(true);
+    expect(fbMock.playlist.add).toHaveBeenCalledWith('pl-target', [t1.path]);
+
+    fbMock.playlist.addHandles.mockRejectedValueOnce(new Error('handle IPC fail'));
+    fbMock.playlist.add.mockResolvedValueOnce({ success: false, error: 'locked' });
+    expect(await addTracksToPlaylist('pl-target', [t1])).toBe(false);
+  });
+
+  // --- Ola 1A: EM-001 ---
+  it('[EM-001] httpGetText awaits async http:response via fb.http.request, rejects incomplete receipts, and logs failures', async () => {
+    fbMock.http.get.mockResolvedValueOnce({
+      success: true,
+      async: true,
+      requestId: 'req-lrc-1',
+    });
+
+    const pending = httpGetText('https://lrclib.net/api/get?track_name=Test');
+    await Promise.resolve();
+    await Promise.resolve();
+    fbMock.emit('http:response', {
+      requestId: 'req-lrc-1',
+      success: true,
+      status: 200,
+      body: '{"syncedLyrics":"[00:01.00]Hello"}',
+    });
+
+    const okRes = await pending;
+    expect(fbMock.http.request).toHaveBeenCalledWith(
+      'https://lrclib.net/api/get?track_name=Test',
+      expect.objectContaining({ timeout: expect.any(Number) }),
+    );
+    expect(okRes).toEqual({
+      success: true,
+      status: 200,
+      body: '{"syncedLyrics":"[00:01.00]Hello"}',
+    });
+
+    // Incomplete receipt without status/body must NOT resolve as success
+    fbMock.http.request.mockResolvedValueOnce({
+      success: true,
+      async: true,
+      requestId: 'req-no-body',
+    });
+    const incompleteRes = await httpGetText('https://lrclib.net/api/search?track_name=Test');
+    expect(incompleteRes.success).toBe(false);
+    expect(getDiagEntries().length).toBeGreaterThan(0);
+
+    // Rejected request returns error and logs to diagLog
+    clearDiagLog();
+    fbMock.http.request.mockRejectedValueOnce(new Error('HTTP timeout'));
+    const errRes = await httpGetText('https://lrclib.net/api/search?track_name=Timeout');
+    expect(errRes).toEqual({ success: false, error: 'HTTP timeout' });
+    expect(getDiagEntries().some((e) => e.detail === 'HTTP timeout')).toBe(true);
+  });
+
+  // --- Ola 1A: EM-002 ---
+  it('[EM-002] writeTrackMetadata waits for metadata:writeComplete, handles deferred error, PERMISSION_DENIED, and dispatched:false without premature cache invalidation', async () => {
+    const tr = makeTrack({ handle: 'h-meta-w', path: 'C:\\Music\\Write\\01.flac' });
+    fbMock.titleformat.evalFieldsBatch.mockResolvedValue({
+      success: true,
+      results: [{ path: tr.path, success: true, advisory: '0', bitDepth: '24', rating: '3' }],
+    });
+    await fetchAlbumExtraMeta('alb-write', [tr]);
+    expect(fbMock.titleformat.evalFieldsBatch).toHaveBeenCalledTimes(1);
+
+    // 1) Deferred failure via metadata:writeComplete
+    fbMock.metadata.write.mockResolvedValueOnce({
+      success: true,
+      path: tr.path,
+      handlePath: tr.path,
+      subsong: 0,
+      dispatched: true,
+      note: 'Write queued',
+    });
+    const failedWritePromise = writeTrackMetadata(tr.path, { TITLE: 'Broken Write' }, 0);
+    // Listener MUST be registered before metadata.write resolves
+    expect(fbMock.listenerCount('metadata:writeComplete')).toBe(1);
+    await Promise.resolve();
+    await Promise.resolve();
+    fbMock.emit('metadata:writeComplete', {
+      operation: 'write',
+      path: tr.path,
+      subsong: 0,
+      code: 2,
+      success: false,
+      status: 'error',
+    });
+    const failRes = await failedWritePromise;
+    expect(failRes.success).toBe(false);
+    expect(fbMock.listenerCount('metadata:writeComplete')).toBe(0);
+    expect(getDiagEntries().length).toBeGreaterThan(0);
+
+    // Cache MUST still be intact after failed write (no premature invalidation)
+    await fetchAlbumExtraMeta('alb-write', [tr]);
+    expect(fbMock.titleformat.evalFieldsBatch).toHaveBeenCalledTimes(1);
+
+    // 2) Synchronous PERMISSION_DENIED (as observed in LHP-03)
+    clearDiagLog();
+    fbMock.metadata.write.mockResolvedValueOnce({
+      success: false,
+      code: 'PERMISSION_DENIED',
+      error: 'metadata.write: path security denied',
+    });
+    const deniedRes = await writeTrackMetadata(tr.path, { TITLE: 'Denied' }, 0);
+    expect(deniedRes).toEqual({
+      success: false,
+      error: 'metadata.write: path security denied',
+    });
+    expect(fbMock.listenerCount('metadata:writeComplete')).toBe(0);
+    expect(getDiagEntries().some((e) => e.detail?.includes('path security denied'))).toBe(true);
+    await fetchAlbumExtraMeta('alb-write', [tr]);
+    expect(fbMock.titleformat.evalFieldsBatch).toHaveBeenCalledTimes(1);
+
+    // 3) dispatched: false / "No tags to update" resolves cleanly without hanging or invalidating cache
+    fbMock.metadata.write.mockResolvedValueOnce({
+      success: true,
+      path: tr.path,
+      dispatched: false,
+      note: 'No tags to update',
+    });
+    const noopRes = await writeTrackMetadata(tr.path, {}, 0);
+    expect(noopRes.success).toBe(true);
+    expect(fbMock.listenerCount('metadata:writeComplete')).toBe(0);
+    await fetchAlbumExtraMeta('alb-write', [tr]);
+    expect(fbMock.titleformat.evalFieldsBatch).toHaveBeenCalledTimes(1);
+
+    // 4) Confirmed success via metadata:writeComplete invalidates albumMetaCache
+    const okRes = await writeTrackMetadata(tr.path, { TITLE: 'Confirmed Title' }, 0);
+    expect(okRes.success).toBe(true);
+    expect(fbMock.listenerCount('metadata:writeComplete')).toBe(0);
+    await fetchAlbumExtraMeta('alb-write', [tr]);
+    expect(fbMock.titleformat.evalFieldsBatch).toHaveBeenCalledTimes(2);
+  });
+
+  // --- Ola 1A: EM-003 ---
+  it('[EM-003] playAlbumTracks aborts when target is null, filters locked/autoplaylists on retry, uses playlistGuid, serializes mutations, and sanitizes NaN startIndex', async () => {
+    const album = [
+      makeTrack({ handle: 'h-em3-1', path: 'C:\\Music\\EM3\\01.flac' }),
+      makeTrack({ handle: 'h-em3-2', path: 'C:\\Music\\EM3\\02.flac' }),
+    ];
+
+    // 1) Locked / autoplaylist on initial & retry + create fails -> MUST return false and NEVER touch playlist: 0
+    const lockedLibPl: PlaylistInfo = {
+      index: 3,
+      guid: 'locked-lib-guid',
+      name: LIBRARY_PLAYBACK_PLAYLIST,
+      trackCount: 5,
+      isActive: false,
+      isPlaying: false,
+      isLocked: true,
+      isAutoplaylist: false,
+    };
+    fbMock.playlist.getAll.mockResolvedValue({ success: true, playlists: [lockedLibPl] });
+    fbMock.playlist.create.mockResolvedValueOnce({ success: false, error: 'create denied' });
+
+    const aborted = await playAlbumTracks(album, 0);
+    expect(aborted).toBe(false);
+    expect(fbMock.playlist.replaceAllAndPlay).not.toHaveBeenCalled();
+
+    // 2) Fallback replaceAllAndPlay uses playlistGuid (not mutable index) and sanitizes NaN startIndex
+    const validLibPl: PlaylistInfo = {
+      index: 4,
+      guid: 'lib-valid-guid',
+      name: LIBRARY_PLAYBACK_PLAYLIST,
+      trackCount: 0,
+      isActive: false,
+      isPlaying: false,
+      isLocked: false,
+      isAutoplaylist: false,
+    };
+    fbMock.playlist.getAll.mockResolvedValue({ success: true, playlists: [validLibPl] });
+    fbMock.playlist.addHandles.mockResolvedValueOnce({
+      success: false,
+      error: 'handle resolution failed',
+    });
+    fbMock.playlist.replaceAllAndPlay.mockResolvedValueOnce({ success: true });
+
+    const fallbackOk = await playAlbumTracks(album, Number.NaN);
+    expect(fallbackOk).toBe(true);
+    expect(fbMock.playlist.replaceAllAndPlay).toHaveBeenCalledWith({
+      playlistGuid: 'lib-valid-guid',
+      paths: [album[0].path, album[1].path],
+      playIndex: 0,
+    });
+
+    // 3) Serializes concurrent mutations so callB waits while callA is mid-clear (no interleaving)
+    const albumB = [makeTrack({ handle: 'h-em3-b1', path: 'C:\\Music\\EM3B\\01.flac' })];
+    const clearStarted = createDeferred<void>();
+    const clearDeferred = createDeferred<{ success: true }>();
+    const ops: string[] = [];
+
+    fbMock.playlist.clear
+      .mockImplementationOnce(() => {
+        ops.push('clear:A:start');
+        clearStarted.resolve();
+        return clearDeferred.promise;
+      })
+      .mockImplementationOnce(async () => {
+        ops.push('clear:B');
+        return { success: true };
+      });
+    fbMock.playlist.addHandles.mockImplementation(async (_guid, handles) => {
+      ops.push(`addHandles:${handles.length}`);
+      return { success: true, addedCount: handles.length, countBefore: 0 };
+    });
+
+    const callA = playAlbumTracks(album, 0);
+    await clearStarted.promise;
+    const callB = playAlbumTracks(albumB, Number.NaN);
+    for (let i = 0; i < 6; i++) {
+      await Promise.resolve();
+    }
+
+    // While callA holds the mutation lock during clear, callB MUST NOT have called clear yet
+    expect(ops).toEqual(['clear:A:start']);
+
+    clearDeferred.resolve({ success: true });
+    const [resA, resB] = await Promise.all([callA, callB]);
+    expect(resA).toBe(false);
+    expect(resB).toBe(true);
+    expect(ops).toEqual(['clear:A:start', 'clear:B', 'addHandles:1']);
+    expect(fbMock.playlist.playTrack).toHaveBeenLastCalledWith('lib-valid-guid', 0);
+  });
+
+  // --- Ola 1A: EM-019 ---
+  it('[EM-019] fetchTrackExplicit and fetchAlbumExtraMeta do not cache failures or infoAvailable:false, log errors, and avoid TDZ ReferenceError', async () => {
+    const tr = makeTrack({ handle: 'h-em19', path: 'C:\\Music\\EM19\\01.flac' });
+
+    // 1) fetchTrackExplicit must NOT cache false on !res.success
+    fbMock.titleformat.eval
+      .mockResolvedValueOnce({ success: false, error: 'eval unavailable' })
+      .mockResolvedValueOnce({ success: true, result: '1' });
+
+    expect(await fetchTrackExplicit(tr)).toBe(false);
+    expect(getDiagEntries().some((e) => e.detail?.includes('eval unavailable'))).toBe(true);
+    expect(await fetchTrackExplicit(tr)).toBe(true);
+    expect(fbMock.titleformat.eval).toHaveBeenCalledTimes(2);
+
+    // 2) fetchAlbumExtraMeta skips caching when row.infoAvailable === false
+    clearAlbumExtraMetaCache();
+    clearDiagLog();
+    fbMock.titleformat.evalFieldsBatch
+      .mockResolvedValueOnce({
+        success: true,
+        results: [
+          {
+            path: tr.path,
+            success: true,
+            infoAvailable: false,
+            advisory: '',
+            bitDepth: '16',
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        results: [
+          {
+            path: tr.path,
+            success: true,
+            infoAvailable: true,
+            advisory: '1',
+            bitDepth: '24',
+          },
+        ],
+      });
+
+    const firstMeta = await fetchAlbumExtraMeta('alb-unavail', [tr]);
+    expect(firstMeta.explicitByPath[tr.path]).toBeUndefined();
+    const secondMeta = await fetchAlbumExtraMeta('alb-unavail', [tr]);
+    expect(fbMock.titleformat.evalFieldsBatch).toHaveBeenCalledTimes(2);
+    expect(secondMeta.explicitByPath[tr.path]).toBe(true);
+    expect(secondMeta.bitDepthByPath[tr.path]).toBe(24);
+
+    // 3) fetchAlbumExtraMeta logs !res.success to diagLog and does not cache
+    clearAlbumExtraMetaCache();
+    clearDiagLog();
+    fbMock.titleformat.evalFieldsBatch.mockResolvedValueOnce({
+      success: false,
+      error: 'batch eval denied',
+    });
+    await fetchAlbumExtraMeta('alb-fail', [tr]);
+    expect(getDiagEntries().some((e) => e.detail?.includes('batch eval denied'))).toBe(true);
+
+    // 4) Synchronous throw inside evalFieldsBatch must NOT trigger TDZ ReferenceError on `promise`
+    clearAlbumExtraMetaCache();
+    clearDiagLog();
+    fbMock.titleformat.evalFieldsBatch.mockImplementationOnce(() => {
+      throw new Error('sync host failure');
+    });
+    const syncMeta = await fetchAlbumExtraMeta('alb-tdz', [tr]);
+    expect(syncMeta.explicitByPath).toEqual({});
+    expect(getDiagEntries().some((e) => e.detail === 'sync host failure')).toBe(true);
+  });
+
+  // --- Ola 1A: EM-024 ---
+  it('[EM-024] openLibraryPreferences falls back to openPreferences and logs code/error on { success: false }', async () => {
+    fbMock.config.showLibraryPreferences.mockResolvedValueOnce({
+      success: false,
+      code: 'OPERATION_FAILED',
+      error: 'Media Library preferences blocked',
+    });
+    fbMock.misc.showPreferences.mockResolvedValueOnce({
+      success: false,
+      code: 'NOT_SUPPORTED',
+      error: 'Preferences dialog unavailable',
+    });
+
+    await openLibraryPreferences();
+
+    expect(fbMock.misc.showPreferences).toHaveBeenCalledTimes(1);
+    const diagDetails = getDiagEntries().map((e) => e.detail).join(' | ');
+    expect(diagDetails).toContain('OPERATION_FAILED');
+    expect(diagDetails).toContain('Media Library preferences blocked');
+    expect(diagDetails).toContain('NOT_SUPPORTED');
+
+    clearDiagLog();
+    fbMock.misc.showPreferences.mockResolvedValueOnce({
+      success: false,
+      code: 'TIMEOUT',
+      error: 'Dialog timed out',
+    });
+    await openPreferences();
+    expect(getDiagEntries().some((e) => e.detail?.includes('TIMEOUT'))).toBe(true);
+  });
+
+  // --- Ola 1A: TM-008 (checkTrackLyricsExists wrapper) ---
+  it('[TM-008/EM-005] checkTrackLyricsExists detects file sidecars, embedded-only sources, and logs failures', async () => {
+    fbMock.lyrics.exists.mockResolvedValueOnce({
+      success: true,
+      exists: true,
+      sources: ['embedded', 'file:01 Song.lrc'],
+    });
+    expect(await checkTrackLyricsExists('C:\\Music\\01.flac')).toEqual({
+      success: true,
+      exists: true,
+      hasFileSidecar: true,
+      sources: ['embedded', 'file:01 Song.lrc'],
+    });
+
+    fbMock.lyrics.exists.mockResolvedValueOnce({
+      success: true,
+      exists: true,
+      sources: ['embedded'],
+    });
+    expect(await checkTrackLyricsExists('C:\\Music\\02.flac')).toEqual({
+      success: true,
+      exists: true,
+      hasFileSidecar: false,
+      sources: ['embedded'],
+    });
+
+    fbMock.lyrics.exists.mockResolvedValueOnce({
+      success: false,
+      error: 'Permission denied',
+    });
+    const failed = await checkTrackLyricsExists('C:\\Music\\03.flac');
+    expect(failed.success).toBe(false);
+    expect(failed.error).toBe('Permission denied');
+    expect(getDiagEntries().some((e) => e.detail === 'Permission denied')).toBe(true);
+  });
+
+  // --- Ola 1A: TM-008 (fetchTrackEncodings) ---
+  it('[TM-008] fetchTrackEncodings normalizes encodings and ignores failed rows', async () => {
+    fbMock.titleformat.evalFieldsBatch.mockResolvedValueOnce({
+      success: true,
+      results: [
+        { path: 'C:\\Music\\a.flac', success: true, encoding: 'Lossless' },
+        { path: 'C:\\Music\\b.mp3', success: false, encoding: 'lossy' },
+        { path: 'C:\\Music\\c.opus', success: true, infoAvailable: false, encoding: 'lossy' },
+      ],
+    });
+
+    const enc = await fetchTrackEncodings([
+      'C:\\Music\\a.flac',
+      'C:\\Music\\b.mp3',
+      'C:\\Music\\c.opus',
+    ]);
+    expect(enc).toEqual({ 'C:\\Music\\a.flac': 'lossless' });
+  });
+
+  // --- Ola 1A: EM-023, EM-078, TM-023, TM-057 ---
+  it('[EM-023/EM-078/TM-023/TM-057] mockFbSdk returns fresh copies, enforces disconnected-host semantics, and aligns SDK + fixture contracts', async () => {
+    const wf1 = await fbMock.audio.generateFullWaveform('C:\\a.flac');
+    const wf2 = await fbMock.audio.generateFullWaveform('C:\\a.flac');
+    expect(wf1).not.toBe(wf2);
+    expect(wf1.waveform).not.toBe(wf2.waveform);
+    expect(wf1.cached).toBe(false);
+    expect('fromCache' in wf1).toBe(false);
+    expect(wf1.resolution).toBeTypeOf('number');
+
+    const libStatus = await fbMock.library.getStatus();
+    expect(libStatus).toMatchObject({
+      success: true,
+      enabled: true,
+      initialized: true,
+      scanning: false,
+    });
+
+    const rgSettings = await fbMock.replaygain.getSettings();
+    expect(rgSettings).toMatchObject({ success: true, active: false });
+
+    const orderRes = await fbMock.player.setOrder('shuffle-tracks');
+    expect(orderRes).toEqual({ success: true, order: 4, orderName: 'shuffle-tracks' });
+
+    const specSub = fbMock.audio.subscribeSpectrum(vi.fn(), { output: 'bands', bands: 32 });
+    expect(await specSub.ready).toMatchObject({ ok: true, output: 'bands', bands: 32 });
+
+    const failedSpec = createFailedSpectrumSub('NOT_SUPPORTED');
+    expect(await failedSpec.ready).toMatchObject({ ok: false, code: 'NOT_SUPPORTED' });
+
+    const nullFormatStream = createDefaultPcmStream({ format: null });
+    expect(nullFormatStream.format).toBeNull();
+
+    // Fixtures (TM-023)
+    expect(makeOutput().bufferLength).toBe(0.25);
+    expect(makeTrack({ path: 'C:\\Music\\Cue.cue', subsong: 2 }).handle).toBe(
+      'C:\\Music\\Cue.cue|subsong:2',
+    );
+    expect(makePlayback({ volume: 50 }).volumeDb).toBeLessThan(0);
+
+    // Disconnected host semantics (EM-023)
+    fbMock.isAvailable.mockReturnValue(false);
+    expect(await fbMock.ready()).toBe(false);
+    expect(await fbMock.playlist.getAll()).toMatchObject({
+      success: false,
+      code: 'NOT_SUPPORTED',
+      error: 'No foobar2000 host is available',
+    });
+    const unsub = fbMock.on('playback:stateChanged', vi.fn());
+    expect(fbMock.listenerCount('playback:stateChanged')).toBe(0);
+    unsub();
   });
 });
