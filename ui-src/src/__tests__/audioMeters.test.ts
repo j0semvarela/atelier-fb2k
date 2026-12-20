@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   EbuR128LoudnessStream,
   createTruePeakState,
@@ -34,9 +34,9 @@ describe('StudioAudioMeters', () => {
     expect(snap.lPeakDb).toBeLessThanOrEqual(0.05);
     expect(snap.lRmsDb).toBeGreaterThan(-3.3);
     expect(snap.lRmsDb).toBeLessThan(-2.7);
-    // Stereo 0 dBFS 1 kHz sine => K-weighted sum ~1.0 => -0.691 LUFS (+ slight shelf boost at 1kHz)
-    expect(snap.momentaryLufs).toBeGreaterThan(-1.5);
-    expect(snap.momentaryLufs).toBeLessThan(0.5);
+    // Stereo 0 dBFS 1 kHz sine => exact BS.1770-4 analytical value +0.0067 LUFS (TM-045: ±0.05 LU band)
+    expect(snap.momentaryLufs).toBeGreaterThan(-0.043);
+    expect(snap.momentaryLufs).toBeLessThan(0.057);
     expect(snap.phaseCorrelation).toBeGreaterThan(0.95);
   });
 
@@ -111,10 +111,8 @@ describe('StudioAudioMeters', () => {
     // Low (8 kHz) and high (384 kHz) sample rates work cleanly without clamping 8 kHz to 22.05 kHz
     const lufs8k = measureLufs(8000, 3000);
     const lufs384k = measureLufs(384000, 10000);
-    expect(lufs8k).toBeGreaterThan(3.0);
-    expect(lufs8k).toBeLessThan(3.6);
-    expect(lufs384k).toBeGreaterThan(3.1);
-    expect(lufs384k).toBeLessThan(3.6);
+    expect(lufs8k).toBeCloseTo(3.3239, 2);
+    expect(lufs384k).toBeCloseTo(3.3499, 2);
   });
 
   it('matches EbuR128LoudnessStream across mono, stereo, 5.1 LFE, Center, and Surround', () => {
@@ -146,14 +144,14 @@ describe('StudioAudioMeters', () => {
       };
     };
 
-    // 1) Mono (1 plane) -> -3.70 LUFS (never duplicated to stereo!)
+    // 1) Mono (1 plane) -> exact BS.1770-4 analytical -3.6588 LUFS (never duplicated to stereo!)
     const mono = runParity([sine500]);
-    expect(mono.live.momentaryLufs).toBeCloseTo(-3.7, 1);
+    expect(mono.live.momentaryLufs).toBeCloseTo(-3.6588, 2);
     expect(Math.abs(mono.live.momentaryLufs - mono.offline.integratedLufs!)).toBeLessThan(0.05);
 
-    // 2) Stereo (2 planes) -> -0.69 LUFS
+    // 2) Stereo (2 planes) -> exact BS.1770-4 analytical -0.6485 LUFS
     const stereo = runParity([sine500, sine500]);
-    expect(stereo.live.momentaryLufs).toBeCloseTo(-0.69, 1);
+    expect(stereo.live.momentaryLufs).toBeCloseTo(-0.6485, 2);
     expect(Math.abs(stereo.live.momentaryLufs - stereo.offline.integratedLufs!)).toBeLessThan(0.05);
 
     // 3) 5.1 LFE-only (index 3) -> excluded (-70 LUFS / null)
@@ -162,9 +160,9 @@ describe('StudioAudioMeters', () => {
     expect(lfe.live.shortTermLufs).toBe(-70);
     expect(lfe.offline.integratedLufs).toBeNull();
 
-    // 4) 5.1 Center-only (index 2, weight 1.0) -> -3.70 LUFS
+    // 4) 5.1 Center-only (index 2, weight 1.0) -> exact BS.1770-4 analytical -3.6588 LUFS
     const center = runParity([zero, zero, sine500, zero, zero, zero]);
-    expect(center.live.momentaryLufs).toBeCloseTo(-3.7, 1);
+    expect(center.live.momentaryLufs).toBeCloseTo(-3.6588, 2);
     expect(Math.abs(center.live.momentaryLufs - center.offline.integratedLufs!)).toBeLessThan(0.05);
 
     // 5) 5.1 Surround-only (index 4, weight 1.41 => +1.49 dB over Center)
@@ -374,5 +372,176 @@ describe('StudioAudioMeters', () => {
     expect(meters.getSnapshot().oversampleFactor).toBe(4);
     expect(meters.getSnapshot().lPeakDb).toBe(-100);
     expect(meters.getSnapshot().momentaryLufs).toBe(-70);
+  });
+
+  // --- Ola 2: EM-009 ---
+  it('[EM-009] recovers StudioAudioMeters Momentary and Short-Term LUFS cleanly after NaN or ±Infinity samples', () => {
+    const fs = 48000;
+    const hop = 4800; // 100 ms
+    for (const corrupt of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const meters = new StudioAudioMeters(fs);
+      const poisonL = new Float32Array(64);
+      const poisonR = new Float32Array(64);
+      poisonL[0] = corrupt;
+      poisonR[0] = corrupt;
+      meters.processPlanes([poisonL, poisonR], fs, 0);
+
+      // Follow with 3.0 s of 997 Hz 0 dBFS stereo sine
+      let phase = 0;
+      const step = (2 * Math.PI * 997) / fs;
+      const buf = new Float32Array(hop);
+      for (let h = 0; h < 30; h++) {
+        for (let i = 0; i < hop; i++) {
+          buf[i] = Math.sin(phase);
+          phase += step;
+        }
+        meters.processPlanes([buf, buf], fs, (h + 1) * 100);
+      }
+
+      const snap = meters.getSnapshot();
+      expect(snap.momentaryLufs).toBeCloseTo(0.0, 2);
+      expect(snap.shortTermLufs).toBeCloseTo(0.0, 2);
+    }
+  });
+
+  // --- Ola 2: EM-056 & TM-045 ---
+  it('[EM-056 / TM-045] keeps peak, RMS, True Peak, and phase correlation ballistics invariant to chunk size (256 vs 4096) and sample rate (44.1 vs 192 kHz)', () => {
+    const runSignal = (
+      fs: number,
+      chunkSize: number,
+      toneSec: number,
+      silenceSec: number,
+      invertRight = false,
+    ) => {
+      const meters = new StudioAudioMeters(fs);
+      const toneFrames = Math.round(fs * toneSec);
+      const silFrames = Math.round(fs * silenceSec);
+      const total = toneFrames + silFrames;
+      const left = new Float32Array(total);
+      const right = new Float32Array(total);
+      for (let i = 0; i < toneFrames; i++) {
+        const s = Math.sin((2 * Math.PI * 1000 * i) / fs);
+        left[i] = s;
+        right[i] = invertRight ? -s : s;
+      }
+      for (let off = 0; off < total; off += chunkSize) {
+        const end = Math.min(total, off + chunkSize);
+        meters.processPlanes([left.subarray(off, end), right.subarray(off, end)], fs, (off / fs) * 1000);
+      }
+      return meters.getSnapshot();
+    };
+
+    // 1) Chunk-size invariance at 48 kHz: 256 vs 4096 frames (0.3 s tone + 0.15 s silence)
+    const snap256 = runSignal(48000, 256, 0.3, 0.15);
+    const snap4096 = runSignal(48000, 4096, 0.3, 0.15);
+    expect(Math.abs(snap256.lPeakDb - snap4096.lPeakDb)).toBeLessThan(1.5);
+    expect(Math.abs(snap256.lRmsDb - snap4096.lRmsDb)).toBeLessThan(1.5);
+    expect(Math.abs(snap256.lTruePeakDb - snap4096.lTruePeakDb)).toBeLessThan(2.5);
+
+    // Phase correlation convergence on 0.12 s inverted stereo tone (256 vs 4096 frames)
+    const corr256 = runSignal(48000, 256, 0.12, 0, true);
+    const corr4096 = runSignal(48000, 4096, 0.12, 0, true);
+    expect(Math.abs(corr256.phaseCorrelation - corr4096.phaseCorrelation)).toBeLessThan(0.05);
+
+    // 2) Sample-rate invariance: 44.1 kHz vs 192 kHz with identical 1024-frame chunks over equal physical time
+    const snap44 = runSignal(44100, 1024, 0.3, 0.15);
+    const snap192 = runSignal(192000, 1024, 0.3, 0.15);
+    expect(Math.abs(snap44.lPeakDb - snap192.lPeakDb)).toBeLessThan(1.5);
+    expect(Math.abs(snap44.lRmsDb - snap192.lRmsDb)).toBeLessThan(1.5);
+    expect(Math.abs(snap44.lTruePeakDb - snap192.lTruePeakDb)).toBeLessThan(2.5);
+  });
+
+  // --- Ola 2: EM-058 ---
+  it('[EM-058] performs zero Float32Array.prototype.subarray allocations on the processPlanes streaming hot path', () => {
+    const fs = 48000;
+    const meters = new StudioAudioMeters(fs);
+    const len = 6000; // Crosses 100 ms (4800-sample) hop boundary to exercise multi-segment hot path
+    const left = new Float32Array(len);
+    const right = new Float32Array(len);
+    for (let i = 0; i < len; i++) {
+      const s = 0.7 * Math.sin((2 * Math.PI * 1000 * i) / fs);
+      left[i] = s;
+      right[i] = s;
+    }
+    const planes = [left, right];
+
+    // Warm up channel state allocation before measuring hot path
+    meters.processPlanes(planes, fs, 0);
+
+    const subarraySpy = vi.spyOn(Float32Array.prototype, 'subarray');
+    try {
+      meters.processPlanes(planes, fs, 125);
+      meters.processPlanes(planes, fs, 250);
+      expect(subarraySpy).toHaveBeenCalledTimes(0);
+    } finally {
+      subarraySpy.mockRestore();
+    }
+  });
+
+  // --- Ola 2: EM-104 ---
+  it('[EM-104] excludes LFE from 5.1/7.1 psrDb True Peak ring while preserving global maxTruePeakDb', () => {
+    const fs = 48000;
+    const hop = 4800; // 100 ms
+    const ampLr = Math.pow(10, -12 / 20);
+    const lr = new Float32Array(hop);
+    const lfe = new Float32Array(hop);
+    const zero = new Float32Array(hop);
+    for (let i = 0; i < hop; i++) {
+      lr[i] = ampLr * Math.sin((2 * Math.PI * 1000 * i) / fs);
+      lfe[i] = Math.sin((2 * Math.PI * 60 * i) / fs); // 0 dBFS LFE
+    }
+
+    const metersWithLfe = new StudioAudioMeters(fs);
+    const metersNoLfe = new StudioAudioMeters(fs);
+    for (let h = 0; h < 30; h++) {
+      metersWithLfe.processPlanes([lr, lr, zero, lfe, zero, zero], fs, h * 100);
+      metersNoLfe.processPlanes([lr, lr, zero, zero, zero, zero], fs, h * 100);
+    }
+
+    const snapWithLfe = metersWithLfe.getSnapshot();
+    const snapNoLfe = metersNoLfe.getSnapshot();
+    expect(snapWithLfe.shortTermLufs).toBeCloseTo(snapNoLfe.shortTermLufs, 4);
+    expect(snapWithLfe.psrDb).toBeCloseTo(snapNoLfe.psrDb, 2);
+    expect(snapWithLfe.maxTruePeakDb).toBeGreaterThan(-0.2);
+  });
+
+  // --- Ola 2: EM-105 ---
+  it('[EM-105] falls back safely to 48000 Hz when constructed or configured with non-finite sampleRate (Infinity/NaN)', () => {
+    const meters = new StudioAudioMeters(Number.POSITIVE_INFINITY);
+    meters.configureSampleRate(Number.POSITIVE_INFINITY);
+    const hop = 4800;
+    const sine = new Float32Array(hop);
+    for (let i = 0; i < hop; i++) {
+      sine[i] = Math.sin((2 * Math.PI * 997 * i) / 48000);
+    }
+    for (let h = 0; h < 6; h++) {
+      meters.processPlanes([sine, sine], Number.POSITIVE_INFINITY, h * 100);
+    }
+    const snap = meters.getSnapshot();
+    expect(snap.momentaryReady).toBe(true);
+    expect(Number.isFinite(snap.momentaryLufs)).toBe(true);
+    expect(snap.momentaryLufs).toBeCloseTo(0.0, 2);
+  });
+
+  // --- Ola 2: EM-107 ---
+  it('[EM-107] exposes BS.1770-4 channelLayoutAssumption in StudioMeterSnapshot for 4ch and 5ch layouts', () => {
+    const fs = 48000;
+    const buf = new Float32Array(256);
+
+    const m2 = new StudioAudioMeters(fs);
+    m2.processPlanes([buf, buf], fs, 0);
+    expect(m2.getSnapshot().channelLayoutAssumption).toBeNull();
+
+    const m4 = new StudioAudioMeters(fs);
+    m4.processPlanes([buf, buf, buf, buf], fs, 0);
+    expect(m4.getSnapshot().channelLayoutAssumption).toMatch(/4\.0 Quad.*dwChannelMask/i);
+
+    const m5 = new StudioAudioMeters(fs);
+    m5.processPlanes([buf, buf, buf, buf, buf], fs, 0);
+    expect(m5.getSnapshot().channelLayoutAssumption).toMatch(/5\.0.*dwChannelMask/i);
+
+    const m6 = new StudioAudioMeters(fs);
+    m6.processPlanes([buf, buf, buf, buf, buf, buf], fs, 0);
+    expect(m6.getSnapshot().channelLayoutAssumption).toBeNull();
   });
 });

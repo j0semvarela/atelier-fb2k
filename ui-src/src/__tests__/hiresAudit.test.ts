@@ -331,7 +331,7 @@ describe('hiresAudit — forensic spectral classifier', () => {
     expect(fullRep.fftSize).toBe(4096);
     expect(fullRep.loudnessIsEstimated).toBe(false);
     expect(fullRep.integratedLufs).not.toBeNull();
-    expect(fullRep.integratedLufs!).toBeCloseTo(-12.0, 1);
+    expect(fullRep.integratedLufs!).toBeCloseTo(-11.9933, 2);
     expect(fullRep.loudnessRangeLu).not.toBeNull();
     expect(fullRep.loudnessRangeLu!).toBeLessThan(0.2);
   }, 15_000);

@@ -300,4 +300,123 @@ describe('SpectrumAnalyzer single-source PCM architecture', () => {
     expect(fft.pushPlanes([zeros, zeros, center, zeros, zeros, zeros], fs)).toBe(true);
     expect(fft.computeInto(smooth, peak, raw)).not.toBeNull();
   });
+
+  // --- Ola 2: TM-001 (kills 11.7A:M08), EM-010, EM-011, EM-107 ---
+  it('[TM-001 / 11.7A:M08] calibrates -20 dBFS 1 kHz sine in LiveSpectrumFft within [-20.5, -19.5] dBFS', () => {
+    const fft = new LiveSpectrumFft(SPECTRUM_NUM_COLS);
+    const fs = 32000;
+    const len = 4096;
+    const sine = new Float32Array(len);
+    for (let i = 0; i < len; i++) {
+      sine[i] = 0.1 * Math.sin((2 * Math.PI * 1000 * i) / fs); // -20.000 dBFS exact bin 128
+    }
+
+    const smooth = new Float32Array(SPECTRUM_NUM_COLS).fill(SPECTRUM_MIN_DB);
+    const peak = new Float32Array(SPECTRUM_NUM_COLS).fill(SPECTRUM_MIN_DB);
+    const raw = new Float32Array(SPECTRUM_NUM_COLS).fill(SPECTRUM_MIN_DB);
+
+    expect(fft.pushPlanes([sine, sine], fs)).toBe(true);
+    expect(fft.computeInto(smooth, peak, raw)).not.toBeNull();
+
+    const logMin = Math.log10(20);
+    const logSpan = Math.log10(fs / 2) - logMin;
+    const col1k = Math.floor(((Math.log10(1000) - logMin) / logSpan) * SPECTRUM_NUM_COLS);
+    expect(raw[col1k]).toBeGreaterThanOrEqual(-20.5);
+    expect(raw[col1k]).toBeLessThanOrEqual(-19.5);
+  });
+
+  it('[EM-010] exposes exact 0.000 dBFS DC and Nyquist bins and maps near-Nyquist tones cleanly into the top column of LiveSpectrumFft', () => {
+    const fft = new LiveSpectrumFft(SPECTRUM_NUM_COLS);
+    const fs = 32000;
+    const len = 4096;
+
+    const smooth = new Float32Array(SPECTRUM_NUM_COLS).fill(SPECTRUM_MIN_DB);
+    const peak = new Float32Array(SPECTRUM_NUM_COLS).fill(SPECTRUM_MIN_DB);
+    const raw = new Float32Array(SPECTRUM_NUM_COLS).fill(SPECTRUM_MIN_DB);
+
+    // 1) Constant DC 1.0 -> exact 0.000 dBFS (not +6.0206 dBFS!)
+    const dc = new Float32Array(len).fill(1.0);
+    expect(fft.pushPlanes([dc, dc], fs)).toBe(true);
+    expect(fft.computeInto(smooth, peak, raw)).not.toBeNull();
+    expect(fft.dcDb).toBeCloseTo(0.0, 3);
+
+    // 2) Alternating Nyquist ±1.0 -> exact 0.000 dBFS at bin N/2 (exposed without out-of-range read)
+    const nyq = new Float32Array(len);
+    for (let i = 0; i < len; i++) {
+      nyq[i] = (i & 1) === 0 ? 1.0 : -1.0;
+    }
+    expect(fft.pushPlanes([nyq, nyq], fs)).toBe(true);
+    expect(fft.computeInto(smooth, peak, raw)).not.toBeNull();
+    expect(fft.nyquistDb).toBeCloseTo(0.0, 3);
+
+    // 3) Near-Nyquist 0 dBFS sine (15875 Hz = exact bin 2032) maps into top column at 0.000 dBFS
+    const nearNyq = new Float32Array(len);
+    for (let i = 0; i < len; i++) {
+      nearNyq[i] = Math.sin((2 * Math.PI * 2032 * i) / len);
+    }
+    expect(fft.pushPlanes([nearNyq, nearNyq], fs)).toBe(true);
+    expect(fft.computeInto(smooth, peak, raw)).not.toBeNull();
+    expect(raw[SPECTRUM_NUM_COLS - 1]).toBeGreaterThan(-0.2);
+    expect(raw[SPECTRUM_NUM_COLS - 1]).toBeLessThanOrEqual(0.1);
+  });
+
+  it('[EM-011 / EM-107] preserves 0 dBFS L/R in 5.1 & 7.1, excludes LFE, preserves Center level, and exposes layout assumption', () => {
+    const fs = 32000;
+    const len = 4096;
+    const zeros = new Float32Array(len);
+    const sine1k = new Float32Array(len);
+    const sine2kCenter = new Float32Array(len);
+    const sine60Lfe = new Float32Array(len);
+    for (let i = 0; i < len; i++) {
+      sine1k[i] = Math.sin((2 * Math.PI * 1000 * i) / fs);
+      sine2kCenter[i] = 0.8 * Math.sin((2 * Math.PI * 2000 * i) / fs); // -1.938 dBFS
+      sine60Lfe[i] = Math.sin((2 * Math.PI * 60 * i) / fs);
+    }
+
+    const logMin = Math.log10(20);
+    const logSpan = Math.log10(fs / 2) - logMin;
+    const col1k = Math.floor(((Math.log10(1000) - logMin) / logSpan) * SPECTRUM_NUM_COLS);
+    const col2k = Math.floor(((Math.log10(2000) - logMin) / logSpan) * SPECTRUM_NUM_COLS);
+
+    const measureRaw = (planes: Float32Array[]) => {
+      const fft = new LiveSpectrumFft(SPECTRUM_NUM_COLS);
+      const smooth = new Float32Array(SPECTRUM_NUM_COLS).fill(SPECTRUM_MIN_DB);
+      const peak = new Float32Array(SPECTRUM_NUM_COLS).fill(SPECTRUM_MIN_DB);
+      const raw = new Float32Array(SPECTRUM_NUM_COLS).fill(SPECTRUM_MIN_DB);
+      expect(fft.pushPlanes(planes, fs)).toBe(true);
+      expect(fft.computeInto(smooth, peak, raw)).not.toBeNull();
+      return { fft, raw };
+    };
+
+    // 1) 5.1 L/R at 1 kHz 0 dBFS -> near 0 dBFS (no 2/6 attenuation!)
+    const res51Lr = measureRaw([sine1k, sine1k, zeros, zeros, zeros, zeros]);
+    expect(res51Lr.raw[col1k]).toBeGreaterThan(-0.5);
+    expect(res51Lr.raw[col1k]).toBeLessThanOrEqual(0.2);
+
+    // 2) 7.1 L/R at 1 kHz 0 dBFS -> near 0 dBFS (no 2/8 attenuation!)
+    const res71Lr = measureRaw([sine1k, sine1k, zeros, zeros, zeros, zeros, zeros, zeros]);
+    expect(res71Lr.raw[col1k]).toBeGreaterThan(-0.5);
+    expect(res71Lr.raw[col1k]).toBeLessThanOrEqual(0.2);
+
+    // 3) 5.1 LFE-only (60 Hz 0 dBFS) -> excluded at silence floor (<= -100 dBFS)
+    const res51Lfe = measureRaw([zeros, zeros, zeros, sine60Lfe, zeros, zeros]);
+    let maxLfeDb = SPECTRUM_MIN_DB;
+    for (let c = 0; c < res51Lfe.raw.length; c++) {
+      if (res51Lfe.raw[c] > maxLfeDb) maxLfeDb = res51Lfe.raw[c];
+    }
+    expect(maxLfeDb).toBeLessThanOrEqual(-100);
+
+    // 4) 5.1 Center-only (2 kHz, amp = 0.8 = -1.94 dBFS) -> reflects true level without 2/6 penalty
+    const res51Center = measureRaw([zeros, zeros, sine2kCenter, zeros, zeros, zeros]);
+    expect(res51Center.raw[col2k]).toBeGreaterThan(-2.5);
+    expect(res51Center.raw[col2k]).toBeLessThan(-1.5);
+
+    // 5) EM-107: LiveSpectrumFft exposes BS.1770-4 channelLayoutAssumption for 4ch and 5ch
+    const res4ch = measureRaw([sine1k, sine1k, zeros, zeros]);
+    expect(res4ch.fft.channelLayoutAssumption).toMatch(/4\.0 Quad.*dwChannelMask/i);
+
+    const res5ch = measureRaw([sine1k, sine1k, zeros, zeros, zeros]);
+    expect(res5ch.fft.channelLayoutAssumption).toMatch(/5\.0.*dwChannelMask/i);
+    expect(res51Lr.fft.channelLayoutAssumption).toBeNull();
+  });
 });

@@ -14,6 +14,7 @@ import {
   bs1770ChannelWeight,
   computeKWeightingCoeffs,
   createTruePeakState,
+  getBs1770LayoutAssumption,
   measureChannelTruePeakStreaming,
   type BiquadCoeffs,
   type TruePeakChannelState,
@@ -38,12 +39,18 @@ export interface StudioMeterSnapshot {
   phaseCorrelation: number;
   clipped: boolean;
   interSampleClip: boolean;
+  channelLayoutAssumption: string | null;
 }
 
 const BLOCK_SECONDS = 0.1; // 100 ms EBU R128 hop
 const SHORT_TERM_BLOCKS = 30; // 3.0 s
 const MOMENTARY_BLOCKS = 4; // 400 ms
-const INTERNAL_SUBBLOCK_FRAMES = 16384; // Internal chunking size so long bursts are processed completely without truncation
+const INTERNAL_SUBBLOCK_FRAMES = 16384; // Upper cap per sub-slice
+const BALLISTIC_SLICE_SEC = 0.005; // ~5 ms ballistic cadence for chunk-size and sample-rate invariance
+const TAU_PEAK_DECAY_SEC = 0.065;
+const TAU_RMS_SEC = 0.05;
+const TAU_TRUE_PEAK_DECAY_SEC = 0.086;
+const TAU_PHASE_CORR_SEC = 0.096;
 
 export function linearToDb(val: number, floorDb = -100): number {
   if (!Number.isFinite(val) || val <= 1e-6) return floorDb;
@@ -101,7 +108,7 @@ export class StudioAudioMeters {
   }
 
   configureSampleRate(fs: number): void {
-    const nextFs = Math.max(8000, Math.round(fs || 48000));
+    const nextFs = Number.isFinite(fs) && fs > 0 ? Math.max(8000, Math.round(fs)) : 48000;
     if (nextFs === this.sampleRate && this.blockTargetSamples > 0) return;
     const hadPreviousRate = this.sampleRate > 0;
     this.sampleRate = nextFs;
@@ -206,7 +213,11 @@ export class StudioAudioMeters {
     }
     if (rawLen === 0) return;
 
-    if (sampleRate > 0 && (this.sampleRate === 0 || Math.abs(sampleRate - this.sampleRate) > 10)) {
+    if (
+      Number.isFinite(sampleRate) &&
+      sampleRate > 0 &&
+      (this.sampleRate === 0 || Math.abs(sampleRate - this.sampleRate) > 10)
+    ) {
       this.configureSampleRate(sampleRate);
     }
     this.ensureChannels(chCount);
@@ -216,24 +227,37 @@ export class StudioAudioMeters {
     const right = hasRight ? planes[1] : left;
     const oversample = this.getOversampleFactor();
 
-    let lPk = 0;
-    let rPk = 0;
-    let allChPk = 0;
-    let lSq = 0;
-    let rSq = 0;
-    let dot = 0;
-    let lTp = 0;
-    let rTp = 0;
-    let allChTp = 0;
+    // Partition incoming chunk into consistent ~5 ms ballistic slices so EMA decay/correlation
+    // stays invariant to host chunk size (128..4096+) and sample rate (44.1..384 kHz) with 0 allocations.
+    const targetSliceFrames = Math.max(
+      64,
+      Math.min(INTERNAL_SUBBLOCK_FRAMES, Math.round(this.sampleRate * BALLISTIC_SLICE_SEC)),
+    );
+    const numSlices =
+      rawLen <= targetSliceFrames * 1.5 ? 1 : Math.ceil(rawLen / targetSliceFrames);
 
-    // Process the full incoming chunk in bounded internal sub-blocks (never silently truncating long bursts)
-    for (let subStart = 0; subStart < rawLen; subStart += INTERNAL_SUBBLOCK_FRAMES) {
-      const subEnd = Math.min(rawLen, subStart + INTERNAL_SUBBLOCK_FRAMES);
+    for (let sIdx = 0; sIdx < numSlices; sIdx++) {
+      const sliceStart = Math.floor((sIdx * rawLen) / numSlices);
+      const sliceEnd = Math.floor(((sIdx + 1) * rawLen) / numSlices);
+      const sliceLen = sliceEnd - sliceStart;
+      if (sliceLen <= 0) continue;
+
+      let lPk = 0;
+      let rPk = 0;
+      let allChPk = 0;
+      let lSq = 0;
+      let rSq = 0;
+      let dot = 0;
+      let lTp = 0;
+      let rTp = 0;
+      let allChTp = 0;
 
       if (hasRight) {
-        for (let i = subStart; i < subEnd; i++) {
-          const l = left[i];
-          const r = right[i];
+        for (let i = sliceStart; i < sliceEnd; i++) {
+          const rawL = left[i];
+          const rawR = right[i];
+          const l = Number.isFinite(rawL) ? rawL : 0;
+          const r = Number.isFinite(rawR) ? rawR : 0;
           const al = Math.abs(l);
           const ar = Math.abs(r);
           if (al > lPk) lPk = al;
@@ -243,8 +267,9 @@ export class StudioAudioMeters {
           dot += l * r;
         }
       } else {
-        for (let i = subStart; i < subEnd; i++) {
-          const l = left[i];
+        for (let i = sliceStart; i < sliceEnd; i++) {
+          const rawL = left[i];
+          const l = Number.isFinite(rawL) ? rawL : 0;
           const al = Math.abs(l);
           if (al > lPk) lPk = al;
           lSq += l * l;
@@ -258,31 +283,38 @@ export class StudioAudioMeters {
       if (rPk > allChPk) allChPk = rPk;
       for (let c = 2; c < chCount; c++) {
         const ch = planes[c];
-        for (let i = subStart; i < subEnd; i++) {
-          const a = Math.abs(ch[i]);
+        for (let i = sliceStart; i < sliceEnd; i++) {
+          const raw = ch[i];
+          if (!Number.isFinite(raw)) continue;
+          const a = Math.abs(raw);
           if (a > allChPk) allChPk = a;
         }
       }
 
-      // Process in 100ms hop-aligned segments so True Peak & K-weighted energy rings stay exact
-      let offset = subStart;
-      while (offset < subEnd) {
+      // Process in 100ms hop-aligned segments so True Peak & K-weighted energy rings stay exact (0 subarray allocs)
+      let offset = sliceStart;
+      while (offset < sliceEnd) {
         const needed = this.blockTargetSamples - this.curBlockSamples;
-        const segLen = Math.min(subEnd - offset, needed);
+        const segLen = Math.min(sliceEnd - offset, needed);
         const segEnd = offset + segLen;
 
-        let segMaxTp = 0;
+        let segPsrMaxTp = 0;
         for (let c = 0; c < chCount; c++) {
-          const plane = planes[c];
-          const seg =
-            offset === 0 && segEnd === plane.length ? plane : plane.subarray(offset, segEnd);
-          const chTp = measureChannelTruePeakStreaming(seg, oversample, this.tpStates[c]);
-          if (chTp > segMaxTp) segMaxTp = chTp;
-          if (chTp > allChTp) allChTp = chTp;
-          if (c === 0 && chTp > lTp) lTp = chTp;
-          else if (c === 1 && chTp > rTp) rTp = chTp;
+          const chTp = measureChannelTruePeakStreaming(
+            planes[c],
+            oversample,
+            this.tpStates[c],
+            offset,
+            segLen,
+          );
+          if (Number.isFinite(chTp)) {
+            if (this.channelWeights[c] > 0 && chTp > segPsrMaxTp) segPsrMaxTp = chTp;
+            if (chTp > allChTp) allChTp = chTp;
+            if (c === 0 && chTp > lTp) lTp = chTp;
+            else if (c === 1 && chTp > rTp) rTp = chTp;
+          }
         }
-        if (segMaxTp > this.curBlockTp) this.curBlockTp = segMaxTp;
+        if (segPsrMaxTp > this.curBlockTp) this.curBlockTp = segPsrMaxTp;
 
         for (let i = offset; i < segEnd; i++) {
           let sampleEnergy = 0;
@@ -290,15 +322,22 @@ export class StudioAudioMeters {
             const w = this.channelWeights[c];
             if (w <= 0) continue;
             const y = this.highpasses[c].process(this.shelves[c].process(planes[c][i]));
-            sampleEnergy += w * y * y;
+            const e = w * y * y;
+            if (Number.isFinite(e)) sampleEnergy += e;
           }
-          this.curBlockEnergy += sampleEnergy;
+          if (Number.isFinite(sampleEnergy)) this.curBlockEnergy += sampleEnergy;
         }
         this.curBlockSamples += segLen;
 
         if (this.curBlockSamples >= this.blockTargetSamples) {
-          this.blockRing[this.blockCursor] = this.curBlockEnergy / this.curBlockSamples;
-          this.tpBlockRing[this.blockCursor] = this.curBlockTp;
+          const meanBlockE =
+            Number.isFinite(this.curBlockEnergy) && this.curBlockSamples > 0
+              ? this.curBlockEnergy / this.curBlockSamples
+              : 0;
+          this.blockRing[this.blockCursor] = Number.isFinite(meanBlockE) ? meanBlockE : 0;
+          this.tpBlockRing[this.blockCursor] = Number.isFinite(this.curBlockTp)
+            ? this.curBlockTp
+            : 0;
           this.blockCursor = (this.blockCursor + 1) % SHORT_TERM_BLOCKS;
           if (this.blockCount < SHORT_TERM_BLOCKS) this.blockCount++;
           this.curBlockEnergy = 0;
@@ -308,77 +347,95 @@ export class StudioAudioMeters {
 
         offset = segEnd;
       }
+
+      if (!hasRight) {
+        rTp = lTp;
+      }
+
+      const lPeakDb = linearToDb(lPk);
+      const rPeakDb = linearToDb(rPk);
+      const allChPeakDb = linearToDb(allChPk);
+      const lRmsDb =
+        Number.isFinite(lSq) && lSq > 1e-12 ? Math.max(-100, 10 * Math.log10(lSq / sliceLen)) : -100;
+      const rRmsDb =
+        Number.isFinite(rSq) && rSq > 1e-12 ? Math.max(-100, 10 * Math.log10(rSq / sliceLen)) : -100;
+      const lTpDb = linearToDb(lTp);
+      const rTpDb = linearToDb(rTp);
+      const allChTpDb = linearToDb(allChTp);
+
+      const dt = sliceLen / this.sampleRate;
+      const aPeak = Math.exp(-dt / TAU_PEAK_DECAY_SEC);
+      const aRms = Math.exp(-dt / TAU_RMS_SEC);
+      const aTp = Math.exp(-dt / TAU_TRUE_PEAK_DECAY_SEC);
+      const aCorr = Math.exp(-dt / TAU_PHASE_CORR_SEC);
+
+      this.lPeakDb = lPeakDb > this.lPeakDb ? lPeakDb : this.lPeakDb * aPeak + lPeakDb * (1 - aPeak);
+      this.rPeakDb = rPeakDb > this.rPeakDb ? rPeakDb : this.rPeakDb * aPeak + rPeakDb * (1 - aPeak);
+      this.lRmsDb = this.lRmsDb * aRms + lRmsDb * (1 - aRms);
+      this.rRmsDb = this.rRmsDb * aRms + rRmsDb * (1 - aRms);
+      this.lTruePeakDb =
+        lTpDb > this.lTruePeakDb ? lTpDb : this.lTruePeakDb * aTp + lTpDb * (1 - aTp);
+      this.rTruePeakDb =
+        rTpDb > this.rTruePeakDb ? rTpDb : this.rTruePeakDb * aTp + rTpDb * (1 - aTp);
+
+      if (allChTpDb > this.maxTruePeakDb) {
+        this.maxTruePeakDb = allChTpDb;
+      }
+
+      if (lPeakDb >= this.lHoldDb) {
+        this.lHoldDb = lPeakDb;
+        this.lHoldUntil = nowMs + 1200;
+      }
+      if (rPeakDb >= this.rHoldDb) {
+        this.rHoldDb = rPeakDb;
+        this.rHoldUntil = nowMs + 1200;
+      }
+
+      // Clipping detection: digital full-scale OR inter-sample True Peak overshoot (> 0.05 dBTP)
+      if (allChPeakDb >= -0.02) {
+        this.clipped = true;
+      }
+      if (allChTpDb > 0.05) {
+        this.interSampleClip = true;
+      }
+
+      // Stereo phase correlation
+      const denom = Math.sqrt(lSq * rSq);
+      if (Number.isFinite(denom) && denom > 1e-9 && Number.isFinite(dot)) {
+        const instCorr = Math.max(-1, Math.min(1, dot / denom));
+        this.phaseCorrelation = this.phaseCorrelation * aCorr + instCorr * (1 - aCorr);
+      }
     }
 
-    if (!hasRight) {
-      rTp = lTp;
-    }
-
-    const lPeakDb = linearToDb(lPk);
-    const rPeakDb = linearToDb(rPk);
-    const allChPeakDb = linearToDb(allChPk);
-    const lRmsDb = lSq > 1e-12 ? Math.max(-100, 10 * Math.log10(lSq / rawLen)) : -100;
-    const rRmsDb = rSq > 1e-12 ? Math.max(-100, 10 * Math.log10(rSq / rawLen)) : -100;
-    const lTpDb = linearToDb(lTp);
-    const rTpDb = linearToDb(rTp);
-    const allChTpDb = linearToDb(allChTp);
-
-    this.lPeakDb = lPeakDb > this.lPeakDb ? lPeakDb : this.lPeakDb * 0.72 + lPeakDb * 0.28;
-    this.rPeakDb = rPeakDb > this.rPeakDb ? rPeakDb : this.rPeakDb * 0.72 + rPeakDb * 0.28;
-    this.lRmsDb = this.lRmsDb * 0.65 + lRmsDb * 0.35;
-    this.rRmsDb = this.rRmsDb * 0.65 + rRmsDb * 0.35;
-    this.lTruePeakDb = lTpDb > this.lTruePeakDb ? lTpDb : this.lTruePeakDb * 0.78 + lTpDb * 0.22;
-    this.rTruePeakDb = rTpDb > this.rTruePeakDb ? rTpDb : this.rTruePeakDb * 0.78 + rTpDb * 0.22;
-
-    if (allChTpDb > this.maxTruePeakDb) {
-      this.maxTruePeakDb = allChTpDb;
-    }
-
-    if (lPeakDb >= this.lHoldDb) {
-      this.lHoldDb = lPeakDb;
-      this.lHoldUntil = nowMs + 1200;
-    }
-    if (rPeakDb >= this.rHoldDb) {
-      this.rHoldDb = rPeakDb;
-      this.rHoldUntil = nowMs + 1200;
-    }
-
-    // Clipping detection: digital full-scale OR inter-sample True Peak overshoot (> 0.05 dBTP)
-    if (allChPeakDb >= -0.02) {
-      this.clipped = true;
-    }
-    if (allChTpDb > 0.05) {
-      this.interSampleClip = true;
-    }
-
-    // Stereo phase correlation
-    const denom = Math.sqrt(lSq * rSq);
-    if (denom > 1e-9) {
-      const instCorr = Math.max(-1, Math.min(1, dot / denom));
-      this.phaseCorrelation = this.phaseCorrelation * 0.8 + instCorr * 0.2;
-    }
-
-    // Recompute Momentary (400ms), Short-Term (3s) LUFS & coherent 3s Short-Term True Peak
+    // Recompute Momentary (400ms), Short-Term (3s) LUFS & coherent 3s Short-Term True Peak (LFE-excluded)
     if (this.blockCount > 0) {
       const mCount = Math.min(MOMENTARY_BLOCKS, this.blockCount);
       let mSum = 0;
       for (let k = 0; k < mCount; k++) {
         const idx = (this.blockCursor - 1 - k + SHORT_TERM_BLOCKS) % SHORT_TERM_BLOCKS;
-        mSum += this.blockRing[idx];
+        const val = this.blockRing[idx];
+        if (Number.isFinite(val)) mSum += val;
       }
       const mMean = mSum / mCount;
-      this.momentaryLufs = mMean > 1e-12 ? Math.max(-70, -0.691 + 10 * Math.log10(mMean)) : -70;
+      this.momentaryLufs =
+        Number.isFinite(mMean) && mMean > 1e-12
+          ? Math.max(-70, -0.691 + 10 * Math.log10(mMean))
+          : -70;
 
       let sSum = 0;
       let sMaxTp = 0;
       for (let k = 0; k < this.blockCount; k++) {
         const idx = (this.blockCursor - 1 - k + SHORT_TERM_BLOCKS) % SHORT_TERM_BLOCKS;
-        sSum += this.blockRing[idx];
+        const val = this.blockRing[idx];
+        if (Number.isFinite(val)) sSum += val;
         const tp = this.tpBlockRing[idx];
-        if (tp > sMaxTp) sMaxTp = tp;
+        if (Number.isFinite(tp) && tp > sMaxTp) sMaxTp = tp;
       }
       const sMean = sSum / this.blockCount;
-      this.shortTermLufs = sMean > 1e-12 ? Math.max(-70, -0.691 + 10 * Math.log10(sMean)) : -70;
+      this.shortTermLufs =
+        Number.isFinite(sMean) && sMean > 1e-12
+          ? Math.max(-70, -0.691 + 10 * Math.log10(sMean))
+          : -70;
       this.shortTermPeakDb = linearToDb(sMaxTp);
     }
   }
@@ -424,6 +481,7 @@ export class StudioAudioMeters {
       phaseCorrelation: this.phaseCorrelation,
       clipped: this.clipped,
       interSampleClip: this.interSampleClip,
+      channelLayoutAssumption: getBs1770LayoutAssumption(this.channelCount),
     };
   }
 }

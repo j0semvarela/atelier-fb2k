@@ -3,6 +3,7 @@ import {
   AUDIT_FFT_MAG_SCALE,
   AUDIT_FFT_SIZE,
   AUDIT_HALF_FFT,
+  BiquadFilter,
   DrBlockStream,
   EbuR128LoudnessStream,
   OCTAVE_REF_NORM,
@@ -27,6 +28,7 @@ import {
   measureChannelTruePeak,
   measureChannelTruePeakStreaming,
 } from '@/utils/audioDsp';
+import { clamp, clamp01 } from '@/utils/math';
 
 describe('audioDsp — pure spectral & mastering primitives', () => {
   it('computes 0 dBFS peak magnitude with <-85 dB sidelobes and exact Parseval RMS on a full-scale sine', () => {
@@ -50,7 +52,7 @@ describe('audioDsp — pure spectral & mastering primitives', () => {
     }
 
     const peakDb = 10 * Math.log10(meanMagSq[targetBin]);
-    expect(peakDb).toBeCloseTo(0, 1);
+    expect(peakDb).toBeCloseTo(0, 3);
 
     // Periodic 4-term Blackman-Harris + Float64 FFT sidelobes well away from main lobe must be < -90 dB
     const farBinDb = 10 * Math.log10(Math.max(1e-15, meanMagSq[targetBin + 40]));
@@ -59,7 +61,7 @@ describe('audioDsp — pure spectral & mastering primitives', () => {
     // Parseval integrated band power around the sine must match A^2 / 2 = -3.0103 dBFS
     const bandPwr = integrateBandPower(meanMagSq, binHz, 1000, 2000);
     const bandRmsDb = 10 * Math.log10(bandPwr);
-    expect(bandRmsDb).toBeCloseTo(-3.0103, 1);
+    expect(bandRmsDb).toBeCloseTo(-3.0103, 3);
   });
 
   it('detects inter-sample True Peaks at 1/2-sample and 1/4-sample offsets with 4x polyphase FIR', () => {
@@ -351,11 +353,11 @@ describe('audioDsp — pure spectral & mastering primitives', () => {
         meanMagSq[b] = (re[b] * re[b] + im[b] * im[b]) * plan.magScaleSq;
       }
 
-      expect(10 * Math.log10(meanMagSq[targetBin])).toBeCloseTo(0, 1);
+      expect(10 * Math.log10(meanMagSq[targetBin])).toBeCloseTo(0, 3);
       expect(10 * Math.log10(Math.max(1e-15, meanMagSq[targetBin + 40]))).toBeLessThan(-90);
       expect(10 * Math.log10(integrateBandPower(meanMagSq, binHz, 1000, 2000))).toBeCloseTo(
         -3.0103,
-        1,
+        3,
       );
     }
   });
@@ -382,34 +384,36 @@ describe('audioDsp — pure spectral & mastering primitives', () => {
           anti;
       }
 
-      // Reference: two independent complex FFTs
-      const refMean = new Float64Array(plan.halfSize);
-      const refPeak = new Float64Array(plan.halfSize);
+      // Reference: two independent complex FFTs (0..Nyquist, non-doubled DC & Nyquist)
+      const refMean = new Float64Array(plan.halfSize + 1);
+      const refPeak = new Float64Array(plan.halfSize + 1);
       const reRef = new Float64Array(size);
       const imRef = new Float64Array(size);
+      const dcNyqScaleSq = 0.25 * plan.magScaleSq;
       for (const ch of [left, right]) {
         for (let i = 0; i < size; i++) {
           reRef[i] = ch[offset + i] * plan.window[i];
           imRef[i] = 0;
         }
         fftInPlace(reRef, imRef, plan);
-        for (let b = 0; b < plan.halfSize; b++) {
-          const p = (reRef[b] * reRef[b] + imRef[b] * imRef[b]) * plan.magScaleSq;
+        for (let b = 0; b <= plan.halfSize; b++) {
+          const scaleSq = b === 0 || b === plan.halfSize ? dcNyqScaleSq : plan.magScaleSq;
+          const p = (reRef[b] * reRef[b] + imRef[b] * imRef[b]) * scaleSq;
           refMean[b] += p * 0.5;
           if (p > refPeak[b]) refPeak[b] = p;
         }
       }
 
       // Optimized single-pass L + jR stereo FFT
-      const fastMean = new Float64Array(plan.halfSize);
-      const fastPeak = new Float64Array(plan.halfSize);
+      const fastMean = new Float64Array(plan.halfSize + 1);
+      const fastPeak = new Float64Array(plan.halfSize + 1);
       const reFast = new Float64Array(size);
       const imFast = new Float64Array(size);
       computeStereoRealFftPower(left, right, offset, plan, reFast, imFast, fastMean, fastPeak);
 
       let maxMeanErr = 0;
       let maxPeakErr = 0;
-      for (let b = 0; b < plan.halfSize; b++) {
+      for (let b = 0; b <= plan.halfSize; b++) {
         const em = Math.abs(fastMean[b] - refMean[b]);
         const ep = Math.abs(fastPeak[b] - refPeak[b]);
         if (em > maxMeanErr) maxMeanErr = em;
@@ -434,7 +438,8 @@ describe('audioDsp — pure spectral & mastering primitives', () => {
     stereoMeter.push([sine, sine]);
     const stereoRes = stereoMeter.finish();
     expect(stereoRes.integratedLufs).not.toBeNull();
-    expect(stereoRes.integratedLufs!).toBeCloseTo(0.0, 1);
+    // Exact ITU-R BS.1770-4 analytical gain at 1000 Hz / 48 kHz is +0.6977 dB -> +0.0067 LUFS
+    expect(stereoRes.integratedLufs!).toBeCloseTo(0.0067, 2);
     expect(stereoRes.loudnessRangeLu).not.toBeNull();
     expect(stereoRes.loudnessRangeLu!).toBeLessThan(0.2);
 
@@ -515,7 +520,7 @@ describe('audioDsp — pure spectral & mastering primitives', () => {
     quickMeter.breakContiguity();
     quickMeter.push([halfSec, halfSec]);
     const quickRes = quickMeter.finish();
-    expect(quickRes.integratedLufs!).toBeCloseTo(0.0, 1);
+    expect(quickRes.integratedLufs!).toBeCloseTo(0.0067, 2);
     expect(quickRes.loudnessRangeLu).toBeNull(); // each passage < 3 s
   });
 
@@ -548,8 +553,17 @@ describe('audioDsp — pure spectral & mastering primitives', () => {
       }
 
       const g3k = biquadMagDb(shelf, 3000, fs) + biquadMagDb(highpass, 3000, fs);
-      expect(g3k).toBeGreaterThan(3.5);
-      expect(g3k).toBeLessThan(4.2);
+      if (fs >= 44100) {
+        expect(g3k).toBeGreaterThan(3.79);
+        expect(g3k).toBeLessThan(3.82);
+      } else if (fs === 22050) {
+        expect(g3k).toBeCloseTo(3.837, 2);
+      } else if (fs === 16000) {
+        expect(g3k).toBeCloseTo(3.869, 2);
+      } else {
+        // 8 kHz bilinear warping near 4 kHz Nyquist: exact analytical Stage 1 + normalized Stage 2
+        expect(g3k).toBeCloseTo(4.0149, 2);
+      }
     }
 
     // 8 kHz and 16 kHz must NOT be clamped to 22.05 kHz
@@ -570,5 +584,259 @@ describe('audioDsp — pure spectral & mastering primitives', () => {
     expect(g10k - g500).toBeLessThan(4.1);
     expect(g10k - g1k).toBeGreaterThan(3.25);
     expect(g10k - g1k).toBeLessThan(3.45);
+  });
+
+  // --- Ola 2: EM-009 ---
+  it('[EM-009] recovers BiquadFilter and EbuR128LoudnessStream cleanly after NaN and ±Infinity samples', () => {
+    const sr = 48000;
+    const { shelf, highpass } = computeKWeightingCoeffs(sr);
+
+    // Direct biquad recovery check
+    const filt = new BiquadFilter();
+    filt.setCoeffs(shelf);
+    expect(Number.isFinite(filt.process(Number.NaN))).toBe(true);
+    expect(Number.isFinite(filt.process(Number.POSITIVE_INFINITY))).toBe(true);
+    expect(Number.isFinite(filt.process(Number.NEGATIVE_INFINITY))).toBe(true);
+    expect(Number.isFinite(filt.process(0.5))).toBe(true);
+
+    // Full EbuR128LoudnessStream recovery after 1×NaN and 1×±Infinity followed by 3 s of 997 Hz 0 dBFS stereo sine
+    for (const corrupt of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const durSec = 3;
+      const total = sr * durSec;
+      const left = new Float32Array(total + 1);
+      const right = new Float32Array(total + 1);
+      left[0] = corrupt;
+      right[0] = corrupt;
+      for (let i = 0; i < total; i++) {
+        const s = Math.sin((2 * Math.PI * 997 * i) / sr);
+        left[i + 1] = s;
+        right[i + 1] = s;
+      }
+
+      const meter = new EbuR128LoudnessStream(sr, 2);
+      meter.push([left, right]);
+      const res = meter.finish();
+      expect(res.momentaryBlocksUsed).toBeGreaterThanOrEqual(25);
+      expect(res.integratedLufs).not.toBeNull();
+      expect(res.integratedLufs!).toBeCloseTo(0.0, 2);
+    }
+
+    // Verify highpass filter also recovers cleanly
+    const hp = new BiquadFilter();
+    hp.setCoeffs(highpass);
+    expect(Number.isFinite(hp.process(Number.POSITIVE_INFINITY))).toBe(true);
+    expect(Number.isFinite(hp.process(0.25))).toBe(true);
+  });
+
+  // --- Ola 2: EM-010 ---
+  it('[EM-010] scales DC (0.0000 dBFS) and Nyquist (0.0000 dBFS) accurately in computeStereoRealFftPower', () => {
+    const plan = getAuditFftPlan(4096);
+    const re = new Float64Array(plan.size);
+    const im = new Float64Array(plan.size);
+    const outMean = new Float64Array(plan.halfSize + 1);
+    const outPeak = new Float64Array(plan.halfSize + 1);
+
+    // Constant DC = 1.0 -> exact 0.0000 dBFS (not +6.0206 dBFS!)
+    const dcL = new Float32Array(plan.size).fill(1.0);
+    const dcR = new Float32Array(plan.size).fill(1.0);
+    computeStereoRealFftPower(dcL, dcR, 0, plan, re, im, outMean, outPeak);
+    expect(10 * Math.log10(outMean[0])).toBeCloseTo(0.0, 4);
+    expect(10 * Math.log10(outPeak[0])).toBeCloseTo(0.0, 4);
+
+    // Alternating Nyquist ±1.0 -> exact 0.0000 dBFS at bin N/2
+    const nyqL = new Float32Array(plan.size);
+    const nyqR = new Float32Array(plan.size);
+    for (let i = 0; i < plan.size; i++) {
+      const v = (i & 1) === 0 ? 1.0 : -1.0;
+      nyqL[i] = v;
+      nyqR[i] = -v;
+    }
+    computeStereoRealFftPower(nyqL, nyqR, 0, plan, re, im, outMean, outPeak);
+    expect(10 * Math.log10(outMean[plan.halfSize])).toBeCloseTo(0.0, 4);
+    expect(10 * Math.log10(outPeak[plan.halfSize])).toBeCloseTo(0.0, 4);
+
+    // Backwards compatibility with callers passing length === halfSize (e.g. hiresAuditCore)
+    const legacyMean = new Float64Array(plan.halfSize);
+    const legacyPeak = new Float64Array(plan.halfSize);
+    expect(() =>
+      computeStereoRealFftPower(nyqL, nyqR, 0, plan, re, im, legacyMean, legacyPeak),
+    ).not.toThrow();
+  });
+
+  // --- Ola 2: EM-057 ---
+  it('[EM-057] sanitizes NaN and ±Infinity samples in extractDrBlocks, DrBlockStream, and computeDynamicRange', () => {
+    const sr = 4000;
+    const baseSignal = new Float32Array(sr * 9); // 3 blocks of 3 s
+    for (let i = 0; i < baseSignal.length; i++) {
+      baseSignal[i] = 0.5 * Math.sin((2 * Math.PI * 330 * i) / sr);
+    }
+
+    for (const corrupt of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const corrupted = new Float32Array(baseSignal);
+      corrupted[100] = corrupt; // block 0
+      corrupted[sr * 3 + 50] = corrupt; // block 1
+
+      const blocks = extractDrBlocks(corrupted, sr, 3);
+      expect(blocks).toHaveLength(3);
+      const dr = computeDynamicRange([blocks, blocks]);
+      expect(Number.isFinite(dr.dr)).toBe(true);
+      expect(Number.isFinite(dr.drExact)).toBe(true);
+      expect(dr.dr).toBe(0);
+      expect(dr.drExact).toBeLessThan(0.15);
+
+      const stream = new DrBlockStream(sr, 3);
+      stream.push(corrupted.subarray(0, sr * 5));
+      stream.push(corrupted.subarray(sr * 5));
+      const streamedBlocks = stream.finish();
+      expect(streamedBlocks).toHaveLength(3);
+      const drStream = computeDynamicRange([streamedBlocks]);
+      expect(Number.isFinite(drStream.dr)).toBe(true);
+      expect(Number.isFinite(drStream.drExact)).toBe(true);
+      expect(drStream.drExact).toBeCloseTo(dr.drExact, 8);
+    }
+
+    // Defensive guard against direct non-finite DrBlock inputs
+    const directRes = computeDynamicRange([
+      [
+        { rmsSq: Number.POSITIVE_INFINITY, peak: Number.POSITIVE_INFINITY },
+        { rmsSq: 0.125, peak: 0.5 },
+        { rmsSq: 0.125, peak: 0.5 },
+      ],
+    ]);
+    expect(Number.isFinite(directRes.dr)).toBe(true);
+    expect(Number.isFinite(directRes.drExact)).toBe(true);
+  });
+
+  // --- Ola 2: EM-059 & TM-046 ---
+  it('[EM-059] matches ITU-R BS.1770-4 Table 1 and Table 2 at 48 kHz (<1e-12) and calibrates 997 Hz stereo to 0.000 ± 0.005 LUFS', () => {
+    const { shelf, highpass } = computeKWeightingCoeffs(48000);
+
+    // ITU-R BS.1770-4 Table 1 (Stage 1 pre-filter, 48 kHz)
+    const table1 = {
+      b0: 1.53512485958697,
+      b1: -2.69169618940638,
+      b2: 1.19839281085285,
+      a1: -1.69065929318241,
+      a2: 0.73248077421585,
+    };
+    // ITU-R BS.1770-4 Table 2 (Stage 2 RLB high-pass, 48 kHz)
+    const table2 = {
+      b0: 1.0,
+      b1: -2.0,
+      b2: 1.0,
+      a1: -1.99004745483398,
+      a2: 0.99007225036621,
+    };
+
+    const maxDiffT1 = Math.max(
+      Math.abs(shelf.b0 - table1.b0),
+      Math.abs(shelf.b1 - table1.b1),
+      Math.abs(shelf.b2 - table1.b2),
+      Math.abs(shelf.a1 - table1.a1),
+      Math.abs(shelf.a2 - table1.a2),
+    );
+    const maxDiffT2 = Math.max(
+      Math.abs(highpass.b0 - table2.b0),
+      Math.abs(highpass.b1 - table2.b1),
+      Math.abs(highpass.b2 - table2.b2),
+      Math.abs(highpass.a1 - table2.a1),
+      Math.abs(highpass.a2 - table2.a2),
+    );
+    expect(maxDiffT1).toBeLessThan(1e-12);
+    expect(maxDiffT2).toBeLessThan(1e-12);
+
+    // 997 Hz 0 dBFS stereo sine at 48 kHz must measure 0.000 ± 0.005 LUFS
+    const sr = 48000;
+    const sine997 = new Float32Array(sr * 2);
+    for (let i = 0; i < sine997.length; i++) {
+      sine997[i] = Math.sin((2 * Math.PI * 997 * i) / sr);
+    }
+    const meter48 = new EbuR128LoudnessStream(sr, 2);
+    meter48.push([sine997, sine997]);
+    expect(meter48.finish().integratedLufs!).toBeCloseTo(0.0, 2);
+
+    // Standard hi-res rates (44.1..384 kHz) stay calibrated within ±0.01 LUFS without -0.0433 dB Stage 2 bias
+    for (const rate of [44100, 96000, 192000]) {
+      const s = new Float32Array(rate);
+      for (let i = 0; i < s.length; i++) {
+        s[i] = Math.sin((2 * Math.PI * 997 * i) / rate);
+      }
+      const m = new EbuR128LoudnessStream(rate, 2);
+      m.push([s, s]);
+      expect(Math.abs(m.finish().integratedLufs!)).toBeLessThan(0.01);
+    }
+  });
+
+  // --- Ola 2: EM-104 ---
+  it('[EM-104] returns -100 dBTP for non-finite inputs in linearToDbTp (consistent with linearToDb)', () => {
+    expect(linearToDbTp(Number.POSITIVE_INFINITY)).toBe(-100);
+    expect(linearToDbTp(Number.NEGATIVE_INFINITY)).toBe(-100);
+    expect(linearToDbTp(Number.NaN)).toBe(-100);
+    expect(linearToDbTp(0)).toBe(-100);
+    expect(linearToDbTp(0.5)).toBeCloseTo(-6.0206, 3);
+  });
+
+  // --- Ola 2: EM-105 ---
+  it('[EM-105] saturates +Infinity to max, handles inverted bounds in clamp/clamp01, and guards non-finite fs in computeKWeightingCoeffs', () => {
+    expect(clamp(Number.POSITIVE_INFINITY, 2, 10)).toBe(10);
+    expect(clamp(Number.NEGATIVE_INFINITY, 2, 10)).toBe(2);
+    expect(clamp(Number.NaN, 2, 10)).toBe(2);
+    expect(clamp(5, 10, 2)).toBe(5);
+    expect(clamp(15, 10, 2)).toBe(10);
+    expect(clamp(1, 10, 2)).toBe(2);
+    expect(clamp01(Number.POSITIVE_INFINITY)).toBe(1);
+    expect(clamp01(Number.NEGATIVE_INFINITY)).toBe(0);
+    expect(clamp01(Number.NaN)).toBe(0);
+
+    const ref48 = computeKWeightingCoeffs(48000);
+    for (const badFs of [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NaN, 0, -48000]) {
+      const c = computeKWeightingCoeffs(badFs);
+      expect(c.shelf.b0).toBeCloseTo(ref48.shelf.b0, 12);
+      expect(c.highpass.a1).toBeCloseTo(ref48.highpass.a1, 12);
+    }
+  });
+
+  // --- Ola 2: EM-106 ---
+  it('[EM-106] rejects invalid FFT sizes with RangeError and isolates internal FFT tables from external mutations', () => {
+    for (const badSize of [100, 0, -8, 131072, Number.NaN, 4096.5]) {
+      expect(() => getAuditFftPlan(badSize as AuditFftSize)).toThrow(RangeError);
+    }
+    expect(() => fftInPlace(new Float64Array(100), new Float64Array(100))).toThrow(RangeError);
+
+    // Mutating exported blackmanHarrisWindow or a returned plan's typed arrays must NOT corrupt FFT calls
+    const plan = getAuditFftPlan(4096);
+    const savedWin0 = blackmanHarrisWindow[0];
+    const savedPlanWin0 = plan.window[0];
+    const savedBitRev0 = plan.bitRev[0];
+    const savedCos0 = plan.cosTable[0];
+    const savedSin0 = plan.sinTable[0];
+    try {
+      blackmanHarrisWindow[0] = 999;
+      plan.window[0] = 999;
+      plan.bitRev[0] = 1234;
+      plan.cosTable[0] = 999;
+      plan.sinTable[0] = 999;
+
+      const left = new Float32Array(4096);
+      const right = new Float32Array(4096);
+      for (let i = 0; i < 4096; i++) {
+        const s = Math.sin((2 * Math.PI * 128 * i) / 4096);
+        left[i] = s;
+        right[i] = s;
+      }
+      const re = new Float64Array(4096);
+      const im = new Float64Array(4096);
+      const outMean = new Float64Array(2049);
+      const outPeak = new Float64Array(2049);
+      computeStereoRealFftPower(left, right, 0, plan, re, im, outMean, outPeak);
+      expect(10 * Math.log10(outMean[128])).toBeCloseTo(0.0, 3);
+      expect(10 * Math.log10(Math.max(1e-15, outMean[168]))).toBeLessThan(-90);
+    } finally {
+      blackmanHarrisWindow[0] = savedWin0;
+      plan.window[0] = savedPlanWin0;
+      plan.bitRev[0] = savedBitRev0;
+      plan.cosTable[0] = savedCos0;
+      plan.sinTable[0] = savedSin0;
+    }
   });
 });

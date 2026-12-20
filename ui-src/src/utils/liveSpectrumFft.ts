@@ -8,9 +8,11 @@
  */
 
 import {
+  bs1770ChannelWeight,
   chooseAuditFftSize,
   fftInPlace,
   getAuditFftPlan,
+  getBs1770LayoutAssumption,
   type AuditFftPlan,
 } from '@/utils/audioDsp';
 import { SPECTRUM_MIN_DB, SPECTRUM_MIN_FREQ, SPECTRUM_NUM_COLS } from '@/utils/analyzerMath';
@@ -20,22 +22,28 @@ const BANDWIDTH_DB_THRESHOLD = -66;
 
 export class LiveSpectrumFft {
   private readonly numCols: number;
-  private readonly ringL = new Float32Array(MAX_LIVE_FFT_SIZE);
-  private readonly ringR = new Float32Array(MAX_LIVE_FFT_SIZE);
+  private readonly channelRings: Float32Array[] = [
+    new Float32Array(MAX_LIVE_FFT_SIZE),
+    new Float32Array(MAX_LIVE_FFT_SIZE),
+  ];
+  private readonly activeChannelIndices: number[] = [];
   private readonly fftRe = new Float64Array(MAX_LIVE_FFT_SIZE);
   private readonly fftIm = new Float64Array(MAX_LIVE_FFT_SIZE);
-  private readonly peakPwr = new Float64Array(MAX_LIVE_FFT_SIZE >> 1);
+  private readonly peakPwr = new Float64Array((MAX_LIVE_FFT_SIZE >> 1) + 1);
   private readonly colF0: Float64Array;
   private readonly colF1: Float64Array;
   private readonly colFMid: Float64Array;
 
   private sampleRate = 0;
   private nyquist = 0;
+  private channelCount = 0;
   private plan: AuditFftPlan = getAuditFftPlan(4096);
   private ringWritePos = 0;
   private ringFilled = 0;
   private logMin = Math.log10(SPECTRUM_MIN_FREQ);
   private logSpan = 0;
+  private lastDcDb = SPECTRUM_MIN_DB;
+  private lastNyquistDb = SPECTRUM_MIN_DB;
 
   constructor(numCols = SPECTRUM_NUM_COLS) {
     this.numCols = numCols;
@@ -54,6 +62,37 @@ export class LiveSpectrumFft {
 
   get currentFftSize(): number {
     return this.plan.size;
+  }
+
+  get channelLayoutAssumption(): string | null {
+    return getBs1770LayoutAssumption(this.channelCount);
+  }
+
+  get dcDb(): number {
+    return this.lastDcDb;
+  }
+
+  get nyquistDb(): number {
+    return this.lastNyquistDb;
+  }
+
+  private ensureChannelLayout(chCount: number): void {
+    if (chCount === this.channelCount) return;
+    const hadPrevious = this.channelCount > 0;
+    this.channelCount = chCount;
+    this.activeChannelIndices.length = 0;
+    for (let c = 0; c < chCount; c++) {
+      if (bs1770ChannelWeight(c, chCount) > 0) {
+        this.activeChannelIndices.push(c);
+      }
+    }
+    const activeCount = this.activeChannelIndices.length;
+    while (this.channelRings.length < activeCount) {
+      this.channelRings.push(new Float32Array(MAX_LIVE_FFT_SIZE));
+    }
+    if (hadPrevious) {
+      this.handleDiscontinuity();
+    }
   }
 
   configure(sampleRate: number): void {
@@ -76,7 +115,10 @@ export class LiveSpectrumFft {
 
     for (let col = 0; col < this.numCols; col++) {
       const f0 = Math.pow(10, this.logMin + (col / this.numCols) * this.logSpan);
-      const f1 = Math.pow(10, this.logMin + ((col + 1) / this.numCols) * this.logSpan);
+      const f1 =
+        col === this.numCols - 1
+          ? this.nyquist
+          : Math.pow(10, this.logMin + ((col + 1) / this.numCols) * this.logSpan);
       this.colF0[col] = f0;
       this.colF1[col] = f1;
       this.colFMid[col] = Math.sqrt(f0 * f1);
@@ -87,17 +129,23 @@ export class LiveSpectrumFft {
   handleDiscontinuity(): void {
     this.ringWritePos = 0;
     this.ringFilled = 0;
+    this.lastDcDb = SPECTRUM_MIN_DB;
+    this.lastNyquistDb = SPECTRUM_MIN_DB;
   }
 
   reset(): void {
     this.ringWritePos = 0;
     this.ringFilled = 0;
-    this.ringL.fill(0);
-    this.ringR.fill(0);
+    this.lastDcDb = SPECTRUM_MIN_DB;
+    this.lastNyquistDb = SPECTRUM_MIN_DB;
+    for (let c = 0; c < this.channelRings.length; c++) {
+      this.channelRings[c].fill(0);
+    }
   }
 
   /**
-   * Appends planar float32 PCM frames into the pre-allocated stereo ring buffer (0 allocations).
+   * Appends planar float32 PCM frames into pre-allocated per-channel ring buffers
+   * (excluding LFE on >= 6ch layouts per BS.1770-4, zero per-frame allocations).
    * Returns `true` when at least one full FFT window is ready to transform.
    */
   pushPlanes(planes: readonly Float32Array[], sampleRate: number): boolean {
@@ -111,41 +159,21 @@ export class LiveSpectrumFft {
     if (rawLen === 0) return false;
 
     this.configure(sampleRate);
+    this.ensureChannelLayout(chCount);
+
+    const activeCount = this.activeChannelIndices.length;
+    if (activeCount === 0) return false;
+
     const size = this.plan.size;
-    const ch0 = planes[0];
-    const ch1 = chCount > 1 ? planes[1] : ch0;
 
     if (rawLen >= size) {
       const start = rawLen - size;
-      if (chCount <= 2) {
+      for (let k = 0; k < activeCount; k++) {
+        const src = planes[this.activeChannelIndices[k]];
+        const dst = this.channelRings[k];
         for (let i = 0; i < size; i++) {
-          this.ringL[i] = ch0[start + i];
-          this.ringR[i] = ch1[start + i];
-        }
-      } else {
-        const scale = 2 / chCount;
-        for (let i = 0; i < size; i++) {
-          let l = 0;
-          let r = 0;
-          const idx = start + i;
-          for (let c = 0; c < chCount; c++) {
-            const s = planes[c][idx];
-            if (c === 0) l += s;
-            else if (c === 1) r += s;
-            else if (chCount === 4) {
-              if (c === 2) l += s;
-              else r += s;
-            } else if (c === 2 || c === 3) {
-              l += s * 0.70710678;
-              r += s * 0.70710678;
-            } else if (c % 2 === 0) {
-              l += s;
-            } else {
-              r += s;
-            }
-          }
-          this.ringL[i] = l * scale;
-          this.ringR[i] = r * scale;
+          const s = src[start + i];
+          dst[i] = Number.isFinite(s) ? s : 0;
         }
       }
       this.ringWritePos = 0;
@@ -153,51 +181,30 @@ export class LiveSpectrumFft {
       return true;
     }
 
-    let pos = this.ringWritePos;
-    if (chCount <= 2) {
+    const startPos = this.ringWritePos;
+    let endPos = startPos;
+    for (let k = 0; k < activeCount; k++) {
+      const src = planes[this.activeChannelIndices[k]];
+      const dst = this.channelRings[k];
+      let pos = startPos;
       for (let i = 0; i < rawLen; i++) {
-        this.ringL[pos] = ch0[i];
-        this.ringR[pos] = ch1[i];
+        const s = src[i];
+        dst[pos] = Number.isFinite(s) ? s : 0;
         pos++;
         if (pos === size) pos = 0;
       }
-    } else {
-      const scale = 2 / chCount;
-      for (let i = 0; i < rawLen; i++) {
-        let l = 0;
-        let r = 0;
-        for (let c = 0; c < chCount; c++) {
-          const s = planes[c][i];
-          if (c === 0) l += s;
-          else if (c === 1) r += s;
-          else if (chCount === 4) {
-            if (c === 2) l += s;
-            else r += s;
-          } else if (c === 2 || c === 3) {
-            l += s * 0.70710678;
-            r += s * 0.70710678;
-          } else if (c % 2 === 0) {
-            l += s;
-          } else {
-            r += s;
-          }
-        }
-        this.ringL[pos] = l * scale;
-        this.ringR[pos] = r * scale;
-        pos++;
-        if (pos === size) pos = 0;
-      }
+      if (k === 0) endPos = pos;
     }
 
-    this.ringWritePos = pos;
+    this.ringWritePos = endPos;
     this.ringFilled = Math.min(size, this.ringFilled + rawLen);
     return this.ringFilled >= size;
   }
 
   /**
-   * Runs one radix-2 Blackman-Harris `Float64Array` FFT over the current ring buffer and
-   * updates `rawCols` (exact unsmoothed dBFS), `smoothCols` (temporal ballistics), and
-   * `peakCols` (peak-hold). Zero per-frame heap allocations.
+   * Runs dual-real radix-2 Blackman-Harris `Float64Array` FFT(s) over active non-LFE channels
+   * (max-power spectral envelope across channels, exact 0..Nyquist scaling) and updates
+   * `rawCols`, `smoothCols`, and `peakCols`. Zero per-frame heap allocations.
    *
    * Returns detected bandwidth ceiling in Hz (`0` if below threshold or not ready).
    */
@@ -210,54 +217,102 @@ export class LiveSpectrumFft {
       this.sampleRate <= 0 ||
       this.nyquist <= SPECTRUM_MIN_FREQ ||
       this.logSpan <= 0 ||
-      this.ringFilled < this.plan.size
+      this.ringFilled < this.plan.size ||
+      this.activeChannelIndices.length === 0
     ) {
       return null;
     }
 
     const { size, halfSize, window, magScaleSq } = this.plan;
+    const dcNyqScaleSq = 0.25 * magScaleSq;
     const start = this.ringWritePos;
     const firstLen = size - start;
+    const activeCount = this.activeChannelIndices.length;
 
-    for (let i = 0; i < firstLen; i++) {
-      const w = window[i];
-      this.fftRe[i] = this.ringL[start + i] * w;
-      this.fftIm[i] = this.ringR[start + i] * w;
+    this.peakPwr.fill(0, 0, halfSize + 1);
+
+    for (let p = 0; p < activeCount; p += 2) {
+      const ringA = this.channelRings[p];
+      const ringB = p + 1 < activeCount ? this.channelRings[p + 1] : null;
+
+      if (ringB) {
+        for (let i = 0; i < firstLen; i++) {
+          const w = window[i];
+          this.fftRe[i] = ringA[start + i] * w;
+          this.fftIm[i] = ringB[start + i] * w;
+        }
+        for (let i = 0; i < start; i++) {
+          const dst = firstLen + i;
+          const w = window[dst];
+          this.fftRe[dst] = ringA[i] * w;
+          this.fftIm[dst] = ringB[i] * w;
+        }
+      } else {
+        for (let i = 0; i < firstLen; i++) {
+          this.fftRe[i] = ringA[start + i] * window[i];
+          this.fftIm[i] = 0;
+        }
+        for (let i = 0; i < start; i++) {
+          const dst = firstLen + i;
+          this.fftRe[dst] = ringA[i] * window[dst];
+          this.fftIm[dst] = 0;
+        }
+      }
+
+      fftInPlace(this.fftRe, this.fftIm, this.plan);
+
+      // DC bin (b = 0): purely real, non-doubled (1 / windowSum)^2
+      const pA0 = this.fftRe[0] * this.fftRe[0] * dcNyqScaleSq;
+      const pB0 = ringB ? this.fftIm[0] * this.fftIm[0] * dcNyqScaleSq : 0;
+      const p0 = pA0 > pB0 ? pA0 : pB0;
+      if (p0 > this.peakPwr[0]) this.peakPwr[0] = p0;
+
+      // Bins 1..N/2-1 via exact Hermitian dual-real separation
+      if (ringB) {
+        for (let b = 1; b < halfSize; b++) {
+          const m = size - b;
+          const zrb = this.fftRe[b];
+          const zib = this.fftIm[b];
+          const zrm = this.fftRe[m];
+          const zim = this.fftIm[m];
+
+          const reA = 0.5 * (zrb + zrm);
+          const imA = 0.5 * (zib - zim);
+          const reB = 0.5 * (zib + zim);
+          const imB = 0.5 * (zrm - zrb);
+
+          const pA = (reA * reA + imA * imA) * magScaleSq;
+          const pB = (reB * reB + imB * imB) * magScaleSq;
+          const pMax = pA > pB ? pA : pB;
+          if (pMax > this.peakPwr[b]) this.peakPwr[b] = pMax;
+        }
+      } else {
+        for (let b = 1; b < halfSize; b++) {
+          const reA = this.fftRe[b];
+          const imA = this.fftIm[b];
+          const pA = (reA * reA + imA * imA) * magScaleSq;
+          if (pA > this.peakPwr[b]) this.peakPwr[b] = pA;
+        }
+      }
+
+      // Nyquist bin (b = N/2): purely real X_A[N/2] = Re(Z[N/2]), X_B[N/2] = Im(Z[N/2]), non-doubled
+      const pAN = this.fftRe[halfSize] * this.fftRe[halfSize] * dcNyqScaleSq;
+      const pBN = ringB ? this.fftIm[halfSize] * this.fftIm[halfSize] * dcNyqScaleSq : 0;
+      const pN = pAN > pBN ? pAN : pBN;
+      if (pN > this.peakPwr[halfSize]) this.peakPwr[halfSize] = pN;
     }
-    for (let i = 0; i < start; i++) {
-      const dst = firstLen + i;
-      const w = window[dst];
-      this.fftRe[dst] = this.ringL[i] * w;
-      this.fftIm[dst] = this.ringR[i] * w;
-    }
 
-    fftInPlace(this.fftRe, this.fftIm, this.plan);
-
-    // DC bin
-    const pL0 = this.fftRe[0] * this.fftRe[0] * magScaleSq;
-    const pR0 = this.fftIm[0] * this.fftIm[0] * magScaleSq;
-    this.peakPwr[0] = pL0 > pR0 ? pL0 : pR0;
-
-    // Bins 1..N/2-1 via exact Hermitian dual-real separation
-    for (let b = 1; b < halfSize; b++) {
-      const m = size - b;
-      const zrb = this.fftRe[b];
-      const zib = this.fftIm[b];
-      const zrm = this.fftRe[m];
-      const zim = this.fftIm[m];
-
-      const reL = 0.5 * (zrb + zrm);
-      const imL = 0.5 * (zib - zim);
-      const reR = 0.5 * (zib + zim);
-      const imR = 0.5 * (zrm - zrb);
-
-      const pL = (reL * reL + imL * imL) * magScaleSq;
-      const pR = (reR * reR + imR * imR) * magScaleSq;
-      this.peakPwr[b] = pL > pR ? pL : pR;
-    }
+    this.lastDcDb =
+      this.peakPwr[0] > 1e-12
+        ? Math.max(SPECTRUM_MIN_DB, 10 * Math.log10(this.peakPwr[0]))
+        : SPECTRUM_MIN_DB;
+    this.lastNyquistDb =
+      this.peakPwr[halfSize] > 1e-12
+        ? Math.max(SPECTRUM_MIN_DB, 10 * Math.log10(this.peakPwr[halfSize]))
+        : SPECTRUM_MIN_DB;
 
     const binHz = this.sampleRate / size;
-    const maxBin = halfSize - 1;
+    const maxBin = halfSize;
     const nCols = Math.min(this.numCols, smoothCols.length, peakCols.length, rawCols.length);
 
     for (let col = 0; col < nCols; col++) {

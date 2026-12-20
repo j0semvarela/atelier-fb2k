@@ -134,7 +134,7 @@ describe('hiresAudit.worker — direct worker protocol, Transferable buffers & e
     expect(response.report.decodeResampled).toBe(true);
     expect(response.report.isSampled).toBe(true);
     expect(response.report.specCols).toBe(12);
-    expect(response.report.truePeakDb).toBeCloseTo(-6.02, 1);
+    expect(response.report.truePeakDb).toBeCloseTo(-6.0206, 3);
     expect(transfers).toEqual([
       response.report.specData.buffer,
       response.report.peakEnvelopeDb.buffer,
