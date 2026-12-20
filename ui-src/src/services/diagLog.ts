@@ -30,8 +30,12 @@ let entries: readonly DiagEntry[] = EMPTY_ENTRIES;
 const listeners = new Set<() => void>();
 
 function notify(): void {
-  for (const listener of listeners) {
-    listener();
+  for (const listener of Array.from(listeners)) {
+    try {
+      listener();
+    } catch {
+      // Isolate throwing diagnostic subscribers so logging never disrupts callers
+    }
   }
 }
 
@@ -39,30 +43,79 @@ function truncate(text: string): string {
   return text.length > MAX_DETAIL_LEN ? `${text.slice(0, MAX_DETAIL_LEN - 1)}…` : text;
 }
 
+function safeJsonStringify(value: unknown): string | null {
+  const seen = new WeakSet<object>();
+  try {
+    const json = JSON.stringify(value, (_key, val: unknown) => {
+      if (typeof val === 'bigint') return val.toString();
+      if (typeof val === 'symbol') return String(val);
+      if (val !== null && typeof val === 'object') {
+        if (seen.has(val)) return '[Circular]';
+        seen.add(val);
+      }
+      return val;
+    });
+    return typeof json === 'string' ? json : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeToString(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    return '[Unserializable error]';
+  }
+}
+
 export function normalizeDiagDetail(err: unknown): string | undefined {
   if (err === undefined || err === null) return undefined;
   if (err instanceof Error) {
-    const label = err.name && err.name !== 'Error' ? `${err.name}: ${err.message}` : err.message;
-    const cleaned = (label || err.name || 'Error').trim();
-    return cleaned ? truncate(cleaned) : undefined;
+    try {
+      const label = err.name && err.name !== 'Error' ? `${err.name}: ${err.message}` : err.message;
+      let cleaned = (label || err.name || 'Error').trim();
+      const errWithMeta = err as Error & { code?: unknown; details?: unknown };
+      const code = errWithMeta.code;
+      if (typeof code === 'string' && code.trim()) {
+        const codeTag = code.trim();
+        if (!cleaned.includes(codeTag)) {
+          cleaned = cleaned ? `${cleaned} [${codeTag}]` : `[${codeTag}]`;
+        }
+      } else if (typeof code === 'number' && Number.isFinite(code)) {
+        cleaned = cleaned ? `${cleaned} [${code}]` : `[${code}]`;
+      }
+      const details = errWithMeta.details;
+      if (details !== undefined && details !== null) {
+        const detailText =
+          typeof details === 'string'
+            ? details.trim()
+            : (safeJsonStringify(details) ?? safeToString(details));
+        if (detailText && detailText !== '{}') {
+          cleaned = cleaned ? `${cleaned} (${detailText})` : detailText;
+        }
+      }
+      return cleaned ? truncate(cleaned) : undefined;
+    } catch {
+      return '[Unserializable error]';
+    }
   }
   if (typeof err === 'string') {
     const cleaned = err.trim();
     return cleaned ? truncate(cleaned) : undefined;
   }
-  if (typeof err === 'number' || typeof err === 'boolean') {
+  if (typeof err === 'number' || typeof err === 'boolean' || typeof err === 'bigint') {
     return String(err);
   }
-  if (typeof err === 'object') {
-    try {
-      const json = JSON.stringify(err);
-      if (json && json !== '{}') return truncate(json);
-    } catch {
-      // Fallback below for circular objects
-    }
-    return truncate(String(err));
+  if (typeof err === 'symbol') {
+    return truncate(safeToString(err));
   }
-  return truncate(String(err));
+  if (typeof err === 'object') {
+    const json = safeJsonStringify(err);
+    if (json && json !== '{}') return truncate(json);
+    return truncate(safeToString(err));
+  }
+  return truncate(safeToString(err));
 }
 
 export function logDiag(

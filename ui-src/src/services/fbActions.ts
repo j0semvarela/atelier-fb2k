@@ -32,6 +32,16 @@ let lastLibrarySignature: string | null = null;
 let playAlbumSeq = 0;
 let libraryPlaylistLock: Promise<void> = Promise.resolve();
 
+/** Test-only helper to clear module-level session state between Vitest cases. */
+export function __resetFbActionsStateForTest(): void {
+  lastLibraryPlaylistGuid = null;
+  lastLibrarySignature = null;
+  playAlbumSeq = 0;
+  libraryPlaylistLock = Promise.resolve();
+  queuePlaylistLock = Promise.resolve();
+  activeQueueStageOps = 0;
+}
+
 function withLibraryPlaylistLock<T>(task: () => Promise<T>): Promise<T> {
   const run = libraryPlaylistLock.then(task, task);
   libraryPlaylistLock = run.then(
@@ -582,9 +592,17 @@ export async function playPlaylistShuffled(
 ): Promise<boolean> {
   if (!fb.isAvailable()) return false;
   try {
-    await fb.player.setOrder('shuffle-tracks');
+    const orderRes = await fb.player.setOrder('shuffle-tracks');
+    if (!orderRes.success) {
+      logDiag('playback', 'playPlaylistShuffled failed to set shuffle order', orderRes);
+      return false;
+    }
     const res = await fb.playlist.playTrack(playlist, trackIndex);
-    return Boolean(res.success);
+    if (!res.success) {
+      logDiag('playback', 'playPlaylistShuffled failed to start playback', res);
+      return false;
+    }
+    return true;
   } catch (err) {
     logDiag('playback', 'playPlaylistShuffled IPC failed', err);
     return false;
@@ -595,21 +613,48 @@ export function subscribePlaylistEvents(handlers: {
   onChange: () => void;
   onActivated?: () => void;
 }): () => void {
-  if (!fb.isAvailable()) return () => {};
-  const unsubs = [
-    fb.on('playlist:created', handlers.onChange),
-    fb.on('playlist:removed', handlers.onChange),
-    fb.on('playlist:renamed', handlers.onChange),
-    fb.on('playlist:itemsAdded', handlers.onChange),
-    fb.on('playlist:itemsRemoved', handlers.onChange),
-    fb.on('playlist:itemsReordered', handlers.onChange),
-    fb.on('playlist:itemsReplaced', handlers.onChange),
-  ];
-  if (handlers.onActivated) {
-    unsubs.push(fb.on('playlist:activated', handlers.onActivated));
+  const attach = (): Array<() => void> => {
+    const attached = [
+      fb.on('playlist:created', handlers.onChange),
+      fb.on('playlist:removed', handlers.onChange),
+      fb.on('playlist:renamed', handlers.onChange),
+      fb.on('playlist:itemsAdded', handlers.onChange),
+      fb.on('playlist:itemsRemoved', handlers.onChange),
+      fb.on('playlist:itemsReordered', handlers.onChange),
+      fb.on('playlist:itemsReplaced', handlers.onChange),
+    ];
+    if (handlers.onActivated) {
+      attached.push(fb.on('playlist:activated', handlers.onActivated));
+    }
+    return attached;
+  };
+
+  if (fb.isAvailable()) {
+    const unsubs = attach();
+    return () => {
+      for (const u of unsubs) u();
+    };
   }
+
+  if (typeof fb.ready !== 'function') return () => {};
+  let disposed = false;
+  let unsubs: Array<() => void> = [];
+  const readyPromise: Promise<unknown> = fb.ready();
+  void readyPromise
+    .then((readyResult) => {
+      if (disposed || readyResult === false || !fb.isAvailable()) return;
+      unsubs = attach();
+    })
+    .catch((err) => {
+      if (!disposed) {
+        logDiag('playback', 'Deferred playlist event subscription failed', err);
+      }
+    });
+
   return () => {
+    disposed = true;
     for (const u of unsubs) u();
+    unsubs = [];
   };
 }
 

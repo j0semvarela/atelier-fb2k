@@ -35,7 +35,8 @@ describe('diagLog — bounded diagnostic ring buffer & React store', () => {
 
     const circular: Record<string, unknown> = {};
     circular.self = circular;
-    expect(normalizeDiagDetail(circular)).toBe('[object Object]');
+    expect(normalizeDiagDetail(circular)).toContain('[Circular]');
+    expect(normalizeDiagDetail(circular)).not.toBe('[object Object]');
 
     const longText = 'x'.repeat(300);
     const truncated = normalizeDiagDetail(longText);
@@ -122,5 +123,66 @@ describe('diagLog — bounded diagnostic ring buffer & React store', () => {
     expect(populated).toContain('Events: 2');
     expect(populated).toContain('[ERROR] [audio-console] DSP chain refresh failed — timeout');
     expect(populated).toContain('[WARN ] [spectral-audit] PNG export fallback');
+  });
+
+  // --- Ola 1B: EM-022 ---
+  it('[EM-022] isolates throwing subscribers in notify() and never throws in normalizeDiagDetail on null-prototype, Symbol, or broken toString()', () => {
+    const healthyBefore = vi.fn();
+    const throwingSub = vi.fn(() => {
+      throw new Error('subscriber crash');
+    });
+    const healthyAfter = vi.fn();
+
+    const u1 = subscribeDiagLog(healthyBefore);
+    const u2 = subscribeDiagLog(throwingSub);
+    const u3 = subscribeDiagLog(healthyAfter);
+
+    try {
+      expect(() => logDiag('settings', 'Survives broken subscriber')).not.toThrow();
+      expect(healthyBefore).toHaveBeenCalledTimes(1);
+      expect(throwingSub).toHaveBeenCalledTimes(1);
+      expect(healthyAfter).toHaveBeenCalledTimes(1);
+    } finally {
+      u1();
+      u2();
+      u3();
+    }
+
+    const nullProto = Object.create(null) as Record<string, unknown>;
+    expect(() => normalizeDiagDetail(nullProto)).not.toThrow();
+    expect(normalizeDiagDetail(nullProto)).toBe('[Unserializable error]');
+
+    const brokenToString = {
+      toString() {
+        throw new TypeError('cannot stringify');
+      },
+    };
+    expect(() => normalizeDiagDetail(brokenToString)).not.toThrow();
+    expect(normalizeDiagDetail(brokenToString)).toBe('[Unserializable error]');
+
+    const sym = Symbol('diag-sym');
+    expect(() => normalizeDiagDetail(sym)).not.toThrow();
+    expect(normalizeDiagDetail(sym)).toBe('Symbol(diag-sym)');
+  });
+
+  // --- Ola 1B: EM-077 ---
+  it('[EM-077] preserves ApiCallError .code/.details and serializes circular objects without collapsing to [object Object]', () => {
+    const apiErr = Object.assign(new Error('Height must be between 24 and 100'), {
+      name: 'ApiCallError',
+      code: 'INVALID_PARAMS',
+      details: { method: 'window.setTitlebarHeight', height: 0 },
+    });
+    const detail = normalizeDiagDetail(apiErr);
+    expect(detail).toBeDefined();
+    expect(detail).toContain('INVALID_PARAMS');
+    expect(detail).toContain('Height must be between 24 and 100');
+    expect(detail).toContain('window.setTitlebarHeight');
+
+    const circPayload: Record<string, unknown> = { code: 'E_LOOP', phase: 'sync' };
+    circPayload.self = circPayload;
+    const circDetail = normalizeDiagDetail(circPayload);
+    expect(circDetail).toContain('E_LOOP');
+    expect(circDetail).toContain('[Circular]');
+    expect(circDetail).not.toBe('[object Object]');
   });
 });

@@ -16,8 +16,10 @@ vi.mock('foo-webview-sdk', async () => {
   return { default: mockFbSdk };
 });
 
-import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
+import { clearDiagLog, getDiagEntries, logDiag } from '@/services/diagLog';
+import { fetchHostRuntimeCapabilities } from '@/services/audioEngine';
 import {
+  __resetFbActionsStateForTest,
   addTracksToPlaylist,
   checkTrackLyricsExists,
   clearAlbumExtraMetaCache,
@@ -32,10 +34,12 @@ import {
   openLibraryPreferences,
   openPreferences,
   playAlbumTracks,
+  playPlaylistShuffled,
   playTracksNext,
   pruneInternalQueuePlaylistIfIdle,
   queueTracks,
   setTrackRating,
+  subscribePlaylistEvents,
   TRACK_TECH_FIELD_SEP,
   WEBVIEW_QUEUE_PLAYLIST,
   writeTrackMetadata,
@@ -45,6 +49,7 @@ describe('fbActions — serialization, cancellation, cache bounds & wrappers', (
   beforeEach(() => {
     resetMockFbSdk(fbMock);
     clearAlbumExtraMetaCache();
+    __resetFbActionsStateForTest();
     clearDiagLog();
     fbMock.isAvailable.mockReturnValue(true);
   });
@@ -897,5 +902,169 @@ describe('fbActions — serialization, cancellation, cache bounds & wrappers', (
     const unsub = fbMock.on('playback:stateChanged', vi.fn());
     expect(fbMock.listenerCount('playback:stateChanged')).toBe(0);
     unsub();
+  });
+
+  // --- Ola 1B: EM-076 ---
+  it('[EM-076] subscribePlaylistEvents supports fb.ready() late injection, early unsubscribe, and rejection/false guards', async () => {
+    // 1) Late injection success: false -> ready() -> true
+    fbMock.isAvailable.mockReturnValue(false);
+    const readyOk = createDeferred<boolean>();
+    fbMock.ready.mockReturnValueOnce(readyOk.promise);
+    const onChange = vi.fn();
+    const onActivated = vi.fn();
+
+    const unsubLate = subscribePlaylistEvents({ onChange, onActivated });
+    expect(fbMock.listenerCount('playlist:created')).toBe(0);
+
+    fbMock.isAvailable.mockReturnValue(true);
+    readyOk.resolve(true);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(fbMock.listenerCount('playlist:created')).toBe(1);
+    expect(fbMock.listenerCount('playlist:activated')).toBe(1);
+    fbMock.emit('playlist:created');
+    fbMock.emit('playlist:activated');
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onActivated).toHaveBeenCalledTimes(1);
+
+    unsubLate();
+    expect(fbMock.listenerCount('playlist:created')).toBe(0);
+    expect(fbMock.listenerCount('playlist:activated')).toBe(0);
+
+    // 2) Unsubscribe before ready() resolves -> 0 leaked listeners
+    fbMock.isAvailable.mockReturnValue(false);
+    const readyEarly = createDeferred<boolean>();
+    fbMock.ready.mockReturnValueOnce(readyEarly.promise);
+    const unsubEarly = subscribePlaylistEvents({ onChange: vi.fn(), onActivated: vi.fn() });
+    unsubEarly();
+
+    fbMock.isAvailable.mockReturnValue(true);
+    readyEarly.resolve(true);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fbMock.listenerCount()).toBe(0);
+
+    // 3) ready() resolves false or rejects -> 0 listeners, 0 unhandled rejections
+    fbMock.isAvailable.mockReturnValue(false);
+    fbMock.ready.mockResolvedValueOnce(false);
+    const uFalse = subscribePlaylistEvents({ onChange: vi.fn() });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fbMock.listenerCount()).toBe(0);
+    uFalse();
+
+    fbMock.isAvailable.mockReturnValue(false);
+    fbMock.ready.mockRejectedValueOnce(new Error('ready failed'));
+    const uRej = subscribePlaylistEvents({ onChange: vi.fn() });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(fbMock.listenerCount()).toBe(0);
+    uRej();
+  });
+
+  // --- Ola 1B: EM-077 ---
+  it('[EM-077] playPlaylistShuffled checks setOrder().success and logs failures instead of returning false success', async () => {
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.player.setOrder.mockResolvedValueOnce({
+      success: false,
+      code: 'OPERATION_FAILED',
+      error: 'Playback order locked',
+    });
+
+    const ok = await playPlaylistShuffled('pl-1', 0);
+    expect(ok).toBe(false);
+    expect(fbMock.playlist.playTrack).not.toHaveBeenCalled();
+    const diagDetails = getDiagEntries()
+      .map((e) => e.detail ?? '')
+      .join(' | ');
+    expect(diagDetails).toContain('Playback order locked');
+  });
+});
+
+// --- Ola 1B: TM-022 (Non-tautological consecutive pollution -> clean isolation via setupTests afterEach) ---
+describe('[TM-022] setupTests global afterEach singleton isolation', () => {
+  const tmTrack = makeTrack({ handle: 'h-tm022', path: 'C:\\Music\\TM022\\01.flac' });
+  const tmLibPlaylist: PlaylistInfo = {
+    index: 0,
+    guid: 'tm022-lib-guid',
+    name: LIBRARY_PLAYBACK_PLAYLIST,
+    trackCount: 1,
+    isActive: true,
+    isPlaying: false,
+    isLocked: false,
+    isAutoplaylist: false,
+  };
+
+  function configureHostMocksForTm022(): void {
+    resetMockFbSdk(fbMock);
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.config.getVersionInfo.mockResolvedValue({
+      success: true,
+      version: 'foobar2000 v2.24.3',
+      foobar2000: 'foobar2000 v2.24.3',
+      versionFull: 'foobar2000',
+      is64bit: true,
+      isPortable: true,
+      plugin: { name: 'foo_ui_webview2', version: '2.3.0' },
+    });
+    fbMock.titleformat.evalFieldsBatch.mockResolvedValue({
+      success: true,
+      results: [{ path: tmTrack.path, success: true, advisory: '0', bitDepth: '24', rating: '4' }],
+    });
+    fbMock.playlist.getAll.mockResolvedValue({ success: true, playlists: [tmLibPlaylist] });
+    fbMock.playlist.addHandles.mockResolvedValue({
+      success: true,
+      addedCount: 1,
+      countBefore: 0,
+    });
+    fbMock.playlist.getTracksAt.mockResolvedValue({
+      success: true,
+      tracks: [{ path: tmTrack.path, subsong: 0 }],
+    });
+  }
+
+  it('1) pollutes diagLog, cachedHostCapabilities, albumMetaCache, and fbActions session state without any local cleanup', async () => {
+    configureHostMocksForTm022();
+
+    logDiag('settings', 'tm022-polluted-entry', 'should-not-leak');
+    expect(getDiagEntries()).toHaveLength(1);
+
+    const caps = await fetchHostRuntimeCapabilities(false);
+    expect(caps.failedDomains).toEqual([]);
+    expect(fbMock.config.getVersionInfo).toHaveBeenCalledTimes(1);
+
+    await fetchAlbumExtraMeta('alb-tm022', [tmTrack]);
+    expect(fbMock.titleformat.evalFieldsBatch).toHaveBeenCalledTimes(1);
+
+    expect(await playAlbumTracks([tmTrack], 0)).toBe(true);
+    expect(fbMock.playlist.clear).toHaveBeenCalledTimes(1);
+
+    // Confirm fbActions session signature fast-path is now hot within the same test
+    expect(await playAlbumTracks([tmTrack], 0)).toBe(true);
+    expect(fbMock.playlist.getTracksAt).toHaveBeenCalledTimes(1);
+    expect(fbMock.playlist.clear).toHaveBeenCalledTimes(1);
+  });
+
+  it('2) starts with all singletons clean exclusively thanks to setupTests afterEach', async () => {
+    configureHostMocksForTm022();
+
+    // 1) diagLog was cleared globally
+    expect(getDiagEntries()).toEqual([]);
+
+    // 2) cachedHostCapabilities was cleared globally -> must re-query host IPC
+    await fetchHostRuntimeCapabilities(false);
+    expect(fbMock.config.getVersionInfo).toHaveBeenCalledTimes(1);
+
+    // 3) albumMetaCache was cleared globally -> must re-query titleformat.evalFieldsBatch
+    await fetchAlbumExtraMeta('alb-tm022', [tmTrack]);
+    expect(fbMock.titleformat.evalFieldsBatch).toHaveBeenCalledTimes(1);
+
+    // 4) fbActions session state (lastLibraryPlaylistGuid / lastLibrarySignature) was cleared globally
+    //    -> must rebuild playlist (clear + addHandles) instead of taking the stale getTracksAt fast-path
+    expect(await playAlbumTracks([tmTrack], 0)).toBe(true);
+    expect(fbMock.playlist.getTracksAt).not.toHaveBeenCalled();
+    expect(fbMock.playlist.clear).toHaveBeenCalledTimes(1);
+    expect(fbMock.playlist.addHandles).toHaveBeenCalledTimes(1);
   });
 });

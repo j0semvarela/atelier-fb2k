@@ -107,10 +107,12 @@ export const Titlebar: React.FC<TitlebarProps> = React.memo(
               }
             : null;
 
-        const sig = JSON.stringify([dragRect, noDragRects, maxRect]);
+        const dpr = window.devicePixelRatio || 1;
+        const sig = JSON.stringify([dpr, dragRect, noDragRects, maxRect]);
         if (sig === lastRegionSigRef.current) return;
         lastRegionSigRef.current = sig;
 
+        // Pass CSS pixel height; syncNativeTitlebarRegions performs the single CSS -> physical conversion.
         void syncNativeTitlebarRegions({
           titlebarHeight: dragRect.height,
           dragRegions: [dragRect],
