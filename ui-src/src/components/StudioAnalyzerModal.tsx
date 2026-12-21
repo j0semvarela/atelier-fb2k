@@ -18,6 +18,7 @@ import {
   AUDIT_RESPONSE_PAD,
   AUDIT_SPEC_PAD,
   clearAuditDrawCaches,
+  computeAuditPlotRect,
   drawAuditCanvas,
   type AuditFreqScale,
   type AuditHoverPoint,
@@ -48,6 +49,12 @@ function readStoredSpecPalette(): AuditSpecPalette {
   return readStorage(STORAGE_SPEC_PALETTE) === 'thermal' ? 'thermal' : 'silver-gold';
 }
 
+export function getAuditLoadingFallbackLabel(mode: AuditMode): string {
+  return mode === 'full'
+    ? 'Scanning full track with adaptive stereo Blackman-Harris FFT…'
+    : 'Computing adaptive stereo Blackman-Harris FFT across 5 balanced passages';
+}
+
 export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.memo(
   ({ isOpen, playback, coverUrl, onClose }) => {
     const { showToast } = useAppActions();
@@ -71,7 +78,11 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
     const hoverPointRef = useRef<AuditHoverPoint | null>(null);
     const hoverRafRef = useRef<number | null>(null);
     const abortRef = useRef<AbortController | null>(null);
+    const exportingRef = useRef(false);
+    const exportGenRef = useRef(0);
     const exportTimerRef = useRef<number | null>(null);
+    const auditReportRef = useRef<HiResAuditReport | null>(auditReport);
+    auditReportRef.current = auditReport;
     const mountedRef = useRef(true);
     const wasOpenRef = useRef(isOpen);
 
@@ -94,6 +105,13 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
 
       abortRef.current?.abort();
       abortRef.current = null;
+      exportGenRef.current++;
+      exportingRef.current = false;
+      if (exportTimerRef.current !== null) {
+        window.clearTimeout(exportTimerRef.current);
+        exportTimerRef.current = null;
+      }
+      setExportState('idle');
       hoverPointRef.current = null;
       setAuditProgress(null);
       setAuditMode('quick');
@@ -122,11 +140,21 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
 
     useEffect(() => {
       if (!isOpen) {
+        exportGenRef.current++;
+        exportingRef.current = false;
+        if (exportTimerRef.current !== null) {
+          window.clearTimeout(exportTimerRef.current);
+          exportTimerRef.current = null;
+        }
+        setExportState('idle');
         if (abortRef.current) {
           abortRef.current.abort();
           abortRef.current = null;
           setAuditing(false);
           setAuditProgress(null);
+          if (auditReportRef.current) {
+            setAuditMode(auditReportRef.current.mode);
+          }
         }
         if (wasOpenRef.current) {
           clearAuditDrawCaches();
@@ -178,6 +206,7 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
       mountedRef.current = true;
       return () => {
         mountedRef.current = false;
+        exportingRef.current = false;
         abortRef.current?.abort();
         if (hoverRafRef.current !== null) {
           window.cancelAnimationFrame(hoverRafRef.current);
@@ -211,6 +240,9 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
 
           if (resolvedDuration <= 0) {
             if (!ctrl.signal.aborted && mountedRef.current) {
+              if (auditReportRef.current) {
+                setAuditMode(auditReportRef.current.mode);
+              }
               setAuditError(
                 'Track duration is unknown; offline spectral audit requires a known duration.',
               );
@@ -268,6 +300,9 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
         } catch (err) {
           if (!ctrl.signal.aborted && mountedRef.current) {
             logDiag('spectral-audit', 'Spectral audit failed', err, 'error');
+            if (auditReportRef.current) {
+              setAuditMode(auditReportRef.current.mode);
+            }
             setAuditError(
               err instanceof Error ? err.message : 'Unable to decode track PCM for spectral audit.',
             );
@@ -400,12 +435,11 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
       const rect = canvasRectRef.current ?? canvas.getBoundingClientRect();
       canvasRectRef.current = rect;
       const pad = auditVizMode === 'response' ? AUDIT_RESPONSE_PAD : AUDIT_SPEC_PAD;
-      const plotW = rect.width - pad.left - pad.right;
-      const plotH = rect.height - pad.top - pad.bottom;
+      const { padLeft, padTop, plotW, plotH } = computeAuditPlotRect(rect.width, rect.height, pad);
       if (plotW <= 0 || plotH <= 0) return;
 
-      const x = e.clientX - rect.left - pad.left;
-      const y = e.clientY - rect.top - pad.top;
+      const x = e.clientX - rect.left - padLeft;
+      const y = e.clientY - rect.top - padTop;
       if (x >= 0 && x <= plotW && y >= 0 && y <= plotH) {
         hoverPointRef.current = {
           normX: x / plotW,
@@ -443,7 +477,9 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
     const specSummary = [codec, formatSpec].filter(Boolean).join(' · ');
 
     const handleExportPng = useCallback(() => {
-      if (!auditReport || exportState === 'saving') return;
+      if (!auditReport || exportingRef.current) return;
+      exportingRef.current = true;
+      const gen = exportGenRef.current;
       setExportState('saving');
       void (async () => {
         try {
@@ -458,18 +494,22 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
             specSummary,
             coverUrl,
           });
-          if (!mountedRef.current) return;
+          if (!mountedRef.current || gen !== exportGenRef.current) return;
           setExportState('saved');
           if (exportTimerRef.current !== null) window.clearTimeout(exportTimerRef.current);
           exportTimerRef.current = window.setTimeout(() => {
-            if (mountedRef.current) setExportState('idle');
+            if (mountedRef.current && gen === exportGenRef.current) setExportState('idle');
             exportTimerRef.current = null;
           }, 1800);
         } catch (err) {
           logDiag('spectral-audit', 'Failed to export PNG forensic report', err);
-          if (mountedRef.current) {
+          if (mountedRef.current && gen === exportGenRef.current) {
             setExportState('idle');
             showToast('Failed to export PNG report');
+          }
+        } finally {
+          if (gen === exportGenRef.current) {
+            exportingRef.current = false;
           }
         }
       })();
@@ -477,7 +517,6 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
       auditReport,
       auditVizMode,
       coverUrl,
-      exportState,
       freqScale,
       showToast,
       specPalette,
@@ -588,7 +627,13 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
                         {auditVizMode === 'response'
                           ? `Frequency Response · ${freqScale === 'log' ? '20 Hz' : '0'} – ${(auditReport.nyquist / 1000).toFixed(1)} kHz · ${auditReport.fftSize}-pt FFT${auditReport.isSampled ? ` · Sampled (~${Math.max(1, Math.round(auditReport.analyzedSec))} s)` : ''}`
                           : auditReport.mode === 'full' || !auditReport.isSampled
-                            ? `Time-Frequency Spectrogram · Full Track (${auditReport.specHasTimeGaps ? 'Sampled Envelopes' : 'Peak-Pooled'}) · ${auditReport.fftSize}-pt`
+                            ? `Time-Frequency Spectrogram · Full Track (${
+                                auditReport.decodeTruncated
+                                  ? 'Truncated Decode'
+                                  : auditReport.specHasTimeGaps
+                                    ? 'Sampled Envelopes'
+                                    : 'Peak-Pooled'
+                              }) · ${auditReport.fftSize}-pt`
                             : `Time-Frequency Spectrogram · ${auditReport.passageCount} Passages (Sampled ~${Math.max(1, Math.round(auditReport.analyzedSec))} s) · ${auditReport.fftSize}-pt`}
                       </span>
 
@@ -693,8 +738,7 @@ export const StudioAnalyzerModal: React.FC<StudioAnalyzerModalProps> = React.mem
                         <RefreshCw size={22} strokeWidth={1.6} className="spin-icon" />
                         <div className="studio-empty-title">Analyzing Decoded Spectrum…</div>
                         <div className="studio-empty-sub">
-                          {auditProgress?.stageLabel ||
-                            'Computing adaptive stereo Blackman-Harris FFT across 5 balanced passages'}
+                          {auditProgress?.stageLabel || getAuditLoadingFallbackLabel(auditMode)}
                         </div>
                       </>
                     ) : (

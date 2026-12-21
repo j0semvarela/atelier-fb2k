@@ -269,11 +269,16 @@ describe('audioDsp — pure spectral & mastering primitives', () => {
   });
 
   it('computes purely descriptive Octave Energy Distribution relative to Midband (0 dB/oct = Pink Slope)', () => {
-    // Ideal 1/f pink spectrum has equal power per octave -> 0.0 dB across all 5 bands even at 192 kHz
-    for (const sr of [44100, 192000]) {
-      const binHz = sr / AUDIT_FFT_SIZE;
-      const pinkMagSq = new Float64Array(AUDIT_HALF_FFT);
-      for (let b = 1; b < AUDIT_HALF_FFT; b++) {
+    // Ideal 1/f pink spectrum has equal power per octave -> < 0.25 dB across all 5 bands
+    // using the adaptive FFT resolution (4096 at 44.1 kHz, 16384 at 192 kHz)
+    for (const [sr, fftSize] of [
+      [44100, AUDIT_FFT_SIZE],
+      [192000, 16384],
+    ] as const) {
+      const halfFft = fftSize / 2;
+      const binHz = sr / fftSize;
+      const pinkMagSq = new Float64Array(halfFft);
+      for (let b = 1; b < halfFft; b++) {
         pinkMagSq[b] = 1e-3 / b;
       }
 
@@ -285,7 +290,7 @@ describe('audioDsp — pure spectral & mastering primitives', () => {
       expect(bands[2].norm).toBeCloseTo(OCTAVE_REF_NORM, 6);
 
       for (const band of bands) {
-        expect(Math.abs(band.tiltDb)).toBeLessThan(1.0);
+        expect(Math.abs(band.tiltDb)).toBeLessThan(0.25);
         expect(band.norm).toBeGreaterThan(OCTAVE_REF_NORM - 0.05);
         expect(band.norm).toBeLessThan(OCTAVE_REF_NORM + 0.05);
       }

@@ -553,11 +553,17 @@ describe('Bloque 5 hardening regressions', () => {
       expect(screen.getByRole('tab', { name: 'page 01' })).toHaveAttribute('aria-selected', 'true');
 
       // Visit page_02 which rejects fb.file.read -> survives gracefully without stuck loading
+      clearDiagLog();
       await user.click(screen.getByRole('tab', { name: 'page 02' }));
       await waitFor(() => {
         expect(screen.getByText('No artwork available')).toBeInTheDocument();
       });
-      expect(getDiagEntries().length).toBeGreaterThan(0);
+      const diagEntries = getDiagEntries();
+      expect(diagEntries).toHaveLength(1);
+      expect(diagEntries[0].scope).toBe('playback');
+      expect(diagEntries[0].level).toBe('warn');
+      expect(diagEntries[0].message).toBe('file.read binary IPC failed');
+      expect(diagEntries[0].detail).toBe('Disk read denied');
 
       // Visit pages 03..14 (12 more valid images) so page_01 (blob:lightbox-1) is evicted from 12-entry LRU
       for (let i = 3; i <= 14; i++) {
@@ -1148,7 +1154,7 @@ describe('Bloque 5 hardening regressions', () => {
       expect(player.togglePlayPause).toHaveBeenCalledTimes(1);
     });
 
-    it('handles transport/tab/escape/mouse-back shortcuts, typing/slider guards, and volumeStore helpers', () => {
+    it('handles transport/tab/escape/mouse-back shortcuts, typing/slider guards, and volumeStore helpers', async () => {
       const player = makePlayer();
       const setActiveTab = vi.fn();
       const setSidebarOpen = vi.fn();
@@ -1228,6 +1234,11 @@ describe('Bloque 5 hardening regressions', () => {
       fireEvent.keyDown(body, { key: '3' });
       fireEvent.keyDown(body, { key: 'F11' });
       fireEvent.keyDown(body, { key: 'm', ctrlKey: true, shiftKey: true });
+
+      expect(fbMock.ui.toggleFullscreen).toHaveBeenCalledTimes(1);
+      await waitFor(() => {
+        expect(fbMock.ui.createPopup).toHaveBeenCalledTimes(1);
+      });
 
       expect(player.nextTrack).toHaveBeenCalledTimes(1);
       expect(player.prevTrack).toHaveBeenCalledTimes(1);
@@ -1327,12 +1338,10 @@ function resolveSelectorZIndex(css: string, selector: string, tokens: Map<string
   expect(zMatch, `Expected z-index declaration in ${selector}`).not.toBeNull();
   const raw = zMatch![1].trim();
   const varMatch = raw.match(/^var\((--z-[a-z-]+)\)$/);
-  if (varMatch) {
-    const val = tokens.get(varMatch[1]);
-    expect(val, `Expected token ${varMatch[1]} in base.css`).toBeTypeOf('number');
-    return val!;
-  }
-  return Number(raw);
+  expect(varMatch, `Expected z-index token var(--z-*) in ${selector}, got "${raw}"`).not.toBeNull();
+  const val = tokens.get(varMatch![1]);
+  expect(val, `Expected token ${varMatch![1]} in base.css`).toBeTypeOf('number');
+  return val!;
 }
 
 describe('Bloque 6 CSS architecture & NowPlaying popover stacking regressions', () => {

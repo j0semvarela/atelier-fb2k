@@ -6,6 +6,7 @@ import {
   subscribeAudioSpectrum,
   subscribeAudioStream,
 } from '@/services/audioEngine';
+import { logDiag } from '@/services/diagLog';
 import type { PostDspFormat } from '@/services/signalPath';
 import { StudioAudioMeters } from '@/utils/audioMeters';
 import { LiveSpectrumFft } from '@/utils/liveSpectrumFft';
@@ -27,10 +28,30 @@ export const FALLBACK_TAP_LABEL = 'Post-RG Spectrum (PCM meters unavailable)';
 
 interface SpectrumAnalyzerProps {
   trackPath?: string;
+  trackSubsong?: number;
   sampleRate: number;
   isPlaying: boolean;
   onExpand?: () => void;
   onPostDspFormatChange?: (fmt: PostDspFormat | null) => void;
+}
+
+const MAX_DRAIN_CHUNKS = 32;
+
+function canonicalTrackId(trackPath?: string, trackSubsong?: number): string {
+  if (!trackPath) return '';
+  if (/\|subsong:\d+$/i.test(trackPath)) return trackPath;
+  const safeSubsong =
+    typeof trackSubsong === 'number' && Number.isInteger(trackSubsong) && trackSubsong > 0
+      ? trackSubsong
+      : 0;
+  return safeSubsong > 0 ? `${trackPath}|subsong:${safeSubsong}` : trackPath;
+}
+
+function drainStreamBacklog(stream: PcmStream | null): void {
+  if (!stream || stream.ended) return;
+  for (let i = 0; i < MAX_DRAIN_CHUNKS; i++) {
+    if (!stream.read()) break;
+  }
 }
 
 const BANDWIDTH_DB_THRESHOLD = -66;
@@ -55,7 +76,9 @@ function formatTruePeak(db: number): string {
 }
 
 export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
-  ({ trackPath, sampleRate, isPlaying, onExpand, onPostDspFormatChange }) => {
+  ({ trackPath, trackSubsong, sampleRate, isPlaying, onExpand, onPostDspFormatChange }) => {
+    const trackId = canonicalTrackId(trackPath, trackSubsong);
+    const prevTrackIdRef = useRef<string>(trackId);
     const specCanvasRef = useRef<HTMLCanvasElement>(null);
 
     const smoothColsRef = useRef<Float32Array>(new Float32Array(NUM_COLS).fill(MIN_DB));
@@ -138,8 +161,12 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
       }));
     }, []);
 
-    // Reset all DSP meter & FFT state whenever the playing track or reported sampleRate changes
+    // Reset all DSP meter & FFT state whenever the playing track/subsong or reported sampleRate changes
     useEffect(() => {
+      if (prevTrackIdRef.current !== trackId) {
+        prevTrackIdRef.current = trackId;
+        drainStreamBacklog(pcmStreamRef.current);
+      }
       const streamSr = pcmStreamRef.current?.format?.sampleRate ?? 0;
       const effectiveSr = sampleRate > 0 ? sampleRate : streamSr;
       const nextNyquist = getRealNyquist(effectiveSr);
@@ -171,7 +198,7 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
         momentaryReady: false,
         shortTermReady: false,
       }));
-    }, [trackPath, sampleRate]);
+    }, [trackId, sampleRate]);
 
     // Cache canvas CSS dimensions via ResizeObserver so rAF never triggers synchronous layout reads
     useEffect(() => {
@@ -310,7 +337,15 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
       };
 
       const startLoop = () => {
-        if (!alive || rafId !== null || document.hidden || !isPlayingRef.current) return;
+        if (
+          !alive ||
+          rafId !== null ||
+          document.hidden ||
+          !isPlayingRef.current ||
+          activeMode !== 'pcm'
+        ) {
+          return;
+        }
         rafId = window.requestAnimationFrame(loop);
       };
       startLoopRef.current = startLoop;
@@ -326,6 +361,7 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
       // Strict feature-detection fallback ONLY when subscribeStream is unavailable on the host
       const activateSpectrumFallback = () => {
         if (!alive || stopFallbackSpectrum) return;
+        cancelRaf();
         const sub = subscribeAudioSpectrum(
           (frame) => {
             if (!alive || frame.output !== 'bins') return;
@@ -403,10 +439,12 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
               }
             }
 
-            if (!document.hidden && isPlayingRef.current) {
-              startLoop();
-            } else {
-              drawSpectrum();
+            // In fallback mode frames already arrive at host fps; redraw directly without a polling rAF loop
+            drawSpectrum();
+            const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            if (now - lastStatsSync > 260) {
+              lastStatsSync = now;
+              syncStatsState();
             }
           },
           {
@@ -432,7 +470,23 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
         void sub.ready.then((outcome) => {
           if (!alive) return;
           if (!outcome.ok || outcome.output !== 'bins') {
-            setStats((prev) => ({ ...prev, specReady: false }));
+            if (stopFallbackSpectrum === sub) {
+              stopFallbackSpectrum();
+              stopFallbackSpectrum = null;
+            } else {
+              sub();
+            }
+            activeMode = 'unavailable';
+            const diagDetail = !outcome.ok
+              ? [outcome.code, outcome.error].filter(Boolean).join(': ') || 'unknown error'
+              : `unexpected output mode: ${String(outcome.output)}`;
+            logDiag(
+              'audio-console',
+              'Fallback spectrum subscription rejected',
+              diagDetail,
+              'warn',
+            );
+            setStats((prev) => ({ ...prev, tapMode: 'unavailable', specReady: false }));
           }
         });
       };
@@ -492,6 +546,14 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
             stream.unsubscribe();
             pcmStream = null;
             pcmStreamRef.current = null;
+            const diagDetail =
+              [outcome.code, outcome.error].filter(Boolean).join(': ') || 'unknown error';
+            logDiag(
+              'audio-console',
+              'PCM audio stream subscription failed',
+              diagDetail,
+              outcome.code === 'NOT_SUPPORTED' ? 'warn' : 'error',
+            );
             if (outcome.code === 'NOT_SUPPORTED') {
               activateSpectrumFallback();
             } else {
@@ -510,14 +572,14 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
       const onVisibilityChange = () => {
         if (document.hidden) {
           cancelRaf();
-        } else if (isPlayingRef.current) {
+        } else if (isPlayingRef.current && activeMode === 'pcm') {
           startLoop();
         }
       };
       document.addEventListener('visibilitychange', onVisibilityChange);
 
       drawSpectrum();
-      if (isPlayingRef.current && !document.hidden) {
+      if (isPlayingRef.current && !document.hidden && activeMode === 'pcm') {
         startLoop();
       }
 

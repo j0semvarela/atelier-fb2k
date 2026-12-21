@@ -17,16 +17,60 @@ import {
   type AuditSpecPalette,
 } from '@/utils/analyzerMath';
 
+export interface AuditPlotRect {
+  width: number;
+  height: number;
+  padLeft: number;
+  padRight: number;
+  padTop: number;
+  padBottom: number;
+  plotW: number;
+  plotH: number;
+}
+
+/** Shared floored/clamped plot geometry used identically by canvas renderers and mouse hover math. */
+export function computeAuditPlotRect(
+  cssWidth: number,
+  cssHeight: number,
+  pad: { readonly left: number; readonly right: number; readonly top: number; readonly bottom: number },
+): AuditPlotRect {
+  const width = Number.isFinite(cssWidth) ? Math.floor(cssWidth) : 0;
+  const height = Number.isFinite(cssHeight) ? Math.floor(cssHeight) : 0;
+  const plotW = Math.max(60, width - pad.left - pad.right);
+  const plotH = Math.max(60, height - pad.top - pad.bottom);
+  return {
+    width,
+    height,
+    padLeft: pad.left,
+    padRight: pad.right,
+    padTop: pad.top,
+    padBottom: pad.bottom,
+    plotW,
+    plotH,
+  };
+}
+
+function releaseOffscreenCanvas(canvas: HTMLCanvasElement): void {
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
 // 1-entry bitmap cache so 2D spectrogram hover redraws run at 120fps without rebuilding ImageData
 let cachedSpecBitmap: {
   specData: Float32Array;
   freqScale: AuditFreqScale;
   palette: AuditSpecPalette;
+  nyquist: number;
+  specCols: number;
+  specRows: number;
   canvas: HTMLCanvasElement;
 } | null = null;
 
 export function clearSpectrogramCache(): void {
-  cachedSpecBitmap = null;
+  if (cachedSpecBitmap) {
+    releaseOffscreenCanvas(cachedSpecBitmap.canvas);
+    cachedSpecBitmap = null;
+  }
 }
 
 function getSpectrogramBitmap(
@@ -34,22 +78,37 @@ function getSpectrogramBitmap(
   freqScale: AuditFreqScale,
   palette: AuditSpecPalette,
 ): HTMLCanvasElement | null {
+  const { specCols, specRows, specData, nyquist } = report;
+  if (
+    !Number.isInteger(specCols) ||
+    !Number.isInteger(specRows) ||
+    specCols <= 0 ||
+    specRows <= 0
+  ) {
+    return null;
+  }
+
   if (
     cachedSpecBitmap &&
-    cachedSpecBitmap.specData === report.specData &&
+    cachedSpecBitmap.specData === specData &&
     cachedSpecBitmap.freqScale === freqScale &&
-    cachedSpecBitmap.palette === palette
+    cachedSpecBitmap.palette === palette &&
+    cachedSpecBitmap.nyquist === nyquist &&
+    cachedSpecBitmap.specCols === specCols &&
+    cachedSpecBitmap.specRows === specRows
   ) {
     return cachedSpecBitmap.canvas;
   }
 
   if (typeof document === 'undefined') return null;
-  const { specCols, specRows, specData, nyquist } = report;
   const off = document.createElement('canvas');
   off.width = specCols;
   off.height = specRows;
   const octx = off.getContext('2d');
-  if (!octx) return null;
+  if (!octx) {
+    releaseOffscreenCanvas(off);
+    return null;
+  }
 
   const img = octx.createImageData(specCols, specRows);
   const px = img.data;
@@ -137,7 +196,10 @@ function getSpectrogramBitmap(
   }
 
   octx.putImageData(img, 0, 0);
-  cachedSpecBitmap = { specData, freqScale, palette, canvas: off };
+  if (cachedSpecBitmap) {
+    releaseOffscreenCanvas(cachedSpecBitmap.canvas);
+  }
+  cachedSpecBitmap = { specData, freqScale, palette, nyquist, specCols, specRows, canvas: off };
   return off;
 }
 
@@ -151,9 +213,7 @@ export function drawSpectrogram(
   hover: AuditHoverPoint | null,
 ): void {
   const { specCols, nyquist, ceilingHz, spuriousToneHz, passages, mode, durationSec } = report;
-  const { left: padLeft, right: padRight, top: padTop, bottom: padBottom } = AUDIT_SPEC_PAD;
-  const plotW = Math.max(60, w - padLeft - padRight);
-  const plotH = Math.max(60, h - padTop - padBottom);
+  const { padLeft, padTop, plotW, plotH } = computeAuditPlotRect(w, h, AUDIT_SPEC_PAD);
 
   const freqToY = (hz: number) => padTop + (1 - auditFreqToNorm(hz, nyquist, freqScale)) * plotH;
 
@@ -404,7 +464,13 @@ export function drawSpectrogram(
     ctx.stroke();
     ctx.restore();
 
-    const dbStr = probe.db <= -119.5 ? '−∞ dB' : `${probe.db.toFixed(1)} dB`;
+    const dbStr = !Number.isFinite(probe.db)
+      ? probe.db === Number.POSITIVE_INFINITY
+        ? '+∞ dB'
+        : '−∞ dB'
+      : probe.db <= -119.5
+        ? '−∞ dB'
+        : `${probe.db.toFixed(1)} dB`;
     const label = `${formatFreq(probe.hz)}  ·  ${formatDuration(probe.timeSec)}  ·  ${dbStr}`;
 
     ctx.font = '600 10.5px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';

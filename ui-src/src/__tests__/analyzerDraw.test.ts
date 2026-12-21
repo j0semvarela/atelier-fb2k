@@ -15,6 +15,7 @@ import {
   sampleSpecColor,
 } from '@/utils/analyzerDraw';
 import { SPEC_MAX_DB, SPEC_MIN_DB } from '@/utils/analyzerMath';
+import { clearSpectrogramCache } from '@/utils/analyzerSpectrogram';
 import {
   buildAuditExportFilename,
   buildAuditLedgerRows,
@@ -39,6 +40,8 @@ describe('analyzerDraw & math utilities', () => {
     vi.unstubAllGlobals();
     vi.useRealTimers();
     clearAuditDrawCaches();
+    clearSpectrogramCache();
+    playbackClock.sync({ position: 0, duration: 0, playing: false });
   });
   it('normalizes dB ranges and formats frequencies and dBFS cleanly', () => {
     expect(dbToNorm(-60, -60, 0)).toBe(0);
@@ -122,14 +125,17 @@ describe('analyzerDraw & math utilities', () => {
       const left = p.align === 'left' ? p.textX : p.textX - w;
       return { left, right: left + w };
     };
+    let pairAssertions = 0;
     for (let i = 0; i < placed.length; i++) {
       for (let j = i + 1; j < placed.length; j++) {
         if (placed[i].row !== placed[j].row) continue;
         const a = getBox(placed[i]);
         const b = getBox(placed[j]);
         expect(a.right <= b.left || b.right <= a.left).toBe(true);
+        pairAssertions++;
       }
     }
+    expect.assertions(5 + pairAssertions);
   });
 
   it('renders transparent spectrogram silence floor at -108 dB, visible palette at -105 dB, and resolves 2D hover probes accurately', () => {
@@ -309,8 +315,6 @@ describe('analyzerDraw & math utilities', () => {
     const mainCtx = makeMockCtx();
     const offscreenCtxs: ReturnType<typeof makeMockCtx>[] = [];
 
-    const origWindow = globalThis.window;
-    const origDocument = globalThis.document;
     vi.stubGlobal('window', { devicePixelRatio: 1 });
     vi.stubGlobal('document', {
       createElement: vi.fn(() => {
@@ -320,64 +324,58 @@ describe('analyzerDraw & math utilities', () => {
       }),
     });
 
-    try {
-      const mainCanvas = {
-        width: 0,
-        height: 0,
-        getBoundingClientRect: vi.fn(() => ({ width: 800, height: 400 })),
-        getContext: () => mainCtx,
-      } as unknown as HTMLCanvasElement;
+    const mainCanvas = {
+      width: 0,
+      height: 0,
+      getBoundingClientRect: vi.fn(() => ({ width: 800, height: 400 })),
+      getContext: () => mainCtx,
+    } as unknown as HTMLCanvasElement;
 
-      const report = {
-        nyquist: 48000,
-        fftSize: 8192,
-        ceilingHz: 32000,
-        spuriousToneHz: null,
-        fullPeakBinsDb: new Float32Array(4096).fill(-40),
-        fullAvgBinsDb: new Float32Array(4096).fill(-55),
-        peakEnvelopeDb: new Float32Array(256).fill(-40),
-        avgEnvelopeDb: new Float32Array(256).fill(-55),
-      } as unknown as HiResAuditReport;
+    const report = {
+      nyquist: 48000,
+      fftSize: 8192,
+      ceilingHz: 32000,
+      spuriousToneHz: null,
+      fullPeakBinsDb: new Float32Array(4096).fill(-40),
+      fullAvgBinsDb: new Float32Array(4096).fill(-55),
+      peakEnvelopeDb: new Float32Array(256).fill(-40),
+      avgEnvelopeDb: new Float32Array(256).fill(-55),
+    } as unknown as HiResAuditReport;
 
-      // First render builds the offscreen base once and blits it
-      drawAuditCanvas(mainCanvas, report, 'response', {
-        freqScale: 'linear',
-        hover: { normX: 0.25 },
-        cssWidth: 800,
-        cssHeight: 400,
-      });
-      // Second & third hover frames reuse the exact same offscreen base canvas
-      drawAuditCanvas(mainCanvas, report, 'response', {
-        freqScale: 'linear',
-        hover: { normX: 0.5 },
-        cssWidth: 800,
-        cssHeight: 400,
-      });
-      drawAuditCanvas(mainCanvas, report, 'response', {
-        freqScale: 'linear',
-        hover: { normX: 0.75 },
-        cssWidth: 800,
-        cssHeight: 400,
-      });
+    // First render builds the offscreen base once and blits it
+    drawAuditCanvas(mainCanvas, report, 'response', {
+      freqScale: 'linear',
+      hover: { normX: 0.25 },
+      cssWidth: 800,
+      cssHeight: 400,
+    });
+    // Second & third hover frames reuse the exact same offscreen base canvas
+    drawAuditCanvas(mainCanvas, report, 'response', {
+      freqScale: 'linear',
+      hover: { normX: 0.5 },
+      cssWidth: 800,
+      cssHeight: 400,
+    });
+    drawAuditCanvas(mainCanvas, report, 'response', {
+      freqScale: 'linear',
+      hover: { normX: 0.75 },
+      cssWidth: 800,
+      cssHeight: 400,
+    });
 
-      expect(offscreenCtxs).toHaveLength(1);
-      expect(mainCtx.drawImage).toHaveBeenCalledTimes(3);
-      // Zero forced layout reads because cssWidth/cssHeight were supplied
-      expect(mainCanvas.getBoundingClientRect).not.toHaveBeenCalled();
+    expect(offscreenCtxs).toHaveLength(1);
+    expect(mainCtx.drawImage).toHaveBeenCalledTimes(3);
+    // Zero forced layout reads because cssWidth/cssHeight were supplied
+    expect(mainCanvas.getBoundingClientRect).not.toHaveBeenCalled();
 
-      // Changing freqScale invalidates cache and rebuilds once
-      drawAuditCanvas(mainCanvas, report, 'response', {
-        freqScale: 'log',
-        hover: { normX: 0.5 },
-        cssWidth: 800,
-        cssHeight: 400,
-      });
-      expect(offscreenCtxs).toHaveLength(2);
-    } finally {
-      clearAuditDrawCaches();
-      vi.stubGlobal('window', origWindow);
-      vi.stubGlobal('document', origDocument);
-    }
+    // Changing freqScale invalidates cache and rebuilds once
+    drawAuditCanvas(mainCanvas, report, 'response', {
+      freqScale: 'log',
+      hover: { normX: 0.5 },
+      cssWidth: 800,
+      cssHeight: 400,
+    });
+    expect(offscreenCtxs).toHaveLength(2);
   });
 
   it('preserves a 1-row 29 kHz ultrasonic tone in Log spectrogram bitmap and hover probe via max reduction', () => {
@@ -445,54 +443,46 @@ describe('analyzerDraw & math utilities', () => {
 
     const mainCtx = makeSpecCtx();
     const offCtx = makeSpecCtx();
-    const origWindow = globalThis.window;
-    const origDocument = globalThis.document;
     vi.stubGlobal('window', { devicePixelRatio: 1 });
     vi.stubGlobal('document', {
       createElement: vi.fn(() => ({ width: 0, height: 0, getContext: () => offCtx })),
     });
 
-    try {
-      const mainCanvas = {
-        width: 0,
-        height: 0,
-        getBoundingClientRect: vi.fn(() => ({ width: 640, height: 256 })),
-        getContext: () => mainCtx,
-      } as unknown as HTMLCanvasElement;
+    const mainCanvas = {
+      width: 0,
+      height: 0,
+      getBoundingClientRect: vi.fn(() => ({ width: 640, height: 256 })),
+      getContext: () => mainCtx,
+    } as unknown as HTMLCanvasElement;
 
-      drawAuditCanvas(mainCanvas, report, 'spectrogram', {
-        freqScale: 'log',
-        specPalette: 'silver-gold',
-        cssWidth: 640,
-        cssHeight: 256,
-      });
+    drawAuditCanvas(mainCanvas, report, 'spectrogram', {
+      freqScale: 'log',
+      specPalette: 'silver-gold',
+      cssWidth: 640,
+      cssHeight: 256,
+    });
 
-      expect(capturedPixels).not.toBeNull();
-      const px = capturedPixels!;
-      // Check column 8 across the Log y-band around 29 kHz for bright ultrasonic gold pixels
-      const norm29k = auditFreqToNorm(29000, nyquist, 'log');
-      const centerY = Math.round((1 - norm29k) * (specRows - 1));
-      let foundBrightTone = false;
-      for (let y = Math.max(0, centerY - 2); y <= Math.min(specRows - 1, centerY + 2); y++) {
-        const idx = (y * specCols + 8) * 4;
-        const r = px[idx];
-        const b = px[idx + 2];
-        const a = px[idx + 3];
-        if (a > 200 && r > b + 40) {
-          foundBrightTone = true;
-          break;
-        }
+    expect(capturedPixels).not.toBeNull();
+    const px = capturedPixels!;
+    // Check column 8 across the Log y-band around 29 kHz for bright ultrasonic gold pixels
+    const norm29k = auditFreqToNorm(29000, nyquist, 'log');
+    const centerY = Math.round((1 - norm29k) * (specRows - 1));
+    let foundBrightTone = false;
+    for (let y = Math.max(0, centerY - 2); y <= Math.min(specRows - 1, centerY + 2); y++) {
+      const idx = (y * specCols + 8) * 4;
+      const r = px[idx];
+      const b = px[idx + 2];
+      const a = px[idx + 3];
+      if (a > 200 && r > b + 40) {
+        foundBrightTone = true;
+        break;
       }
-      expect(foundBrightTone).toBe(true);
-
-      // Hover probe on Log scale at 29 kHz also recovers the exact -12 dB tone via max reduction
-      const probe = resolveSpectrogramPoint(report, 0.5, 1 - norm29k, 'log');
-      expect(probe.db).toBe(-12);
-    } finally {
-      clearAuditDrawCaches();
-      vi.stubGlobal('window', origWindow);
-      vi.stubGlobal('document', origDocument);
     }
+    expect(foundBrightTone).toBe(true);
+
+    // Hover probe on Log scale at 29 kHz also recovers the exact -12 dB tone via max reduction
+    const probe = resolveSpectrogramPoint(report, 0.5, 1 - norm29k, 'log');
+    expect(probe.db).toBe(-12);
   });
 
   it('draws live spectrum without shadowBlur, layout reads, or gradient recreation when dimensions are provided', () => {
@@ -552,44 +542,38 @@ describe('analyzerDraw & math utilities', () => {
       },
     };
 
-    const origWindow = globalThis.window;
     vi.stubGlobal('window', { devicePixelRatio: 1 });
-    try {
-      const canvas = {
-        width: 0,
-        height: 0,
-        getBoundingClientRect: vi.fn(() => ({ width: 400, height: 160 })),
-        getContext: () => ctx,
-      } as unknown as HTMLCanvasElement;
+    const canvas = {
+      width: 0,
+      height: 0,
+      getBoundingClientRect: vi.fn(() => ({ width: 400, height: 160 })),
+      getContext: () => ctx,
+    } as unknown as HTMLCanvasElement;
 
-      const smooth = new Float32Array(SPECTRUM_NUM_COLS).fill(-45);
-      const peak = new Float32Array(SPECTRUM_NUM_COLS).fill(-30);
+    const smooth = new Float32Array(SPECTRUM_NUM_COLS).fill(-45);
+    const peak = new Float32Array(SPECTRUM_NUM_COLS).fill(-30);
 
-      for (let frame = 0; frame < 3; frame++) {
-        drawLiveSpectrumCanvas({
-          canvas,
-          smooth,
-          peak,
-          nyquist: 48000,
-          hoverNormX: frame === 2 ? 0.5 : null,
-          cssWidth: 400,
-          cssHeight: 160,
-        });
-      }
-
-      expect(maxShadowBlurSet).toBe(0);
-      expect(canvas.getBoundingClientRect).not.toHaveBeenCalled();
-      expect(ctx.createLinearGradient).toHaveBeenCalledTimes(1);
-      expect(ctx.clip).toHaveBeenCalledTimes(3);
-      // Calibrated dBFS grid labels are rendered
-      expect(ctx.fillText).toHaveBeenCalledWith('-20', expect.any(Number), expect.any(Number));
-      expect(ctx.fillText).toHaveBeenCalledWith('-100', expect.any(Number), expect.any(Number));
-      // Full column resolution (no 180 -> 64 decimation): 3 curves x (SPECTRUM_NUM_COLS - 1) segments per frame
-      expect(ctx.bezierCurveTo).toHaveBeenCalledTimes(3 * 3 * (SPECTRUM_NUM_COLS - 1));
-    } finally {
-      clearAuditDrawCaches();
-      vi.stubGlobal('window', origWindow);
+    for (let frame = 0; frame < 3; frame++) {
+      drawLiveSpectrumCanvas({
+        canvas,
+        smooth,
+        peak,
+        nyquist: 48000,
+        hoverNormX: frame === 2 ? 0.5 : null,
+        cssWidth: 400,
+        cssHeight: 160,
+      });
     }
+
+    expect(maxShadowBlurSet).toBe(0);
+    expect(canvas.getBoundingClientRect).not.toHaveBeenCalled();
+    expect(ctx.createLinearGradient).toHaveBeenCalledTimes(1);
+    expect(ctx.clip).toHaveBeenCalledTimes(3);
+    // Calibrated dBFS grid labels are rendered
+    expect(ctx.fillText).toHaveBeenCalledWith('-20', expect.any(Number), expect.any(Number));
+    expect(ctx.fillText).toHaveBeenCalledWith('-100', expect.any(Number), expect.any(Number));
+    // Full column resolution (no 180 -> 64 decimation): 3 curves x (SPECTRUM_NUM_COLS - 1) segments per frame
+    expect(ctx.bezierCurveTo).toHaveBeenCalledTimes(3 * 3 * (SPECTRUM_NUM_COLS - 1));
   });
 
   it('guarantees zero overshoot and zero undershoot in Fritsch-Carlson PCHIP on brickwall steps and narrow tones', () => {
@@ -747,61 +731,53 @@ describe('analyzerDraw & math utilities', () => {
 
     const mainCtx = makeCtx();
     const offCtx = makeCtx();
-    const origWindow = globalThis.window;
-    const origDocument = globalThis.document;
     vi.stubGlobal('window', { devicePixelRatio: 1 });
     vi.stubGlobal('document', {
       createElement: vi.fn(() => ({ width: 0, height: 0, getContext: () => offCtx })),
     });
 
-    try {
-      const canvas = {
-        width: 0,
-        height: 0,
-        getBoundingClientRect: vi.fn(() => ({ width: 800, height: 400 })),
-        getContext: () => mainCtx,
-      } as unknown as HTMLCanvasElement;
+    const canvas = {
+      width: 0,
+      height: 0,
+      getBoundingClientRect: vi.fn(() => ({ width: 800, height: 400 })),
+      getContext: () => mainCtx,
+    } as unknown as HTMLCanvasElement;
 
-      // Hover right over 24.0 kHz (normX = 0.5) in Frequency Response -> tooltip must show exact raw Peak -6.0 dB
-      drawAuditCanvas(canvas, report, 'response', {
-        freqScale: 'linear',
-        hover: { normX: 0.5 },
-        cssWidth: 800,
-        cssHeight: 400,
-      });
-      const respTooltip = capturedTexts.find((t) => t.includes('Peak '));
-      expect(respTooltip).toBeDefined();
-      expect(respTooltip).toContain('Peak -6.0 dB');
+    // Hover right over 24.0 kHz (normX = 0.5) in Frequency Response -> tooltip must show exact raw Peak -6.0 dB
+    drawAuditCanvas(canvas, report, 'response', {
+      freqScale: 'linear',
+      hover: { normX: 0.5 },
+      cssWidth: 800,
+      cssHeight: 400,
+    });
+    const respTooltip = capturedTexts.find((t) => t.includes('Peak '));
+    expect(respTooltip).toBeDefined();
+    expect(respTooltip).toContain('Peak -6.0 dB');
 
-      // Hover right over an isolated -8.5 dB raw spike in Live Spectrum -> tooltip must show exact -8.5 dB
-      capturedTexts.length = 0;
-      const liveSmooth = new Float32Array(SPECTRUM_NUM_COLS).fill(-90);
-      const livePeak = new Float32Array(SPECTRUM_NUM_COLS).fill(-90);
-      const liveRaw = new Float32Array(SPECTRUM_NUM_COLS).fill(-90);
-      const spikeCol = 90;
-      liveSmooth[spikeCol] = -25;
-      livePeak[spikeCol] = -8.5;
-      liveRaw[spikeCol] = -10.2;
+    // Hover right over an isolated -8.5 dB raw spike in Live Spectrum -> tooltip must show exact -8.5 dB
+    capturedTexts.length = 0;
+    const liveSmooth = new Float32Array(SPECTRUM_NUM_COLS).fill(-90);
+    const livePeak = new Float32Array(SPECTRUM_NUM_COLS).fill(-90);
+    const liveRaw = new Float32Array(SPECTRUM_NUM_COLS).fill(-90);
+    const spikeCol = 90;
+    liveSmooth[spikeCol] = -25;
+    livePeak[spikeCol] = -8.5;
+    liveRaw[spikeCol] = -10.2;
 
-      drawLiveSpectrumCanvas({
-        canvas,
-        smooth: liveSmooth,
-        peak: livePeak,
-        raw: liveRaw,
-        nyquist: 48000,
-        hoverNormX: spikeCol / (SPECTRUM_NUM_COLS - 1),
-        cssWidth: 400,
-        cssHeight: 180,
-      });
-      const liveTooltip = capturedTexts.find((t) => t.includes('Pk '));
-      expect(liveTooltip).toBeDefined();
-      expect(liveTooltip).toContain('-10.2 dB');
-      expect(liveTooltip).toContain('Pk -8.5 dB');
-    } finally {
-      clearAuditDrawCaches();
-      vi.stubGlobal('window', origWindow);
-      vi.stubGlobal('document', origDocument);
-    }
+    drawLiveSpectrumCanvas({
+      canvas,
+      smooth: liveSmooth,
+      peak: livePeak,
+      raw: liveRaw,
+      nyquist: 48000,
+      hoverNormX: spikeCol / (SPECTRUM_NUM_COLS - 1),
+      cssWidth: 400,
+      cssHeight: 180,
+    });
+    const liveTooltip = capturedTexts.find((t) => t.includes('Pk '));
+    expect(liveTooltip).toBeDefined();
+    expect(liveTooltip).toContain('-10.2 dB');
+    expect(liveTooltip).toContain('Pk -8.5 dB');
   });
 
   it('completes exportAuditReportPng cleanly on cover timeout or image error and releases canvases & Blob URL', async () => {
@@ -869,9 +845,6 @@ describe('analyzerDraw & math utilities', () => {
       }
     }
 
-    const origWindow = globalThis.window;
-    const origDocument = globalThis.document;
-    const origImage = globalThis.Image;
     const origUrl = globalThis.URL;
 
     vi.stubGlobal('window', {
@@ -960,63 +933,54 @@ describe('analyzerDraw & math utilities', () => {
       tonalBands: [{ label: 'Sub', range: '20–60 Hz', db: -40, tiltDb: 0, norm: 0.5 }],
     } as unknown as HiResAuditReport;
 
-    try {
-      // 1) Hanging cover image settles via 4 s timeout without stalling export
-      imageBehavior = 'hang';
-      const p1 = exportAuditReportPng({
-        report,
-        vizMode: 'response',
-        freqScale: 'linear',
-        specPalette: 'silver-gold',
-        title: 'Timeout Track',
-        artist: 'Artist',
-        coverUrl: 'blob:hung-cover',
-      });
-      await vi.advanceTimersByTimeAsync(4100);
-      await p1;
+    // 1) Hanging cover image settles via 4 s timeout without stalling export
+    imageBehavior = 'hang';
+    const p1 = exportAuditReportPng({
+      report,
+      vizMode: 'response',
+      freqScale: 'linear',
+      specPalette: 'silver-gold',
+      title: 'Timeout Track',
+      artist: 'Artist',
+      coverUrl: 'blob:hung-cover',
+    });
+    await vi.advanceTimersByTimeAsync(4100);
+    await p1;
 
-      expect(clickSpy).toHaveBeenCalledTimes(1);
-      expect(removeChildSpy).toHaveBeenCalledTimes(1);
-      // Verify PNG forensic parity strings (Spectral Profile, 2x True Peak, Incomplete Decode, Host-Resampled, Pink Slope)
-      expect(drawnTexts.some((t) => t.includes('Spectral Profile · Sampled (~16 s)'))).toBe(true);
-      expect(drawnTexts).toContain('2× True Peak');
-      expect(drawnTexts).toContain('Incomplete Decode');
-      expect(drawnTexts).toContain('Host-Resampled');
-      expect(
-        drawnTexts.some((t) =>
-          t.includes('Octave Distribution (0 dB/oct = Pink Slope) · Sampled (~16 s)'),
-        ),
-      ).toBe(true);
-      expect(drawnTexts).toContain('0 dB');
-      // Export canvases must have their backing stores released to 0x0
-      expect(createdCanvases[0].width).toBe(0);
-      expect(createdCanvases[0].height).toBe(0);
-      // Blob URL stays alive past the old 1500 ms window and revokes after 10 s
-      expect(revokeObjectURLSpy).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(revokeObjectURLSpy).toHaveBeenCalledWith('blob:audit-export-test');
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(removeChildSpy).toHaveBeenCalledTimes(1);
+    // Verify PNG forensic parity strings (Spectral Profile, 2x True Peak, Incomplete Decode, Host-Resampled, Pink Slope)
+    expect(drawnTexts.some((t) => t.includes('Spectral Profile · Sampled (~16 s)'))).toBe(true);
+    expect(drawnTexts).toContain('2× True Peak');
+    expect(drawnTexts).toContain('Incomplete Decode');
+    expect(drawnTexts).toContain('Host-Resampled');
+    expect(
+      drawnTexts.some((t) =>
+        t.includes('Octave Distribution (0 dB/oct = Pink Slope) · Sampled (~16 s)'),
+      ),
+    ).toBe(true);
+    expect(drawnTexts).toContain('0 dB');
+    // Export canvases must have their backing stores released to 0x0
+    expect(createdCanvases[0].width).toBe(0);
+    expect(createdCanvases[0].height).toBe(0);
+    // Blob URL stays alive past the old 1500 ms window and revokes after 10 s
+    expect(revokeObjectURLSpy).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(revokeObjectURLSpy).toHaveBeenCalledWith('blob:audit-export-test');
 
-      // 2) Broken cover image firing onerror resolves immediately without stalling
-      imageBehavior = 'error';
-      await exportAuditReportPng({
-        report,
-        vizMode: 'response',
-        freqScale: 'log',
-        specPalette: 'silver-gold',
-        title: 'Error Track',
-        artist: 'Artist',
-        coverUrl: 'blob:broken-cover',
-      });
-      expect(clickSpy).toHaveBeenCalledTimes(2);
-      expect(removeChildSpy).toHaveBeenCalledTimes(2);
-    } finally {
-      vi.stubGlobal('window', origWindow);
-      vi.stubGlobal('document', origDocument);
-      vi.stubGlobal('Image', origImage);
-      vi.stubGlobal('URL', origUrl);
-      vi.useRealTimers();
-      clearAuditDrawCaches();
-    }
+    // 2) Broken cover image firing onerror resolves immediately without stalling
+    imageBehavior = 'error';
+    await exportAuditReportPng({
+      report,
+      vizMode: 'response',
+      freqScale: 'log',
+      specPalette: 'silver-gold',
+      title: 'Error Track',
+      artist: 'Artist',
+      coverUrl: 'blob:broken-cover',
+    });
+    expect(clickSpy).toHaveBeenCalledTimes(2);
+    expect(removeChildSpy).toHaveBeenCalledTimes(2);
   });
 
   // --- Ola 3A: EM-065 ---
@@ -1321,5 +1285,714 @@ describe('analyzerDraw & math utilities', () => {
     }
     expect(rows.some((r) => r.label === 'Loudness')).toBe(false);
     expect(rows.some((r) => r.label === 'Ultrasonic (22.5–30k)')).toBe(true);
+  });
+
+  // --- Ola 3B: TM-018 ---
+  it('[TM-018] leaves no stubbed window global or dirty playbackClock state after previous tests', () => {
+    expect('window' in globalThis).toBe(false);
+    expect(playbackClock.getSnapshot()).toEqual({ position: 0, duration: 0 });
+  });
+
+  // --- Ola 3B: EM-016 (kills 11.7A:M12b) ---
+  it('[EM-016][TM-002] keeps saveDepth === 0, ignores NaN hover, and handles colCount === 1 hover without throwing', async () => {
+    const makeInstrumentedCtx = () => {
+      let saveDepth = 0;
+      const nonFiniteCoords: string[] = [];
+      const checkFinite = (op: string, args: number[]) => {
+        for (const a of args) {
+          if (!Number.isFinite(a)) {
+            nonFiniteCoords.push(`${op}(${args.join(',')})`);
+          }
+        }
+      };
+      const grad = { addColorStop: vi.fn() };
+      return {
+        get saveDepth() {
+          return saveDepth;
+        },
+        nonFiniteCoords,
+        save: vi.fn(() => {
+          saveDepth++;
+        }),
+        restore: vi.fn(() => {
+          saveDepth--;
+        }),
+        scale: vi.fn(),
+        clearRect: vi.fn(),
+        fillRect: vi.fn(),
+        rect: vi.fn(),
+        clip: vi.fn(),
+        beginPath: vi.fn(),
+        closePath: vi.fn(),
+        moveTo: vi.fn((x: number, y: number) => checkFinite('moveTo', [x, y])),
+        lineTo: vi.fn((x: number, y: number) => checkFinite('lineTo', [x, y])),
+        bezierCurveTo: vi.fn((...args: number[]) => checkFinite('bezierCurveTo', args)),
+        arc: vi.fn((x: number, y: number, r: number) => checkFinite('arc', [x, y, r])),
+        roundRect: vi.fn(),
+        stroke: vi.fn(),
+        fill: vi.fn(),
+        setLineDash: vi.fn(),
+        fillText: vi.fn(),
+        measureText: vi.fn((text: string) => ({ width: text.length * 6 })),
+        createLinearGradient: vi.fn(() => grad),
+        createRadialGradient: vi.fn(() => grad),
+        drawImage: vi.fn(),
+        createImageData: vi.fn((w: number, h: number) => {
+          if (!Number.isInteger(w) || !Number.isInteger(h) || w <= 0 || h <= 0) {
+            throw new RangeError(`IndexSizeError: Invalid createImageData(${w}, ${h})`);
+          }
+          return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
+        }),
+        putImageData: vi.fn(),
+        fillStyle: '',
+        strokeStyle: '',
+        lineWidth: 1,
+        lineJoin: 'miter',
+        lineCap: 'butt',
+        font: '',
+        textAlign: 'left',
+        textBaseline: 'alphabetic',
+        globalAlpha: 1,
+        filter: 'none',
+        shadowColor: '',
+        shadowBlur: 0,
+        imageSmoothingEnabled: true,
+        imageSmoothingQuality: 'high',
+      };
+    };
+
+    const mainCtx = makeInstrumentedCtx();
+    const offCtx = makeInstrumentedCtx();
+    vi.stubGlobal('window', {
+      devicePixelRatio: 1,
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    });
+    vi.stubGlobal('document', {
+      createElement: vi.fn((tag: string) => {
+        if (tag === 'canvas') {
+          return {
+            width: 0,
+            height: 0,
+            getContext: () => offCtx,
+            toBlob: (cb: (b: Blob | null) => void) => cb(new Blob(['png'], { type: 'image/png' })),
+            getBoundingClientRect: () => ({ width: 800, height: 400 }),
+          };
+        }
+        return { href: '', download: '', parentNode: null, click: vi.fn() };
+      }),
+      body: { appendChild: vi.fn() },
+    });
+    vi.stubGlobal('URL', {
+      createObjectURL: vi.fn(() => 'blob:tm002'),
+      revokeObjectURL: vi.fn(),
+    });
+
+    const mainCanvas = {
+      width: 0,
+      height: 0,
+      getBoundingClientRect: vi.fn(() => ({ width: 400, height: 180 })),
+      getContext: () => mainCtx,
+    } as unknown as HTMLCanvasElement;
+
+    // 1) EM-016: colCount === 1 with hoverNormX = 0.8 must not throw or unbalance saveDepth
+    drawLiveSpectrumCanvas({
+      canvas: mainCanvas,
+      smooth: new Float32Array([-30]),
+      peak: new Float32Array([-20]),
+      nyquist: 48000,
+      hoverNormX: 0.8,
+      cssWidth: 400,
+      cssHeight: 180,
+    });
+    expect(mainCtx.saveDepth).toBe(0);
+    expect(mainCtx.nonFiniteCoords).toEqual([]);
+
+    // 2) EM-016: hoverNormX = NaN must be ignored without NaN coords or unbalanced saveDepth
+    drawLiveSpectrumCanvas({
+      canvas: mainCanvas,
+      smooth: new Float32Array(SPECTRUM_NUM_COLS).fill(-40),
+      peak: new Float32Array(SPECTRUM_NUM_COLS).fill(-30),
+      nyquist: 48000,
+      hoverNormX: Number.NaN,
+      cssWidth: 400,
+      cssHeight: 180,
+    });
+    expect(mainCtx.saveDepth).toBe(0);
+    expect(mainCtx.nonFiniteCoords).toEqual([]);
+
+    // 3) TM-002: drawAuditCanvas & exportAuditReportPng maintain saveDepth === 0
+    const goodReport = {
+      mode: 'full',
+      sampleRate: 48000,
+      channels: 2,
+      durationSec: 120,
+      nyquist: 24000,
+      fftSize: 4096,
+      codec: 'FLAC',
+      ceilingHz: 21000,
+      ultrasonicDb: -120,
+      farUltrasonicDb: -120,
+      midBandDb: -40,
+      noiseFloorDb: -108,
+      truePeakDb: -1.0,
+      truePeakOversample: 4,
+      integratedLufs: -14,
+      loudnessRangeLu: 6,
+      loudnessIsEstimated: false,
+      loudnessLayoutAssumption: null,
+      estimatedDr: 10,
+      drExact: 10,
+      drIsEstimated: false,
+      analyzedSec: 120,
+      isSampled: false,
+      decodeTruncated: false,
+      decodeResampled: false,
+      specHasTimeGaps: false,
+      effectiveBitDepth: 16,
+      isZeroPaddedBitDepth: false,
+      bitDepthNote: null,
+      brickwallCutoffHz: null,
+      spuriousToneHz: null,
+      isDsdNoiseShaped: false,
+      isAnalogRollOff: false,
+      verdict: 'clean-lossless',
+      verdictTitle: 'Full-Band Spectrum',
+      verdictDetail: 'Clean',
+      specCols: 8,
+      specRows: 16,
+      passageCount: 1,
+      passages: [],
+      specData: new Float32Array(128).fill(-60),
+      peakEnvelopeDb: new Float32Array(16).fill(-40),
+      avgEnvelopeDb: new Float32Array(16).fill(-55),
+      fullPeakBinsDb: new Float32Array(2048).fill(-40),
+      fullAvgBinsDb: new Float32Array(2048).fill(-55),
+      tonalBands: [{ label: 'Mid', range: '250–2 kHz', db: -40, tiltDb: 0, norm: 0.5 }],
+    } as unknown as HiResAuditReport;
+
+    drawAuditCanvas(mainCanvas, goodReport, 'response', { cssWidth: 800, cssHeight: 400 });
+    expect(mainCtx.saveDepth).toBe(0);
+    expect(offCtx.saveDepth).toBe(0);
+
+    await exportAuditReportPng({
+      report: goodReport,
+      vizMode: 'response',
+      freqScale: 'linear',
+      specPalette: 'silver-gold',
+      title: 'Balance Check',
+      artist: 'Artist',
+    });
+    expect(offCtx.saveDepth).toBe(0);
+    expect(mainCtx.saveDepth).toBe(0);
+  });
+
+  // --- Ola 3B: EM-017 ---
+  it('[EM-017][TM-002] guards zero/negative spectrogram dims and preserves saveDepth === 0 on drawAuditCanvas error', () => {
+    let saveDepth = 0;
+    const grad = { addColorStop: vi.fn() };
+    const makeCtx = (throwOnDrawImage = false) => ({
+      save: vi.fn(() => {
+        saveDepth++;
+      }),
+      restore: vi.fn(() => {
+        saveDepth--;
+      }),
+      scale: vi.fn(),
+      clearRect: vi.fn(),
+      fillRect: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      arc: vi.fn(),
+      roundRect: vi.fn(),
+      stroke: vi.fn(),
+      fill: vi.fn(),
+      setLineDash: vi.fn(),
+      fillText: vi.fn(),
+      measureText: vi.fn((text: string) => ({ width: text.length * 6 })),
+      createLinearGradient: vi.fn(() => grad),
+      drawImage: vi.fn(() => {
+        if (throwOnDrawImage) throw new Error('boom');
+      }),
+      createImageData: vi.fn((w: number, h: number) => {
+        if (!Number.isInteger(w) || !Number.isInteger(h) || w <= 0 || h <= 0) {
+          throw new RangeError(`IndexSizeError: Invalid createImageData(${w}, ${h})`);
+        }
+        return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
+      }),
+      putImageData: vi.fn(),
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      imageSmoothingEnabled: true,
+      imageSmoothingQuality: 'high',
+    });
+
+    const mainCtx = makeCtx(false);
+    const offCtx = makeCtx(false);
+    vi.stubGlobal('window', { devicePixelRatio: 1 });
+    vi.stubGlobal('document', {
+      createElement: vi.fn(() => ({ width: 0, height: 0, getContext: () => offCtx })),
+    });
+    const canvas = {
+      width: 0,
+      height: 0,
+      getBoundingClientRect: vi.fn(() => ({ width: 640, height: 256 })),
+      getContext: () => mainCtx,
+    } as unknown as HTMLCanvasElement;
+
+    const badSpecReport = {
+      mode: 'full',
+      specCols: 0,
+      specRows: 16,
+      specData: new Float32Array(0),
+      nyquist: 48000,
+      durationSec: 120,
+      ceilingHz: 24000,
+      spuriousToneHz: null,
+      passages: [],
+    } as unknown as HiResAuditReport;
+    drawAuditCanvas(canvas, badSpecReport, 'spectrogram', { cssWidth: 640, cssHeight: 256 });
+    expect(saveDepth).toBe(0);
+    expect(offCtx.createImageData).not.toHaveBeenCalled();
+
+    // Even if ctx.drawImage throws mid-draw, try/finally restores saveDepth to 0
+    const throwCtx = makeCtx(true);
+    const throwCanvas = {
+      width: 0,
+      height: 0,
+      getBoundingClientRect: vi.fn(() => ({ width: 640, height: 256 })),
+      getContext: () => throwCtx,
+    } as unknown as HTMLCanvasElement;
+    const validSpec = {
+      ...badSpecReport,
+      specCols: 4,
+      specRows: 4,
+      specData: new Float32Array(16).fill(-80),
+    } as unknown as HiResAuditReport;
+    expect(() =>
+      drawAuditCanvas(throwCanvas, validSpec, 'spectrogram', { cssWidth: 640, cssHeight: 256 }),
+    ).toThrow('boom');
+    expect(saveDepth).toBe(0);
+  });
+
+  // --- Ola 3B: EM-067, EM-115, TM-004 (kills 11.7A:M12 & M12c) ---
+  it('[EM-067][EM-115][TM-004] invalidates spectrogram bitmap cache across palette, freqScale, nyquist, and geometry changes and zeroes offscreen canvases on clear', () => {
+    const createdCanvases: Array<{ width: number; height: number; getContext: () => unknown }> = [];
+    const lastPixels: Uint8ClampedArray[] = [];
+    const makeCtx = () => {
+      const grad = { addColorStop: vi.fn() };
+      return {
+        save: vi.fn(),
+        restore: vi.fn(),
+        scale: vi.fn(),
+        clearRect: vi.fn(),
+        fillRect: vi.fn(),
+        rect: vi.fn(),
+        clip: vi.fn(),
+        beginPath: vi.fn(),
+        closePath: vi.fn(),
+        moveTo: vi.fn(),
+        lineTo: vi.fn(),
+        bezierCurveTo: vi.fn(),
+        arc: vi.fn(),
+        roundRect: vi.fn(),
+        stroke: vi.fn(),
+        fill: vi.fn(),
+        setLineDash: vi.fn(),
+        fillText: vi.fn(),
+        measureText: vi.fn((text: string) => ({ width: text.length * 6 })),
+        createLinearGradient: vi.fn(() => grad),
+        drawImage: vi.fn(),
+        createImageData: vi.fn((w: number, h: number) => ({
+          width: w,
+          height: h,
+          data: new Uint8ClampedArray(w * h * 4),
+        })),
+        putImageData: vi.fn((img: { data: Uint8ClampedArray }) => {
+          lastPixels.push(new Uint8ClampedArray(img.data));
+        }),
+        fillStyle: '',
+        strokeStyle: '',
+        lineWidth: 1,
+        font: '',
+        textAlign: 'left',
+        textBaseline: 'alphabetic',
+        shadowColor: '',
+        shadowBlur: 0,
+        imageSmoothingEnabled: true,
+        imageSmoothingQuality: 'high',
+      };
+    };
+
+    const mainCtx = makeCtx();
+    const offCtx = makeCtx();
+    vi.stubGlobal('window', { devicePixelRatio: 1 });
+    vi.stubGlobal('document', {
+      createElement: vi.fn(() => {
+        const c = { width: 0, height: 0, getContext: () => offCtx };
+        createdCanvases.push(c);
+        return c;
+      }),
+    });
+
+    const mainCanvas = {
+      width: 0,
+      height: 0,
+      getBoundingClientRect: vi.fn(() => ({ width: 640, height: 256 })),
+      getContext: () => mainCtx,
+    } as unknown as HTMLCanvasElement;
+
+    const specData = new Float32Array(16 * 16).fill(-90);
+    // Put a strong tone at row 8 across all columns (16 cols x 16 rows)
+    for (let c = 0; c < 16; c++) specData[c * 16 + 8] = -12;
+
+    const baseReport = {
+      mode: 'full',
+      specCols: 16,
+      specRows: 16,
+      specData,
+      nyquist: 48000,
+      durationSec: 120,
+      ceilingHz: 24000,
+      spuriousToneHz: null,
+      fftSize: 8192,
+      fullPeakBinsDb: new Float32Array(4096).fill(-40),
+      fullAvgBinsDb: new Float32Array(4096).fill(-55),
+      peakEnvelopeDb: new Float32Array(16).fill(-40),
+      avgEnvelopeDb: new Float32Array(16).fill(-55),
+      passages: [],
+    } as unknown as HiResAuditReport;
+
+    // 1) silver-gold / log
+    drawAuditCanvas(mainCanvas, baseReport, 'spectrogram', {
+      freqScale: 'log',
+      specPalette: 'silver-gold',
+      cssWidth: 640,
+      cssHeight: 256,
+    });
+    expect(offCtx.createImageData).toHaveBeenCalledTimes(1);
+
+    // 2) thermal / log -> kills 11.7A:M12
+    drawAuditCanvas(mainCanvas, baseReport, 'spectrogram', {
+      freqScale: 'log',
+      specPalette: 'thermal',
+      cssWidth: 640,
+      cssHeight: 256,
+    });
+    expect(offCtx.createImageData).toHaveBeenCalledTimes(2);
+    expect(lastPixels[1]).not.toEqual(lastPixels[0]);
+
+    // 3) thermal / linear -> kills 11.7A:M12c
+    drawAuditCanvas(mainCanvas, baseReport, 'spectrogram', {
+      freqScale: 'linear',
+      specPalette: 'thermal',
+      cssWidth: 640,
+      cssHeight: 256,
+    });
+    expect(offCtx.createImageData).toHaveBeenCalledTimes(3);
+    expect(lastPixels[2]).not.toEqual(lastPixels[1]);
+
+    // 4) EM-067: change nyquist on same specData -> must invalidate cache
+    drawAuditCanvas(
+      mainCanvas,
+      { ...baseReport, nyquist: 96000 },
+      'spectrogram',
+      { freqScale: 'linear', specPalette: 'thermal', cssWidth: 640, cssHeight: 256 },
+    );
+    expect(offCtx.createImageData).toHaveBeenCalledTimes(4);
+
+    // 5) EM-067: change specCols x specRows on same specData -> must invalidate cache
+    drawAuditCanvas(
+      mainCanvas,
+      { ...baseReport, nyquist: 96000, specCols: 8, specRows: 32 },
+      'spectrogram',
+      { freqScale: 'linear', specPalette: 'thermal', cssWidth: 640, cssHeight: 256 },
+    );
+    expect(offCtx.createImageData).toHaveBeenCalledTimes(5);
+    expect(offCtx.createImageData).toHaveBeenLastCalledWith(8, 32);
+  });
+
+  // --- Ola 3B: EM-115 ---
+  it('[EM-115] zeroes offscreen canvas backing stores on clearSpectrogramCache and clearAuditDrawCaches', () => {
+    const createdCanvases: Array<{ width: number; height: number; getContext: () => unknown }> = [];
+    const grad = { addColorStop: vi.fn() };
+    const makeCtx = () => ({
+      save: vi.fn(),
+      restore: vi.fn(),
+      scale: vi.fn(),
+      clearRect: vi.fn(),
+      fillRect: vi.fn(),
+      rect: vi.fn(),
+      clip: vi.fn(),
+      beginPath: vi.fn(),
+      closePath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      bezierCurveTo: vi.fn(),
+      arc: vi.fn(),
+      roundRect: vi.fn(),
+      stroke: vi.fn(),
+      fill: vi.fn(),
+      setLineDash: vi.fn(),
+      fillText: vi.fn(),
+      measureText: vi.fn((text: string) => ({ width: text.length * 6 })),
+      createLinearGradient: vi.fn(() => grad),
+      drawImage: vi.fn(),
+      createImageData: vi.fn((w: number, h: number) => ({
+        width: w,
+        height: h,
+        data: new Uint8ClampedArray(w * h * 4),
+      })),
+      putImageData: vi.fn(),
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      shadowColor: '',
+      shadowBlur: 0,
+      imageSmoothingEnabled: true,
+      imageSmoothingQuality: 'high',
+    });
+    const mainCtx = makeCtx();
+    const offCtx = makeCtx();
+    vi.stubGlobal('window', { devicePixelRatio: 1 });
+    vi.stubGlobal('document', {
+      createElement: vi.fn(() => {
+        const c = { width: 0, height: 0, getContext: () => offCtx };
+        createdCanvases.push(c);
+        return c;
+      }),
+    });
+    const mainCanvas = {
+      width: 0,
+      height: 0,
+      getBoundingClientRect: vi.fn(() => ({ width: 640, height: 256 })),
+      getContext: () => mainCtx,
+    } as unknown as HTMLCanvasElement;
+    const baseReport = {
+      mode: 'full',
+      specCols: 8,
+      specRows: 16,
+      specData: new Float32Array(128).fill(-80),
+      nyquist: 48000,
+      durationSec: 120,
+      ceilingHz: 24000,
+      spuriousToneHz: null,
+      fftSize: 8192,
+      fullPeakBinsDb: new Float32Array(4096).fill(-40),
+      fullAvgBinsDb: new Float32Array(4096).fill(-55),
+      peakEnvelopeDb: new Float32Array(16).fill(-40),
+      avgEnvelopeDb: new Float32Array(16).fill(-55),
+      passages: [],
+    } as unknown as HiResAuditReport;
+
+    drawAuditCanvas(mainCanvas, baseReport, 'spectrogram', {
+      freqScale: 'linear',
+      specPalette: 'silver-gold',
+      cssWidth: 640,
+      cssHeight: 256,
+    });
+    const specCanvas = createdCanvases[createdCanvases.length - 1];
+    expect(specCanvas.width).toBe(8);
+    expect(specCanvas.height).toBe(16);
+    clearSpectrogramCache();
+    expect(specCanvas.width).toBe(0);
+    expect(specCanvas.height).toBe(0);
+
+    drawAuditCanvas(mainCanvas, baseReport, 'response', {
+      freqScale: 'linear',
+      cssWidth: 800,
+      cssHeight: 400,
+    });
+    const respCanvas = createdCanvases[createdCanvases.length - 1];
+    expect(respCanvas.width).toBe(800);
+    expect(respCanvas.height).toBe(400);
+    clearAuditDrawCaches();
+    expect(respCanvas.width).toBe(0);
+    expect(respCanvas.height).toBe(0);
+  });
+
+  // --- Ola 3B: EM-068 ---
+  it('[EM-068] never renders NaN or Infinity dB in live spectrum or spectrogram hover tooltips', () => {
+    const texts: string[] = [];
+    const grad = { addColorStop: vi.fn() };
+    const makeCtx = () => ({
+      save: vi.fn(),
+      restore: vi.fn(),
+      scale: vi.fn(),
+      clearRect: vi.fn(),
+      fillRect: vi.fn(),
+      rect: vi.fn(),
+      clip: vi.fn(),
+      beginPath: vi.fn(),
+      closePath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      bezierCurveTo: vi.fn(),
+      arc: vi.fn(),
+      roundRect: vi.fn(),
+      stroke: vi.fn(),
+      fill: vi.fn(),
+      setLineDash: vi.fn(),
+      fillText: vi.fn((t: string) => texts.push(t)),
+      measureText: vi.fn((text: string) => ({ width: text.length * 6 })),
+      createLinearGradient: vi.fn(() => grad),
+      drawImage: vi.fn(),
+      createImageData: vi.fn((w: number, h: number) => ({
+        width: w,
+        height: h,
+        data: new Uint8ClampedArray(w * h * 4),
+      })),
+      putImageData: vi.fn(),
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineJoin: 'miter',
+      lineCap: 'butt',
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      shadowColor: '',
+      shadowBlur: 0,
+      imageSmoothingEnabled: true,
+      imageSmoothingQuality: 'high',
+    });
+
+    const mainCtx = makeCtx();
+    const offCtx = makeCtx();
+    vi.stubGlobal('window', { devicePixelRatio: 1 });
+    vi.stubGlobal('document', {
+      createElement: vi.fn(() => ({ width: 0, height: 0, getContext: () => offCtx })),
+    });
+    const canvas = {
+      width: 0,
+      height: 0,
+      getBoundingClientRect: vi.fn(() => ({ width: 400, height: 180 })),
+      getContext: () => mainCtx,
+    } as unknown as HTMLCanvasElement;
+
+    const smooth = new Float32Array(SPECTRUM_NUM_COLS).fill(-50);
+    drawLiveSpectrumCanvas({
+      canvas,
+      smooth,
+      peak: new Float32Array(SPECTRUM_NUM_COLS).fill(Number.NaN),
+      nyquist: 48000,
+      hoverNormX: 0.5,
+      cssWidth: 400,
+      cssHeight: 180,
+    });
+    drawLiveSpectrumCanvas({
+      canvas,
+      smooth,
+      peak: new Float32Array(SPECTRUM_NUM_COLS).fill(Number.POSITIVE_INFINITY),
+      nyquist: 48000,
+      hoverNormX: 0.5,
+      cssWidth: 400,
+      cssHeight: 180,
+    });
+    const liveJoined = texts.join('\n');
+    expect(liveJoined).not.toContain('NaN');
+    expect(liveJoined).not.toContain('Infinity');
+
+    texts.length = 0;
+    const specReportNaN = {
+      mode: 'full',
+      specCols: 4,
+      specRows: 4,
+      specData: new Float32Array(16).fill(Number.NaN),
+      nyquist: 48000,
+      durationSec: 60,
+      ceilingHz: 24000,
+      spuriousToneHz: null,
+      passages: [],
+    } as unknown as HiResAuditReport;
+    drawAuditCanvas(canvas, specReportNaN, 'spectrogram', {
+      hover: { normX: 0.5, normY: 0.5 },
+      cssWidth: 640,
+      cssHeight: 256,
+    });
+    drawAuditCanvas(
+      canvas,
+      { ...specReportNaN, specData: new Float32Array(16).fill(Number.POSITIVE_INFINITY) },
+      'spectrogram',
+      { hover: { normX: 0.5, normY: 0.5 }, cssWidth: 640, cssHeight: 256 },
+    );
+    const specJoined = texts.join('\n');
+    expect(specJoined).not.toContain('NaN');
+    expect(specJoined).not.toContain('Infinity');
+  });
+
+  // --- Ola 3B: EM-120 ---
+  it('[EM-120] reuses module-level setLineDash array references across consecutive live spectrum frames', () => {
+    const dashArgs: unknown[][] = [];
+    const grad = { addColorStop: vi.fn() };
+    const ctx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      scale: vi.fn(),
+      clearRect: vi.fn(),
+      rect: vi.fn(),
+      clip: vi.fn(),
+      beginPath: vi.fn(),
+      closePath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      bezierCurveTo: vi.fn(),
+      arc: vi.fn(),
+      roundRect: vi.fn(),
+      stroke: vi.fn(),
+      fill: vi.fn(),
+      setLineDash: vi.fn((arr: unknown[]) => dashArgs.push(arr)),
+      fillText: vi.fn(),
+      measureText: vi.fn((text: string) => ({ width: text.length * 6 })),
+      createLinearGradient: vi.fn(() => grad),
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineJoin: 'miter',
+      lineCap: 'butt',
+      font: '',
+      textAlign: 'left',
+      textBaseline: 'alphabetic',
+      shadowColor: '',
+      shadowBlur: 0,
+    };
+    vi.stubGlobal('window', { devicePixelRatio: 1 });
+    const canvas = {
+      width: 0,
+      height: 0,
+      getBoundingClientRect: vi.fn(() => ({ width: 400, height: 180 })),
+      getContext: () => ctx,
+    } as unknown as HTMLCanvasElement;
+    const smooth = new Float32Array(SPECTRUM_NUM_COLS).fill(-50);
+    const peak = new Float32Array(SPECTRUM_NUM_COLS).fill(-30);
+    drawLiveSpectrumCanvas({
+      canvas,
+      smooth,
+      peak,
+      nyquist: 48000,
+      hoverNormX: 0.5,
+      cssWidth: 400,
+      cssHeight: 180,
+    });
+    drawLiveSpectrumCanvas({
+      canvas,
+      smooth,
+      peak,
+      nyquist: 48000,
+      hoverNormX: 0.5,
+      cssWidth: 400,
+      cssHeight: 180,
+    });
+    expect(dashArgs).toHaveLength(4);
+    expect(dashArgs[0]).toBe(dashArgs[2]);
+    expect(dashArgs[1]).toBe(dashArgs[3]);
   });
 });

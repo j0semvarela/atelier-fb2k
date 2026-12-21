@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { act, render, screen } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PcmRingRead, PcmStreamFormat } from 'foo-webview-sdk';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PcmRingRead, PcmStreamFormat, SpectrumBinsFrame } from 'foo-webview-sdk';
 import {
+  createDefaultSpectrumSub,
   mockFbSdk as fbMock,
   resetMockFbSdk,
   type MockPcmStream,
@@ -14,11 +15,16 @@ vi.mock('foo-webview-sdk', async () => {
 });
 
 import { FALLBACK_TAP_LABEL, PCM_TAP_LABEL, SpectrumAnalyzer } from '@/components/SpectrumAnalyzer';
+import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
+import { clearAuditDrawCaches } from '@/utils/analyzerDraw';
+import { clearSpectrogramCache } from '@/utils/analyzerSpectrogram';
 import { LiveSpectrumFft } from '@/utils/liveSpectrumFft';
 import { SPECTRUM_MIN_DB, SPECTRUM_NUM_COLS } from '@/utils/analyzerMath';
 
 function createControlledStream(initialFormat: PcmStreamFormat | null): {
   stream: MockPcmStream;
+  offFormat: ReturnType<typeof vi.fn>;
+  offEnded: ReturnType<typeof vi.fn>;
   emitFormat: (fmt: PcmStreamFormat) => void;
   setNextChunk: (chunk: PcmRingRead | null) => void;
   resolveReady: () => void;
@@ -27,6 +33,10 @@ function createControlledStream(initialFormat: PcmStreamFormat | null): {
   let nextChunk: PcmRingRead | null = null;
   let formatCb: ((fmt: PcmStreamFormat) => void) | null = null;
   let resolveReadyFn: ((v: { ok: true; subscriptionId: string }) => void) | null = null;
+  const offFormat = vi.fn(() => {
+    formatCb = null;
+  });
+  const offEnded = vi.fn();
 
   const ready = new Promise<{ ok: true; subscriptionId: string }>((resolve) => {
     resolveReadyFn = resolve;
@@ -41,11 +51,9 @@ function createControlledStream(initialFormat: PcmStreamFormat | null): {
     ended: false,
     onFormat: vi.fn((cb: (fmt: PcmStreamFormat) => void) => {
       formatCb = cb;
-      return () => {
-        if (formatCb === cb) formatCb = null;
-      };
+      return offFormat;
     }),
-    onEnded: vi.fn(() => () => {}),
+    onEnded: vi.fn(() => offEnded),
     read: vi.fn(() => {
       const out = nextChunk;
       nextChunk = null;
@@ -56,6 +64,8 @@ function createControlledStream(initialFormat: PcmStreamFormat | null): {
 
   return {
     stream,
+    offFormat,
+    offEnded,
     emitFormat: (fmt: PcmStreamFormat) => {
       currentFormat = fmt;
       formatCb?.(fmt);
@@ -73,6 +83,16 @@ describe('SpectrumAnalyzer single-source PCM architecture', () => {
   beforeEach(() => {
     resetMockFbSdk(fbMock);
     fbMock.isAvailable.mockReturnValue(true);
+    clearDiagLog();
+    clearAuditDrawCaches();
+    clearSpectrogramCache();
+  });
+
+  afterEach(() => {
+    clearDiagLog();
+    clearAuditDrawCaches();
+    clearSpectrogramCache();
+    vi.restoreAllMocks();
   });
 
   it('uses single-source subscribeStream (bufferSeconds >= 1.2), labels tap point, PSR (3 s), 2× True Peak at 192 kHz, and exact Nyquist at 32 kHz', async () => {
@@ -129,6 +149,9 @@ describe('SpectrumAnalyzer single-source PCM architecture', () => {
     const emptyCtrl = createControlledStream(null);
     fbMock.audio.subscribeStream.mockReturnValue(emptyCtrl.stream);
     unmount();
+    expect(ctrl.stream.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(ctrl.offFormat).toHaveBeenCalledTimes(1);
+    expect(ctrl.offEnded).toHaveBeenCalledTimes(1);
 
     render(
       <SpectrumAnalyzer trackPath="C:\\Music\\Pending.flac" sampleRate={0} isPlaying={false} />,
@@ -214,6 +237,9 @@ describe('SpectrumAnalyzer single-source PCM architecture', () => {
       expect(screen.getAllByText(/< 3 s/).length).toBeGreaterThan(0);
 
       unmount();
+      expect(ctrl.stream.unsubscribe).toHaveBeenCalledTimes(1);
+      expect(ctrl.offFormat).toHaveBeenCalledTimes(1);
+      expect(ctrl.offEnded).toHaveBeenCalledTimes(1);
     } finally {
       rafSpy.mockRestore();
       cancelRafSpy.mockRestore();
@@ -222,6 +248,8 @@ describe('SpectrumAnalyzer single-source PCM architecture', () => {
 
   it('falls back honestly to Post-RG subscribeSpectrum and hides PCM meters when subscribeStream does not exist on host', () => {
     const originalSubscribeStream = fbMock.audio.subscribeStream;
+    const stopFallback = createDefaultSpectrumSub({ output: 'bins' });
+    fbMock.audio.subscribeSpectrum.mockReturnValue(stopFallback);
     try {
       Object.defineProperty(fbMock.audio, 'subscribeStream', {
         value: undefined,
@@ -229,7 +257,7 @@ describe('SpectrumAnalyzer single-source PCM architecture', () => {
         writable: true,
       });
 
-      render(
+      const { unmount } = render(
         <SpectrumAnalyzer
           trackPath="C:\\Music\\LegacyHost.flac"
           sampleRate={44100}
@@ -247,6 +275,8 @@ describe('SpectrumAnalyzer single-source PCM architecture', () => {
       // Bandwidth / Nyquist ledger row remains visible
       expect(screen.getByText('Bandwidth')).toBeInTheDocument();
       expect(screen.getByText('Nyquist 22.1 kHz')).toBeInTheDocument();
+      unmount();
+      expect(stopFallback).toHaveBeenCalledTimes(1);
     } finally {
       Object.defineProperty(fbMock.audio, 'subscribeStream', {
         value: originalSubscribeStream,
@@ -418,5 +448,292 @@ describe('SpectrumAnalyzer single-source PCM architecture', () => {
     const res5ch = measureRaw([sine1k, sine1k, zeros, zeros, zeros]);
     expect(res5ch.fft.channelLayoutAssumption).toMatch(/5\.0.*dwChannelMask/i);
     expect(res51Lr.fft.channelLayoutAssumption).toBeNull();
+  });
+
+  // --- Ola 3B: TM-034 (kills 11.7D:M08) ---
+  it('[TM-034] falls back to subscribeSpectrum and unsubscribes PCM stream on stream.ready NOT_SUPPORTED', async () => {
+    const notSupportedStream: MockPcmStream = {
+      subscriptionId: 'pcm-ns',
+      ready: Promise.resolve({
+        ok: false as const,
+        code: 'NOT_SUPPORTED',
+        error: 'unsupported',
+      }),
+      format: null,
+      ended: false,
+      onFormat: vi.fn(() => () => {}),
+      onEnded: vi.fn(() => () => {}),
+      read: vi.fn(() => null),
+      unsubscribe: vi.fn(),
+    };
+    const fbSub = createDefaultSpectrumSub({ output: 'bins' });
+    fbMock.audio.subscribeStream.mockReturnValueOnce(notSupportedStream);
+    fbMock.audio.subscribeSpectrum.mockReturnValueOnce(fbSub);
+
+    const { unmount } = render(
+      <SpectrumAnalyzer trackPath="C:\\Music\\NoPcm.flac" sampleRate={44100} isPlaying={true} />,
+    );
+    await act(async () => {
+      await notSupportedStream.ready;
+      await Promise.resolve();
+    });
+    expect(notSupportedStream.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(fbMock.audio.subscribeSpectrum).toHaveBeenCalledTimes(1);
+    unmount();
+    expect(fbSub).toHaveBeenCalledTimes(1);
+  });
+
+  // --- Ola 3B: EM-119 ---
+  it('[EM-119] logs diag with code and error when stream.ready resolves ok: false', async () => {
+    const opFailStream: MockPcmStream = {
+      subscriptionId: 'pcm-fail',
+      ready: Promise.resolve({
+        ok: false as const,
+        code: 'OPERATION_FAILED',
+        error: 'max streams reached',
+      }),
+      format: null,
+      ended: false,
+      onFormat: vi.fn(() => () => {}),
+      onEnded: vi.fn(() => () => {}),
+      read: vi.fn(() => null),
+      unsubscribe: vi.fn(),
+    };
+    fbMock.audio.subscribeStream.mockReturnValueOnce(opFailStream);
+    const { unmount } = render(
+      <SpectrumAnalyzer trackPath="C:\\Music\\OpFail.flac" sampleRate={44100} isPlaying={true} />,
+    );
+    await act(async () => {
+      await opFailStream.ready;
+      await Promise.resolve();
+    });
+    expect(opFailStream.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(
+      getDiagEntries().some(
+        (e) =>
+          e.scope === 'audio-console' &&
+          (e.detail ?? '').includes('OPERATION_FAILED') &&
+          (e.detail ?? '').includes('max streams reached'),
+      ),
+    ).toBe(true);
+    unmount();
+  });
+
+  // --- Ola 3B: EM-069 ---
+  it('[EM-069] stops fallback subscription and logs diag when sub.ready fails or returns wrong output', async () => {
+    const originalSubscribeStream = fbMock.audio.subscribeStream;
+    const failedSub = Object.assign(vi.fn(), {
+      ready: Promise.resolve({
+        ok: false as const,
+        code: 'OPERATION_FAILED',
+        error: 'spectrum limit',
+      }),
+    });
+    const wrongOutputSub = Object.assign(vi.fn(), {
+      ready: Promise.resolve({
+        ok: true as const,
+        subscriptionId: 'spec-bands',
+        fftSize: 8192,
+        bands: 48,
+        fps: 30,
+        scale: 'db' as const,
+        output: 'bands' as const,
+        channels: 'mix' as const,
+        backgroundThrottle: true,
+        minFrequency: 20,
+        maxFrequency: null,
+        streamReady: true,
+      }),
+    });
+    try {
+      Object.defineProperty(fbMock.audio, 'subscribeStream', {
+        value: undefined,
+        configurable: true,
+        writable: true,
+      });
+      fbMock.audio.subscribeSpectrum.mockReturnValueOnce(failedSub);
+      const { unmount: unmount3 } = render(
+        <SpectrumAnalyzer trackPath="C:\\Music\\FbFail.flac" sampleRate={44100} isPlaying={true} />,
+      );
+      await act(async () => {
+        await failedSub.ready;
+        await Promise.resolve();
+      });
+      expect(failedSub).toHaveBeenCalledTimes(1);
+      expect(
+        getDiagEntries().some(
+          (e) =>
+            e.scope === 'audio-console' &&
+            (e.detail ?? '').includes('OPERATION_FAILED') &&
+            (e.detail ?? '').includes('spectrum limit'),
+        ),
+      ).toBe(true);
+      expect(screen.getByText('FFT spectrum unavailable on current host')).toBeInTheDocument();
+      unmount3();
+
+      clearDiagLog();
+      fbMock.audio.subscribeSpectrum.mockReturnValueOnce(wrongOutputSub);
+      const { unmount: unmount4 } = render(
+        <SpectrumAnalyzer
+          trackPath="C:\\Music\\FbWrongOut.flac"
+          sampleRate={44100}
+          isPlaying={true}
+        />,
+      );
+      await act(async () => {
+        await wrongOutputSub.ready;
+        await Promise.resolve();
+      });
+      expect(wrongOutputSub).toHaveBeenCalledTimes(1);
+      expect(
+        getDiagEntries().some(
+          (e) => e.scope === 'audio-console' && (e.detail ?? '').includes('bands'),
+        ),
+      ).toBe(true);
+      unmount4();
+    } finally {
+      Object.defineProperty(fbMock.audio, 'subscribeStream', {
+        value: originalSubscribeStream,
+        configurable: true,
+        writable: true,
+      });
+    }
+  });
+
+  // --- Ola 3B: EM-070 (drain backlog on trackPath change) ---
+  it('[EM-070] drains residual pcmStream backlog on trackPath change before next rAF', () => {
+    const ctrl = createControlledStream({
+      sampleRate: 48000,
+      channels: 2,
+      capacityFrames: 16384,
+      epoch: 1,
+    });
+    fbMock.audio.subscribeStream.mockReturnValue(ctrl.stream);
+    const stale = new Float32Array(256).fill(0.95);
+    ctrl.setNextChunk({
+      planes: [stale, stale],
+      frames: 256,
+      dropped: 0,
+      hostTimeMs: 100,
+      segments: [],
+    });
+
+    const { rerender, unmount } = render(
+      <SpectrumAnalyzer trackPath="C:\\Music\\A.flac" sampleRate={48000} isPlaying={false} />,
+    );
+    expect(ctrl.stream.read).not.toHaveBeenCalled();
+
+    rerender(
+      <SpectrumAnalyzer trackPath="C:\\Music\\B.flac" sampleRate={48000} isPlaying={false} />,
+    );
+    // Changing trackPath must drain the stale chunk left in the ring buffer immediately
+    expect(ctrl.stream.read).toHaveBeenCalled();
+
+    // Changing only trackSubsong on a .cue track also drains backlog and resets state
+    vi.mocked(ctrl.stream.read).mockClear();
+    ctrl.setNextChunk({
+      planes: [stale, stale],
+      frames: 256,
+      dropped: 0,
+      hostTimeMs: 200,
+      segments: [],
+    });
+    rerender(
+      <SpectrumAnalyzer
+        trackPath="C:\\Music\\Album.cue"
+        trackSubsong={1}
+        sampleRate={48000}
+        isPlaying={false}
+      />,
+    );
+    vi.mocked(ctrl.stream.read).mockClear();
+    ctrl.setNextChunk({
+      planes: [stale, stale],
+      frames: 256,
+      dropped: 0,
+      hostTimeMs: 300,
+      segments: [],
+    });
+    rerender(
+      <SpectrumAnalyzer
+        trackPath="C:\\Music\\Album.cue"
+        trackSubsong={2}
+        sampleRate={48000}
+        isPlaying={false}
+      />,
+    );
+    expect(ctrl.stream.read).toHaveBeenCalled();
+
+    // Idempotency: path already ending with |subsong:2 does not re-drain on redundant trackSubsong={2}
+    rerender(
+      <SpectrumAnalyzer
+        trackPath="C:\\Music\\Album.cue|subsong:2"
+        trackSubsong={2}
+        sampleRate={48000}
+        isPlaying={false}
+      />,
+    );
+    vi.mocked(ctrl.stream.read).mockClear();
+    rerender(
+      <SpectrumAnalyzer
+        trackPath="C:\\Music\\Album.cue|subsong:2"
+        trackSubsong={2}
+        sampleRate={48000}
+        isPlaying={false}
+      />,
+    );
+    expect(ctrl.stream.read).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  // --- Ola 3B: EM-118 (no continuous rAF loop in spectrum-fallback mode) ---
+  it('[EM-118] does not run a continuous rAF polling loop in spectrum-fallback mode', () => {
+    const originalSubscribeStream = fbMock.audio.subscribeStream;
+    let capturedCb: ((frame: SpectrumBinsFrame) => void) | null = null;
+    const fbSub = createDefaultSpectrumSub({ output: 'bins' });
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1);
+    try {
+      Object.defineProperty(fbMock.audio, 'subscribeStream', {
+        value: undefined,
+        configurable: true,
+        writable: true,
+      });
+      fbMock.audio.subscribeSpectrum.mockImplementation((cb) => {
+        capturedCb = cb as (frame: SpectrumBinsFrame) => void;
+        return fbSub;
+      });
+
+      const { unmount } = render(
+        <SpectrumAnalyzer
+          trackPath="C:\\Music\\FallbackNoRaf.flac"
+          sampleRate={48000}
+          isPlaying={true}
+        />,
+      );
+
+      act(() => {
+        capturedCb?.({
+          event: 'audio:spectrum',
+          subscriptionId: 'spec-1',
+          output: 'bins',
+          channels: 'mix',
+          scale: 'db',
+          state: 'playing',
+          sampleRate: 48000,
+          fftSize: 8192,
+          firstBin: 0,
+          spectrum: new Array(256).fill(-30),
+        } as unknown as SpectrumBinsFrame);
+      });
+
+      expect(rafSpy).not.toHaveBeenCalled();
+      unmount();
+    } finally {
+      Object.defineProperty(fbMock.audio, 'subscribeStream', {
+        value: originalSubscribeStream,
+        configurable: true,
+        writable: true,
+      });
+    }
   });
 });

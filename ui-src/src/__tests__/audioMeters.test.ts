@@ -165,11 +165,11 @@ describe('StudioAudioMeters', () => {
     expect(center.live.momentaryLufs).toBeCloseTo(-3.6588, 2);
     expect(Math.abs(center.live.momentaryLufs - center.offline.integratedLufs!)).toBeLessThan(0.05);
 
-    // 5) 5.1 Surround-only (index 4, weight 1.41 => +1.49 dB over Center)
+    // 5) 5.1 Surround-only (index 4, weight 1.41 => ITU-R BS.1770-4 reference +1.4922 dB over Center)
     const surround = runParity([zero, zero, zero, zero, sine500, zero]);
-    expect(surround.live.momentaryLufs - center.live.momentaryLufs).toBeCloseTo(
-      10 * Math.log10(1.41),
-      2,
+    expect(surround.live.momentaryLufs - center.live.momentaryLufs).toBeCloseTo(1.4922, 2);
+    expect(Math.abs(surround.live.momentaryLufs - center.live.momentaryLufs - 1.4922)).toBeLessThan(
+      0.005,
     );
     expect(Math.abs(surround.live.momentaryLufs - surround.offline.integratedLufs!)).toBeLessThan(
       0.05,

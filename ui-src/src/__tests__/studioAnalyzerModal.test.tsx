@@ -5,7 +5,18 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDeferred } from '@/__tests__/helpers/asyncTestUtils';
 import { makePlayback, makeTrack } from '@/__tests__/helpers/testFixtures';
+import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
+import { clearDiagLog } from '@/services/diagLog';
 import type { HiResAuditOptions, HiResAuditReport } from '@/utils/hiresAudit';
+
+const { useRealIntegrationRef } = vi.hoisted(() => ({
+  useRealIntegrationRef: { current: false },
+}));
+
+vi.mock('foo-webview-sdk', async () => {
+  const { mockFbSdk } = await import('@/__tests__/helpers/mockFbSdk');
+  return { default: mockFbSdk };
+});
 
 const runHiResAuditMock = vi.fn();
 const getCachedHiResAuditMock = vi.fn();
@@ -14,17 +25,39 @@ const clearAuditDrawCachesMock = vi.fn();
 const exportAuditReportPngMock = vi.fn();
 const fetchTrackTechInfoMock = vi.fn();
 
-vi.mock('@/utils/hiresAudit', () => ({
-  runHiResAudit: (...args: unknown[]) => runHiResAuditMock(...args),
-  getCachedHiResAudit: (...args: unknown[]) => getCachedHiResAuditMock(...args),
-}));
+vi.mock('@/utils/hiresAudit', async () => {
+  const actual = await vi.importActual<typeof import('@/utils/hiresAudit')>('@/utils/hiresAudit');
+  return {
+    ...actual,
+    runHiResAudit: (...args: unknown[]) =>
+      useRealIntegrationRef.current
+        ? (actual.runHiResAudit as (...a: unknown[]) => unknown)(...args)
+        : runHiResAuditMock(...args),
+    getCachedHiResAudit: (...args: unknown[]) =>
+      useRealIntegrationRef.current
+        ? (actual.getCachedHiResAudit as (...a: unknown[]) => unknown)(...args)
+        : getCachedHiResAuditMock(...args),
+    clearHiResAuditCache: actual.clearHiResAuditCache,
+  };
+});
 
-vi.mock('@/utils/analyzerDraw', () => ({
-  AUDIT_RESPONSE_PAD: { left: 46, right: 16, top: 28, bottom: 26 },
-  AUDIT_SPEC_PAD: { left: 46, right: 54, top: 18, bottom: 26 },
-  drawAuditCanvas: (...args: unknown[]) => drawAuditCanvasMock(...args),
-  clearAuditDrawCaches: (...args: unknown[]) => clearAuditDrawCachesMock(...args),
-}));
+vi.mock('@/utils/analyzerDraw', async () => {
+  const actual =
+    await vi.importActual<typeof import('@/utils/analyzerDraw')>('@/utils/analyzerDraw');
+  return {
+    ...actual,
+    AUDIT_RESPONSE_PAD: { left: 46, right: 16, top: 28, bottom: 26 },
+    AUDIT_SPEC_PAD: { left: 46, right: 54, top: 18, bottom: 26 },
+    drawAuditCanvas: (...args: unknown[]) =>
+      useRealIntegrationRef.current
+        ? (actual.drawAuditCanvas as (...a: unknown[]) => unknown)(...args)
+        : drawAuditCanvasMock(...args),
+    clearAuditDrawCaches: (...args: unknown[]) => {
+      actual.clearAuditDrawCaches();
+      return clearAuditDrawCachesMock(...args);
+    },
+  };
+});
 
 vi.mock('@/utils/auditExport', () => ({
   exportAuditReportPng: (...args: unknown[]) => exportAuditReportPngMock(...args),
@@ -35,7 +68,12 @@ vi.mock('@/services/fbActions', () => ({
 }));
 
 import { AppActionsProvider } from '@/contexts/AppContext';
-import { StudioAnalyzerModal } from '@/components/StudioAnalyzerModal';
+import {
+  getAuditLoadingFallbackLabel,
+  StudioAnalyzerModal,
+} from '@/components/StudioAnalyzerModal';
+import { clearHiResAuditCache } from '@/utils/hiresAudit';
+import { clearSpectrogramCache } from '@/utils/analyzerSpectrogram';
 
 function makeReport(overrides: Partial<HiResAuditReport> = {}): HiResAuditReport {
   return {
@@ -118,6 +156,12 @@ function renderWithAppActions(ui: React.ReactElement, showToast = vi.fn()) {
 
 describe('StudioAnalyzerModal', () => {
   beforeEach(() => {
+    useRealIntegrationRef.current = false;
+    resetMockFbSdk(fbMock);
+    fbMock.isAvailable.mockReturnValue(true);
+    clearDiagLog();
+    clearHiResAuditCache();
+    clearSpectrogramCache();
     window.localStorage.clear();
     runHiResAuditMock.mockReset();
     getCachedHiResAuditMock.mockReset().mockReturnValue(null);
@@ -128,6 +172,10 @@ describe('StudioAnalyzerModal', () => {
   });
 
   afterEach(() => {
+    useRealIntegrationRef.current = false;
+    clearDiagLog();
+    clearHiResAuditCache();
+    clearSpectrogramCache();
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
@@ -686,5 +734,295 @@ describe('StudioAnalyzerModal', () => {
     expect((await screen.findAllByText(/duration is unknown/i)).length).toBeGreaterThanOrEqual(1);
     expect(runHiResAuditMock).not.toHaveBeenCalled();
     expect(screen.queryByText(/44\.1 kHz/)).not.toBeInTheDocument();
+  });
+
+  // --- Ola 3B: TM-037 (kills 11.7D:M11) ---
+  it('[TM-037] aborts in-flight audit and re-runs when only .cue subsong changes on the same path', async () => {
+    const d1 = createDeferred<HiResAuditReport>();
+    const d2 = createDeferred<HiResAuditReport>();
+    const signals: AbortSignal[] = [];
+
+    runHiResAuditMock
+      .mockImplementationOnce((_p, _s, _d, _c, opts: HiResAuditOptions) => {
+        if (opts.signal) signals.push(opts.signal);
+        return d1.promise;
+      })
+      .mockImplementationOnce((_p, _s, _d, _c, opts: HiResAuditOptions) => {
+        if (opts.signal) signals.push(opts.signal);
+        return d2.promise;
+      });
+
+    const sub1 = makeTrack({
+      handle: 'cue-1',
+      path: 'C:\\Music\\Album.cue',
+      subsong: 1,
+      title: 'Part I',
+    });
+    const sub2 = makeTrack({
+      handle: 'cue-2',
+      path: 'C:\\Music\\Album.cue',
+      subsong: 2,
+      title: 'Part II',
+    });
+
+    const { rerenderWithActions } = renderWithAppActions(
+      <StudioAnalyzerModal isOpen playback={makePlayback({ track: sub1 })} onClose={vi.fn()} />,
+    );
+    await waitFor(() => expect(runHiResAuditMock).toHaveBeenCalledTimes(1));
+    expect(runHiResAuditMock).toHaveBeenLastCalledWith(
+      'C:\\Music\\Album.cue',
+      1,
+      expect.any(Number),
+      expect.any(String),
+      expect.any(Object),
+    );
+    expect(signals[0].aborted).toBe(false);
+
+    rerenderWithActions(
+      <StudioAnalyzerModal isOpen playback={makePlayback({ track: sub2 })} onClose={vi.fn()} />,
+    );
+    await waitFor(() => expect(runHiResAuditMock).toHaveBeenCalledTimes(2));
+    expect(signals[0].aborted).toBe(true);
+    expect(runHiResAuditMock).toHaveBeenLastCalledWith(
+      'C:\\Music\\Album.cue',
+      2,
+      expect.any(Number),
+      expect.any(String),
+      expect.any(Object),
+    );
+  });
+
+  // --- Ola 3B: EM-072 (Truncated Decode + full loading message) ---
+  it('[EM-072] distinguishes Truncated Decode from Sampled Envelopes in spectrogram header and parameterizes full-mode loading copy', async () => {
+    const user = userEvent.setup();
+    const truncatedFull = makeReport({
+      mode: 'full',
+      isSampled: false,
+      decodeTruncated: true,
+      specHasTimeGaps: true,
+      verdictTitle: 'Truncated Full Report',
+    });
+    runHiResAuditMock.mockResolvedValueOnce(truncatedFull);
+
+    renderWithAppActions(
+      <StudioAnalyzerModal isOpen playback={makePlayback()} onClose={vi.fn()} />,
+    );
+    expect(await screen.findByText('Truncated Full Report')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('tab', { name: 'Spectrogram' }));
+    expect(screen.getByText(/Truncated Decode/)).toBeInTheDocument();
+    expect(screen.queryByText(/Sampled Envelopes/)).not.toBeInTheDocument();
+
+    // EM-072(3): Loading fallback copy is parameterized by auditMode
+    expect(getAuditLoadingFallbackLabel('full')).toMatch(/full track/i);
+    expect(getAuditLoadingFallbackLabel('full')).not.toMatch(/5 balanced passages/i);
+    expect(getAuditLoadingFallbackLabel('quick')).toMatch(/5 balanced passages/i);
+  });
+
+  // --- Ola 3B: EM-073 ---
+  it('[EM-073] reverts auditMode to previous report mode on error or close-abort and shows non-destructive error banner', async () => {
+    const user = userEvent.setup();
+    const quickReport = makeReport({ mode: 'quick', verdictTitle: 'Previous Quick Report' });
+    const fullDeferred = createDeferred<HiResAuditReport>();
+    runHiResAuditMock
+      .mockResolvedValueOnce(quickReport)
+      .mockRejectedValueOnce(new Error('Full track decode failed'))
+      .mockImplementationOnce(() => fullDeferred.promise);
+
+    const { rerenderWithActions } = renderWithAppActions(
+      <StudioAnalyzerModal isOpen playback={makePlayback()} onClose={vi.fn()} />,
+    );
+    expect(await screen.findByText('Previous Quick Report')).toBeInTheDocument();
+
+    // 1) Failing Full Track re-audit reverts mode back to Quick AND renders non-destructive alert
+    await user.click(screen.getByRole('radio', { name: 'Full Track' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Full track decode failed');
+    expect(screen.getByText('Previous Quick Report')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Quick' })).toHaveAttribute('aria-checked', 'true');
+
+    // 2) Closing modal mid-Full-Track re-audit reverts mode back to Quick upon reopen
+    await user.click(screen.getByRole('radio', { name: 'Full Track' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument());
+    rerenderWithActions(
+      <StudioAnalyzerModal isOpen={false} playback={makePlayback()} onClose={vi.fn()} />,
+    );
+    rerenderWithActions(
+      <StudioAnalyzerModal isOpen playback={makePlayback()} onClose={vi.fn()} />,
+    );
+    expect(screen.getByRole('radio', { name: 'Quick' })).toHaveAttribute('aria-checked', 'true');
+  });
+
+  // --- Ola 3B: EM-116 ---
+  it('[EM-116] serializes Export PNG clicks synchronously and suppresses stale completion after modal closes', async () => {
+    const showToast = vi.fn();
+    const exportDeferred = createDeferred<void>();
+    exportAuditReportPngMock.mockReturnValue(exportDeferred.promise);
+    runHiResAuditMock.mockResolvedValueOnce(makeReport({ verdictTitle: 'Export Guard Report' }));
+
+    const { rerenderWithActions } = renderWithAppActions(
+      <StudioAnalyzerModal isOpen playback={makePlayback()} onClose={vi.fn()} />,
+      showToast,
+    );
+    expect(await screen.findByText('Export Guard Report')).toBeInTheDocument();
+
+    const exportBtn = screen.getByRole('button', { name: /Export PNG/i });
+    // Two synchronous clicks in the same tick must fire ONLY 1 export
+    fireEvent.click(exportBtn);
+    fireEvent.click(exportBtn);
+    expect(exportAuditReportPngMock).toHaveBeenCalledTimes(1);
+
+    // Close modal while export is in-flight, then reject -> stale toast must NOT fire
+    rerenderWithActions(
+      <StudioAnalyzerModal isOpen={false} playback={makePlayback()} onClose={vi.fn()} />,
+    );
+    await act(async () => {
+      exportDeferred.reject(new Error('late disk error'));
+      await Promise.resolve();
+    });
+    expect(showToast).not.toHaveBeenCalled();
+  });
+
+  // --- Ola 3B: EM-117 ---
+  it('[EM-117] aligns hover normalized coords with floored/clamped render plot rect for fractional and narrow canvases', async () => {
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    let rafId = 1;
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      const id = rafId++;
+      rafQueue.set(id, cb);
+      return id;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+      rafQueue.delete(id);
+    });
+
+    const report = makeReport({ verdictTitle: 'Geometry Parity' });
+    runHiResAuditMock.mockResolvedValueOnce(report);
+    renderWithAppActions(
+      <StudioAnalyzerModal isOpen playback={makePlayback()} onClose={vi.fn()} />,
+    );
+    expect(await screen.findByText('Geometry Parity')).toBeInTheDocument();
+    const canvas = document.querySelector<HTMLCanvasElement>('canvas.spectrogram-canvas')!;
+
+    // 1) Fractional rect 500.7 x 300.4 -> floored 500 x 300, AUDIT_RESPONSE_PAD = {46,16,28,26} => plot 438 x 246
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 500.7,
+      height: 300.4,
+      right: 500.7,
+      bottom: 300.4,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    drawAuditCanvasMock.mockClear();
+    fireEvent.mouseEnter(canvas);
+    fireEvent.mouseMove(canvas, { clientX: 46 + 438, clientY: 28 + 246 });
+    act(() => {
+      for (const [id, cb] of Array.from(rafQueue.entries())) {
+        rafQueue.delete(id);
+        cb(16);
+      }
+    });
+    expect(drawAuditCanvasMock).toHaveBeenLastCalledWith(
+      canvas,
+      report,
+      'response',
+      expect.objectContaining({
+        cssWidth: 500,
+        cssHeight: 300,
+        hover: { normX: 1, normY: 1 },
+      }),
+    );
+
+    // 2) Narrow rect 80 x 80 -> floored plotW/plotH clamped to 60 x 60
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 80,
+      height: 80,
+      right: 80,
+      bottom: 80,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    drawAuditCanvasMock.mockClear();
+    fireEvent.mouseEnter(canvas);
+    fireEvent.mouseMove(canvas, { clientX: 46 + 30, clientY: 28 + 30 });
+    act(() => {
+      for (const [id, cb] of Array.from(rafQueue.entries())) {
+        rafQueue.delete(id);
+        cb(32);
+      }
+    });
+    expect(drawAuditCanvasMock).toHaveBeenLastCalledWith(
+      canvas,
+      report,
+      'response',
+      expect.objectContaining({
+        hover: { normX: 0.5, normY: 0.5 },
+      }),
+    );
+  });
+
+  // --- Ola 3B: TM-039 (real integration with hiresAudit LRU cache + analyzerDraw) ---
+  it('[TM-039] integrates with real hiresAudit LRU cache and analyzerDraw mocking only foo-webview-sdk decodePcm', async () => {
+    useRealIntegrationRef.current = true;
+    const sr = 48000;
+    const samples = new Float32Array(sr * 4);
+    for (let i = 0; i < samples.length; i++) {
+      samples[i] = 0.25 * Math.sin((2 * Math.PI * 1000 * i) / sr);
+    }
+    const releaseSpy = vi.fn();
+    fbMock.audio.decodePcm.mockImplementation(async () => ({
+      sampleRate: sr,
+      channels: 2,
+      getChannelView: () => samples,
+      release: releaseSpy,
+    }));
+
+    const intTrack = makeTrack({
+      handle: 'int-1',
+      path: 'C:\\Music\\RealIntegration.flac',
+      subsong: 0,
+      sampleRate: sr,
+      duration: 60,
+    });
+
+    const { rerenderWithActions, unmount } = renderWithAppActions(
+      <StudioAnalyzerModal
+        isOpen
+        playback={makePlayback({ track: intTrack, duration: 60 })}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText('Spectral Profile')).toBeInTheDocument();
+    const decodeCallsFirstOpen = fbMock.audio.decodePcm.mock.calls.length;
+    expect(decodeCallsFirstOpen).toBeGreaterThan(0);
+    expect(releaseSpy).toHaveBeenCalledTimes(decodeCallsFirstOpen);
+
+    // Close and reopen same track -> served from real LRU cache (0 extra decodePcm calls!)
+    rerenderWithActions(
+      <StudioAnalyzerModal
+        isOpen={false}
+        playback={makePlayback({ track: intTrack, duration: 60 })}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(clearAuditDrawCachesMock).toHaveBeenCalled();
+
+    rerenderWithActions(
+      <StudioAnalyzerModal
+        isOpen
+        playback={makePlayback({ track: intTrack, duration: 60 })}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText('Spectral Profile')).toBeInTheDocument();
+    expect(fbMock.audio.decodePcm).toHaveBeenCalledTimes(decodeCallsFirstOpen);
+
+    unmount();
   });
 });
