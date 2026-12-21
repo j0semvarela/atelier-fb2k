@@ -259,4 +259,48 @@ describe('uiPrefs — boot hydration epoch guard & persistence error handling', 
     expect(setItemSpy).not.toHaveBeenCalled();
     expect(fbMock2.config.set).not.toHaveBeenCalled();
   });
+
+  it('[TM-054] directly exercises setThemeMode, setStartupView, setTaskbarProgress, useUiPrefs, and useShowRatings', async () => {
+    const { fbMock } = await prepareFreshEnv();
+    fbMock.config.get.mockResolvedValueOnce({ success: true, found: false });
+    fbMock.config.set.mockResolvedValue({ success: true });
+    fbMock.ui.setMica.mockResolvedValue({ success: true });
+
+    const { renderHook, act } = await import('@testing-library/react');
+    const prefsMod = await import('@/services/uiPrefs');
+
+    const prefsHook = renderHook(() => prefsMod.useUiPrefs());
+    const ratingsHook = renderHook(() => prefsMod.useShowRatings());
+
+    expect(prefsHook.result.current).toEqual({
+      themeMode: 'liquid-dark',
+      startupView: 'library',
+      showRatings: false,
+      taskbarProgress: true,
+    });
+    expect(ratingsHook.result.current).toBe(false);
+
+    act(() => {
+      prefsMod.setThemeMode('oled-black');
+    });
+    expect(prefsHook.result.current.themeMode).toBe('oled-black');
+    expect(document.documentElement.classList.contains('theme-oled')).toBe(true);
+
+    act(() => {
+      prefsMod.setStartupView('now-playing');
+    });
+    expect(prefsHook.result.current.startupView).toBe('now-playing');
+    expect(prefsMod.getInitialStartupView()).toBe('now-playing');
+
+    act(() => {
+      prefsMod.setTaskbarProgress(false);
+    });
+    expect(prefsHook.result.current.taskbarProgress).toBe(false);
+
+    act(() => {
+      prefsMod.setShowRatings(true);
+    });
+    expect(ratingsHook.result.current).toBe(true);
+    expect(prefsHook.result.current.showRatings).toBe(true);
+  });
 });

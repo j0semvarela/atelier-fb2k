@@ -102,11 +102,75 @@ import { LibraryHeroStage } from '@/components/library/LibraryHeroStage';
 import { LibraryView } from '@/components/LibraryView';
 import { PlaylistHero } from '@/components/playlists/PlaylistHero';
 import { useGlobalShortcuts } from '@/hooks/useGlobalShortcuts';
+import { ErrorBoundary } from '@/components/ErrorBoundary';
+import { trackKey } from '@/utils/format';
 import { setScrubberMode } from '@/services/scrubberPrefs';
 import { clearWaveformCache } from '@/services/waveformCache';
 
 const readStyleSheet = (name: string): string =>
   readFileSync(path.resolve(__dirname, '../styles', name), 'utf8');
+
+function normalizeCss(css: string): string {
+  return css
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function getCssRuleBody(css: string, selector: string, mediaQuery?: string): string {
+  const normalized = normalizeCss(css);
+  const scope = (() => {
+    if (!mediaQuery) return normalized;
+    const normMedia = normalizeCss(mediaQuery);
+    const idx = normalized.indexOf(normMedia);
+    expect(idx, `Expected ${normMedia} block`).toBeGreaterThanOrEqual(0);
+    const open = normalized.indexOf('{', idx + normMedia.length);
+    expect(open, `Expected opening brace for ${normMedia}`).toBeGreaterThanOrEqual(0);
+    let depth = 1;
+    let cursor = open + 1;
+    while (cursor < normalized.length && depth > 0) {
+      if (normalized[cursor] === '{') depth++;
+      else if (normalized[cursor] === '}') depth--;
+      cursor++;
+    }
+    expect(depth, `Unbalanced braces in ${normMedia}`).toBe(0);
+    return normalized.slice(open + 1, cursor - 1).trim();
+  })();
+
+  const normSel = normalizeCss(selector);
+  let start = 0;
+  while (start < scope.length) {
+    const idx = scope.indexOf(normSel, start);
+    if (idx === -1) break;
+    const before = idx === 0 ? '' : scope[idx - 1];
+    const afterIdx = idx + normSel.length;
+    const rest = scope.slice(afterIdx).trimStart();
+    if ((before === '' || before === '}' || before === ' ' || before === ';') && rest.startsWith('{')) {
+      const open = scope.indexOf('{', afterIdx);
+      const close = scope.indexOf('}', open + 1);
+      if (open !== -1 && close !== -1) {
+        return scope.slice(open + 1, close).trim();
+      }
+    }
+    start = idx + 1;
+  }
+  throw new Error(`Expected CSS rule for "${selector}"${mediaQuery ? ` inside ${mediaQuery}` : ''}`);
+}
+
+function getCssDeclaration(body: string, property: string): string | null {
+  const propPrefix = `${property.toLowerCase()}:`;
+  const parts = body.split(';');
+  for (const part of parts) {
+    const trimmed = part.trim();
+    const colon = trimmed.indexOf(':');
+    if (colon === -1) continue;
+    const name = trimmed.slice(0, colon).trim().toLowerCase();
+    if (`${name}:` === propPrefix) {
+      return trimmed.slice(colon + 1).trim();
+    }
+  }
+  return null;
+}
 
 function makePlaylist(overrides: Partial<PlaylistInfo> = {}): PlaylistInfo {
   return {
@@ -1150,6 +1214,114 @@ describe('Bloque 5 hardening regressions', () => {
       expect(player.togglePlayPause).toHaveBeenCalledTimes(1);
     });
 
+    it.each(['input', 'textarea', 'select', 'contenteditable'] as const)(
+      '[EM-085/TM-063] suppresses mute and Escape view-dismissal when focused inside %s',
+      (kind) => {
+        const player = makePlayer();
+        const setActiveTab = vi.fn();
+        const setSidebarOpen = vi.fn();
+        const triggerSidebarSearch = vi.fn();
+        const setSearchInput = vi.fn();
+        const setSelectedAlbumId = vi.fn();
+        const setActiveFilter = vi.fn();
+        const setAudioConsoleOpen = vi.fn();
+
+        function TypingGuardHarness() {
+          const searchRef = useRef<HTMLInputElement>(null);
+          useGlobalShortcuts({
+            player,
+            activeTab: 'now-playing',
+            setActiveTab,
+            setSidebarOpen,
+            triggerSidebarSearch,
+            searchInputRef: searchRef,
+            searchInput: 'miles',
+            setSearchInput,
+            selectedAlbumId: 'alb-1',
+            setSelectedAlbumId,
+            activeFilter: { type: 'genre', value: 'jazz', label: 'Jazz' },
+            setActiveFilter,
+            audioConsoleOpen: true,
+            setAudioConsoleOpen,
+            anyModalOpen: false,
+          });
+          return (
+            <div>
+              <input ref={searchRef} data-testid="guard-search" />
+              {kind === 'input' && <input data-testid="guard-target" />}
+              {kind === 'textarea' && <textarea data-testid="guard-target" />}
+              {kind === 'select' && (
+                <select data-testid="guard-target">
+                  <option value="a">A</option>
+                </select>
+              )}
+              {kind === 'contenteditable' && (
+                <div contentEditable suppressContentEditableWarning data-testid="guard-target" />
+              )}
+            </div>
+          );
+        }
+
+        render(<TypingGuardHarness />);
+        const target = screen.getByTestId('guard-target');
+        target.focus();
+        fireEvent.keyDown(target, { key: 'm' });
+        fireEvent.keyDown(target, { key: 'Escape' });
+
+        expect(player.toggleMute).not.toHaveBeenCalled();
+        expect(setAudioConsoleOpen).not.toHaveBeenCalled();
+        expect(setActiveTab).not.toHaveBeenCalled();
+        expect(setSelectedAlbumId).not.toHaveBeenCalled();
+        expect(setActiveFilter).not.toHaveBeenCalled();
+
+        // Positive control: Escape inside searchInputRef still clears & blurs
+        const searchEl = screen.getByTestId('guard-search') as HTMLInputElement;
+        searchEl.focus();
+        fireEvent.keyDown(searchEl, { key: 'Escape' });
+        expect(setSearchInput).toHaveBeenCalledWith('');
+      },
+    );
+
+    it('[EM-081] uses trackKey(player.playback.track) on all 3 App.tsx ErrorBoundary resetKeys and resets across CUE subsongs', () => {
+      const appSrc = readFileSync(path.resolve(__dirname, '../App.tsx'), 'utf8');
+      const trackLabels = ['Now Playing', 'Spectral Audit', 'Metadata Editor'];
+      for (const label of trackLabels) {
+        const match = appSrc.match(
+          new RegExp(`<ErrorBoundary\\b[^>]*label="${label}"[^>]*resetKey=\\{([^}]+)\\}`),
+        );
+        expect(match, `Expected ErrorBoundary for "${label}" with resetKey`).not.toBeNull();
+        expect(match![1].trim()).toContain('trackKey(player.playback.track)');
+        expect(match![1].trim()).not.toContain('player.playback.track?.path');
+      }
+
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      function Bomb({ shouldThrow }: { shouldThrow: boolean }): React.ReactElement {
+        if (shouldThrow) throw new Error('Subsong render boom');
+        return <div>Recovered</div>;
+      }
+
+      const { rerender } = render(
+        <ErrorBoundary
+          label="Now Playing"
+          resetKey={trackKey({ path: 'C:\\Music\\Album.cue', subsong: 1 })}
+        >
+          <Bomb shouldThrow />
+        </ErrorBoundary>,
+      );
+      expect(screen.getByRole('alert')).toBeInTheDocument();
+
+      rerender(
+        <ErrorBoundary
+          label="Now Playing"
+          resetKey={trackKey({ path: 'C:\\Music\\Album.cue', subsong: 2 })}
+        >
+          <Bomb shouldThrow={false} />
+        </ErrorBoundary>,
+      );
+      expect(screen.getByText('Recovered')).toBeInTheDocument();
+      spy.mockRestore();
+    });
+
     it('handles transport/tab/escape/mouse-back shortcuts, typing/slider guards, and volumeStore helpers', async () => {
       const player = makePlayer();
       const setActiveTab = vi.fn();
@@ -1487,11 +1659,13 @@ describe('Bloque 6 CSS architecture & NowPlaying popover stacking regressions', 
     expect(desktopExtensionsCss).not.toMatch(/\.pl-track-row\.is-editable\b/);
     expect(desktopExtensionsCss).not.toMatch(/\.pl-row-controls\b/);
 
-    expect(playlistsCss).toMatch(
-      /\.pl-track-row\s*\{[^}]*grid-template-columns:\s*36px 38px minmax\(0,\s*1\.8fr\) minmax\(0,\s*1\.1fr\) auto 52px;/,
+    const rowRule = getCssRuleBody(playlistsCss, '.pl-track-row');
+    expect(getCssDeclaration(rowRule, 'grid-template-columns')).toBe(
+      '36px 38px minmax(0, 1.8fr) minmax(0, 1.1fr) auto 52px',
     );
-    expect(playlistsCss).toMatch(
-      /\.pl-track-row\.is-editable\s*\{[^}]*grid-template-columns:\s*36px 38px minmax\(0,\s*1\.8fr\) minmax\(0,\s*1\.1fr\) auto 50px 76px;/,
+    const editableRowRule = getCssRuleBody(playlistsCss, '.pl-track-row.is-editable');
+    expect(getCssDeclaration(editableRowRule, 'grid-template-columns')).toBe(
+      '36px 38px minmax(0, 1.8fr) minmax(0, 1.1fr) auto 50px 76px',
     );
   });
 
@@ -1500,9 +1674,14 @@ describe('Bloque 6 CSS architecture & NowPlaying popover stacking regressions', 
     const nowPlayingCss = readStyleSheet('now-playing.css');
     const libraryCss = readStyleSheet('library.css');
 
-    expect(miniPlayerCss).toMatch(
-      /\.mini-player-shell\.is-horizontal \.mini-win-actions\s*\{[^}]*position:\s*absolute;[^}]*top:\s*8px;[^}]*right:\s*8px;[^}]*z-index:\s*5;/s,
+    const miniActionsRule = getCssRuleBody(
+      miniPlayerCss,
+      '.mini-player-shell.is-horizontal .mini-win-actions',
     );
+    expect(getCssDeclaration(miniActionsRule, 'position')).toBe('absolute');
+    expect(getCssDeclaration(miniActionsRule, 'top')).toBe('8px');
+    expect(getCssDeclaration(miniActionsRule, 'right')).toBe('8px');
+    expect(getCssDeclaration(miniActionsRule, 'z-index')).toBe('5');
     expect(miniPlayerCss).toContain('@media (max-width: 340px)');
     expect(miniPlayerCss).toContain('@media (max-width: 280px)');
     expect(miniPlayerCss).toContain('@media (max-height: 180px)');
@@ -2188,13 +2367,9 @@ describe('Bloque 7 GPU compositor, scrubber transforms, A11y & reduced-motion re
     );
 
     // P1-22: signal-path.css transitions transform instead of width/left on gliding scrubber elements
-    expect(signalPathCss).toMatch(/\.wave-playhead\.is-gliding\s*\{[^}]*transition:\s*transform/s);
-    expect(signalPathCss).toMatch(
-      /\.pb-progress-fill\.is-gliding\s*\{[^}]*transition:\s*transform/s,
-    );
-    expect(signalPathCss).toMatch(
-      /\.pb-progress-thumb\.is-gliding\s*\{[^}]*transition:\s*transform/s,
-    );
+    expect(getCssDeclaration(getCssRuleBody(signalPathCss, '.wave-playhead.is-gliding'), 'transition')).toContain('transform');
+    expect(getCssDeclaration(getCssRuleBody(signalPathCss, '.pb-progress-fill.is-gliding'), 'transition')).toContain('transform');
+    expect(getCssDeclaration(getCssRuleBody(signalPathCss, '.pb-progress-thumb.is-gliding'), 'transition')).toContain('transform');
     expect(signalPathCss).not.toMatch(/\.is-gliding\s*\{[^}]*transition:\s*(width|left)/s);
 
     // P1-20: .apple-track-play-btn uses opacity (not display: none), high-contrast :focus-visible, .pl-hero-rename-input:focus-visible, hover-only reveal
@@ -2406,9 +2581,9 @@ describe('Phase 4 surgical hardening regressions (C1)', () => {
     const metadataInputRule = modalsCss.match(/\.metadata-input\s*\{([^}]*)\}/);
     expect(metadataInputRule).not.toBeNull();
     expect(metadataInputRule![1]).not.toMatch(/outline\s*:\s*none/);
-    expect(modalsCss).toMatch(
-      /\.metadata-input:focus-visible\s*\{[^}]*outline:\s*2px solid rgba\(255,\s*255,\s*255,\s*0\.72\);/s,
-    );
+    expect(
+      getCssDeclaration(getCssRuleBody(modalsCss, '.metadata-input:focus-visible'), 'outline'),
+    ).toBe('2px solid rgba(255, 255, 255, 0.72)');
   });
 });
 
@@ -2459,10 +2634,12 @@ describe('Micro-Fix 8.2-B layout and inline favicon regressions', () => {
     expect(longTitleEl).toHaveTextContent(longTitle);
 
     const libraryCss = readStyleSheet('library.css');
-    expect(libraryCss).toMatch(/\.lib-recent-item\s*\{[^}]*min-width:\s*0;/s);
-    expect(libraryCss).toMatch(/\.album-card\s*\{[^}]*min-width:\s*0;/s);
-    expect(libraryCss).toMatch(/\.album-card-meta\s*\{[^}]*min-width:\s*0;/s);
-    expect(libraryCss).toMatch(/\.lib-recent-rail\s*\{[^}]*padding:\s*8px 58px 18px 40px;/s);
+    expect(getCssDeclaration(getCssRuleBody(libraryCss, '.lib-recent-item'), 'min-width')).toBe('0');
+    expect(getCssDeclaration(getCssRuleBody(libraryCss, '.album-card'), 'min-width')).toBe('0');
+    expect(getCssDeclaration(getCssRuleBody(libraryCss, '.album-card-meta'), 'min-width')).toBe('0');
+    expect(getCssDeclaration(getCssRuleBody(libraryCss, '.lib-recent-rail'), 'padding')).toBe(
+      '8px 58px 18px 40px',
+    );
   });
 
   it('removes the frameless lyrics border and clamps Now Playing vertical layout across compact heights', () => {
@@ -2479,12 +2656,17 @@ describe('Micro-Fix 8.2-B layout and inline favicon regressions', () => {
     );
     expect(nowPlayingCss).toMatch(/@media \(max-width:\s*720px\)[\s\S]*?\.np-content\.has-side/);
 
-    expect(nowPlayingCss).toMatch(
-      /@media \(max-height:\s*700px\)\s*\{[\s\S]*?\.np-content\.has-side\s*\{[^}]*padding-top:[^}]*padding-bottom:[^}]*\}[\s\S]*?\.np-content\.has-side \.np-player-column\s*\{[^}]*gap:[^}]*\}[\s\S]*?\.np-content\.has-side \.np-controls-stage\s*\{[^}]*gap:[^}]*\}/s,
-    );
-    expect(nowPlayingCss).toMatch(
-      /@media \(max-height:\s*580px\)\s*\{[\s\S]*?\.np-content\.has-side\s*\{[^}]*padding-top:[^}]*padding-bottom:[^}]*\}[\s\S]*?\.np-content\.has-side \.np-player-column\s*\{[^}]*gap:[^}]*\}[\s\S]*?\.np-content\.has-side \.np-controls-stage\s*\{[^}]*gap:[^}]*\}/s,
-    );
+    for (const mq of ['@media (max-height: 700px)', '@media (max-height: 580px)']) {
+      const sideRule = getCssRuleBody(nowPlayingCss, '.np-content.has-side', mq);
+      expect(getCssDeclaration(sideRule, 'padding-top')).not.toBeNull();
+      expect(getCssDeclaration(sideRule, 'padding-bottom')).not.toBeNull();
+      expect(
+        getCssDeclaration(getCssRuleBody(nowPlayingCss, '.np-content.has-side .np-player-column', mq), 'gap'),
+      ).not.toBeNull();
+      expect(
+        getCssDeclaration(getCssRuleBody(nowPlayingCss, '.np-content.has-side .np-controls-stage', mq), 'gap'),
+      ).not.toBeNull();
+    }
   });
 
   it('declares an inline data URI favicon in ui-src/index.html to prevent WebView2 favicon 404s', () => {

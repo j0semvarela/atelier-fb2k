@@ -469,7 +469,10 @@ export const App: React.FC = () => {
 
         {activeTab === 'now-playing' && (
           <div className="now-playing-overlay">
-            <ErrorBoundary label="Now Playing" resetKey={player.playback.track?.path}>
+            <ErrorBoundary
+              label="Now Playing"
+              resetKey={player.playback.track ? trackKey(player.playback.track) : undefined}
+            >
               <Suspense fallback={null}>
                 <NowPlayingView
                   player={player}
@@ -505,7 +508,7 @@ export const App: React.FC = () => {
         {studioOpen && (
           <ErrorBoundary
             label="Spectral Audit"
-            resetKey={player.playback.track?.path}
+            resetKey={player.playback.track ? trackKey(player.playback.track) : undefined}
             onDismiss={handleCloseStudioAnalyzer}
           >
             <Suspense fallback={null}>
@@ -537,7 +540,7 @@ export const App: React.FC = () => {
         {metadataOpen && (
           <ErrorBoundary
             label="Metadata Editor"
-            resetKey={player.playback.track?.path}
+            resetKey={player.playback.track ? trackKey(player.playback.track) : undefined}
             onDismiss={handleCloseMetadata}
           >
             <Suspense fallback={null}>

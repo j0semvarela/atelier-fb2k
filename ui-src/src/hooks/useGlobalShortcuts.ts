@@ -68,7 +68,12 @@ export function useGlobalShortcuts({
         target?.tagName === 'INPUT' ||
         target?.tagName === 'TEXTAREA' ||
         target?.tagName === 'SELECT' ||
-        target?.isContentEditable;
+        Boolean(
+          target?.isContentEditable ||
+            (typeof target?.getAttribute === 'function' &&
+              target.getAttribute('contenteditable') !== null &&
+              target.getAttribute('contenteditable')?.toLowerCase() !== 'false'),
+        );
       const isSliderFocused =
         typeof target?.getAttribute === 'function' && target.getAttribute('role') === 'slider';
 
@@ -95,9 +100,15 @@ export function useGlobalShortcuts({
       if (e.key === 'Escape') {
         // Popovers and modals own their Escape handling; never also collapse the view underneath.
         if (anyModalOpen || e.defaultPrevented) return;
-        if (document.activeElement === searchInputRef.current) {
+        const isSearchFocused =
+          searchInputRef.current !== null &&
+          document.activeElement === searchInputRef.current &&
+          (!target || target === searchInputRef.current);
+        if (isSearchFocused) {
           if (searchInput) setSearchInput('');
           searchInputRef.current?.blur();
+        } else if (isTyping) {
+          return;
         } else if (audioConsoleOpen) {
           setAudioConsoleOpen(false);
         } else if (activeTab === 'now-playing') {

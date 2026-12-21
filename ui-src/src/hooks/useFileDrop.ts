@@ -34,16 +34,22 @@ export function useFileDrop(showToast: (msg: string) => void) {
       if (!fb.isAvailable()) return;
 
       try {
-        let paths = fb.dnd.getPaths();
-        if (!paths || paths.length === 0) {
+        let paths: string[] = [];
+        if (typeof fb.dnd.getPathsAsync === 'function') {
           try {
             const asyncRes = await fb.dnd.getPathsAsync();
-            if (asyncRes.success && Array.isArray(asyncRes.paths)) {
-              paths = asyncRes.paths;
+            if (asyncRes?.success && Array.isArray(asyncRes.paths) && asyncRes.paths.length > 0) {
+              const resolved = Array.isArray(asyncRes.resolvedPaths)
+                ? asyncRes.resolvedPaths
+                : [];
+              paths = asyncRes.paths.map((p, i) => resolved[i] || p);
             }
           } catch (asyncErr) {
             logDiag('playback', 'Failed to read async dropped file paths', asyncErr);
           }
+        }
+        if (paths.length === 0) {
+          paths = fb.dnd.getPaths();
         }
 
         const validPaths = (paths ?? []).filter(
@@ -54,9 +60,22 @@ export function useFileDrop(showToast: (msg: string) => void) {
         if (queueMode) {
           const res = await fb.queue.addPaths(validPaths);
           if (res.success) {
-            showToast(
-              `Queued ${validPaths.length} dropped item${validPaths.length > 1 ? 's' : ''}`,
-            );
+            const added = typeof res.addedCount === 'number' ? res.addedCount : validPaths.length;
+            const invalid = typeof res.invalidCount === 'number' ? res.invalidCount : 0;
+            if (added <= 0) {
+              logDiag(
+                'playback',
+                'Queue dropped paths added zero tracks',
+                invalid > 0 ? `${invalid} invalid` : undefined,
+              );
+              showToast('No playable dropped items could be queued');
+            } else if (invalid > 0 || added < validPaths.length) {
+              showToast(
+                `Queued ${added} dropped item${added === 1 ? '' : 's'}${invalid > 0 ? ` (${invalid} skipped)` : ''}`,
+              );
+            } else {
+              showToast(`Queued ${added} dropped item${added === 1 ? '' : 's'}`);
+            }
           } else {
             logDiag('playback', 'Queue dropped paths returned unsuccessful response');
             showToast('Failed to queue dropped items');
@@ -64,9 +83,22 @@ export function useFileDrop(showToast: (msg: string) => void) {
         } else {
           const res = await fb.player.playPaths(validPaths, { startIndex: 0, replace: false });
           if (res.success) {
-            showToast(
-              `Playing ${validPaths.length} dropped item${validPaths.length > 1 ? 's' : ''}`,
-            );
+            const added = typeof res.tracksAdded === 'number' ? res.tracksAdded : validPaths.length;
+            const skipped = typeof res.skippedPaths === 'number' ? res.skippedPaths : 0;
+            if (added <= 0) {
+              logDiag(
+                'playback',
+                'Play dropped paths added zero tracks',
+                skipped > 0 ? `${skipped} skipped` : undefined,
+              );
+              showToast('No playable dropped items could be played');
+            } else if (skipped > 0 || added < validPaths.length) {
+              showToast(
+                `Playing ${added} dropped item${added === 1 ? '' : 's'}${skipped > 0 ? ` (${skipped} skipped)` : ''}`,
+              );
+            } else {
+              showToast(`Playing ${added} dropped item${added === 1 ? '' : 's'}`);
+            }
           } else {
             logDiag('playback', 'Play dropped paths returned unsuccessful response');
             showToast('Failed to play dropped items');

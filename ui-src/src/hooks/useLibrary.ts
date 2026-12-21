@@ -36,11 +36,34 @@ interface SyncCursor {
   revision: number;
 }
 
+const FILE_SCHEME_WIN_RE = /^file:\/\/\/?(?=[a-zA-Z]:)/i;
+const SUBSONG_SUFFIX_RE = /(\|subsong:\d+)$/i;
+
+function normalizeHandleKey(raw: string): string {
+  if (!raw) return '';
+  let suffix = '';
+  let base = raw;
+  const subMatch = raw.match(SUBSONG_SUFFIX_RE);
+  if (subMatch) {
+    suffix = subMatch[1].toLowerCase();
+    base = raw.slice(0, -subMatch[1].length);
+  }
+  const stripped = base.replace(FILE_SCHEME_WIN_RE, '');
+  if (/^[a-zA-Z]:[\\/]/.test(stripped)) {
+    return `${stripped.replace(/\//g, '\\').toLowerCase()}${suffix}`;
+  }
+  return `${base}${suffix}`;
+}
+
 function normalizePartialTrack(raw: LibraryTrackPartial): Track | null {
   const path = raw.path || raw.absolutePath || '';
   if (!path) return null;
   const subsong = typeof raw.subsong === 'number' ? raw.subsong : 0;
-  const handle = raw.handle || (subsong > 0 ? `${path}|subsong:${subsong}` : path);
+  const baseHandle = raw.handle || raw.absolutePath || path;
+  const handle =
+    raw.handle || subsong <= 0 || SUBSONG_SUFFIX_RE.test(baseHandle)
+      ? baseHandle
+      : `${baseHandle}|subsong:${subsong}`;
   return {
     handle,
     path,
@@ -72,7 +95,7 @@ function normalizePartialTrack(raw: LibraryTrackPartial): Track | null {
 }
 
 function handleId(t: Pick<Track, 'handle' | 'path' | 'subsong'>): string {
-  return t.handle || trackKey(t);
+  return normalizeHandleKey(t.handle || trackKey(t));
 }
 
 export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
@@ -467,7 +490,7 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
         // Advance cursor only after all changed chunks succeeded so no tracks can be silently skipped
         syncCursorRef.current = { epoch: diff.epoch, revision: diff.revision };
 
-        const removedSet = new Set(removedHandles);
+        const removedSet = new Set(removedHandles.map(normalizeHandleKey));
         const removedTracks =
           removedSet.size > 0 ? tracksRef.current.filter((tr) => removedSet.has(handleId(tr))) : [];
         const updatedByHandle = new Map<string, Track>();
@@ -738,7 +761,7 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
             for (let j = 0; j < res.results.length; j++) {
               const row = res.results[j];
               const key = slice[j] || row.path;
-              if (!row.success) continue;
+              if (!row.success || row.infoAvailable === false) continue;
               chunkProbed.push(key);
               const bps = parseInt(row.bps || '', 10);
               if (Number.isFinite(bps) && bps > 0) {

@@ -986,4 +986,121 @@ describe('useLibrary', () => {
     });
     expect(fbMock.library.getStatus).toHaveBeenCalledTimes(1);
   });
+
+  it('[EM-080/TM-054] does not mark evalFieldsBatch rows with infoAvailable: false as permanently probed and retries them', async () => {
+    const t1 = makeTrack({
+      handle: 'C:\\Music\\Retry\\01.flac',
+      path: 'file://C:\\Music\\Retry\\01.flac',
+      absolutePath: 'C:\\Music\\Retry\\01.flac',
+      album: 'Retry Album',
+    });
+
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 1 });
+    fbMock.library.getAll.mockResolvedValue({ success: true, tracks: [t1] });
+    fbMock.titleformat.evalFieldsBatch
+      .mockResolvedValueOnce({
+        success: true,
+        results: [{ path: t1.path, success: true, infoAvailable: false, bps: '' }],
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        results: [
+          { path: t1.path, success: true, infoAvailable: true, bps: '24', encoding: 'lossless' },
+        ],
+      });
+
+    const { result } = renderHook(() => useLibrary());
+    await waitFor(() => {
+      expect(fbMock.titleformat.evalFieldsBatch).toHaveBeenCalledTimes(1);
+    });
+    expect(result.current.albums[0]?.bitDepth).toBeNull();
+
+    // Bump cacheVersion to re-run probe effect: track must be retried because infoAvailable was false
+    act(() => {
+      result.current.clearCaches();
+    });
+
+    await waitFor(() => {
+      expect(fbMock.titleformat.evalFieldsBatch).toHaveBeenCalledTimes(2);
+      expect(result.current.albums[0]?.bitDepth).toBe(24);
+    });
+  });
+
+  it('[EM-081/TM-054] falls back to absolutePath when handle is missing and matches Windows paths across file:// schemes, slashes, and casing', async () => {
+    vi.useFakeTimers();
+    const tKeep = makeTrack({
+      handle: 'C:\\Music\\Keep.flac',
+      path: 'file://C:\\Music\\Keep.flac',
+      absolutePath: 'C:\\Music\\Keep.flac',
+      title: 'Keep',
+    });
+    const tUpdate = makeTrack({
+      handle: 'C:\\Music\\A.flac',
+      path: 'file://C:\\Music\\A.flac',
+      absolutePath: 'C:\\Music\\A.flac',
+      title: 'Old A',
+    });
+    const tRemove = makeTrack({
+      handle: 'C:\\Music\\B.flac',
+      path: 'file:///C:/Music/B.flac',
+      absolutePath: 'C:\\Music\\B.flac',
+      title: 'Remove B',
+    });
+
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 3 });
+    fbMock.library.getAll.mockResolvedValue({ success: true, tracks: [tKeep, tUpdate, tRemove] });
+    fbMock.library.getChanges
+      .mockResolvedValueOnce({
+        success: true,
+        epoch: 'ep-win',
+        revision: 1,
+        resync: false,
+        changed: [],
+        removed: [],
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        epoch: 'ep-win',
+        revision: 2,
+        resync: false,
+        changed: ['c:\\music\\a.flac'],
+        removed: ['c:/music/b.flac'],
+      });
+
+    // Incremental track omits `handle`, has `absolutePath` differing from `file://` path
+    fbMock.library.getTracks.mockResolvedValueOnce({
+      success: true,
+      tracks: [
+        {
+          path: 'file:///C:/Music/A.flac',
+          absolutePath: 'C:\\Music\\A.flac',
+          subsong: 0,
+          title: 'Updated A',
+          artist: 'Artist A',
+          album: 'Album A',
+          duration: 210,
+        },
+      ],
+    });
+
+    const { result } = renderHook(() => useLibrary());
+    await flushAct();
+    expect(result.current.tracks).toHaveLength(3);
+
+    act(() => {
+      fbMock.emit('library:itemsModified');
+    });
+    await act(async () => {
+      await advanceTimersAndFlush(500);
+    });
+
+    expect(result.current.tracks).toHaveLength(2);
+    const updated = result.current.tracks.find((t) => t.title === 'Updated A');
+    expect(updated).toBeDefined();
+    expect(updated?.handle).toBe('C:\\Music\\A.flac');
+    expect(result.current.tracks.some((t) => t.title === 'Old A')).toBe(false);
+    expect(result.current.tracks.some((t) => t.title === 'Remove B')).toBe(false);
+  });
 });

@@ -17,50 +17,66 @@ export interface ParsedLyrics {
   plainParagraphs: string[];
 }
 
-const TIME_TAG_RE = /\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
-const WORD_TAG_RE = /<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>/g;
+const TIME_TAG_RE = /\[(?:(\d{1,2}):)?(\d{1,3}):(\d{2})(?:[.:](\d+))?\]/g;
+const WORD_TAG_RE = /<(?:(\d{1,2}):)?(\d{1,3}):(\d{2})(?:[.:](\d+))?>/g;
 const OFFSET_TAG_RE = /^\[offset:\s*([+-]?\d+)\s*\]$/i;
 const META_TAG_RE = /^\[(ar|ti|al|au|by|length|re|ve|tool|id|#):.*\]$/i;
 
-function parseTimestampParts(minStr: string, secStr: string, fracStr: string | undefined): number {
+function parseTimestampParts(
+  hoursStr: string | undefined,
+  minStr: string,
+  secStr: string,
+  fracStr: string | undefined,
+): number | null {
+  const hours = hoursStr ? parseInt(hoursStr, 10) : 0;
   const min = parseInt(minStr, 10);
   const sec = parseInt(secStr, 10);
+  if (
+    !Number.isFinite(hours) ||
+    !Number.isFinite(min) ||
+    !Number.isFinite(sec) ||
+    sec < 0 ||
+    sec >= 60 ||
+    (hoursStr !== undefined && min >= 60)
+  ) {
+    return null;
+  }
   const f = fracStr || '';
-  let frac = 0;
-  if (f.length === 1) frac = parseInt(f, 10) / 10;
-  else if (f.length === 2) frac = parseInt(f, 10) / 100;
-  else if (f.length >= 3) frac = parseInt(f.slice(0, 3), 10) / 1000;
-  return min * 60 + sec + frac;
+  const frac = f ? parseInt(f.padEnd(3, '0').slice(0, 3), 10) / 1000 : 0;
+  return hours * 3600 + min * 60 + sec + frac;
 }
 
-function parseEnhancedWords(
-  body: string,
-  lineStartTime: number,
-  offsetSec: number,
-): LrcWord[] | undefined {
+interface RawLrcWord {
+  rawTime: number;
+  text: string;
+}
+
+function parseRawEnhancedWords(body: string, baseRawTime: number): RawLrcWord[] | undefined {
   WORD_TAG_RE.lastIndex = 0;
-  const matches: Array<{ index: number; endIndex: number; time: number }> = [];
+  const matches: Array<{ index: number; endIndex: number; rawTime: number }> = [];
   let m: RegExpExecArray | null;
   while ((m = WORD_TAG_RE.exec(body)) !== null) {
+    const rawTime = parseTimestampParts(m[1], m[2], m[3], m[4]);
+    if (rawTime === null) continue;
     matches.push({
       index: m.index,
       endIndex: m.index + m[0].length,
-      time: Math.max(0, parseTimestampParts(m[1], m[2], m[3]) + offsetSec),
+      rawTime,
     });
   }
   if (matches.length === 0) return undefined;
 
-  const words: LrcWord[] = [];
+  const words: RawLrcWord[] = [];
   const leading = body.slice(0, matches[0].index);
   if (leading.trim()) {
-    words.push({ time: lineStartTime, text: leading });
+    words.push({ rawTime: baseRawTime, text: leading });
   }
   for (let i = 0; i < matches.length; i++) {
     const start = matches[i].endIndex;
     const end = i + 1 < matches.length ? matches[i + 1].index : body.length;
     const chunk = body.slice(start, end);
     if (chunk.length > 0) {
-      words.push({ time: matches[i].time, text: chunk });
+      words.push({ rawTime: matches[i].rawTime, text: chunk });
     }
   }
   return words.length > 0 ? words : undefined;
@@ -73,39 +89,51 @@ export function parseLyricsText(raw: string): ParsedLyrics {
 
   const rawLines = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
   let offsetSec = 0;
+  for (let i = 0; i < rawLines.length; i++) {
+    const line = rawLines[i].trim();
+    if (!line) continue;
+    const offsetMatch = line.match(OFFSET_TAG_RE);
+    if (offsetMatch) {
+      const ms = parseInt(offsetMatch[1], 10);
+      if (Number.isFinite(ms)) offsetSec = ms / 1000;
+    }
+  }
+
   const timed: LrcLine[] = [];
   let hasEnhanced = false;
 
   for (let i = 0; i < rawLines.length; i++) {
     const line = rawLines[i].trim();
     if (!line) continue;
-
-    const offsetMatch = line.match(OFFSET_TAG_RE);
-    if (offsetMatch) {
-      const ms = parseInt(offsetMatch[1], 10);
-      if (Number.isFinite(ms)) offsetSec = ms / 1000;
-      continue;
-    }
-
+    if (OFFSET_TAG_RE.test(line)) continue;
     if (META_TAG_RE.test(line)) continue;
 
     TIME_TAG_RE.lastIndex = 0;
-    const timestamps: number[] = [];
+    const timestamps: Array<{ rawTime: number; time: number }> = [];
     let match: RegExpExecArray | null;
     while ((match = TIME_TAG_RE.exec(line)) !== null) {
-      timestamps.push(Math.max(0, parseTimestampParts(match[1], match[2], match[3]) + offsetSec));
+      const rawTime = parseTimestampParts(match[1], match[2], match[3], match[4]);
+      if (rawTime === null) continue;
+      // Per LRC spec, positive [offset:+ms] shifts lyrics earlier (subtract offsetSec)
+      timestamps.push({ rawTime, time: Math.max(0, rawTime - offsetSec) });
     }
 
     if (timestamps.length > 0) {
       const bodyRaw = line.replace(TIME_TAG_RE, '').trim();
       const cleanText = bodyRaw.replace(WORD_TAG_RE, '').replace(/\s+/g, ' ').trim();
+      const baseRawTime = timestamps[0].rawTime;
+      const baseWords = parseRawEnhancedWords(bodyRaw, baseRawTime);
+      if (baseWords) hasEnhanced = true;
+
       for (let t = 0; t < timestamps.length; t++) {
-        const words =
-          timestamps.length === 1
-            ? parseEnhancedWords(bodyRaw, timestamps[t], offsetSec)
-            : undefined;
-        if (words) hasEnhanced = true;
-        timed.push({ time: timestamps[t], text: cleanText, words });
+        const shift = timestamps[t].rawTime - baseRawTime;
+        const words = baseWords
+          ? baseWords.map((w) => ({
+              time: Math.max(0, w.rawTime + shift - offsetSec),
+              text: w.text,
+            }))
+          : undefined;
+        timed.push({ time: timestamps[t].time, text: cleanText, words });
       }
     }
   }

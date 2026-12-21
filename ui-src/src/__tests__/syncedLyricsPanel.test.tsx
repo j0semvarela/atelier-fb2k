@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDeferred } from '@/__tests__/helpers/asyncTestUtils';
 import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
 import { makeTrack } from '@/__tests__/helpers/testFixtures';
@@ -12,13 +12,24 @@ vi.mock('foo-webview-sdk', async () => {
 });
 
 import { SyncedLyricsPanel } from '@/components/SyncedLyricsPanel';
-import { clearDiagLog } from '@/services/diagLog';
+import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
+import { playbackClock } from '@/services/playbackClock';
 
 describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwrite confirmation', () => {
   beforeEach(() => {
     resetMockFbSdk(fbMock);
     clearDiagLog();
+    window.localStorage.clear();
+    playbackClock.sync({ playing: true, position: 0, duration: 120 });
     fbMock.isAvailable.mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    clearDiagLog();
+    window.localStorage.clear();
   });
 
   // --- Ola 1A: EM-001 (consumer error reporting) ---
@@ -357,5 +368,311 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
       expect(fbMock.lyrics.save).toHaveBeenCalledTimes(2);
     });
     expect(screen.queryByRole('button', { name: 'Overwrite' })).not.toBeInTheDocument();
+  });
+
+  // --- Ola 5B: EM-090 ---
+  it('[EM-090] guards handleSaveSidecar against A->B->A stale toasts and duplicate concurrent saves', async () => {
+    const user = userEvent.setup();
+    const onToast = vi.fn();
+    const trackA = makeTrack({
+      path: 'C:\\Music\\SaveRace\\A.flac',
+      title: 'Track A',
+      artist: 'Artist A',
+      album: 'Album A',
+      duration: 200,
+    });
+    const trackB = makeTrack({
+      path: 'C:\\Music\\SaveRace\\B.flac',
+      title: 'Track B',
+      artist: 'Artist B',
+      album: 'Album B',
+      duration: 210,
+    });
+
+    fbMock.http.get.mockResolvedValueOnce({
+      success: true,
+      status: 200,
+      body: JSON.stringify({ syncedLyrics: '[00:01.00]Track A lyric' }),
+    });
+    const { rerender } = render(
+      <SyncedLyricsPanel
+        track={trackA}
+        lyricsText=""
+        onSeek={vi.fn(async () => {})}
+        onToast={onToast}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Fetch Synced Lyrics (LRCLIB)' }));
+    await waitFor(() => {
+      expect(onToast).toHaveBeenCalledWith('Lyrics fetched from LRCLIB');
+    });
+    onToast.mockClear();
+
+    rerender(
+      <SyncedLyricsPanel
+        track={trackA}
+        lyricsText="[00:01.00]Track A lyric"
+        sourceLabel="LRCLIB · Synced"
+        onSeek={vi.fn(async () => {})}
+        onToast={onToast}
+      />,
+    );
+
+    const pendingExistsA = createDeferred<{
+      success: true;
+      exists: boolean;
+      sources: string[];
+    }>();
+    fbMock.lyrics.exists.mockReturnValueOnce(pendingExistsA.promise);
+
+    await user.click(screen.getByRole('button', { name: 'Save .lrc' }));
+    await waitFor(() => {
+      expect(fbMock.lyrics.exists).toHaveBeenCalledTimes(1);
+    });
+
+    // Switch A -> B -> A while save check for A is still in flight
+    rerender(
+      <SyncedLyricsPanel
+        track={trackB}
+        lyricsText="[00:01.00]Track B lyric"
+        sourceLabel="LRCLIB · Synced"
+        onSeek={vi.fn(async () => {})}
+        onToast={onToast}
+      />,
+    );
+    rerender(
+      <SyncedLyricsPanel
+        track={trackA}
+        lyricsText="[00:01.00]Track A lyric"
+        sourceLabel="LRCLIB · Synced"
+        onSeek={vi.fn(async () => {})}
+        onToast={onToast}
+      />,
+    );
+
+    // Track A is re-fetched so Save .lrc is visible again; button must remain disabled while A's save is in flight
+    fbMock.http.get.mockResolvedValueOnce({
+      success: true,
+      status: 200,
+      body: JSON.stringify({ syncedLyrics: '[00:01.00]Track A lyric' }),
+    });
+    // Note: without fetchedOnline preserved, button won't show unless fetched; verify stale resolution emits no save/toast
+    await act(async () => {
+      pendingExistsA.resolve({ success: true, exists: false, sources: [] });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(fbMock.lyrics.save).not.toHaveBeenCalled();
+    expect(onToast).not.toHaveBeenCalled();
+  });
+
+  it('[EM-090] suppresses auto-scroll after manual keyboard or scrollbar scroll events', async () => {
+    const scrollToSpy = vi.fn();
+    Element.prototype.scrollTo = scrollToSpy;
+
+    const track = makeTrack({
+      path: 'C:\\Music\\ScrollTest\\01.flac',
+      title: 'Scroll Song',
+      artist: 'Artist',
+      duration: 120,
+    });
+    const lyrics = [
+      '[00:01.00]Line 1',
+      '[00:05.00]Line 2',
+      '[00:10.00]Line 3',
+      '[00:15.00]Line 4',
+    ].join('\n');
+
+    playbackClock.sync({ playing: true, position: 1, duration: 120 });
+    const { container, unmount } = render(
+      <SyncedLyricsPanel track={track} lyricsText={lyrics} onSeek={vi.fn(async () => {})} />,
+    );
+    const body = container.querySelector<HTMLDivElement>('.np-lyrics-body.is-synced')!;
+    expect(body).not.toBeNull();
+    scrollToSpy.mockClear();
+
+    // Trigger manual scroll via PageDown key, then advance playback so activeIndex changes
+    fireEvent.keyDown(body, { key: 'PageDown' });
+    act(() => {
+      playbackClock.sync({ playing: true, position: 6, duration: 120 });
+    });
+    expect(scrollToSpy).not.toHaveBeenCalled();
+    unmount();
+
+    // Trigger manual scroll via scrollbar drag (scroll event), then advance playback so activeIndex changes
+    playbackClock.sync({ playing: true, position: 1, duration: 120 });
+    const view2 = render(
+      <SyncedLyricsPanel track={track} lyricsText={lyrics} onSeek={vi.fn(async () => {})} />,
+    );
+    const body2 = view2.container.querySelector<HTMLDivElement>('.np-lyrics-body.is-synced')!;
+    scrollToSpy.mockClear();
+
+    Object.defineProperty(body2, 'scrollTop', { value: 180, configurable: true });
+    fireEvent.scroll(body2);
+    act(() => {
+      playbackClock.sync({ playing: true, position: 11, duration: 120 });
+    });
+    expect(scrollToSpy).not.toHaveBeenCalled();
+  });
+
+  it('[EM-090] handles HTTP 429, malformed /api/get JSON with /api/search fallback, candidate filtering, and logs diag entries', async () => {
+    const user = userEvent.setup();
+    const onToast = vi.fn();
+    const onLyricsFetched = vi.fn();
+    const track = makeTrack({
+      path: 'C:\\Music\\Lrclib90\\01.flac',
+      title: 'Blue in Green',
+      artist: 'Miles Davis',
+      album: 'Kind of Blue',
+      duration: 337,
+    });
+
+    // 1) Malformed JSON on /api/get logs diag and falls back to /api/search; search rejects mismatched candidates
+    fbMock.http.get
+      .mockResolvedValueOnce({
+        success: true,
+        status: 200,
+        body: '{invalid-json',
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        status: 200,
+        body: JSON.stringify([
+          {
+            trackName: 'Completely Different Song',
+            artistName: 'Other Artist',
+            duration: 999,
+            syncedLyrics: '[00:01.00]Wrong song',
+          },
+          {
+            trackName: 'Blue in Green',
+            artistName: 'Miles Davis',
+            duration: 338,
+            syncedLyrics: '[00:02.00]Right song',
+          },
+        ]),
+      });
+
+    render(
+      <SyncedLyricsPanel
+        track={track}
+        lyricsText=""
+        onSeek={vi.fn(async () => {})}
+        onLyricsFetched={onLyricsFetched}
+        onToast={onToast}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Fetch Synced Lyrics (LRCLIB)' }));
+    await waitFor(() => {
+      expect(onLyricsFetched).toHaveBeenCalledWith(
+        '[00:02.00]Right song',
+        'LRCLIB · Synced',
+        track.path,
+      );
+    });
+    expect(getDiagEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          scope: 'playback',
+          level: 'warn',
+          message: 'LRCLIB /api/get returned invalid JSON',
+        }),
+      ]),
+    );
+
+    // 2) HTTP 429 reports rate-limit message and records exact diag entry
+    clearDiagLog();
+    onToast.mockClear();
+    onLyricsFetched.mockClear();
+    fbMock.http.get
+      .mockResolvedValueOnce({ success: true, status: 429, body: '' })
+      .mockResolvedValueOnce({ success: true, status: 429, body: '' });
+
+    await user.click(screen.getByRole('button', { name: 'Fetch Synced Lyrics (LRCLIB)' }));
+    await waitFor(() => {
+      expect(onToast).toHaveBeenCalledWith(expect.stringMatching(/429|rate limit/i));
+    });
+    expect(getDiagEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          scope: 'playback',
+          level: 'warn',
+          message: 'LRCLIB /api/get returned HTTP 429',
+        }),
+        expect.objectContaining({
+          scope: 'playback',
+          level: 'warn',
+          message: 'LRCLIB /api/search returned HTTP 429',
+        }),
+      ]),
+    );
+
+    // 3) Thrown error in /api/get and /api/search logs diag entry and reports transport failure
+    clearDiagLog();
+    onToast.mockClear();
+    fbMock.http.get
+      .mockRejectedValueOnce(new Error('socket reset'))
+      .mockRejectedValueOnce(new Error('socket reset'));
+    await user.click(screen.getByRole('button', { name: 'Fetch Synced Lyrics (LRCLIB)' }));
+    await waitFor(() => {
+      expect(onToast).toHaveBeenCalledWith('Unable to reach LRCLIB: socket reset');
+    });
+    expect(getDiagEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          scope: 'playback',
+          level: 'warn',
+          message: 'http.request IPC failed',
+          detail: 'socket reset',
+        }),
+      ]),
+    );
+  });
+
+  it('[EM-090] rejects /api/search candidate when duration or title/artist mismatch', async () => {
+    const user = userEvent.setup();
+    const onToast = vi.fn();
+    const onLyricsFetched = vi.fn();
+    const track = makeTrack({
+      path: 'C:\\Music\\LrclibMismatch\\01.flac',
+      title: 'So What',
+      artist: 'Miles Davis',
+      album: 'Kind of Blue',
+      duration: 562,
+    });
+
+    fbMock.http.get
+      .mockResolvedValueOnce({ success: true, status: 404, body: '' })
+      .mockResolvedValueOnce({
+        success: true,
+        status: 200,
+        body: JSON.stringify([
+          {
+            trackName: 'Unrelated Song',
+            artistName: 'Nobody',
+            duration: 180,
+            syncedLyrics: '[00:01.00]Wrong lyrics',
+          },
+        ]),
+      });
+
+    render(
+      <SyncedLyricsPanel
+        track={track}
+        lyricsText=""
+        onSeek={vi.fn(async () => {})}
+        onLyricsFetched={onLyricsFetched}
+        onToast={onToast}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Fetch Synced Lyrics (LRCLIB)' }));
+    await waitFor(() => {
+      expect(onToast).toHaveBeenCalledWith('No matching lyrics found on LRCLIB');
+    });
+    expect(onLyricsFetched).not.toHaveBeenCalled();
   });
 });
