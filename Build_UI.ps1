@@ -42,6 +42,110 @@ function Assert-ValidThemeName {
     }
 }
 
+function Invoke-NativeCommand {
+    param(
+        [Parameter(Mandatory = $true)][string]$Command,
+        [Parameter(Mandatory = $true)][string[]]$Arguments,
+        [Parameter(Mandatory = $true)][string]$Description
+    )
+
+    $prevNativeEap = $ErrorActionPreference
+    $exitCode = 0
+    try {
+        $ErrorActionPreference = 'Continue'
+        $global:LASTEXITCODE = 0
+        $outputLines = @(& $Command @Arguments 2>&1)
+        $exitCode = $LASTEXITCODE
+        foreach ($line in $outputLines) {
+            if ($line -is [System.Management.Automation.ErrorRecord]) {
+                Write-Host ([string]$line.Exception.Message)
+            } else {
+                Write-Host ([string]$line)
+            }
+        }
+    } finally {
+        $ErrorActionPreference = $prevNativeEap
+    }
+
+    if ($exitCode -ne 0) {
+        throw "$Description failed with exit code $exitCode."
+    }
+}
+
+function Remove-SafeDirectoryTree {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [string]$WarningLabel = '',
+        [switch]$ThrowOnError
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Path) -or (-not (Test-Path -LiteralPath $Path))) {
+        return
+    }
+
+    $label = if ([string]::IsNullOrWhiteSpace($WarningLabel)) { $Path } else { $WarningLabel }
+    $itemsToDelete = New-Object 'System.Collections.Generic.List[PSObject]'
+    $stack = New-Object 'System.Collections.Generic.Stack[string]'
+
+    try {
+        $rootAttrs = [System.IO.File]::GetAttributes($Path)
+        $rootIsDir = (($rootAttrs -band [System.IO.FileAttributes]::Directory) -ne 0)
+        $rootIsReparse = (($rootAttrs -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+
+        if (-not $rootIsDir) {
+            [System.IO.File]::Delete($Path)
+            return
+        }
+        if ($rootIsReparse) {
+            # Unlink directory reparse point itself without traversing into its target
+            [System.IO.Directory]::Delete($Path, $false)
+            return
+        }
+
+        $stack.Push($Path)
+        while ($stack.Count -gt 0) {
+            $currentDir = $stack.Pop()
+            $dirInfo = New-Object System.IO.DirectoryInfo($currentDir)
+            if (($dirInfo.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                $itemsToDelete.Add([PSCustomObject]@{ Path = $currentDir; IsDir = $true; IsReparse = $true })
+                continue
+            }
+
+            $itemsToDelete.Add([PSCustomObject]@{ Path = $currentDir; IsDir = $true; IsReparse = $false })
+            $children = $dirInfo.GetFileSystemInfos()
+            foreach ($child in $children) {
+                $isChildDir = (($child.Attributes -band [System.IO.FileAttributes]::Directory) -ne 0)
+                $isChildReparse = (($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+                if ($isChildDir) {
+                    if ($isChildReparse) {
+                        # Never traverse into junctions or directory symlinks
+                        $itemsToDelete.Add([PSCustomObject]@{ Path = $child.FullName; IsDir = $true; IsReparse = $true })
+                    } else {
+                        $stack.Push($child.FullName)
+                    }
+                } else {
+                    $itemsToDelete.Add([PSCustomObject]@{ Path = $child.FullName; IsDir = $false; IsReparse = $isChildReparse })
+                }
+            }
+        }
+
+        for ($i = $itemsToDelete.Count - 1; $i -ge 0; $i--) {
+            $entry = $itemsToDelete[$i]
+            if ($entry.IsDir) {
+                [System.IO.Directory]::Delete($entry.Path, $false)
+            } else {
+                [System.IO.File]::Delete($entry.Path)
+            }
+        }
+    } catch {
+        $msg = "Failed to safely remove '$label': $($_.Exception.Message)"
+        if ($ThrowOnError.IsPresent) {
+            throw $msg
+        }
+        Write-Warning $msg
+    }
+}
+
 Assert-ValidThemeName -Name $ThemeName
 
 $ResolvedRootDir = [System.IO.Path]::GetFullPath($RootDir).TrimEnd('\', '/')
@@ -67,6 +171,58 @@ if ($DistOnly) {
     ) {
         throw "Refusing to use repository root or ui-src directory as -OutDir: $ResolvedOutDir"
     }
+
+    $sep = [System.IO.Path]::DirectorySeparatorChar
+    $repoRootPrefix = $ResolvedRootDir + $sep
+    $allowedUiSrcDist = [System.IO.Path]::GetFullPath((Join-Path $ResolvedUiSrcDir 'dist')).TrimEnd('\', '/')
+    $allowedDistRelease = [System.IO.Path]::GetFullPath((Join-Path $ResolvedRootDir 'dist-release')).TrimEnd('\', '/')
+    $isInsideUiSrcDist = (
+        $trimmedOut.Equals($allowedUiSrcDist, [System.StringComparison]::OrdinalIgnoreCase) -or
+        $trimmedOut.StartsWith($allowedUiSrcDist + $sep, [System.StringComparison]::OrdinalIgnoreCase)
+    )
+    $isInsideDistRelease = (
+        $trimmedOut.Equals($allowedDistRelease, [System.StringComparison]::OrdinalIgnoreCase) -or
+        $trimmedOut.StartsWith($allowedDistRelease + $sep, [System.StringComparison]::OrdinalIgnoreCase)
+    )
+    $isInsideRepo = $trimmedOut.StartsWith($repoRootPrefix, [System.StringComparison]::OrdinalIgnoreCase)
+    if ($isInsideRepo -and (-not $isInsideUiSrcDist) -and (-not $isInsideDistRelease)) {
+        throw "Refusing to use repository subpath outside ui-src\dist or dist-release as -OutDir: $ResolvedOutDir"
+    }
+
+    if (Test-Path -LiteralPath $ResolvedOutDir -PathType Leaf) {
+        throw "Refusing to use an existing file as -OutDir: $ResolvedOutDir"
+    }
+
+    if (Test-Path -LiteralPath $ResolvedOutDir -PathType Container) {
+        $foobarMarkers = @(
+            'config.sqlite',
+            'library-v2.0',
+            'playlists-v2.0',
+            'foobar2000.exe',
+            'user-components-x64',
+            'portable_mode_enabled'
+        )
+        foreach ($marker in $foobarMarkers) {
+            if (Test-Path -LiteralPath (Join-Path $ResolvedOutDir $marker)) {
+                throw "Refusing to use directory containing foobar2000 marker '$marker' as -OutDir: $ResolvedOutDir"
+            }
+        }
+
+        $existingEntries = @(Get-ChildItem -LiteralPath $ResolvedOutDir -Force -ErrorAction Stop)
+        if ($existingEntries.Count -gt 0) {
+            $parentDirCheck = Split-Path -Parent $trimmedOut
+            $parentLeaf = if ($parentDirCheck) { Split-Path -Leaf $parentDirCheck } else { '' }
+            $isUnderWebViewUi = ($parentLeaf -ieq 'webview-ui')
+            $hasThemeMarker = (
+                (Test-Path -LiteralPath (Join-Path $ResolvedOutDir 'index.html') -PathType Leaf) -or
+                (Test-Path -LiteralPath (Join-Path $ResolvedOutDir 'atelier-meta.json') -PathType Leaf)
+            )
+            $isAllowedRepoOut = $isInsideUiSrcDist -or $isInsideDistRelease
+            if (-not (($isUnderWebViewUi -and $hasThemeMarker) -or ($isAllowedRepoOut -and $hasThemeMarker))) {
+                throw "Refusing to overwrite non-empty directory that is not a previous Atelier theme under webview-ui: $ResolvedOutDir"
+            }
+        }
+    }
 } elseif ($PackageZip) {
     $ResolvedOutDir = [System.IO.Path]::GetFullPath((Join-Path $UiSrcDir 'dist'))
 } elseif (Test-Path -LiteralPath $PortableProfile -PathType Container) {
@@ -88,11 +244,9 @@ Write-Host '=== Atelier UI Build ===' -ForegroundColor Cyan
 if ($Install -or -not (Test-Path -LiteralPath (Join-Path $UiSrcDir 'node_modules') -PathType Container)) {
     Write-Host '[1/2] Installing dependencies in ui-src...' -ForegroundColor Yellow
     if (Test-Path -LiteralPath (Join-Path $UiSrcDir 'package-lock.json') -PathType Leaf) {
-        npm --prefix $UiSrcDir ci
-        if ($LASTEXITCODE -ne 0) { throw "npm ci failed with exit code $LASTEXITCODE." }
+        Invoke-NativeCommand -Command 'npm' -Arguments @('--prefix', $UiSrcDir, 'ci') -Description 'npm ci'
     } else {
-        npm --prefix $UiSrcDir install
-        if ($LASTEXITCODE -ne 0) { throw "npm install failed with exit code $LASTEXITCODE." }
+        Invoke-NativeCommand -Command 'npm' -Arguments @('--prefix', $UiSrcDir, 'install') -Description 'npm install'
     }
 }
 
@@ -113,8 +267,7 @@ $env:ATELIER_OUT_DIR = $StagingDir
 $env:ATELIER_STAGING_DIR = '1'
 try {
     try {
-        npm --prefix $UiSrcDir run build
-        if ($LASTEXITCODE -ne 0) { throw "UI build failed with exit code $LASTEXITCODE." }
+        Invoke-NativeCommand -Command 'npm' -Arguments @('--prefix', $UiSrcDir, 'run', 'build') -Description 'UI build'
     } finally {
         if ($null -eq $prevOutDir) {
             Remove-Item Env:ATELIER_OUT_DIR -ErrorAction SilentlyContinue
@@ -166,11 +319,11 @@ try {
     }
 
     if ($MovedToBackup -and (Test-Path -LiteralPath $BackupDir)) {
-        Remove-Item -LiteralPath $BackupDir -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-SafeDirectoryTree -Path $BackupDir -WarningLabel 'Build backup directory'
     }
 } finally {
     if (Test-Path -LiteralPath $StagingDir) {
-        Remove-Item -LiteralPath $StagingDir -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-SafeDirectoryTree -Path $StagingDir -WarningLabel 'Build staging directory'
     }
 }
 
@@ -224,7 +377,7 @@ if ($PackageZip) {
         }
     } finally {
         if (Test-Path -LiteralPath $ZipStageDir) {
-            Remove-Item -LiteralPath $ZipStageDir -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-SafeDirectoryTree -Path $ZipStageDir -WarningLabel 'Zip staging directory'
         }
     }
 
