@@ -42,7 +42,7 @@ export function formatSignedDb(val: number, decimals = 2): string {
 }
 
 export function formatSampleRate(hz: number | undefined): string {
-  if (!hz || hz <= 0) return '';
+  if (hz === undefined || !Number.isFinite(hz) || hz <= 0) return '';
   // Native DSD rates (64x..1024x 44.1 kHz / 48 kHz)
   if (hz >= 2_800_000) {
     const mhz = (hz / 1_000_000).toFixed(2);
@@ -57,12 +57,19 @@ export function formatSampleRate(hz: number | undefined): string {
 }
 
 export function formatBitrate(kbps: number | undefined): string {
-  if (!kbps || kbps <= 0) return '';
+  if (kbps === undefined || !Number.isFinite(kbps) || kbps <= 0) return '';
   return `${Math.round(kbps)} kbps`;
 }
 
 export function formatChannels(channels: number | undefined): string {
-  if (!channels) return '';
+  if (
+    channels === undefined ||
+    !Number.isFinite(channels) ||
+    !Number.isInteger(channels) ||
+    channels <= 0
+  ) {
+    return '';
+  }
   if (channels === 1) return 'Mono';
   if (channels === 2) return 'Stereo';
   if (channels === 6) return '5.1';
@@ -72,37 +79,59 @@ export function formatChannels(channels: number | undefined): string {
 
 export function extractYear(dateStr: string | undefined): string {
   if (!dateStr) return '';
-  const m = dateStr.match(/\b(19|20)\d{2}\b/);
-  return m ? m[0] : dateStr.slice(0, 4);
+  const m = dateStr.match(/\b([12]\d{3})\b/);
+  return m ? m[1] : '';
 }
 
+const SUBSONG_SUFFIX_RE = /\|subsong:\d+$/i;
+
 export function trackKey(track: Pick<Track, 'path' | 'subsong'>): string {
-  return track.subsong ? `${track.path}|subsong:${track.subsong}` : track.path;
+  if (SUBSONG_SUFFIX_RE.test(track.path)) return track.path;
+  const subsong = track.subsong;
+  return typeof subsong === 'number' && Number.isInteger(subsong) && subsong > 0
+    ? `${track.path}|subsong:${subsong}`
+    : track.path;
 }
 
 export function trackToContextHandle(track: Pick<Track, 'path' | 'subsong'>): {
   path: string;
   subsong: number;
 } {
-  return { path: track.path, subsong: track.subsong ?? 0 };
+  const subsong =
+    typeof track.subsong === 'number' && Number.isInteger(track.subsong) && track.subsong > 0
+      ? track.subsong
+      : 0;
+  return { path: track.path, subsong };
 }
 
-/** Normalizes foobar2000 output buffer values (seconds when < 50, milliseconds otherwise) to integer ms. */
+/** Normalizes foobar2000 output buffer values (seconds when ≤ 10, milliseconds otherwise) to integer ms. */
 export function normalizeBufferMs(raw: number | undefined | null): number {
-  if (!raw || !Number.isFinite(raw) || raw <= 0) return 0;
-  return raw < 50 ? Math.round(raw * 1000) : Math.round(raw);
+  if (raw === undefined || raw === null || !Number.isFinite(raw) || raw <= 0) return 0;
+  return raw <= 10 ? Math.round(raw * 1000) : Math.round(raw);
 }
 
 /** Extracts the parent directory path (stripped of `file://` prefix) for a track or file path. */
 export function getParentDir(path: string | undefined): string {
   if (!path) return '';
-  const cleaned = path.replace(/^file:\/\/+/i, '');
+  const trimmed = path.trim();
+  if (/^https?:\/\//i.test(trimmed)) return '';
+  const cleaned = trimmed.replace(/^file:\/\/+/i, '');
+  if (/^\\\\/.test(cleaned)) {
+    const uncParts = cleaned.slice(2).split(/[\\/]/);
+    if (uncParts.length <= 2) return cleaned;
+    const shareEnd = 2 + uncParts[0].length + 1 + uncParts[1].length;
+    const idx = Math.max(cleaned.lastIndexOf('\\'), cleaned.lastIndexOf('/'));
+    return idx <= shareEnd ? cleaned.slice(0, shareEnd) : cleaned.slice(0, idx);
+  }
   const idx = Math.max(cleaned.lastIndexOf('\\'), cleaned.lastIndexOf('/'));
+  if (idx < 0) return '';
+  if (idx === 2 && /^[a-z]:[\\/]/i.test(cleaned)) return cleaned.slice(0, 3);
+  if (idx === 0 && cleaned.startsWith('/')) return '/';
   return idx > 0 ? cleaned.slice(0, idx) : '';
 }
 
 export const LOSSLESS_CODEC_RE =
-  /\b(?:FLAC|ALAC|WAV|L?PCM|AIFF?|DSD\d*|DSF|DFF|SACD|DST|WV|WAVPACK|APE|MONKEY(?:'?S)?(?:\s+AUDIO)?|TAK|TTA|SHN|SHORTEN|OPTIMFROG|MLP|TRUEHD|ALS|WMA(?:\s+[\d.]+)?\s+LOSSLESS|WINDOWS\s+MEDIA\s+AUDIO(?:\s+[\d.]+)?\s+LOSSLESS|DTS[- ]?HD\s*(?:MA|MASTER\s+AUDIO))\b/i;
+  /\b(?:FLAC|ALAC|WAVE64|W64|WAV|L?PCM|AIFF?|DSD\d*|DSF|DFF|SACD|DST|WV|WAVPACK|APE|MONKEY(?:'?S)?(?:\s+AUDIO)?|TAK|TTA|SHN|SHORTEN|OPTIMFROG|MLP|TRUEHD|ALS|WMA(?:\s+[\d.]+)?\s+LOSSLESS|WINDOWS\s+MEDIA\s+AUDIO(?:\s+[\d.]+)?\s+LOSSLESS|DTS[- ]?HD\s*(?:MA|MASTER\s+AUDIO))\b/i;
 export const DSD_CODEC_RE = /\b(?:DSD\d*|DSF|DFF|SACD|DST)\b/i;
 const DISC_SUBFOLDER_RE =
   /^(?:cd|disc|disk|d|side|part|vol(?:ume)?|lp)[\s._-]*(?:\d+[a-z]?|[a-d])$/i;
@@ -165,8 +194,7 @@ export function getAlbumQualityInfo(
     isLossless &&
     (album.isDsd ||
       (album.isHiRes &&
-        (bps === null || bps <= 0 || bps >= 24) &&
-        (album.maxSampleRate === 0 || album.maxSampleRate > 48000)));
+        isHiResQuality(isLossless, album.isDsd, album.maxSampleRate || 96000, bps)));
   const maxRate = album.maxSampleRate > 0 ? formatSampleRate(album.maxSampleRate) : '';
   const minRate =
     hasMixedSampleRates &&
@@ -432,7 +460,7 @@ function buildSingleAlbumGroup(
   }
 
   const yearNum = year ? parseInt(year, 10) || 0 : 0;
-  const codecSummary = Array.from(codecs).slice(0, 2).join(' / ');
+  const codecSummary = Array.from(codecs).join(' / ');
   const isLossless = list.length > 0 && losslessCount === list.length;
   const isMixedQuality = losslessCount > 0 && lossyCount > 0;
   const isDsd = isLossless && list.length > 0 && dsdCount === list.length;
@@ -447,6 +475,7 @@ function buildSingleAlbumGroup(
     hasMixedSampleRates,
     bitDepthByPath,
   );
+  const albumId = first.albumId || list.find((t) => t.albumId)?.albumId;
 
   if (year) artistTokens.add(year);
   if (genre) artistTokens.add(genre.toLowerCase());
@@ -454,6 +483,7 @@ function buildSingleAlbumGroup(
 
   return {
     id,
+    ...(albumId ? { albumId } : {}),
     title,
     artist,
     year,
@@ -605,18 +635,16 @@ export function applyBitDepthsToAlbums(
     let nextIsMixedQuality = Boolean(alb.isMixedQuality);
     let nextIsDsd = alb.isDsd;
     if (hasEncodings && encodingByPath) {
-      const coverKey = trackKey({ path: alb.coverTrackPath, subsong: alb.coverTrackSubsong });
-      const coverEnc = encodingByPath.get(coverKey);
       let losslessCount = 0;
       let lossyCount = 0;
       let dsdCount = 0;
       let matchedAnyEnc = false;
       for (let i = 0; i < alb.tracks.length; i++) {
         const tr = alb.tracks[i];
-        const trEnc = encodingByPath.get(trackKey(tr)) ?? (i === 0 ? coverEnc : undefined);
+        const trEnc = encodingByPath.get(trackKey(tr));
         if (trEnc !== undefined) matchedAnyEnc = true;
         const trIsDsd = isDsdCodec(tr.codec);
-        const trIsLossless = isLosslessCodec(tr.codec, trEnc ?? coverEnc);
+        const trIsLossless = isLosslessCodec(tr.codec, trEnc);
         if (trIsDsd) dsdCount++;
         if (trIsLossless) losslessCount++;
         else lossyCount++;
@@ -696,22 +724,24 @@ export function sortAlbums(albums: AlbumGroup[], mode: AlbumSortMode): AlbumGrou
       copy.sort(
         (a, b) =>
           collator.compare(a.artist, b.artist) ||
-          b.yearNum - a.yearNum ||
+          (Number.isFinite(b.yearNum) ? b.yearNum : 0) -
+            (Number.isFinite(a.yearNum) ? a.yearNum : 0) ||
           collator.compare(a.title, b.title),
       );
       break;
     case 'year-desc':
       copy.sort(
         (a, b) =>
-          b.yearNum - a.yearNum ||
+          (Number.isFinite(b.yearNum) ? b.yearNum : 0) -
+            (Number.isFinite(a.yearNum) ? a.yearNum : 0) ||
           collator.compare(a.artist, b.artist) ||
           collator.compare(a.title, b.title),
       );
       break;
     case 'year-asc':
       copy.sort((a, b) => {
-        const ay = a.yearNum || 9999;
-        const by = b.yearNum || 9999;
+        const ay = Number.isFinite(a.yearNum) && a.yearNum > 0 ? a.yearNum : 9999;
+        const by = Number.isFinite(b.yearNum) && b.yearNum > 0 ? b.yearNum : 9999;
         return (
           ay - by || collator.compare(a.artist, b.artist) || collator.compare(a.title, b.title)
         );

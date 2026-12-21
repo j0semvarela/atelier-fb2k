@@ -41,8 +41,8 @@ describe('diagLog — bounded diagnostic ring buffer & React store', () => {
     const longText = 'x'.repeat(300);
     const truncated = normalizeDiagDetail(longText);
     expect(truncated).toBeDefined();
-    expect(truncated!.length).toBeLessThanOrEqual(240);
-    expect(truncated!.endsWith('…')).toBe(true);
+    expect(truncated?.length ?? Infinity).toBeLessThanOrEqual(240);
+    expect(truncated?.endsWith('…')).toBe(true);
   });
 
   it('records entries with monotonic IDs, caps at MAX_DIAG_ENTRIES, and preserves snapshot stability', () => {

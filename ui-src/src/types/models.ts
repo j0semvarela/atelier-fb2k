@@ -26,6 +26,7 @@ export interface SidebarFilter {
 
 export interface AlbumGroup {
   id: string;
+  albumId?: string;
   title: string;
   artist: string;
   year: string;

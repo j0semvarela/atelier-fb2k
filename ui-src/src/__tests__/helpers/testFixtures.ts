@@ -1,4 +1,4 @@
-import type { PlaybackSnapshot, Track } from '@/types/models';
+import type { AlbumGroup, PlaybackSnapshot, Track } from '@/types/models';
 import type { OutputDeviceState } from '@/hooks/usePlayback';
 
 function volumePercentToDb(volume: number): number {
@@ -79,6 +79,33 @@ export function makeOutput(overrides: Partial<OutputDeviceState> = {}): OutputDe
     bufferLength: 0.25,
     useDither: false,
     useFades: false,
+    ...overrides,
+  };
+}
+
+export function makeAlbum(overrides: Partial<AlbumGroup> = {}): AlbumGroup {
+  const tracks = overrides.tracks ?? [];
+  const first = tracks[0];
+  return {
+    id: 'alb-1',
+    title: first?.album ?? 'Album One',
+    artist: first?.albumArtist ?? first?.artist ?? 'Artist A',
+    year: '2020',
+    yearNum: 2020,
+    genre: first?.genre ?? 'Jazz',
+    coverTrackPath: overrides.coverTrackPath ?? first?.path ?? 'C:\\Music\\A\\1.flac',
+    coverTrackSubsong: overrides.coverTrackSubsong ?? first?.subsong ?? 0,
+    tracks,
+    trackCount: tracks.length || 1,
+    discCount: 1,
+    totalDuration: tracks.reduce((sum, t) => sum + (t.duration || 0), 0) || 200,
+    codecSummary: first?.codec ?? 'FLAC',
+    maxSampleRate: first?.sampleRate ?? 44100,
+    bitDepth: 16,
+    isLossless: true,
+    isHiRes: false,
+    isDsd: false,
+    searchBlob: 'artist a album one jazz 2020 flac',
     ...overrides,
   };
 }

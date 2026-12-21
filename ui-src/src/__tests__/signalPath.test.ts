@@ -1,13 +1,14 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
+import { makeOutput, makePlayback, makeTrack } from '@/__tests__/helpers/testFixtures';
+import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
 
 vi.mock('foo-webview-sdk', async () => {
   const { mockFbSdk } = await import('@/__tests__/helpers/mockFbSdk');
   return { default: mockFbSdk };
 });
 
-import type { HostOutputEntry, PlaybackSnapshot, Track } from '@/types/models';
-import type { OutputDeviceState } from '@/hooks/usePlayback';
+import type { HostOutputEntry } from '@/types/models';
 import { clearHostRuntimeCapabilitiesCache, type HostVersionInfo } from '@/services/audioEngine';
 import {
   EMPTY_SIGNAL_HOST_DATA,
@@ -15,79 +16,12 @@ import {
   classifyOutputBackend,
   deriveQuickSignalVerdict,
   fetchAudioConsoleSnapshot,
+  findMatchingOutputEntry,
   formatBackendLabel,
   formatBackendShortBadge,
   inspectSignalPath,
   isExclusiveBackend,
 } from '@/services/signalPath';
-
-function makeTrack(overrides: Partial<Track> = {}): Track {
-  return {
-    handle: 'C:\\Music\\Test\\01 Track.flac',
-    path: 'C:\\Music\\Test\\01 Track.flac',
-    absolutePath: 'C:\\Music\\Test\\01 Track.flac',
-    subsong: 0,
-    title: 'Test Track',
-    artist: 'Test Artist',
-    artists: ['Test Artist'],
-    album: 'Test Album',
-    albumArtist: 'Test Artist',
-    albumArtists: ['Test Artist'],
-    genre: 'Jazz',
-    date: '2024',
-    trackNumber: 1,
-    discNumber: 1,
-    duration: 240,
-    fileSize: 60_000_000,
-    bitrate: 2800,
-    sampleRate: 96000,
-    channels: 2,
-    codec: 'FLAC',
-    rating: 0,
-    ...overrides,
-  };
-}
-
-function makePlayback(overrides: Partial<PlaybackSnapshot> = {}): PlaybackSnapshot {
-  const track = overrides.track === undefined ? makeTrack() : overrides.track;
-  return {
-    state: 'playing',
-    track,
-    position: 10,
-    duration: 240,
-    volume: 100,
-    volumeDb: 0,
-    isMuted: false,
-    order: 'default',
-    stopAfterCurrent: false,
-    tech: track
-      ? {
-          codec: track.codec,
-          bitDepth: 24,
-          sampleRate: track.sampleRate,
-          bitrate: track.bitrate,
-          channels: track.channels,
-          encoding: 'lossless',
-          profile: '',
-        }
-      : null,
-    ...overrides,
-  };
-}
-
-function makeOutput(overrides: Partial<OutputDeviceState> = {}): OutputDeviceState {
-  return {
-    devices: [],
-    currentOutputName: 'Topping E30 II',
-    currentOutputModule: 'WASAPI (exclusive)',
-    currentDeviceName: 'Topping E30 II',
-    bitDepth: 24,
-    bufferLength: 250,
-    useDither: false,
-    useFades: false,
-    ...overrides,
-  };
-}
 
 describe('classifyOutputBackend', () => {
   it('detects WASAPI Exclusive even when tag is only in outputName module', () => {
@@ -157,7 +91,39 @@ describe('classifyOutputBackend', () => {
     expect(classifyOutputBackend('DirectSound', 'Speakers', exclLikeFlags)).toBe('shared');
     expect(classifyOutputBackend('DS', 'Speakers', exclLikeFlags)).toBe('shared');
     expect(classifyOutputBackend('UPnP', 'Living Room Renderer', exclLikeFlags)).toBe('shared');
-    expect(classifyOutputBackend('Null Output', 'Null Output', exclLikeFlags)).toBe('shared');
+    expect(classifyOutputBackend('Null Output', 'Null Output', exclLikeFlags)).toBe('null');
+  });
+
+  // --- Ola 4A: EM-008, EM-041 ---
+  it('[EM-008] rejects negated Exclusive labels and prioritizes Null Output before ASIO/KS', () => {
+    expect(classifyOutputBackend('Non-Exclusive Output', 'Speakers')).toBe('shared');
+    expect(classifyOutputBackend('Not Exclusive', 'Speakers')).toBe('shared');
+    expect(classifyOutputBackend('KS', 'Null Output')).toBe('null');
+    expect(classifyOutputBackend('ASIO', 'Null Output')).toBe('null');
+  });
+
+  it('[EM-041] classifies WASAPI event/push, Default with [exclusive], UPnP high latency, and Null Output', () => {
+    expect(classifyOutputBackend('', 'WASAPI (event) : DAC')).toBe('wasapi-exclusive');
+    expect(classifyOutputBackend('', 'WASAPI (push) : DAC')).toBe('wasapi-exclusive');
+    expect(classifyOutputBackend('WASAPI (event)', 'DAC')).toBe('wasapi-exclusive');
+    expect(classifyOutputBackend('WASAPI (push)', 'DAC')).toBe('wasapi-exclusive');
+
+    // LHP-12 confirmed Default + [exclusive] without entryCapabilities
+    expect(classifyOutputBackend('Default', 'Speakers (Realtek(R) Audio) [exclusive]')).toBe(
+      'wasapi-exclusive',
+    );
+    // Hardware name containing bare "Exclusive" word still stays shared
+    expect(classifyOutputBackend('Default', 'Exclusive Audio DAC')).toBe('shared');
+
+    // LHP-12 UPnP entry has supportsMultipleStreams: false AND isHighLatency: true
+    expect(
+      classifyOutputBackend('Custom', 'Living Room Renderer', {
+        supportsMultipleStreams: false,
+        needsBitdepthConfig: true,
+        needsDitherConfig: true,
+        isHighLatency: true,
+      }),
+    ).toBe('shared');
   });
 });
 
@@ -165,6 +131,11 @@ describe('inspectSignalPath', () => {
   beforeEach(() => {
     resetMockFbSdk(fbMock);
     clearHostRuntimeCapabilitiesCache();
+    clearDiagLog();
+  });
+
+  afterEach(() => {
+    clearDiagLog();
   });
 
   it('returns idle when no track is loaded', async () => {
@@ -198,17 +169,19 @@ describe('inspectSignalPath', () => {
     expect(report.stages.find((s) => s.id === 'output')?.badge).toBe('Direct');
   });
 
-  it('reports real host architecture from versionInfo (64-bit, 32-bit, and null without fabricating bitness)', () => {
+  // --- Ola 4A: TM-020 (co-remediation with EM-044) ---
+  it('reports real host build architecture from versionInfo without fabricating Float PCM precision', () => {
     const v64: HostVersionInfo = {
-      version: '2.24.3',
-      foobar2000: 'foobar2000 v2.24.3',
-      versionFull: 'foobar2000 v2.24.3 x64',
+      version: 'foobar2000 v2.26.3',
+      foobar2000: 'foobar2000 v2.26.3',
+      versionFull: 'foobar2000',
       is64bit: true,
       isPortable: true,
-      plugin: { name: 'foo_ui_webview2', version: '1.4.2' },
+      plugin: { name: 'foo_ui_webview2', version: '2.3.0' },
     };
     const v32: HostVersionInfo = {
       ...v64,
+      version: 'foobar2000 v2.1.5',
       foobar2000: 'foobar2000 v2.1.5',
       is64bit: false,
       isPortable: false,
@@ -218,18 +191,20 @@ describe('inspectSignalPath', () => {
       ...EMPTY_SIGNAL_HOST_DATA,
       versionInfo: v64,
     });
-    expect(rep64.stages.find((s) => s.id === 'decoder')?.subtitle).toBe(
-      'foobar2000 v2.24.3 · 64-bit Float PCM',
-    );
+    const sub64 = rep64.stages.find((s) => s.id === 'decoder')?.subtitle ?? '';
+    expect(sub64).toContain('foobar2000 v2.26.3');
+    expect(sub64).toContain('64-bit build');
+    expect(sub64).not.toContain('64-bit Float PCM');
     expect(rep64.stages.find((s) => s.id === 'decoder')?.badge).toBe('64-bit');
 
     const rep32 = buildSignalPathReport(makePlayback(), makeOutput(), {
       ...EMPTY_SIGNAL_HOST_DATA,
       versionInfo: v32,
     });
-    expect(rep32.stages.find((s) => s.id === 'decoder')?.subtitle).toBe(
-      'foobar2000 v2.1.5 · 32-bit Float PCM',
-    );
+    const sub32 = rep32.stages.find((s) => s.id === 'decoder')?.subtitle ?? '';
+    expect(sub32).toContain('foobar2000 v2.1.5');
+    expect(sub32).toContain('32-bit build');
+    expect(sub32).not.toContain('32-bit Float PCM');
     expect(rep32.stages.find((s) => s.id === 'decoder')?.badge).toBe('32-bit');
 
     const repNull = buildSignalPathReport(makePlayback(), makeOutput(), {
@@ -573,6 +548,7 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
   beforeEach(() => {
     resetMockFbSdk(fbMock);
     clearHostRuntimeCapabilitiesCache();
+    clearDiagLog();
     fbMock.isAvailable.mockReturnValue(true);
     fbMock.config.getOutputConfig.mockResolvedValue({
       success: true,
@@ -583,6 +559,10 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
       useDither: false,
       useFades: false,
     });
+  });
+
+  afterEach(() => {
+    clearDiagLog();
   });
 
   it('selects Track ReplayGain in auto mode during shuffle and Album gain during linear playback', async () => {
@@ -693,7 +673,10 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
       preampWithRg: 0,
       preampWithoutRg: 0,
     });
-    fbMock.replaygain.get.mockResolvedValueOnce({ success: true, results: [] });
+    fbMock.replaygain.get.mockResolvedValueOnce({
+      success: true,
+      results: [{ path: 'C:\\Music\\Test\\01 Track.flac', success: true, hasReplayGain: false }],
+    });
 
     const untagged = await inspectSignalPath(makePlayback(), makeOutput());
     const rgUntagged = untagged.stages.find((s) => s.id === 'replaygain');
@@ -846,5 +829,255 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
     expect(rgFailReport.verdict).not.toBe('bit-perfect');
     expect(rgFailReport.verdictTitle).toBe('Telemetry Incomplete');
     expect(rgFailReport.stages.find((s) => s.id === 'replaygain')?.badge).toBe('Unavailable');
+  });
+
+  // --- Ola 4A: EM-006, EM-007, EM-041, EM-043, EM-045, EM-047, EM-095, TM-009, TM-024, TM-051 ---
+  it('[EM-006][TM-009] fails closed on PERMISSION_DENIED, row.success=false, missing row, and output config failure with exact diagLog entries', async () => {
+    // 1) PERMISSION_DENIED (LHP-12 confirmed)
+    clearDiagLog();
+    fbMock.replaygain.getSettings.mockResolvedValueOnce({
+      success: true,
+      sourceMode: 'album',
+      processingMode: 'gain_and_peak',
+      preampWithRg: 0,
+      preampWithoutRg: 0,
+    });
+    fbMock.replaygain.get.mockResolvedValueOnce({
+      success: false,
+      code: 'PERMISSION_DENIED',
+      error: 'replaygain.get: path security denied for paths[0]',
+    });
+    const deniedSnap = await fetchAudioConsoleSnapshot(makeTrack(), makeOutput(), false);
+    expect(deniedSnap.failedDomains).toContain('replaygain-track');
+    expect(getDiagEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: 'warn',
+          scope: 'audio-console',
+          message: 'Failed to read track ReplayGain tags',
+          detail: expect.stringContaining('PERMISSION_DENIED'),
+        }),
+      ]),
+    );
+    const deniedRep = buildSignalPathReport(makePlayback(), makeOutput(), deniedSnap.hostData);
+    expect(deniedRep.verdict).not.toBe('bit-perfect');
+    expect(deniedRep.verdictTitle).toBe('Telemetry Incomplete');
+
+    // 2) row.success === false inside { success: true }
+    clearDiagLog();
+    fbMock.replaygain.getSettings.mockResolvedValueOnce({
+      success: true,
+      sourceMode: 'album',
+      processingMode: 'gain',
+      preampWithRg: 0,
+      preampWithoutRg: 0,
+    });
+    fbMock.replaygain.get.mockResolvedValueOnce({
+      success: true,
+      results: [{ path: 'C:\\Music\\Test\\01 Track.flac', success: false, error: 'read error' }],
+    });
+    const rowFailSnap = await fetchAudioConsoleSnapshot(makeTrack(), makeOutput(), false);
+    expect(rowFailSnap.failedDomains).toContain('replaygain-track');
+    expect(getDiagEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: 'warn',
+          scope: 'audio-console',
+          message: 'Failed to read track ReplayGain tags',
+          detail: expect.stringContaining('read error'),
+        }),
+      ]),
+    );
+    expect(buildSignalPathReport(makePlayback(), makeOutput(), rowFailSnap.hostData).verdict).not.toBe(
+      'bit-perfect',
+    );
+
+    // 3) config.getOutputConfig failure
+    clearDiagLog();
+    fbMock.config.getOutputConfig.mockResolvedValueOnce({
+      success: false,
+      code: 'OPERATION_FAILED',
+      error: 'output cfg boom',
+    });
+    const outFailSnap = await fetchAudioConsoleSnapshot(makeTrack(), makeOutput(), false);
+    expect(outFailSnap.failedDomains).toContain('output');
+    expect(getDiagEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: 'warn',
+          scope: 'audio-console',
+          message: 'Failed to read output config telemetry',
+        }),
+      ]),
+    );
+    expect(buildSignalPathReport(makePlayback(), makeOutput(), outFailSnap.hostData).verdict).not.toBe(
+      'bit-perfect',
+    );
+  });
+
+  it('[EM-007][TM-024] honors activeOutputEntry bitDepth/dither config flags in deriveQuickSignalVerdict', () => {
+    const noConfigFlags = {
+      needsBitdepthConfig: false,
+      needsDitherConfig: false,
+      supportsMultipleStreams: false,
+    };
+    const pb24 = makePlayback();
+    const out16Dither = makeOutput({ bitDepth: 16, useDither: true });
+    // Without entry flags: 16 < 24 triggers bit-truncated
+    expect(deriveQuickSignalVerdict(pb24, out16Dither)).toBe('bit-truncated');
+    // With needsBitdepthConfig: false & needsDitherConfig: false: module manages format (matches buildSignalPathReport)
+    const quickWithEntry = deriveQuickSignalVerdict(pb24, out16Dither, undefined, noConfigFlags);
+    expect(quickWithEntry).not.toBe('bit-truncated');
+    expect(quickWithEntry).not.toBe('enhanced');
+  });
+
+  it('[EM-041][TM-051] ties-break LHP-12 duplicate Default entries by guid and strips DS/UPnP/Default prefixes in output stage', () => {
+    const lhp12Entries: HostOutputEntry[] = [
+      {
+        guid: '{EEEB07DE-C2C8-44C2-985C-C85856D96DA1}',
+        name: '',
+        needsBitdepthConfig: false,
+        needsDitherConfig: false,
+        supportsMultipleStreams: true,
+        isHighLatency: false,
+        isLowLatency: true,
+      },
+      {
+        guid: '{0DD9B977-765B-4804-BF2D-B28EBF0C510D}',
+        name: 'Default',
+        needsBitdepthConfig: true,
+        needsDitherConfig: true,
+        supportsMultipleStreams: false,
+        isHighLatency: false,
+        isLowLatency: true,
+      },
+      {
+        guid: '{D41D2423-FBB0-4635-B233-7054F79814AB}',
+        name: 'Default',
+        needsBitdepthConfig: false,
+        needsDitherConfig: false,
+        supportsMultipleStreams: true,
+        isHighLatency: false,
+        isLowLatency: true,
+      },
+    ];
+
+    expect(
+      findMatchingOutputEntry('{0dd9b977-765b-4804-bf2d-b28ebf0c510d}', 'Default', lhp12Entries)
+        ?.supportsMultipleStreams,
+    ).toBe(false);
+    expect(
+      findMatchingOutputEntry('{d41d2423-fbb0-4635-b233-7054f79814ab}', 'Default', lhp12Entries)
+        ?.supportsMultipleStreams,
+    ).toBe(true);
+    // Ambiguous name without guid returns null
+    expect(findMatchingOutputEntry('', 'Default', lhp12Entries)).toBeNull();
+    // Null Output with empty name matched by GUID
+    expect(
+      findMatchingOutputEntry('{eeeb07de-c2c8-44c2-985c-c85856d96da1}', '', lhp12Entries)?.guid,
+    ).toBe('{EEEB07DE-C2C8-44C2-985C-C85856D96DA1}');
+
+    const dsRep = buildSignalPathReport(makePlayback(), makeOutput(), {
+      ...EMPTY_SIGNAL_HOST_DATA,
+      outputModuleName: 'DS',
+      outputDeviceName: 'DS : Speakers (USB)',
+    });
+    expect(dsRep.stages.find((s) => s.id === 'output')?.label).toBe('Speakers (USB)');
+
+    const upnpRep = buildSignalPathReport(makePlayback(), makeOutput(), {
+      ...EMPTY_SIGNAL_HOST_DATA,
+      outputModuleName: 'UPnP',
+      outputDeviceName: 'UPnP : Living Room Renderer',
+    });
+    expect(upnpRep.stages.find((s) => s.id === 'output')?.label).toBe('Living Room Renderer');
+  });
+
+  it('[EM-043] reuses isHiResQuality in buildSignalPathReport for 16-bit/96kHz FLAC and lossy DSD', () => {
+    const flac16_96 = makePlayback({
+      tech: {
+        codec: 'FLAC',
+        bitDepth: 16,
+        sampleRate: 96000,
+        bitrate: 1800,
+        channels: 2,
+        encoding: 'lossless',
+        profile: '',
+      },
+    });
+    const rep16_96 = buildSignalPathReport(flac16_96, makeOutput());
+    expect(rep16_96.stages.find((s) => s.id === 'source')?.badge).toBe('Lossless');
+
+    const dsdLossy = makePlayback({
+      track: makeTrack({ codec: 'DSD', sampleRate: 2_822_400 }),
+      tech: {
+        codec: 'DSD',
+        bitDepth: 1,
+        sampleRate: 2_822_400,
+        bitrate: 5644,
+        channels: 2,
+        encoding: 'lossy',
+        profile: '',
+      },
+    });
+    const repDsdLossy = buildSignalPathReport(dsdLossy, makeOutput());
+    expect(repDsdLossy.verdict).toBe('lossy');
+  });
+
+  it('[EM-045][TM-024] discards DR when infoAvailable is false and displays albumPeak in album mode', async () => {
+    fbMock.titleformat.eval.mockResolvedValueOnce({
+      success: true,
+      result: '12',
+      infoAvailable: false,
+    });
+    const snap = await fetchAudioConsoleSnapshot(makeTrack(), makeOutput(), false);
+    expect(snap.hostData.dynamicRange).toBe('');
+    expect(snap.failedDomains).toContain('dynamic-range');
+
+    const albumPeakRep = buildSignalPathReport(makePlayback({ order: 'default' }), makeOutput(), {
+      ...EMPTY_SIGNAL_HOST_DATA,
+      rgSourceMode: 'album',
+      rgProcMode: 'gain_and_peak',
+      rgTrackInfo: {
+        path: 'C:\\Music\\Test\\01 Track.flac',
+        success: true,
+        hasReplayGain: true,
+        trackGainRaw: -6.0,
+        albumGainRaw: -3.5,
+        trackPeakRaw: 0.91,
+        albumPeakRaw: 0.995,
+        trackPeak: '0.910000',
+        albumGain: '-3.50 dB',
+      },
+    });
+    expect(albumPeakRep.stages.find((s) => s.id === 'replaygain')?.subtitle).toContain('Peak 0.995');
+  });
+
+  it('[EM-047] detects SRC, Sample Rate Converter, dBpoweramp, and Secret Rabbit Code resamplers without false positives', () => {
+    for (const name of [
+      'dBpoweramp SRC',
+      'Custom SRC',
+      'Sample Rate Converter',
+      'Secret Rabbit Code',
+    ]) {
+      const rep = buildSignalPathReport(makePlayback(), makeOutput(), {
+        ...EMPTY_SIGNAL_HOST_DATA,
+        dsps: [{ index: 0, guid: '{r}', name }],
+      });
+      expect(rep.stages.find((s) => s.icon === 'dsp')?.badge).toBe('In Chain');
+    }
+
+    for (const name of ['Equalizer', 'Crossfeed', 'Advanced Limiter']) {
+      const rep = buildSignalPathReport(makePlayback(), makeOutput(), {
+        ...EMPTY_SIGNAL_HOST_DATA,
+        dsps: [{ index: 0, guid: '{x}', name }],
+      });
+      expect(rep.stages.find((s) => s.icon === 'dsp')?.badge).toBe('Active');
+    }
+  });
+
+  it('[EM-095] deeply freezes EMPTY_SIGNAL_HOST_DATA and its nested arrays', () => {
+    expect(Object.isFrozen(EMPTY_SIGNAL_HOST_DATA)).toBe(true);
+    expect(Object.isFrozen(EMPTY_SIGNAL_HOST_DATA.dsps)).toBe(true);
+    expect(Object.isFrozen(EMPTY_SIGNAL_HOST_DATA.failedDomains)).toBe(true);
   });
 });

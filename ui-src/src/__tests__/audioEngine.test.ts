@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDeferred } from '@/__tests__/helpers/asyncTestUtils';
 import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
 import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
@@ -20,6 +20,7 @@ import {
   clearReplayGain,
   fetchAudioEngineSnapshot,
   fetchHostRuntimeCapabilities,
+  hasAudioStreamSupport,
   moveDspInChain,
   removeDspFromChain,
   restoreDspChain,
@@ -37,6 +38,10 @@ describe('audioEngine service', () => {
   beforeEach(() => {
     resetMockFbSdk(fbMock);
     clearHostRuntimeCapabilitiesCache();
+    clearDiagLog();
+  });
+
+  afterEach(() => {
     clearDiagLog();
   });
 
@@ -200,7 +205,8 @@ describe('audioEngine service', () => {
     const partial = await fetchAudioEngineSnapshot(true);
     expect(partial.failedDomains).toEqual(expect.arrayContaining(['dsp-presets', 'dsp-available']));
 
-    // Setter rejection fallbacks
+    // Setter rejection fallbacks (TM-024: assert exact diagLog entries by level, scope, message, detail)
+    clearDiagLog();
     fbMock.replaygain.setMode.mockRejectedValue(new Error('RG boom'));
     fbMock.replaygain.setPreamp.mockRejectedValue(new Error('Preamp boom'));
     fbMock.dsp.applyPreset.mockRejectedValue(new Error('Preset boom'));
@@ -222,6 +228,104 @@ describe('audioEngine service', () => {
     expect(await setOutputBufferMs(250)).toBe(false);
     expect(await scanReplayGain(['a.flac'])).toBe(false);
     expect(await clearReplayGain(['a.flac'])).toBe(false);
+
+    const setterEntries = getDiagEntries();
+    expect(setterEntries).toHaveLength(11);
+    expect(setterEntries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: 'warn',
+          scope: 'audio-console',
+          message: 'Failed to update ReplayGain source mode',
+          detail: 'RG boom',
+        }),
+        expect.objectContaining({
+          level: 'warn',
+          scope: 'audio-console',
+          message: 'Failed to update ReplayGain processing mode',
+          detail: 'RG boom',
+        }),
+        expect.objectContaining({
+          level: 'warn',
+          scope: 'audio-console',
+          message: 'Failed to update ReplayGain preamp',
+          detail: 'Preamp boom',
+        }),
+        expect.objectContaining({
+          level: 'warn',
+          scope: 'audio-console',
+          message: 'Failed to apply DSP preset',
+          detail: 'Preset boom',
+        }),
+        expect.objectContaining({
+          level: 'warn',
+          scope: 'audio-console',
+          message: 'Failed to clear DSP chain',
+          detail: 'Chain boom',
+        }),
+        expect.objectContaining({
+          level: 'warn',
+          scope: 'audio-console',
+          message: 'Failed to restore DSP chain',
+          detail: 'Chain boom',
+        }),
+        expect.objectContaining({
+          level: 'warn',
+          scope: 'audio-console',
+          message: 'Failed to remove DSP from chain',
+          detail: 'Remove boom',
+        }),
+        expect.objectContaining({
+          level: 'warn',
+          scope: 'audio-console',
+          message: 'Failed to move DSP in chain',
+          detail: 'Move boom',
+        }),
+        expect.objectContaining({
+          level: 'warn',
+          scope: 'audio-console',
+          message: 'Failed to set output buffer length',
+          detail: 'Buffer boom',
+        }),
+        expect.objectContaining({
+          level: 'warn',
+          scope: 'audio-console',
+          message: 'Failed to start ReplayGain scan',
+          detail: 'Scan boom',
+        }),
+        expect.objectContaining({
+          level: 'warn',
+          scope: 'audio-console',
+          message: 'Failed to clear ReplayGain tags',
+          detail: 'Clear boom',
+        }),
+      ]),
+    );
+  });
+
+  // --- Ola 4A: TM-051 ---
+  it('[TM-051] detects audio stream support accurately across host availability and SDK shape', () => {
+    fbMock.isAvailable.mockReturnValue(false);
+    expect(hasAudioStreamSupport()).toBe(false);
+
+    fbMock.isAvailable.mockReturnValue(true);
+    expect(hasAudioStreamSupport()).toBe(true);
+
+    const originalSubscribe = fbMock.audio.subscribeStream;
+    try {
+      Object.defineProperty(fbMock.audio, 'subscribeStream', {
+        value: undefined,
+        configurable: true,
+        writable: true,
+      });
+      expect(hasAudioStreamSupport()).toBe(false);
+    } finally {
+      Object.defineProperty(fbMock.audio, 'subscribeStream', {
+        value: originalSubscribe,
+        configurable: true,
+        writable: true,
+      });
+    }
   });
 
   it('fetches complete host runtime capabilities in parallel and caches healthy snapshots', async () => {
