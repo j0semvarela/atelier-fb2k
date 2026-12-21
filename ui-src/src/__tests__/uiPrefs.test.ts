@@ -1,32 +1,30 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MockFbSdk } from '@/__tests__/helpers/mockFbSdk';
 
-const { fbPrefsMock } = vi.hoisted(() => ({
-  fbPrefsMock: {
-    isAvailable: vi.fn(() => true),
-    ui: {
-      setMica: vi.fn(async () => ({ success: true })),
-    },
-    config: {
-      get: vi.fn(),
-      set: vi.fn(),
-    },
-  },
-}));
+vi.mock('foo-webview-sdk', async () => {
+  const { mockFbSdk } = await import('@/__tests__/helpers/mockFbSdk');
+  return { default: mockFbSdk };
+});
 
-vi.mock('foo-webview-sdk', () => ({ default: fbPrefsMock }));
-
-import { clearDiagLog } from '@/services/diagLog';
+async function prepareFreshEnv(): Promise<{
+  fbMock: MockFbSdk;
+  diagMod: typeof import('@/services/diagLog');
+}> {
+  vi.resetModules();
+  const { mockFbSdk: fbMock, resetMockFbSdk } = await import('@/__tests__/helpers/mockFbSdk');
+  const diagMod = await import('@/services/diagLog');
+  resetMockFbSdk(fbMock);
+  fbMock.isAvailable.mockReturnValue(true);
+  diagMod.clearDiagLog();
+  vi.doMock('foo-webview-sdk', () => ({ default: fbMock }));
+  return { fbMock, diagMod };
+}
 
 describe('uiPrefs — boot hydration epoch guard & persistence error handling', () => {
   beforeEach(() => {
     window.localStorage.clear();
     document.documentElement.className = '';
-    clearDiagLog();
-    fbPrefsMock.isAvailable.mockReset().mockReturnValue(true);
-    fbPrefsMock.ui.setMica.mockReset().mockResolvedValue({ success: true });
-    fbPrefsMock.config.get.mockReset();
-    fbPrefsMock.config.set.mockReset();
   });
 
   afterEach(() => {
@@ -35,19 +33,24 @@ describe('uiPrefs — boot hydration epoch guard & persistence error handling', 
   });
 
   it('preserves a local user mutation when deferred fb.config.get hydration resolves later', async () => {
-    vi.resetModules();
+    const { fbMock } = await prepareFreshEnv();
     let resolveHostGet!: (val: {
-      success: boolean;
+      success: true;
       found: boolean;
-      value: Record<string, unknown>;
+      value: {
+        themeMode: string;
+        startupView: string;
+        showRatings: boolean;
+        taskbarProgress: boolean;
+      };
     }) => void;
-    fbPrefsMock.config.get.mockImplementationOnce(
+    fbMock.config.get.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           resolveHostGet = resolve;
         }),
     );
-    fbPrefsMock.config.set.mockResolvedValue({ success: true });
+    fbMock.config.set.mockResolvedValue({ success: true });
 
     const prefsMod = await import('@/services/uiPrefs');
 
@@ -75,21 +78,185 @@ describe('uiPrefs — boot hydration epoch guard & persistence error handling', 
   });
 
   it('catches fb.config.set rejection and logs it to diagLog("settings") without unhandled rejection', async () => {
-    vi.resetModules();
-    fbPrefsMock.config.get.mockResolvedValueOnce({ success: true, found: false });
-    fbPrefsMock.config.set.mockRejectedValueOnce(new Error('host config write denied'));
+    const { fbMock, diagMod } = await prepareFreshEnv();
+    fbMock.config.get.mockResolvedValueOnce({ success: true, found: false });
+    fbMock.config.set.mockRejectedValueOnce(new Error('host config write denied'));
 
-    const diagMod = await import('@/services/diagLog');
-    diagMod.clearDiagLog();
     const prefsMod = await import('@/services/uiPrefs');
     prefsMod.setShowRatings(true);
 
-    await Promise.resolve();
-    await Promise.resolve();
+    expect(fbMock.config.set).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => {
+      const entries = diagMod.getDiagEntries();
+      expect(entries).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            scope: 'settings',
+            detail: 'host config write denied',
+          }),
+        ]),
+      );
+    });
+  });
 
-    const entries = diagMod.getDiagEntries();
-    expect(
-      entries.some((e) => e.scope === 'settings' && e.detail === 'host config write denied'),
-    ).toBe(true);
+  it('[EM-079/TM-027] logs ApiFailure envelopes from fb.config.set and fb.ui.setMica to diagLog("settings")', async () => {
+    const { fbMock, diagMod } = await prepareFreshEnv();
+    fbMock.config.get.mockResolvedValueOnce({ success: true, found: false });
+    fbMock.ui.setMica.mockResolvedValue({
+      success: false,
+      code: 'PERMISSION_DENIED',
+      error: 'mica denied',
+    });
+    fbMock.config.set.mockResolvedValueOnce({
+      success: false,
+      code: 'PERMISSION_DENIED',
+      error: 'denied',
+    });
+
+    const prefsMod = await import('@/services/uiPrefs');
+    prefsMod.setThemeMode('mica');
+
+    expect(fbMock.config.set).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => {
+      const entries = diagMod.getDiagEntries();
+      expect(entries).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            scope: 'settings',
+            level: 'warn',
+            message: 'Failed to persist UI preferences to host config',
+            detail: 'denied',
+          }),
+          expect.objectContaining({
+            scope: 'settings',
+            level: 'warn',
+            message: 'Failed to apply Mica backdrop setting',
+            detail: 'mica denied',
+          }),
+        ]),
+      );
+    });
+  });
+
+  it('[EM-079] rejects string booleans and arrays in sanitizePrefs and isolates throwing listeners', async () => {
+    window.localStorage.setItem(
+      'atelier.uiPrefs.v1',
+      JSON.stringify({
+        themeMode: 'oled-black',
+        startupView: 'playlists',
+        showRatings: 'false',
+        taskbarProgress: 'false',
+      }),
+    );
+    await prepareFreshEnv();
+    const prefsMod = await import('@/services/uiPrefs');
+    const { renderHook, act } = await import('@testing-library/react');
+    const { result } = renderHook(() => prefsMod.useUiPrefs());
+    expect(result.current.showRatings).toBe(false);
+    expect(result.current.taskbarProgress).toBe(true);
+
+    // Array payload falls back to defaults
+    window.localStorage.setItem('atelier.uiPrefs.v1', JSON.stringify(['bad']));
+    await prepareFreshEnv();
+    const prefsArrayMod = await import('@/services/uiPrefs');
+    expect(prefsArrayMod.getInitialStartupView()).toBe('library');
+
+    // Throwing listener registered via subscribe must not block subsequent subscribers
+    await prepareFreshEnv();
+    const capturedSubscribes: Array<(listener: () => void) => () => void> = [];
+    vi.doMock('react', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('react')>();
+      return {
+        ...actual,
+        useSyncExternalStore: (
+          subscribe: (listener: () => void) => () => void,
+          getSnapshot: () => unknown,
+          getServerSnapshot?: () => unknown,
+        ) => {
+          capturedSubscribes.push(subscribe);
+          return actual.useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+        },
+      };
+    });
+    const prefsIsolatedMod = await import('@/services/uiPrefs');
+    const hook = renderHook(() => prefsIsolatedMod.useUiPrefs());
+    expect(capturedSubscribes.length).toBeGreaterThanOrEqual(1);
+    const subscribe = capturedSubscribes[0];
+    const goodListener = vi.fn();
+    const unsubBad = subscribe(() => {
+      throw new Error('subscriber boom');
+    });
+    const unsubGood = subscribe(goodListener);
+    try {
+      expect(() => {
+        act(() => {
+          prefsIsolatedMod.setShowRatings(!hook.result.current.showRatings);
+        });
+      }).not.toThrow();
+      expect(goodListener).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubBad();
+      unsubGood();
+      vi.doUnmock('react');
+    }
+  });
+
+  it('[EM-028] syncs uiPrefs and scrubberPrefs on window storage events without echoing writes, and avoids duplicate listeners across resets', async () => {
+    const { fbMock } = await prepareFreshEnv();
+    fbMock.config.get.mockResolvedValue({ success: true, found: false });
+    const addSpy = vi.spyOn(window, 'addEventListener');
+    const removeSpy = vi.spyOn(window, 'removeEventListener');
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+
+    await import('@/services/uiPrefs');
+    await import('@/services/scrubberPrefs');
+    const initialUiAdds = addSpy.mock.calls.filter(([t]) => t === 'storage').length;
+    expect(initialUiAdds).toBe(2);
+
+    // Re-importing after resetModules must clean up previous listeners
+    const { fbMock: fbMock2 } = await prepareFreshEnv();
+    fbMock2.config.get.mockResolvedValue({ success: true, found: false });
+    const prefsMod2 = await import('@/services/uiPrefs');
+    const scrubMod2 = await import('@/services/scrubberPrefs');
+    const removals = removeSpy.mock.calls.filter(([t]) => t === 'storage').length;
+    expect(removals).toBeGreaterThanOrEqual(2);
+
+    fbMock2.config.set.mockClear();
+    setItemSpy.mockClear();
+
+    const { renderHook, act } = await import('@testing-library/react');
+    const uiHook = renderHook(() => prefsMod2.useUiPrefs());
+    const scrubHook = renderHook(() => scrubMod2.useScrubberMode());
+
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: 'atelier.uiPrefs.v1',
+          newValue: JSON.stringify({
+            themeMode: 'oled-black',
+            startupView: 'now-playing',
+            showRatings: true,
+            taskbarProgress: false,
+          }),
+        }),
+      );
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: 'atelier.scrubberMode',
+          newValue: 'minimal',
+        }),
+      );
+    });
+
+    expect(uiHook.result.current.themeMode).toBe('oled-black');
+    expect(uiHook.result.current.startupView).toBe('now-playing');
+    expect(uiHook.result.current.showRatings).toBe(true);
+    expect(uiHook.result.current.taskbarProgress).toBe(false);
+    expect(document.documentElement.classList.contains('theme-oled')).toBe(true);
+    expect(scrubHook.result.current).toBe('minimal');
+
+    // Remote hydration must NOT echo back to localStorage or fb.config
+    expect(setItemSpy).not.toHaveBeenCalled();
+    expect(fbMock2.config.set).not.toHaveBeenCalled();
   });
 });

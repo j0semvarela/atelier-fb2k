@@ -21,23 +21,15 @@ vi.mock('foo-webview-sdk', async () => {
   return { default: mockFbSdk };
 });
 
-vi.mock('@/components/now-playing/NowPlayingBackdrop', () => ({
-  useAmbientBackdrop: () => ({ current: null, previous: null, epoch: 0 }),
-  computeBackdropStageStyle: () => ({}),
-  NowPlayingBackdrop: () => <div data-testid="mock-backdrop" />,
-}));
-
-vi.mock('@/components/PlaybackScrubber', () => ({
-  PlaybackScrubber: ({ centerSlot }: { centerSlot?: React.ReactNode }) => (
-    <div data-testid="mock-scrubber">{centerSlot}</div>
-  ),
+const { showRatingsOverride } = vi.hoisted(() => ({
+  showRatingsOverride: vi.fn<() => boolean>(() => true),
 }));
 
 vi.mock('@/services/uiPrefs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/uiPrefs')>();
   return {
     ...actual,
-    useShowRatings: () => true,
+    useShowRatings: () => showRatingsOverride(),
   };
 });
 
@@ -1303,5 +1295,37 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       />,
     );
     expect(container.textContent).toContain('48 kHz');
+  });
+
+  it('[TM-043] renders real PlaybackScrubber in PlayerBar and real NowPlayingBackdrop in NowPlayingView', () => {
+    const player = makePlayer();
+    const bar = render(
+      <PlayerBar
+        player={player}
+        cacheVersion={0}
+        audioConsoleOpen={false}
+        onToggleAudioConsole={vi.fn()}
+        outputPopoverRequest={null}
+        onConsumeOutputPopoverRequest={vi.fn()}
+        onOpenNowPlaying={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onToast={vi.fn()}
+      />,
+    );
+    expect(bar.container.querySelector('[data-testid="mock-scrubber"]')).toBeNull();
+    expect(bar.container.querySelector('[role="slider"]')).not.toBeNull();
+
+    const np = render(
+      <NowPlayingView
+        player={player}
+        cacheVersion={0}
+        audioConsoleOpen={false}
+        onToggleAudioConsole={vi.fn()}
+        outputPopoverRequest={null}
+        onConsumeOutputPopoverRequest={vi.fn()}
+      />,
+    );
+    expect(np.container.querySelector('[data-testid="mock-backdrop"]')).toBeNull();
+    expect(np.container.querySelector('.np-ambient-mesh')).not.toBeNull();
   });
 });

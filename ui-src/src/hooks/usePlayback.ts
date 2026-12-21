@@ -142,6 +142,7 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
   const dynamicInfoSeqRef = useRef(0);
   const orderSeqRef = useRef(0);
   const outputRefreshInFlightRef = useRef(false);
+  const outputRefreshPendingRef = useRef(false);
   const outputSwitchInFlightRef = useRef(false);
   const volumeSendTimerRef = useRef<number | null>(null);
   const pendingVolumeRef = useRef<number | null>(null);
@@ -267,7 +268,10 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
             ? Promise.resolve({ url: instantHiRes, isHiRes: true })
             : artworkCache
                 .getCurrentHighResInfo(track.path, NOW_PLAYING_COVER_SIZE)
-                .catch(() => ({ url: null, isHiRes: false })),
+                .catch((err) => {
+                  logDiag('artwork', 'Failed to load high-resolution track artwork', err);
+                  return { url: null, isHiRes: false };
+                }),
           fetchTrackTechInfo(track),
         ]);
 
@@ -306,34 +310,42 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
   );
 
   const refreshOutputDevices = useCallback(async () => {
-    if (!fb.isAvailable() || outputRefreshInFlightRef.current) return;
+    if (!fb.isAvailable()) return;
+    if (outputRefreshInFlightRef.current) {
+      outputRefreshPendingRef.current = true;
+      return;
+    }
     outputRefreshInFlightRef.current = true;
     try {
-      const [devRes, cfgRes] = await Promise.all([
-        fb.config.getOutputDevices(),
-        fb.config.getOutputConfig(),
-      ]);
-      if (!mountedRef.current) return;
-      const devices = devRes.success ? devRes.devices : [];
-      const currentDev = devices.find((d) => d.isCurrent);
-      setOutputState({
-        devices,
-        currentOutputName:
-          (cfgRes.success && (cfgRes.deviceName || cfgRes.outputName)) ||
-          currentDev?.name ||
-          'Audio Output',
-        currentOutputModule: cfgRes.success ? cfgRes.outputName || '' : '',
-        currentDeviceName: currentDev?.name || (cfgRes.success ? cfgRes.deviceName || '' : ''),
-        bitDepth: cfgRes.success ? cfgRes.bitDepth : 0,
-        bufferLength:
-          cfgRes.success && Number.isFinite(cfgRes.bufferLength) ? cfgRes.bufferLength : 0,
-        useDither: cfgRes.success ? Boolean(cfgRes.useDither) : false,
-        useFades: cfgRes.success ? Boolean(cfgRes.useFades) : false,
-      });
+      do {
+        outputRefreshPendingRef.current = false;
+        const [devRes, cfgRes] = await Promise.all([
+          fb.config.getOutputDevices(),
+          fb.config.getOutputConfig(),
+        ]);
+        if (!mountedRef.current) return;
+        const devices = devRes.success ? devRes.devices : [];
+        const currentDev = devices.find((d) => d.isCurrent);
+        setOutputState({
+          devices,
+          currentOutputName:
+            (cfgRes.success && (cfgRes.deviceName || cfgRes.outputName)) ||
+            currentDev?.name ||
+            'Audio Output',
+          currentOutputModule: cfgRes.success ? cfgRes.outputName || '' : '',
+          currentDeviceName: currentDev?.name || (cfgRes.success ? cfgRes.deviceName || '' : ''),
+          bitDepth: cfgRes.success ? cfgRes.bitDepth : 0,
+          bufferLength:
+            cfgRes.success && Number.isFinite(cfgRes.bufferLength) ? cfgRes.bufferLength : 0,
+          useDither: cfgRes.success ? Boolean(cfgRes.useDither) : false,
+          useFades: cfgRes.success ? Boolean(cfgRes.useFades) : false,
+        });
+      } while (outputRefreshPendingRef.current && mountedRef.current && fb.isAvailable());
     } catch (err) {
       logDiag('playback', 'Failed to refresh audio output devices', err);
     } finally {
       outputRefreshInFlightRef.current = false;
+      outputRefreshPendingRef.current = false;
     }
   }, []);
 
@@ -356,9 +368,6 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
       const position = posRes.success ? posRes.position : 0;
       const duration =
         posRes.success && posRes.duration > 0 ? posRes.duration : track?.duration || 0;
-      const volume = volRes.success ? volRes.volume : 100;
-      const volumeDb = volRes.success ? volRes.volumeDb : 0;
-      const isMuted = volRes.success ? volRes.isMuted : false;
       const order: PlaybackOrder = orderRes.success ? orderRes.orderName : 'default';
       const stopAfterCurrent = sacRes.success ? Boolean(sacRes.enabled) : false;
 
@@ -367,7 +376,13 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
         duration,
         playing: state === 'playing',
       });
-      syncVolumeState({ volume, volumeDb, isMuted });
+      if (volRes.success) {
+        syncVolumeState({
+          volume: volRes.volume,
+          volumeDb: volRes.volumeDb,
+          isMuted: volRes.isMuted,
+        });
+      }
 
       setPlayback((prev) => ({
         ...prev,
@@ -433,7 +448,8 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
         setPlayback((prev) => (prev.state === st ? prev : { ...prev, state: st }));
       }),
 
-      fb.on('playback:stopped', () => {
+      fb.on('playback:stopped', (data) => {
+        if (data?.reason === 'starting_another') return;
         playbackClock.sync({ position: 0, playing: false });
         setPlayback((prev) => (prev.state === 'stopped' ? prev : { ...prev, state: 'stopped' }));
       }),
@@ -452,7 +468,11 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
           const position = posRes.success ? posRes.position : 0;
           const duration =
             posRes.success && posRes.duration > 0 ? posRes.duration : track?.duration || 0;
-          const state = stateRes.success ? stateRes.state : 'playing';
+          const state = stateRes.success
+            ? stateRes.state
+            : track === null
+              ? 'stopped'
+              : 'playing';
 
           playbackClock.sync({ position, duration, playing: state === 'playing' });
           setPlayback((prev) => ({ ...prev, state, track, duration }));
@@ -490,13 +510,22 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
           performance.now() < volumeHoldUntilRef.current;
 
         if (isDraggingOrSettling && typeof vol === 'number' && lastSentVolumeRef.current !== null) {
-          if (Math.round(vol) !== lastSentVolumeRef.current) {
-            return;
+          const isEchoMatch = Math.abs(Math.round(vol) - lastSentVolumeRef.current) <= 1;
+          if (isEchoMatch) {
+            if (volumeSendTimerRef.current === null && volumeInFlightSeqRef.current === null) {
+              volumeHoldUntilRef.current = 0;
+              lastSentVolumeRef.current = null;
+            }
+            syncVolumeState({
+              volume: vol,
+              ...(db !== undefined ? { volumeDb: db } : {}),
+              ...(muted !== undefined ? { isMuted: muted } : {}),
+            });
+          } else if (muted !== undefined) {
+            // Never discard external mute/unmute updates during optimistic volume drag/settle
+            syncVolumeState({ isMuted: muted });
           }
-          if (volumeSendTimerRef.current === null && volumeInFlightSeqRef.current === null) {
-            volumeHoldUntilRef.current = 0;
-            lastSentVolumeRef.current = null;
-          }
+          return;
         }
 
         syncVolumeState({
@@ -567,13 +596,10 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
     ];
 
     return () => {
-      if (volumeSendTimerRef.current !== null) {
-        window.clearTimeout(volumeSendTimerRef.current);
-        volumeSendTimerRef.current = null;
-      }
+      clearVolumeDragState(true);
       for (const u of unsubs) u();
     };
-  }, [refreshOutputDevices, refreshTrackExtras]);
+  }, [clearVolumeDragState, refreshOutputDevices, refreshTrackExtras]);
 
   const togglePlayPause = useCallback(async () => {
     if (!fb.isAvailable()) return;
@@ -624,6 +650,7 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
   // Coalesce rapid volume slider drags so we never flood C++ IPC on every pointermove pixel
   const setVolume = useCallback(
     async (percent: number) => {
+      if (!Number.isFinite(percent)) return;
       const clamped = clamp(Math.round(percent), 0, 100);
       syncVolumeState({
         volume: clamped,

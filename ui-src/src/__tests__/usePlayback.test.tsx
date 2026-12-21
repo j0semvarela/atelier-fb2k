@@ -32,7 +32,13 @@ import { artworkCache } from '@/services/artworkCache';
 import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
 import { TRACK_TECH_FIELD_SEP } from '@/services/fbActions';
 import { playbackClock } from '@/services/playbackClock';
-import { getVolumeSnapshot, resetVolumeState } from '@/services/volumeStore';
+import {
+  getVolumeSnapshot,
+  isUnityVolume,
+  resetVolumeState,
+  syncVolumeState,
+  volumeStore,
+} from '@/services/volumeStore';
 import { usePlayback } from '@/hooks/usePlayback';
 
 function makeTrack(overrides: Partial<Track> = {}): Track {
@@ -805,5 +811,315 @@ describe('usePlayback', () => {
 
     expect(result.current.outputState.bufferLength).toBe(0);
     expect(result.current.outputState.bitDepth).toBe(0);
+  });
+
+  it('[EM-026] ignores non-finite setVolume(NaN), preserves muted updates during drag, and accepts ±1% echo', async () => {
+    vi.useFakeTimers();
+    fbMock.isAvailable.mockReturnValue(true);
+
+    const { result } = renderHook(() => usePlayback(0));
+    await flushAct();
+
+    // Start from known 62% unmuted
+    act(() => {
+      fbMock.emit('playback:volumeChanged', { volume: 62, volumeDb: -10.3, muted: false });
+    });
+    expect(getVolumeSnapshot()).toEqual({ volume: 62, volumeDb: -10.3, isMuted: false });
+
+    // Non-finite values must be a safe no-op (never mute/clamp to 0%)
+    fbMock.player.setVolume.mockClear();
+    await act(async () => {
+      await result.current.setVolume(Number.NaN);
+      await result.current.setVolume(Number.POSITIVE_INFINITY);
+      await advanceTimersAndFlush(60);
+    });
+    expect(getVolumeSnapshot()).toEqual({ volume: 62, volumeDb: -10.3, isMuted: false });
+    expect(fbMock.player.setVolume).not.toHaveBeenCalled();
+
+    // Drag to 72; external muted: true arrives with stale volume 55 -> muted MUST NOT be dropped
+    act(() => {
+      void result.current.setVolume(72);
+      fbMock.emit('playback:volumeChanged', { volume: 55, volumeDb: -13.0, muted: true });
+    });
+    expect(getVolumeSnapshot().volume).toBe(72);
+    expect(getVolumeSnapshot().isMuted).toBe(true);
+
+    // Flush 45ms timer -> settling hold accepts ±1% host rounding echo (73 for 72) and clears hold
+    await act(async () => {
+      await advanceTimersAndFlush(50);
+    });
+    act(() => {
+      fbMock.emit('playback:volumeChanged', { volume: 73, volumeDb: -6.4, muted: false });
+    });
+    expect(getVolumeSnapshot().volume).toBe(73);
+    expect(getVolumeSnapshot().volumeDb).toBe(-6.4);
+    expect(getVolumeSnapshot().isMuted).toBe(false);
+  });
+
+  it('[EM-027] caches paused playbackClock snapshots, clamps duration shrink and monotonic clock, and isolates throwing listeners', () => {
+    const nowSpy = vi.spyOn(performance, 'now');
+    nowSpy.mockReturnValue(1000);
+    playbackClock.sync({ position: 120, duration: 200, playing: false });
+
+    // Referential stability when paused
+    const snapA = playbackClock.getSnapshot();
+    const snapB = playbackClock.getSnapshot();
+    expect(snapA).toBe(snapB);
+
+    // Shrinking duration while paused clamps anchorPos <= duration
+    playbackClock.sync({ duration: 60 });
+    expect(playbackClock.getSnapshot()).toEqual({ position: 60, duration: 60 });
+
+    // Backwards performance.now() must never yield negative elapsed/position
+    nowSpy.mockReturnValue(1000);
+    playbackClock.sync({ position: 10, duration: 100, playing: true });
+    nowSpy.mockReturnValue(400);
+    expect(playbackClock.getSnapshot().position).toBe(10);
+
+    // Throwing listener must not prevent subsequent subscribers from updating
+    const goodListener = vi.fn();
+    const unsubBad = playbackClock.subscribe(() => {
+      throw new Error('clock listener boom');
+    });
+    const unsubGood = playbackClock.subscribe(goodListener);
+    try {
+      expect(() => playbackClock.sync({ position: 15, playing: false })).not.toThrow();
+      expect(goodListener).toHaveBeenCalledWith({ position: 15, duration: 100 });
+    } finally {
+      unsubBad();
+      unsubGood();
+    }
+  });
+
+  it('[EM-083] clamps volumeStore ranges, enforces coherent isUnityVolume, and isolates throwing subscribers', () => {
+    syncVolumeState({ volume: 150, volumeDb: 12, isMuted: false });
+    expect(getVolumeSnapshot()).toEqual({ volume: 100, volumeDb: 0, isMuted: false });
+
+    syncVolumeState({ volume: -20, volumeDb: -150, isMuted: false });
+    expect(getVolumeSnapshot()).toEqual({ volume: 0, volumeDb: -100, isMuted: false });
+
+    expect(isUnityVolume({ volume: 100, volumeDb: -12, isMuted: false })).toBe(false);
+    expect(isUnityVolume({ volume: 100, volumeDb: 0, isMuted: false })).toBe(true);
+
+    const goodListener = vi.fn();
+    const unsubBad = volumeStore.subscribe(() => {
+      throw new Error('volume listener boom');
+    });
+    const unsubGood = volumeStore.subscribe(goodListener);
+    try {
+      expect(() => syncVolumeState({ volume: 55, volumeDb: -12.5 })).not.toThrow();
+      expect(goodListener).toHaveBeenCalledTimes(1);
+    } finally {
+      unsubBad();
+      unsubGood();
+    }
+  });
+
+  it('[EM-084.1] queues a pending output refresh when refreshOutputDevices is called concurrently', async () => {
+    fbMock.isAvailable.mockReturnValue(true);
+    const firstOutput = createDeferred<{ success: true; devices: [] }>();
+    fbMock.config.getOutputDevices
+      .mockReturnValueOnce(firstOutput.promise)
+      .mockResolvedValueOnce({
+        success: true,
+        devices: [
+          {
+            id: 'dac-2',
+            outputId: 'wasapi',
+            deviceId: 'dac-2',
+            name: 'Refreshed DAC',
+            isCurrent: true,
+          },
+        ],
+      });
+
+    const { result } = renderHook(() => usePlayback(0));
+    await waitFor(() => {
+      expect(fbMock.config.getOutputDevices).toHaveBeenCalledTimes(1);
+    });
+
+    act(() => {
+      void result.current.refreshOutputDevices();
+    });
+    firstOutput.resolve({ success: true, devices: [] });
+    await flushAct();
+    await waitFor(() => {
+      expect(fbMock.config.getOutputDevices).toHaveBeenCalledTimes(2);
+    });
+    expect(result.current.outputState.currentDeviceName).toBe('Refreshed DAC');
+  });
+
+  it('[EM-084.2] ignores playback:stopped when reason is starting_another', async () => {
+    fbMock.isAvailable.mockReturnValue(true);
+    const { result } = renderHook(() => usePlayback(0));
+    await waitFor(() => {
+      expect(fbMock.player.getState).toHaveBeenCalledTimes(1);
+    });
+
+    act(() => {
+      fbMock.emit('playback:stateChanged', { state: 'playing', position: 88, duration: 180 });
+      fbMock.emit('playback:stopped', { reason: 'starting_another' });
+    });
+
+    expect(result.current.playback.state).toBe('playing');
+    expect(playbackClock.getSnapshot().position).toBeGreaterThanOrEqual(88);
+  });
+
+  it('[EM-084.3] falls back to stopped when getCurrentTrack and getState fail on playback:trackChanged', async () => {
+    fbMock.isAvailable.mockReturnValue(true);
+    const { result } = renderHook(() => usePlayback(0));
+    await waitFor(() => {
+      expect(fbMock.player.getState).toHaveBeenCalledTimes(1);
+    });
+
+    fbMock.player.getCurrentTrack.mockResolvedValueOnce({
+      success: false,
+      code: 'INTERNAL_ERROR',
+      error: 'track failed',
+    });
+    fbMock.player.getState.mockResolvedValueOnce({
+      success: false,
+      code: 'INTERNAL_ERROR',
+      error: 'state failed',
+    });
+    act(() => {
+      fbMock.emit('playback:trackChanged');
+    });
+    await flushAct();
+
+    expect(result.current.playback.track).toBeNull();
+    expect(result.current.playback.state).toBe('stopped');
+  });
+
+  it('[EM-084.4] preserves existing volumeStore snapshot when hydrateAll gets !volRes.success', async () => {
+    fbMock.isAvailable.mockReturnValue(true);
+    syncVolumeState({ volume: 42, volumeDb: -18, isMuted: false });
+    fbMock.player.getVolume.mockResolvedValueOnce({
+      success: false,
+      code: 'INTERNAL_ERROR',
+      error: 'volume unreadable',
+    });
+
+    renderHook(() => usePlayback(0));
+    await waitFor(() => {
+      expect(fbMock.player.getVolume).toHaveBeenCalledTimes(1);
+    });
+    await flushAct();
+
+    expect(getVolumeSnapshot()).toEqual({ volume: 42, volumeDb: -18, isMuted: false });
+  });
+
+  it('[EM-084.5] logs artwork fetch failures to diagLog instead of silently swallowing them', async () => {
+    fbMock.isAvailable.mockReturnValue(true);
+    const artTrack = makeTrack({ path: 'C:\\Music\\ArtFail.flac', title: 'Art Fail' });
+    fbMock.player.getState.mockResolvedValueOnce({ success: true, state: 'playing' });
+    fbMock.player.getCurrentTrack.mockResolvedValueOnce({
+      success: true,
+      found: true,
+      track: artTrack,
+    });
+    vi.spyOn(artworkCache, 'getCurrentHighResInfo').mockRejectedValueOnce(
+      new Error('artwork bridge down'),
+    );
+
+    renderHook(() => usePlayback(0));
+    await waitFor(() => {
+      expect(
+        getDiagEntries().some(
+          (e) =>
+            e.scope === 'artwork' &&
+            e.level === 'warn' &&
+            e.message === 'Failed to load high-resolution track artwork' &&
+            e.detail === 'artwork bridge down',
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it('[EM-084.6] clears pending volume drag timer and hold state on unmount', async () => {
+    vi.useFakeTimers();
+    fbMock.isAvailable.mockReturnValue(true);
+    const { result, unmount } = renderHook(() => usePlayback(0));
+    await flushAct();
+
+    fbMock.player.setVolume.mockClear();
+    act(() => {
+      void result.current.setVolume(61);
+    });
+    unmount();
+    await act(async () => {
+      await advanceTimersAndFlush(100);
+    });
+    expect(fbMock.player.setVolume).not.toHaveBeenCalled();
+  });
+
+  it('[TM-032] ignores stale getTrackTech response when switching subsong 1 -> 2 on the same cue path', async () => {
+    const cueSub1 = makeTrack({
+      handle: 'C:\\Music\\Live.cue|subsong:1',
+      path: 'C:\\Music\\Live.cue',
+      absolutePath: 'C:\\Music\\Live.cue',
+      subsong: 1,
+      title: 'Live Part 1',
+      album: 'Live Set',
+    });
+    const cueSub2 = makeTrack({
+      handle: 'C:\\Music\\Live.cue|subsong:2',
+      path: 'C:\\Music\\Live.cue',
+      absolutePath: 'C:\\Music\\Live.cue',
+      subsong: 2,
+      title: 'Live Part 2',
+      album: 'Live Set',
+    });
+
+    const techSub1 = createDeferred<{ success: true; result: string }>();
+    const techSub2 = createDeferred<{ success: true; result: string }>();
+
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.player.getState.mockResolvedValue({ success: true, state: 'playing' });
+    fbMock.player.getCurrentTrack.mockResolvedValueOnce({
+      success: true,
+      found: true,
+      track: cueSub1,
+    });
+    fbMock.titleformat.eval
+      .mockReturnValueOnce(techSub1.promise)
+      .mockReturnValueOnce(techSub2.promise);
+
+    const { result } = renderHook(() => usePlayback(0));
+    await waitFor(() => {
+      expect(result.current.playback.track?.subsong).toBe(1);
+    });
+
+    // Switch to subsong 2 on the exact same cue path before subsong 1 tech resolves
+    fbMock.player.getCurrentTrack.mockResolvedValueOnce({
+      success: true,
+      found: true,
+      track: cueSub2,
+    });
+    act(() => {
+      fbMock.emit('playback:trackChanged');
+    });
+    await waitFor(() => {
+      expect(result.current.playback.track?.subsong).toBe(2);
+    });
+
+    // Resolve subsong 2 tech first
+    techSub2.resolve({
+      success: true,
+      result: ['24', 'lossless', '', '2444', '96000', 'FLAC', '2'].join(TRACK_TECH_FIELD_SEP),
+    });
+    await waitFor(() => {
+      expect(result.current.playback.tech?.bitrate).toBe(2444);
+    });
+
+    // Now resolve stale subsong 1 tech -> must NOT overwrite subsong 2 tech
+    techSub1.resolve({
+      success: true,
+      result: ['16', 'lossless', '', '1111', '44100', 'FLAC', '2'].join(TRACK_TECH_FIELD_SEP),
+    });
+    await flushAct();
+    expect(result.current.playback.track?.subsong).toBe(2);
+    expect(result.current.playback.tech?.bitrate).toBe(2444);
+    expect(result.current.playback.tech?.bitDepth).toBe(24);
   });
 });

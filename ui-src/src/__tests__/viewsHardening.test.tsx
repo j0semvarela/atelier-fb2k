@@ -9,11 +9,13 @@ import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbS
 import { createDeferred } from '@/__tests__/helpers/asyncTestUtils';
 import { makeOutput, makePlayback, makeTrack } from '@/__tests__/helpers/testFixtures';
 
-const { ambientThumbUrlOverride, artworkOverride, waveformOverride } = vi.hoisted(() => ({
-  ambientThumbUrlOverride: vi.fn<(src: string | null | undefined) => string | null>(),
-  artworkOverride: vi.fn<(path: string | undefined, cacheVersion?: number) => string | null>(),
-  waveformOverride: vi.fn<(path: string | undefined, subsong?: number) => number[] | null>(),
-}));
+const { ambientThumbUrlOverride, artworkOverride, waveformOverride, showRatingsOverride } =
+  vi.hoisted(() => ({
+    ambientThumbUrlOverride: vi.fn<(src: string | null | undefined) => string | null>(),
+    artworkOverride: vi.fn<(path: string | undefined, cacheVersion?: number) => string | null>(),
+    waveformOverride: vi.fn<(path: string | undefined, subsong?: number) => number[] | null>(),
+    showRatingsOverride: vi.fn<() => boolean>(() => true),
+  }));
 
 vi.mock('foo-webview-sdk', async () => {
   const { mockFbSdk } = await import('@/__tests__/helpers/mockFbSdk');
@@ -59,17 +61,11 @@ vi.mock('@/services/waveformCache', async (importOriginal) => {
   };
 });
 
-vi.mock('@/components/now-playing/NowPlayingBackdrop', () => ({
-  useAmbientBackdrop: () => ({ current: null, previous: null, epoch: 0 }),
-  computeBackdropStageStyle: () => ({}),
-  NowPlayingBackdrop: () => <div data-testid="mock-backdrop" />,
-}));
-
 vi.mock('@/services/uiPrefs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/uiPrefs')>();
   return {
     ...actual,
-    useShowRatings: () => true,
+    useShowRatings: () => showRatingsOverride(),
   };
 });
 
@@ -2496,5 +2492,59 @@ describe('Micro-Fix 8.2-B layout and inline favicon regressions', () => {
     const headMatch = indexHtml.match(/<head>([\s\S]*?)<\/head>/i);
     expect(headMatch).not.toBeNull();
     expect(headMatch![1]).toContain('<link rel="icon" href="data:," />');
+  });
+
+  it('[TM-043] hides rating stars in NowPlayingView and Favorites in Sidebar when useShowRatings is false, and mounts real NowPlayingBackdrop', async () => {
+    const user = userEvent.setup();
+    showRatingsOverride.mockReturnValue(false);
+    try {
+      const track = makeTrack({ rating: 4 });
+      const { container } = render(
+        <NowPlayingView
+          player={makePlayer({ track })}
+          cacheVersion={0}
+          audioConsoleOpen={false}
+          onToggleAudioConsole={vi.fn()}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={vi.fn()}
+        />,
+      );
+      expect(container.querySelector('.np-ambient-mesh')).not.toBeNull();
+      expect(container.querySelector('.np-stars')).toBeNull();
+
+      const album = makeAlbum('a-ratings', [track]);
+      const inputRef = { current: null };
+      render(
+        <Sidebar
+          isOpen
+          activeTab="library"
+          onTabChange={vi.fn()}
+          onToggleSidebar={vi.fn()}
+          mode="albums"
+          onModeChange={vi.fn()}
+          rawAlbums={[album]}
+          albums={[album]}
+          selectedAlbumId={null}
+          activeFilter={null}
+          playingAlbumKey={null}
+          playingArtistKey={null}
+          isPlayingNow={false}
+          cacheVersion={0}
+          searchQuery=""
+          onSearchChange={vi.fn()}
+          searchInputRef={inputRef}
+          searchOpenRequest={false}
+          onConsumeSearchOpenRequest={vi.fn()}
+          onSelectAll={vi.fn()}
+          onSelectAlbum={vi.fn()}
+          onSelectFilter={vi.fn()}
+        />,
+      );
+
+      await user.click(screen.getByRole('button', { name: /Albums/i }));
+      expect(screen.queryByText('Favorites')).not.toBeInTheDocument();
+    } finally {
+      showRatingsOverride.mockReturnValue(true);
+    }
   });
 });

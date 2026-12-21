@@ -28,11 +28,11 @@ class VolumeStore {
   sync(next: Partial<VolumeSnapshot>): void {
     const volume =
       typeof next.volume === 'number' && Number.isFinite(next.volume)
-        ? next.volume
+        ? clamp(next.volume, 0, 100)
         : this.snapshot.volume;
     const volumeDb =
       typeof next.volumeDb === 'number' && Number.isFinite(next.volumeDb)
-        ? next.volumeDb
+        ? clamp(next.volumeDb, -100, 0)
         : this.snapshot.volumeDb;
     const isMuted = typeof next.isMuted === 'boolean' ? next.isMuted : this.snapshot.isMuted;
 
@@ -46,7 +46,11 @@ class VolumeStore {
 
     this.snapshot = { volume, volumeDb, isMuted };
     for (const listener of Array.from(this.listeners)) {
-      listener();
+      try {
+        listener();
+      } catch {
+        // Isolate throwing volume subscribers so all other consumers keep updating
+      }
     }
   }
 
@@ -80,7 +84,13 @@ export function useVolumeState(): VolumeSnapshot {
 export function isUnityVolume(
   vol: Pick<VolumeSnapshot, 'isMuted' | 'volume' | 'volumeDb'>,
 ): boolean {
-  return !vol.isMuted && (vol.volume >= 100 || Math.abs(vol.volumeDb) < 0.05);
+  return (
+    !vol.isMuted &&
+    Number.isFinite(vol.volume) &&
+    Number.isFinite(vol.volumeDb) &&
+    vol.volume >= 99.5 &&
+    Math.abs(vol.volumeDb) < 0.05
+  );
 }
 
 export function stepVolume(

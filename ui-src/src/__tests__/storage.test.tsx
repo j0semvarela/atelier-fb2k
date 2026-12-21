@@ -2,42 +2,69 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
 import { readJson, readStorage, usePersistedState, writeJson, writeStorage } from '@/utils/storage';
 
 describe('storage utilities & usePersistedState', () => {
   beforeEach(() => {
     window.localStorage.clear();
+    clearDiagLog();
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+    clearDiagLog();
     window.localStorage.clear();
   });
 
   it('reads/writes raw strings and JSON values safely, falling back on corrupt JSON', () => {
     expect(readStorage('missing')).toBeNull();
-    writeStorage('atelier:raw', 'log');
+    expect(writeStorage('atelier:raw', 'log')).toBe(true);
     expect(readStorage('atelier:raw')).toBe('log');
 
-    writeJson('atelier:obj', { a: 1, b: true });
+    expect(writeJson('atelier:obj', { a: 1, b: true })).toBe(true);
     expect(readJson('atelier:obj', { a: 0, b: false })).toEqual({ a: 1, b: true });
 
-    writeStorage('atelier:corrupt', '{bad-json');
+    expect(writeStorage('atelier:corrupt', '{bad-json')).toBe(true);
     expect(readJson('atelier:corrupt', 'fallback')).toBe('fallback');
   });
 
-  it('swallows QuotaExceededError / disabled storage without throwing', () => {
-    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+  it('[EM-079/TM-052] returns false without throwing and logs exact settings diag entries on QuotaExceededError / SecurityError', () => {
+    const getItemSpy = vi.spyOn(window.localStorage, 'getItem').mockImplementation(() => {
       throw new Error('SecurityError');
     });
-    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    const setItemSpy = vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => {
       throw new Error('QuotaExceededError');
     });
+    try {
+      expect(readStorage('k')).toBeNull();
+      expect(writeStorage('k', 'v')).toBe(false);
+      expect(readJson('k', 42)).toBe(42);
+      expect(writeJson('k', { x: 1 })).toBe(false);
+    } finally {
+      getItemSpy.mockRestore();
+      setItemSpy.mockRestore();
+    }
 
-    expect(readStorage('k')).toBeNull();
-    expect(() => writeStorage('k', 'v')).not.toThrow();
-    expect(readJson('k', 42)).toBe(42);
-    expect(() => writeJson('k', { x: 1 })).not.toThrow();
+    const entries = getDiagEntries();
+    expect(
+      entries.some(
+        (e) =>
+          e.scope === 'settings' &&
+          e.level === 'warn' &&
+          e.message === 'Failed to read localStorage preference' &&
+          e.detail === 'SecurityError',
+      ),
+    ).toBe(true);
+    expect(
+      entries.some(
+        (e) =>
+          e.scope === 'settings' &&
+          e.level === 'warn' &&
+          e.message === 'Failed to persist localStorage preference' &&
+          e.detail === 'QuotaExceededError',
+      ),
+    ).toBe(true);
   });
 
   it('hydrates with sanitize() and persists updates in usePersistedState', async () => {
