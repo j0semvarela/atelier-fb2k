@@ -49,9 +49,18 @@ function normalizeBitDepth(bitDepth?: number | null): number | null {
     : null;
 }
 
+const SUBSONG_SUFFIX_RE = /\|subsong:\d+$/i;
+
+function normalizeSubsongPath(path: string, subsong: number): string {
+  if (SUBSONG_SUFFIX_RE.test(path)) {
+    return path;
+  }
+  const safeSubsong = Number.isInteger(subsong) && subsong > 0 ? subsong : 0;
+  return safeSubsong > 0 ? `${path}|subsong:${safeSubsong}` : path;
+}
+
 function makeCacheKey(path: string, subsong: number, mode: AuditMode): string {
-  const req = subsong > 0 ? `${path}|subsong:${subsong}` : path;
-  return `${req}::${mode}`;
+  return `${normalizeSubsongPath(path, subsong)}::${mode}`;
 }
 
 export function getCachedHiResAudit(
@@ -93,6 +102,7 @@ function storeCachedAudit(key: string, report: HiResAuditReport, bitDepth?: numb
 
 export interface AuditWorkerLike {
   onmessage: ((event: MessageEvent<AuditWorkerResponse>) => void) | null;
+  onmessageerror?: ((event: MessageEvent) => void) | null;
   onerror: ((event: ErrorEvent) => void) | null;
   postMessage: (message: AuditWorkerRequest, transfer?: Transferable[]) => void;
   terminate: () => void;
@@ -142,8 +152,23 @@ class WorkerAuditSession {
     this.signal = signal;
 
     this.worker.onmessage = (event: MessageEvent<AuditWorkerResponse>) => {
-      const msg = event.data;
+      const raw: unknown = event?.data;
       const cur = this.pending;
+      if (
+        raw === null ||
+        typeof raw !== 'object' ||
+        typeof (raw as { seq?: unknown }).seq !== 'number'
+      ) {
+        logDiag(
+          'spectral-audit',
+          'Spectral audit Web Worker sent a malformed message',
+          raw,
+          'error',
+        );
+        this.failAndDispose(new Error('Malformed spectral audit worker message'));
+        return;
+      }
+      const msg = raw as AuditWorkerResponse;
       if (!cur || msg.seq !== cur.seq) return;
       this.pending = null;
       if (msg.type === 'error') {
@@ -151,6 +176,12 @@ class WorkerAuditSession {
       } else {
         cur.resolve(msg);
       }
+    };
+
+    this.worker.onmessageerror = () => {
+      const msg = 'Spectral audit worker message deserialization failed';
+      logDiag('spectral-audit', msg, undefined, 'error');
+      this.failAndDispose(new Error(msg));
     };
 
     this.worker.onerror = (event: ErrorEvent) => {
@@ -229,11 +260,12 @@ class WorkerAuditSession {
     this.disposed = true;
     this.signal?.removeEventListener('abort', this.onAbort);
     this.worker.onmessage = null;
+    this.worker.onmessageerror = null;
     this.worker.onerror = null;
     try {
       this.worker.terminate();
-    } catch {
-      // Ignore worker termination errors
+    } catch (err) {
+      logDiag('spectral-audit', 'Failed to terminate spectral audit worker', err, 'warn');
     }
   }
 }
@@ -281,7 +313,7 @@ export async function runHiResAudit(
     throw new Error('Track duration is unknown; offline spectral audit requires a known duration.');
   }
 
-  const requestPath = subsong > 0 ? `${path}|subsong:${subsong}` : path;
+  const requestPath = normalizeSubsongPath(path, subsong);
   const dur = durationSec;
   const scheduled =
     mode === 'full'
@@ -298,8 +330,20 @@ export async function runHiResAudit(
     containerBitDepth: options.bitDepth,
   };
 
+  const internalController = new AbortController();
+  const onExternalAbort = () => {
+    internalController.abort();
+  };
+  if (options.signal) {
+    if (options.signal.aborted) {
+      internalController.abort();
+    } else {
+      options.signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+  }
+
   const worker = createAuditWorker();
-  const workerSession = worker ? new WorkerAuditSession(worker, options.signal) : null;
+  const workerSession = worker ? new WorkerAuditSession(worker, internalController.signal) : null;
   const fallbackAcc = workerSession ? null : new AuditAccumulator(accOpts);
 
   const decodeWindow = (idx: number) =>
@@ -307,12 +351,15 @@ export async function runHiResAudit(
       start: scheduled[idx].startSec,
       end: scheduled[idx].endSec,
       mono: false,
-      signal: options.signal,
+      signal: internalController.signal,
       timeoutMs: 30000,
     });
 
   let pendingDecode: ReturnType<typeof fb.audio.decodePcm> | null = null;
   let workerInFlight: Promise<void> | null = null;
+  let unconsumedWorkerErr: unknown = null;
+  let hasUnconsumedWorkerErr = false;
+  let inTeardown = false;
 
   try {
     if (workerSession) {
@@ -337,8 +384,33 @@ export async function runHiResAudit(
         });
 
         const currentDecode = pendingDecode!;
-        pendingDecode = null;
-        const pcm = await currentDecode;
+        let pcm: Awaited<ReturnType<typeof fb.audio.decodePcm>>;
+        if (workerInFlight) {
+          // Race current decode against any worker failure on window i-1 so worker crashes cancel prefetch immediately
+          const workerFailTrap = workerInFlight.then(
+            () => new Promise<never>(() => {}),
+            (err: unknown) => {
+              throw err;
+            },
+          );
+          try {
+            pcm = await Promise.race([currentDecode, workerFailTrap]);
+            pendingDecode = null;
+          } catch (raceErr) {
+            if (hasUnconsumedWorkerErr) {
+              const primaryErr = unconsumedWorkerErr;
+              hasUnconsumedWorkerErr = false;
+              unconsumedWorkerErr = null;
+              workerInFlight = null;
+              throw primaryErr;
+            }
+            pendingDecode = null;
+            throw raceErr;
+          }
+        } else {
+          pendingDecode = null;
+          pcm = await currentDecode;
+        }
 
         let decodedSr = 0;
         let decodedTruncated = false;
@@ -366,11 +438,14 @@ export async function runHiResAudit(
 
         // Preserve strict sequential order for streaming True Peak, TT-DR, and EBU R128 LUFS
         if (workerInFlight) {
-          await workerInFlight;
+          const inflight = workerInFlight;
           workerInFlight = null;
+          hasUnconsumedWorkerErr = false;
+          unconsumedWorkerErr = null;
+          await inflight;
         }
 
-        workerInFlight = workerSession.addWindow(
+        const nextWorkerJob = workerSession.addWindow(
           {
             label: win.label,
             startSec: win.startSec,
@@ -382,8 +457,23 @@ export async function runHiResAudit(
           },
           colsPerWindow[wIdx],
         );
-        // Prevent unhandled rejection if next decode rejects before workerInFlight is awaited
-        void workerInFlight.catch(() => {});
+        workerInFlight = nextWorkerJob;
+        void nextWorkerJob.catch((workerErr: unknown) => {
+          if (!internalController.signal.aborted) {
+            internalController.abort();
+          }
+          if (inTeardown) {
+            logDiag(
+              'spectral-audit',
+              'Secondary spectral audit worker failure during teardown',
+              workerErr,
+              'warn',
+            );
+          } else if (workerInFlight === nextWorkerJob) {
+            hasUnconsumedWorkerErr = true;
+            unconsumedWorkerErr = workerErr;
+          }
+        });
 
         if (wIdx + 1 < scheduled.length && !options.signal?.aborted) {
           pendingDecode = decodeWindow(wIdx + 1);
@@ -391,8 +481,11 @@ export async function runHiResAudit(
       }
 
       if (workerInFlight) {
-        await workerInFlight;
+        const inflight = workerInFlight;
         workerInFlight = null;
+        hasUnconsumedWorkerErr = false;
+        unconsumedWorkerErr = null;
+        await inflight;
       }
     } else {
       for (let wIdx = 0; wIdx < scheduled.length; wIdx++) {
@@ -454,17 +547,35 @@ export async function runHiResAudit(
     storeCachedAudit(cacheKey, report, options.bitDepth);
     return report;
   } finally {
+    inTeardown = true;
+    options.signal?.removeEventListener('abort', onExternalAbort);
+    if (workerInFlight !== null && hasUnconsumedWorkerErr) {
+      logDiag(
+        'spectral-audit',
+        'Secondary spectral audit worker failure during teardown',
+        unconsumedWorkerErr,
+        'warn',
+      );
+    }
     if (pendingDecode) {
+      if (!internalController.signal.aborted) {
+        internalController.abort();
+      }
       void pendingDecode.then(
         (pcm) => {
           try {
             pcm.release();
-          } catch {
-            // Ignore release failure during teardown
+          } catch (releaseErr) {
+            logDiag(
+              'spectral-audit',
+              'Failed to release pre-fetched PCM buffer during teardown',
+              releaseErr,
+              'warn',
+            );
           }
         },
         () => {
-          // Suppress rejection from pre-fetched window after abort/error
+          // Suppress expected rejection from cancelled pre-fetched window during teardown
         },
       );
     }

@@ -839,4 +839,56 @@ describe('audioDsp — pure spectral & mastering primitives', () => {
       plan.sinTable[0] = savedSin0;
     }
   });
+
+  // --- Ola 3A: TM-015 ---
+  it('[TM-015] preserves calibrated finite outputs across BiquadFilter, EbuR128LoudnessStream, computeDynamicRange, and True Peak under NaN/±Infinity injection', () => {
+    const sr = 48000;
+    const amp = Math.pow(10, -3 / 20); // -3.00 dBFS calibrated sine
+    const base = new Float32Array(sr * 3);
+    for (let i = 0; i < base.length; i++) {
+      base[i] = amp * Math.sin((2 * Math.PI * 997 * i) / sr);
+    }
+
+    const poisoned = new Float32Array(base);
+    poisoned[100] = Number.NaN;
+    poisoned[1000] = Number.POSITIVE_INFINITY;
+    poisoned[2000] = Number.NEGATIVE_INFINITY;
+
+    // 1) measureChannelTruePeak (raw linear & linearToDbTp) + streaming variant
+    const rawTp = measureChannelTruePeak(poisoned, 4);
+    expect(Number.isFinite(rawTp)).toBe(true);
+    expect(rawTp).toBeCloseTo(amp, 2);
+    expect(linearToDbTp(rawTp)).toBeCloseTo(-3.0, 1);
+
+    const tpState = createTruePeakState();
+    const p1 = measureChannelTruePeakStreaming(poisoned.subarray(0, 1500), 4, tpState);
+    const p2 = measureChannelTruePeakStreaming(poisoned.subarray(1500), 4, tpState);
+    const streamTp = Math.max(p1, p2);
+    expect(Number.isFinite(streamTp)).toBe(true);
+    expect(linearToDbTp(streamTp)).toBeCloseTo(-3.0, 1);
+
+    // 2) BiquadFilter.process
+    const { shelf } = computeKWeightingCoeffs(sr);
+    const bq = new BiquadFilter();
+    bq.setCoeffs(shelf);
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(Number.isFinite(bq.process(bad))).toBe(true);
+    }
+    expect(Number.isFinite(bq.process(amp))).toBe(true);
+
+    // 3) EbuR128LoudnessStream
+    const lufsMeter = new EbuR128LoudnessStream(sr, 2);
+    lufsMeter.push([poisoned, poisoned]);
+    const lufsRes = lufsMeter.finish();
+    expect(lufsRes.integratedLufs).not.toBeNull();
+    expect(Number.isFinite(lufsRes.integratedLufs!)).toBe(true);
+    expect(lufsRes.integratedLufs!).toBeCloseTo(-3.0, 1);
+
+    // 4) computeDynamicRange
+    const blocks = extractDrBlocks(poisoned, sr, 3);
+    const dr = computeDynamicRange([blocks, blocks]);
+    expect(Number.isFinite(dr.dr)).toBe(true);
+    expect(Number.isFinite(dr.drExact)).toBe(true);
+    expect(dr.dr).toBe(0);
+  });
 });

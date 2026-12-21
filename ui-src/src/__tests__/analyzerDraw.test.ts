@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   SPECTRUM_NUM_COLS,
   auditFreqToNorm,
@@ -24,6 +24,7 @@ import {
 import {
   computePchipSlopes,
   evaluatePchipSegment,
+  prepareHiDpiCanvas,
   smoothEnvelope,
   smoothEnvelopeInto,
   traceMonotonicSpline,
@@ -34,6 +35,11 @@ import { clamp, clamp01, shuffleCopy } from '@/utils/math';
 import { playbackClock } from '@/services/playbackClock';
 
 describe('analyzerDraw & math utilities', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    clearAuditDrawCaches();
+  });
   it('normalizes dB ranges and formats frequencies and dBFS cleanly', () => {
     expect(dbToNorm(-60, -60, 0)).toBe(0);
     expect(dbToNorm(0, -60, 0)).toBe(1);
@@ -225,7 +231,7 @@ describe('analyzerDraw & math utilities', () => {
     expect(quickRows.find((r) => r.label === 'Host-Resampled')?.value).toBe('Not native PCM');
     expect(quickRows.find((r) => r.label === '2× True Peak')?.value).toBe('~-0.45 dBTP · Est.');
     expect(quickRows.find((r) => r.label === 'Effective Ceiling')?.value).toBe('~32.5 kHz · Est.');
-    expect(quickRows.find((r) => r.label === 'Ultrasonic (22–30k)')?.value).toBe(
+    expect(quickRows.find((r) => r.label === 'Ultrasonic (22.5–30k)')?.value).toBe(
       '~-82.4 dB · Est.',
     );
     expect(quickRows.find((r) => r.label === 'Loudness')?.value).toBe('~-14.2 LUFS · Est.');
@@ -1011,5 +1017,309 @@ describe('analyzerDraw & math utilities', () => {
       vi.useRealTimers();
       clearAuditDrawCaches();
     }
+  });
+
+  // --- Ola 3A: EM-065 ---
+  it('[EM-065] rejects NaN/non-positive dimensions and normalizes negative or non-finite devicePixelRatio in prepareHiDpiCanvas', () => {
+    const scaleSpy = vi.fn();
+    const ctx = {
+      save: vi.fn(),
+      scale: scaleSpy,
+      clearRect: vi.fn(),
+    };
+    const canvas = {
+      width: 0,
+      height: 0,
+      getBoundingClientRect: vi.fn(() => ({ width: Number.NaN, height: Number.NaN })),
+      getContext: () => ctx,
+    } as unknown as HTMLCanvasElement;
+
+    vi.stubGlobal('window', { devicePixelRatio: 1 });
+    expect(prepareHiDpiCanvas(canvas, Number.NaN, 200)).toBeNull();
+    expect(prepareHiDpiCanvas(canvas, 200, Number.NaN)).toBeNull();
+
+    vi.stubGlobal('window', { devicePixelRatio: -1 });
+    const frame = prepareHiDpiCanvas(canvas, 300, 150);
+    expect(frame).not.toBeNull();
+    expect(frame!.dpr).toBe(1);
+    expect(canvas.width).toBe(300);
+    expect(canvas.height).toBe(150);
+    expect(scaleSpy).toHaveBeenCalledWith(1, 1);
+  });
+
+  // --- Ola 3A: EM-066 ---
+  it('[EM-066] revokes Blob URL immediately if anchor creation or appendChild throws before link.click()', async () => {
+    const makeCtx = () => {
+      const grad = { addColorStop: vi.fn() };
+      return {
+        save: vi.fn(),
+        restore: vi.fn(),
+        scale: vi.fn(),
+        clearRect: vi.fn(),
+        fillRect: vi.fn(),
+        rect: vi.fn(),
+        clip: vi.fn(),
+        beginPath: vi.fn(),
+        closePath: vi.fn(),
+        moveTo: vi.fn(),
+        lineTo: vi.fn(),
+        bezierCurveTo: vi.fn(),
+        arc: vi.fn(),
+        roundRect: vi.fn(),
+        stroke: vi.fn(),
+        fill: vi.fn(),
+        setLineDash: vi.fn(),
+        fillText: vi.fn(),
+        measureText: vi.fn((text: string) => ({ width: text.length * 6 })),
+        createLinearGradient: vi.fn(() => grad),
+        createRadialGradient: vi.fn(() => grad),
+        drawImage: vi.fn(),
+        fillStyle: '',
+        strokeStyle: '',
+        lineWidth: 1,
+        font: '',
+        textAlign: 'left',
+        textBaseline: 'alphabetic',
+        globalAlpha: 1,
+        filter: 'none',
+        shadowColor: '',
+        shadowBlur: 0,
+      };
+    };
+
+    const createObjectURLSpy = vi.fn(() => 'blob:leak-check');
+    const revokeObjectURLSpy = vi.fn();
+
+    vi.stubGlobal('window', {
+      devicePixelRatio: 1,
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    });
+    vi.stubGlobal('URL', {
+      createObjectURL: createObjectURLSpy,
+      revokeObjectURL: revokeObjectURLSpy,
+    });
+    vi.stubGlobal('document', {
+      createElement: vi.fn((tag: string) => {
+        if (tag === 'canvas') {
+          const ctx = makeCtx();
+          return {
+            width: 0,
+            height: 0,
+            getContext: () => ctx,
+            toBlob: (cb: (b: Blob | null) => void) => cb(new Blob(['png'], { type: 'image/png' })),
+            getBoundingClientRect: () => ({ width: 800, height: 400 }),
+          };
+        }
+        return { href: '', download: '', parentNode: null, click: vi.fn() };
+      }),
+      body: {
+        appendChild: vi.fn(() => {
+          throw new Error('DOM appendChild failed');
+        }),
+      },
+    });
+
+    const report = {
+      mode: 'full',
+      sampleRate: 48000,
+      channels: 2,
+      durationSec: 120,
+      nyquist: 24000,
+      fftSize: 4096,
+      codec: 'FLAC',
+      ceilingHz: 21000,
+      ultrasonicDb: -120,
+      farUltrasonicDb: -120,
+      midBandDb: -40,
+      noiseFloorDb: -108,
+      truePeakDb: -1.0,
+      truePeakOversample: 4,
+      integratedLufs: -14,
+      loudnessRangeLu: 6,
+      loudnessIsEstimated: false,
+      loudnessLayoutAssumption: null,
+      estimatedDr: 10,
+      drExact: 10,
+      drIsEstimated: false,
+      analyzedSec: 120,
+      isSampled: false,
+      decodeTruncated: false,
+      decodeResampled: false,
+      specHasTimeGaps: false,
+      effectiveBitDepth: 16,
+      isZeroPaddedBitDepth: false,
+      bitDepthNote: null,
+      brickwallCutoffHz: null,
+      spuriousToneHz: null,
+      isDsdNoiseShaped: false,
+      isAnalogRollOff: false,
+      verdict: 'clean-lossless',
+      verdictTitle: 'Full-Band Spectrum',
+      verdictDetail: 'Clean',
+      specCols: 8,
+      specRows: 16,
+      passageCount: 1,
+      passages: [],
+      specData: new Float32Array(128).fill(-100),
+      peakEnvelopeDb: new Float32Array(16).fill(-40),
+      avgEnvelopeDb: new Float32Array(16).fill(-55),
+      fullPeakBinsDb: new Float32Array(2048).fill(-40),
+      fullAvgBinsDb: new Float32Array(2048).fill(-55),
+      tonalBands: [{ label: 'Mid', range: '250–2 kHz', db: -40, tiltDb: 0, norm: 0.5 }],
+    } as unknown as HiResAuditReport;
+
+    await expect(
+      exportAuditReportPng({
+        report,
+        vizMode: 'response',
+        freqScale: 'linear',
+        specPalette: 'silver-gold',
+        title: 'Fail Export',
+        artist: 'Artist',
+      }),
+    ).rejects.toThrow('DOM appendChild failed');
+
+    expect(createObjectURLSpy).toHaveBeenCalledTimes(1);
+    expect(revokeObjectURLSpy).toHaveBeenCalledWith('blob:leak-check');
+  });
+
+  // --- Ola 3A: EM-110 ---
+  it('[EM-110] handles +Infinity/non-finite inputs in dbToNorm/formatDbfs/formatFreq, bounds low-nyquist log mapping, and avoids stacking overflow annotations on row 2', () => {
+    expect(dbToNorm(Number.POSITIVE_INFINITY, -60, 0)).toBe(1);
+    expect(dbToNorm(Number.NEGATIVE_INFINITY, -60, 0)).toBe(0);
+    expect(formatDbfs(Number.POSITIVE_INFINITY)).toBe('+∞ dB');
+    expect(formatFreq(Number.NaN)).toBe('—');
+    expect(formatFreq(Number.POSITIVE_INFINITY)).toBe('—');
+    expect(formatFreq(-10)).toBe('—');
+    expect(auditNormToFreq(1, 15, 'log')).toBeLessThanOrEqual(15);
+
+    const crowded = Array.from({ length: 6 }, (_, i) => ({
+      id: `a${i}`,
+      x: 120,
+      text: `Label ${i}`,
+      width: 90,
+      color: '#fff',
+      preferSide: 'right' as const,
+    }));
+    const placed = layoutNonOverlappingAnnotations(crowded, 40, 260);
+    expect(placed).toHaveLength(6);
+    const rows = placed.map((p) => p.row);
+    // Overflow labels must NOT all pile onto row 2
+    expect(rows.filter((r) => r === 2).length).toBeLessThanOrEqual(1);
+    expect(new Set(rows).size).toBeGreaterThanOrEqual(5);
+  });
+
+  // --- Ola 3A: EM-111 & TM-016 (kills 11.7A:M11 and M11b) ---
+  it('[EM-111][TM-016] computes exact Brodlie harmonic slopes (M11), enforces Fritsch-Carlson r2 <= 9 (M11b), and sanitizes non-finite inputs in PCHIP & smoothing', () => {
+    // 1) Fixture 1 for 11.7A:M11 (no r2 > 9 interference): (0,0), (1,1), (2,5) -> secants 1 & 4
+    //    Brodlie weighted harmonic mean = (3 + 3) / (3/1 + 3/4) = 1.6 (arithmetic mean would be 2.5)
+    const brodliePts: CurvePoint[] = [
+      { x: 0, y: 0 },
+      { x: 1, y: 1 },
+      { x: 2, y: 5 },
+    ];
+    const brodlieSlopes = computePchipSlopes(brodliePts);
+    expect(brodlieSlopes[1]).toBeCloseTo(1.6, 6);
+    expect(Math.abs(brodlieSlopes[1] - 2.5)).toBeGreaterThan(0.5);
+    // Verify r2 <= 9 on both segments
+    const r2Seg0 = (brodlieSlopes[0] / 1) ** 2 + (brodlieSlopes[1] / 1) ** 2;
+    const r2Seg1 = (brodlieSlopes[1] / 4) ** 2 + (brodlieSlopes[2] / 4) ** 2;
+    expect(r2Seg0).toBeLessThanOrEqual(9);
+    expect(r2Seg1).toBeLessThanOrEqual(9);
+
+    // 2) Fixture 2 for M11b (triggers Fritsch-Carlson r2 > 9 limiter): (0,0), (1,100), (101,101), (102,201)
+    const fcPts: CurvePoint[] = [
+      { x: 0, y: 0 },
+      { x: 1, y: 100 },
+      { x: 101, y: 101 },
+      { x: 102, y: 201 },
+    ];
+    const fcSlopes = computePchipSlopes(fcPts);
+    const dMid = (101 - 100) / (101 - 1); // 0.01
+    const alphaMid = fcSlopes[1] / dMid;
+    const betaMid = fcSlopes[2] / dMid;
+    expect(alphaMid * alphaMid + betaMid * betaMid).toBeLessThanOrEqual(9 + 1e-9);
+
+    // 3) Non-finite input resilience (EM-111)
+    const corruptPts: CurvePoint[] = [
+      { x: 0, y: 0 },
+      { x: 1, y: Number.NaN },
+      { x: 2, y: Number.POSITIVE_INFINITY },
+      { x: 3, y: 10 },
+      { x: 4, y: 20 },
+    ];
+    const corruptSlopes = computePchipSlopes(corruptPts);
+    for (let i = 0; i < corruptSlopes.length; i++) {
+      expect(Number.isFinite(corruptSlopes[i])).toBe(true);
+    }
+
+    expect(Number.isFinite(evaluatePchipSegment(0, 10, Number.NaN, 1, 1, 0.5))).toBe(true);
+    expect(Number.isFinite(evaluatePchipSegment(0, 10, Number.POSITIVE_INFINITY, 1, 1, 0.5))).toBe(
+      true,
+    );
+
+    const dirtyEnv = new Float32Array([-40, -40, Number.NaN, -40, Number.POSITIVE_INFINITY, -40]);
+    const smoothOut = new Float32Array(dirtyEnv.length);
+    const smoothScratch = new Float32Array(dirtyEnv.length);
+    smoothEnvelopeInto(dirtyEnv, smoothOut, smoothScratch, 2);
+    for (let i = 0; i < smoothOut.length; i++) {
+      expect(Number.isFinite(smoothOut[i])).toBe(true);
+    }
+  });
+
+  // --- Ola 3A: EM-112 ---
+  it('[EM-112] applies track fallback after stripping forbidden filename chars and never splits UTF-16 surrogate pairs', () => {
+    expect(buildAuditExportFilename('<>:"/\\|?*', '', 'response')).toBe(
+      'atelier-audit-track-response.png',
+    );
+    expect(buildAuditExportFilename('???', '***', 'spectrogram')).toBe(
+      'atelier-audit-track-spectrogram.png',
+    );
+
+    // 71 ASCII chars + 1 surrogate-pair emoji (73 UTF-16 code units, 72 Unicode code points)
+    const emojiName = buildAuditExportFilename(`${'A'.repeat(71)}🎵`, '', 'response');
+    expect(emojiName).toBe(`atelier-audit-${'A'.repeat(71)}🎵-response.png`);
+    // Ensure zero lone high or low UTF-16 surrogates
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(emojiName)).toBe(
+      false,
+    );
+  });
+
+  // --- Ola 3A: EM-113 ---
+  it('[EM-113] guards NaN/undefined ledger metrics, clamps negative barMaxH in computeOctaveZeroLineY, and labels Ultrasonic (22.5–30k)', () => {
+    expect(computeOctaveZeroLineY(100, -10)).toBeGreaterThanOrEqual(100);
+
+    const corruptReport = {
+      ceilingHz: Number.NaN,
+      nyquist: 48000,
+      fftSize: 8192,
+      estimatedDr: Number.NaN,
+      drIsEstimated: false,
+      truePeakDb: Number.NaN,
+      truePeakOversample: 4,
+      integratedLufs: undefined,
+      loudnessRangeLu: Number.NaN,
+      loudnessIsEstimated: false,
+      loudnessLayoutAssumption: null,
+      analyzedSec: 120,
+      isSampled: false,
+      decodeTruncated: false,
+      decodeResampled: false,
+      specHasTimeGaps: false,
+      effectiveBitDepth: null,
+      isZeroPaddedBitDepth: false,
+      bitDepthNote: null,
+      ultrasonicDb: Number.NaN,
+      brickwallCutoffHz: Number.NaN,
+      spuriousToneHz: Number.NaN,
+    } as unknown as HiResAuditReport;
+
+    const rows = buildAuditLedgerRows(corruptReport);
+    for (const row of rows) {
+      expect(row.value).not.toContain('NaN');
+    }
+    expect(rows.some((r) => r.label === 'Loudness')).toBe(false);
+    expect(rows.some((r) => r.label === 'Ultrasonic (22.5–30k)')).toBe(true);
   });
 });
