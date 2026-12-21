@@ -40,9 +40,9 @@ describe('diagLog — bounded diagnostic ring buffer & React store', () => {
 
     const longText = 'x'.repeat(300);
     const truncated = normalizeDiagDetail(longText);
-    expect(truncated).toBeDefined();
-    expect(truncated?.length ?? Infinity).toBeLessThanOrEqual(240);
-    expect(truncated?.endsWith('…')).toBe(true);
+    expect(typeof truncated).toBe('string');
+    expect(truncated).toHaveLength(240);
+    expect(truncated).toBe(`${'x'.repeat(239)}…`);
   });
 
   it('records entries with monotonic IDs, caps at MAX_DIAG_ENTRIES, and preserves snapshot stability', () => {
@@ -138,7 +138,12 @@ describe('diagLog — bounded diagnostic ring buffer & React store', () => {
     const u3 = subscribeDiagLog(healthyAfter);
 
     try {
-      expect(() => logDiag('settings', 'Survives broken subscriber')).not.toThrow();
+      const entry = logDiag('settings', 'Survives broken subscriber');
+      expect(entry).toMatchObject({
+        scope: 'settings',
+        level: 'warn',
+        message: 'Survives broken subscriber',
+      });
       expect(healthyBefore).toHaveBeenCalledTimes(1);
       expect(throwingSub).toHaveBeenCalledTimes(1);
       expect(healthyAfter).toHaveBeenCalledTimes(1);
@@ -149,7 +154,6 @@ describe('diagLog — bounded diagnostic ring buffer & React store', () => {
     }
 
     const nullProto = Object.create(null) as Record<string, unknown>;
-    expect(() => normalizeDiagDetail(nullProto)).not.toThrow();
     expect(normalizeDiagDetail(nullProto)).toBe('[Unserializable error]');
 
     const brokenToString = {
@@ -157,11 +161,9 @@ describe('diagLog — bounded diagnostic ring buffer & React store', () => {
         throw new TypeError('cannot stringify');
       },
     };
-    expect(() => normalizeDiagDetail(brokenToString)).not.toThrow();
     expect(normalizeDiagDetail(brokenToString)).toBe('[Unserializable error]');
 
     const sym = Symbol('diag-sym');
-    expect(() => normalizeDiagDetail(sym)).not.toThrow();
     expect(normalizeDiagDetail(sym)).toBe('Symbol(diag-sym)');
   });
 
@@ -173,10 +175,9 @@ describe('diagLog — bounded diagnostic ring buffer & React store', () => {
       details: { method: 'window.setTitlebarHeight', height: 0 },
     });
     const detail = normalizeDiagDetail(apiErr);
-    expect(detail).toBeDefined();
-    expect(detail).toContain('INVALID_PARAMS');
-    expect(detail).toContain('Height must be between 24 and 100');
-    expect(detail).toContain('window.setTitlebarHeight');
+    expect(detail).toBe(
+      'ApiCallError: Height must be between 24 and 100 [INVALID_PARAMS] ({"method":"window.setTitlebarHeight","height":0})',
+    );
 
     const circPayload: Record<string, unknown> = { code: 'E_LOOP', phase: 'sync' };
     circPayload.self = circPayload;

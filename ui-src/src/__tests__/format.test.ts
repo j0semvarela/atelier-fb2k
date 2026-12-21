@@ -410,9 +410,24 @@ describe('lossless classification, mixed albums & honest Hi-Res rules', () => {
 
   it('[EM-043] preserves all 3 codecs without truncating codecSummary to 2 items', () => {
     const tracks = [
-      makeTrack({ path: 'C:\\Music\\Tri\\01.flac', album: 'Tri Codec', codec: 'FLAC', trackNumber: 1 }),
-      makeTrack({ path: 'C:\\Music\\Tri\\02.mp3', album: 'Tri Codec', codec: 'MP3', trackNumber: 2 }),
-      makeTrack({ path: 'C:\\Music\\Tri\\03.wav', album: 'Tri Codec', codec: 'WAV', trackNumber: 3 }),
+      makeTrack({
+        path: 'C:\\Music\\Tri\\01.flac',
+        album: 'Tri Codec',
+        codec: 'FLAC',
+        trackNumber: 1,
+      }),
+      makeTrack({
+        path: 'C:\\Music\\Tri\\02.mp3',
+        album: 'Tri Codec',
+        codec: 'MP3',
+        trackNumber: 2,
+      }),
+      makeTrack({
+        path: 'C:\\Music\\Tri\\03.wav',
+        album: 'Tri Codec',
+        codec: 'WAV',
+        trackNumber: 3,
+      }),
     ];
     const [album] = buildAlbumGroups(tracks);
     expect(album.codecSummary).toBe('FLAC / MP3 / WAV');
@@ -504,20 +519,74 @@ describe('lossless classification, mixed albums & honest Hi-Res rules', () => {
     expect(DSD_CODEC_RE.test('DSD64')).toBe(true);
     expect(DSD_CODEC_RE.test('FLAC')).toBe(false);
 
-    expect(getAlbumKey({ album: ' Kind of Blue ', albumArtist: ' Miles Davis ', artist: 'Other' })).toBe(
-      'miles davis|||kind of blue',
-    );
+    expect(
+      getAlbumKey({ album: ' Kind of Blue ', albumArtist: ' Miles Davis ', artist: 'Other' }),
+    ).toBe('miles davis|||kind of blue');
     expect(getArtistKey({ albumArtist: '', artist: '  Björk  ' })).toBe('björk');
     expect(getArtistKey({ albumArtist: '', artist: '' })).toBe('unknown artist');
   });
 
   it('[EM-095] propagates optional Track.albumId onto AlbumGroup', () => {
-    const tWithId = makeTrack({ path: 'C:\\Id\\1.flac', album: 'Opaque Album', albumId: 'opaque-42' });
+    const tWithId = makeTrack({
+      path: 'C:\\Id\\1.flac',
+      album: 'Opaque Album',
+      albumId: 'opaque-42',
+    });
     const [albWithId] = buildAlbumGroups([tWithId]);
     expect(albWithId.albumId).toBe('opaque-42');
 
     const tNoId = makeTrack({ path: 'C:\\NoId\\1.flac', album: 'Plain Album' });
     const [albNoId] = buildAlbumGroups([tNoId]);
     expect(albNoId.albumId).toBeUndefined();
+  });
+
+  // --- Ola 8: TM-049 (strictly locale-independent collation invariants; format.ts uses Intl.Collator(undefined)) ---
+  it('[TM-049] enforces locale-independent natural, case-insensitive, diacritic, and idempotent sort invariants in sortAlbums', () => {
+    const albumOf = (title: string, artist: string, date = '2020') =>
+      buildAlbumGroups([
+        makeTrack({
+          path: `C:\\Collate\\${artist}_${title}.flac`,
+          album: title,
+          artist,
+          albumArtist: artist,
+          date,
+        }),
+      ])[0];
+
+    const aAccent = albumOf('Álamo', 'Zed');
+    const bPlain = albumOf('Bravo', 'Alpha');
+    const eAccent = albumOf('Élan', 'Mid');
+    const fPlain = albumOf('Fable', 'Mid');
+    const num2 = albumOf('Album 2', 'Artist');
+    const num10 = albumOf('Album 10', 'Artist');
+    const tieLower = albumOf('echo', 'Beta');
+    const tieUpper = albumOf('ECHO', 'Alpha');
+
+    const once = sortAlbums(
+      [fPlain, num10, bPlain, tieLower, num2, eAccent, tieUpper, aAccent],
+      'album-asc',
+    );
+    const titles = once.map((a) => a.title);
+
+    // Strictly locale-independent diacritic ordering (never asserts divergent Ñ vs Nb order)
+    expect(titles.indexOf('Álamo')).toBeLessThan(titles.indexOf('Bravo'));
+    expect(titles.indexOf('Élan')).toBeLessThan(titles.indexOf('Fable'));
+
+    // Numeric ordering: 2 precedes 10
+    expect(titles.indexOf('Album 2')).toBeLessThan(titles.indexOf('Album 10'));
+
+    // Case-insensitive title tie broken deterministically by artist ('Alpha' before 'Beta')
+    const idxUpper = titles.indexOf('ECHO');
+    const idxLower = titles.indexOf('echo');
+    expect(idxUpper).toBeGreaterThanOrEqual(0);
+    expect(idxLower).toBe(idxUpper + 1);
+    expect(once[idxUpper].artist).toBe('Alpha');
+    expect(once[idxLower].artist).toBe('Beta');
+
+    // Idempotence: sorting an already-sorted list produces the exact same sequence
+    const twice = sortAlbums(once, 'album-asc');
+    expect(twice.map((a) => `${a.title}|${a.artist}`)).toEqual(
+      once.map((a) => `${a.title}|${a.artist}`),
+    );
   });
 });

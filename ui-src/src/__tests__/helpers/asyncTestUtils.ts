@@ -25,8 +25,8 @@ export async function advanceTimersAndFlush(ms = 0): Promise<void> {
 }
 
 /**
- * Deterministically drains queued microtasks and promise continuations under
- * either fake timers or real timers without arbitrary `Promise.resolve()` loops.
+ * Deterministically drains queued microtasks and chained promise continuations
+ * without spawning real `setTimeout(0)` macrotasks.
  */
 export async function settleAsync(): Promise<void> {
   if (vi.isFakeTimers()) {
@@ -34,6 +34,10 @@ export async function settleAsync(): Promise<void> {
     return;
   }
   await new Promise<void>((resolve) => {
-    setTimeout(resolve, 0);
+    queueMicrotask(() => {
+      queueMicrotask(() => {
+        queueMicrotask(resolve);
+      });
+    });
   });
 }

@@ -169,4 +169,27 @@ describe('sidebarTaxonomy builders', () => {
     const srValues = srSection?.items.map((i) => i.filter.value) ?? [];
     expect(srValues).toEqual(['96000', '44100']);
   });
+
+  // --- Ola 8: TM-049 (strictly locale-independent collation invariants; sidebarTaxonomy.ts uses Intl.Collator(undefined)) ---
+  it('[TM-049] preserves locale-independent diacritic, numeric, case-insensitive, and idempotent ordering in sidebarTaxonomy', () => {
+    const albums = [
+      makeAlbum({ id: 'c1', artist: 'Fable', genre: 'Vol 10' }),
+      makeAlbum({ id: 'c2', artist: 'Élan', genre: 'Vol 2' }),
+      makeAlbum({ id: 'c3', artist: 'Bravo', genre: 'Beta' }),
+      makeAlbum({ id: 'c4', artist: 'Álamo', genre: 'alpha' }),
+    ];
+
+    const artists1 = buildArtistEntries(albums).map((a) => a.name);
+    const artists2 = buildArtistEntries([...albums].reverse()).map((a) => a.name);
+    expect(artists1).toEqual(artists2);
+    expect(artists1.indexOf('Álamo')).toBeLessThan(artists1.indexOf('Bravo'));
+    expect(artists1.indexOf('Élan')).toBeLessThan(artists1.indexOf('Fable'));
+
+    // Equal albumCount genres break ties using numeric + case-insensitive collator
+    const genres1 = buildGenreEntries(albums).map((g) => g.name);
+    const genres2 = buildGenreEntries([...albums].reverse()).map((g) => g.name);
+    expect(genres1).toEqual(genres2);
+    expect(genres1.indexOf('alpha')).toBeLessThan(genres1.indexOf('Beta'));
+    expect(genres1.indexOf('Vol 2')).toBeLessThan(genres1.indexOf('Vol 10'));
+  });
 });

@@ -780,22 +780,23 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
     expect(report.stages.find((s) => s.id === 'dsp')?.badge).toBe('Unavailable');
   });
 
-  it('reports DSD on 16-bit and 24-bit WASAPI Exclusive without fabricating DoP claims', async () => {
-    const dsdTrack = makeTrack({ codec: 'DSD', sampleRate: 2_822_400, bitrate: 5644 });
-    const dsdPlayback = makePlayback({
-      track: dsdTrack,
-      tech: {
-        codec: 'DSD',
-        bitDepth: 1,
-        sampleRate: 2_822_400,
-        bitrate: 5644,
-        channels: 2,
-        encoding: 'lossless',
-        profile: '',
-      },
-    });
+  it.each([16, 24, 32])(
+    'reports DSD on %i-bit WASAPI Exclusive (16-bit, 24-bit, 32-bit) without fabricating DoP claims',
+    async (depth) => {
+      const dsdTrack = makeTrack({ codec: 'DSD', sampleRate: 2_822_400, bitrate: 5644 });
+      const dsdPlayback = makePlayback({
+        track: dsdTrack,
+        tech: {
+          codec: 'DSD',
+          bitDepth: 1,
+          sampleRate: 2_822_400,
+          bitrate: 5644,
+          channels: 2,
+          encoding: 'lossless',
+          profile: '',
+        },
+      });
 
-    for (const depth of [16, 24, 32]) {
       fbMock.config.getOutputConfig.mockResolvedValueOnce({
         success: true,
         outputName: 'WASAPI (exclusive)',
@@ -811,8 +812,8 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
       expect(rep.stages.find((s) => s.id === 'dither')?.badge).toBe(`${depth}-bit`);
       expect(JSON.stringify(rep)).not.toMatch(/direct\s+1-bit\s+dsd/i);
       expect(JSON.stringify(rep)).not.toMatch(/dop\s+to\s+hardware/i);
-    }
-  });
+    },
+  );
 
   it('refuses to declare Bit-Perfect and reports failedDomains when dsp.getChain or replaygain.getSettings fails', async () => {
     fbMock.dsp.getChain.mockRejectedValueOnce(new Error('DSP IPC down'));
@@ -889,9 +890,9 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
         }),
       ]),
     );
-    expect(buildSignalPathReport(makePlayback(), makeOutput(), rowFailSnap.hostData).verdict).not.toBe(
-      'bit-perfect',
-    );
+    expect(
+      buildSignalPathReport(makePlayback(), makeOutput(), rowFailSnap.hostData).verdict,
+    ).not.toBe('bit-perfect');
 
     // 3) config.getOutputConfig failure
     clearDiagLog();
@@ -911,9 +912,9 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
         }),
       ]),
     );
-    expect(buildSignalPathReport(makePlayback(), makeOutput(), outFailSnap.hostData).verdict).not.toBe(
-      'bit-perfect',
-    );
+    expect(
+      buildSignalPathReport(makePlayback(), makeOutput(), outFailSnap.hostData).verdict,
+    ).not.toBe('bit-perfect');
   });
 
   it('[EM-007][TM-024] honors activeOutputEntry bitDepth/dither config flags in deriveQuickSignalVerdict', () => {
@@ -1050,7 +1051,9 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
         albumGain: '-3.50 dB',
       },
     });
-    expect(albumPeakRep.stages.find((s) => s.id === 'replaygain')?.subtitle).toContain('Peak 0.995');
+    expect(albumPeakRep.stages.find((s) => s.id === 'replaygain')?.subtitle).toContain(
+      'Peak 0.995',
+    );
   });
 
   it('[EM-047] detects SRC, Sample Rate Converter, dBpoweramp, and Secret Rabbit Code resamplers without false positives', () => {

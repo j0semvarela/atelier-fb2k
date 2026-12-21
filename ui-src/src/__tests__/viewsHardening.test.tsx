@@ -145,7 +145,10 @@ function getCssRuleBody(css: string, selector: string, mediaQuery?: string): str
     const before = idx === 0 ? '' : scope[idx - 1];
     const afterIdx = idx + normSel.length;
     const rest = scope.slice(afterIdx).trimStart();
-    if ((before === '' || before === '}' || before === ' ' || before === ';') && rest.startsWith('{')) {
+    if (
+      (before === '' || before === '}' || before === ' ' || before === ';') &&
+      rest.startsWith('{')
+    ) {
       const open = scope.indexOf('{', afterIdx);
       const close = scope.indexOf('}', open + 1);
       if (open !== -1 && close !== -1) {
@@ -154,7 +157,9 @@ function getCssRuleBody(css: string, selector: string, mediaQuery?: string): str
     }
     start = idx + 1;
   }
-  throw new Error(`Expected CSS rule for "${selector}"${mediaQuery ? ` inside ${mediaQuery}` : ''}`);
+  throw new Error(
+    `Expected CSS rule for "${selector}"${mediaQuery ? ` inside ${mediaQuery}` : ''}`,
+  );
 }
 
 function getCssDeclaration(body: string, property: string): string | null {
@@ -250,6 +255,16 @@ function makeAlbum(id: string, tracks: Track[]): AlbumGroup {
     searchBlob: `${first.album} ${first.artist}`.toLowerCase(),
   };
 }
+
+afterEach(async () => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  window.localStorage.clear();
+  clearDiagLog();
+  clearAlbumExtraMetaCache();
+  await artworkCache.clear(false, false);
+});
 
 describe('Bloque 5 hardening regressions', () => {
   beforeEach(() => {
@@ -370,7 +385,9 @@ describe('Bloque 5 hardening regressions', () => {
       // Canceling preserves the playlist with 0 IPC calls
       await user.click(screen.getByRole('button', { name: 'Cancel delete' }));
       expect(fbMock.playlist.remove).not.toHaveBeenCalled();
-      expect(screen.queryByRole('alertdialog', { name: /Delete playlist/i })).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole('alertdialog', { name: /Delete playlist/i }),
+      ).not.toBeInTheDocument();
 
       // Confirming executes remove once and emits failure toast on { success: false }
       await user.click(screen.getByRole('button', { name: 'Playlist options' }));
@@ -563,7 +580,9 @@ describe('Bloque 5 hardening regressions', () => {
       fbMock.playlist.getCount.mockResolvedValue({ success: true, count: 3000 });
       fbMock.playlist.getTracks.mockImplementation(async (_target, start = 0) => ({
         success: true,
-        tracks: [makePlaylistTrack({ index: start, title: `Track ${start}`, path: `C:\\${start}.flac` })],
+        tracks: [
+          makePlaylistTrack({ index: start, title: `Track ${start}`, path: `C:\\${start}.flac` }),
+        ],
         contentVersion: start === 0 ? 'ver-A' : 'ver-B',
       }));
 
@@ -652,8 +671,20 @@ describe('Bloque 5 hardening regressions', () => {
       vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
       vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
 
-      const plA = makePlaylist({ index: 0, guid: 'guid-a', name: 'Playlist A', isActive: true, trackCount: 1 });
-      const plB = makePlaylist({ index: 1, guid: 'guid-b', name: 'Playlist B', isActive: false, trackCount: 1 });
+      const plA = makePlaylist({
+        index: 0,
+        guid: 'guid-a',
+        name: 'Playlist A',
+        isActive: true,
+        trackCount: 1,
+      });
+      const plB = makePlaylist({
+        index: 1,
+        guid: 'guid-b',
+        name: 'Playlist B',
+        isActive: false,
+        trackCount: 1,
+      });
       const removeDeferred = createDeferred<{ success: true; contentVersion: string }>();
 
       fbMock.playlist.getAll.mockResolvedValue({ success: true, playlists: [plA, plB] });
@@ -753,11 +784,7 @@ describe('Bloque 5 hardening regressions', () => {
       await user.click(screen.getByRole('tab', { name: 'User Mix' }));
       expect(await screen.findByRole('button', { name: 'Remove track' })).toBeInTheDocument();
 
-      playlistsState = [
-        libPl,
-        { ...userPl, isLocked: true },
-        noGuidPl,
-      ];
+      playlistsState = [libPl, { ...userPl, isLocked: true }, noGuidPl];
       act(() => {
         fbMock.emit('playlist:lockChanged', {
           playlist: 1,
@@ -781,9 +808,27 @@ describe('Bloque 5 hardening regressions', () => {
     it('[EM-139] prevents duplicatePlaylist double-click, selects new guid, sequences setActivePlaylist, and reloads tracks on activation change', async () => {
       const user = userEvent.setup();
       const onToast = vi.fn();
-      const plA = makePlaylist({ index: 0, guid: 'guid-a', name: 'Alpha', isActive: true, trackCount: 1 });
-      const plB = makePlaylist({ index: 1, guid: 'guid-b', name: 'Beta', isActive: false, trackCount: 1 });
-      const plCopy = makePlaylist({ index: 2, guid: 'guid-copy', name: 'Alpha (Copy)', isActive: false, trackCount: 1 });
+      const plA = makePlaylist({
+        index: 0,
+        guid: 'guid-a',
+        name: 'Alpha',
+        isActive: true,
+        trackCount: 1,
+      });
+      const plB = makePlaylist({
+        index: 1,
+        guid: 'guid-b',
+        name: 'Beta',
+        isActive: false,
+        trackCount: 1,
+      });
+      const plCopy = makePlaylist({
+        index: 2,
+        guid: 'guid-copy',
+        name: 'Alpha (Copy)',
+        isActive: false,
+        trackCount: 1,
+      });
 
       const dupDeferred = createDeferred<{ success: true; index: number; guid: string }>();
       let playlistsState = [plA, plB];
@@ -795,7 +840,13 @@ describe('Bloque 5 hardening regressions', () => {
       fbMock.playlist.getCount.mockResolvedValue({ success: true, count: 1 });
       fbMock.playlist.getTracks.mockImplementation(async (target: string | number) => ({
         success: true,
-        tracks: [makePlaylistTrack({ index: 0, title: `Track-${String(target)}`, path: `C:\\${String(target)}.flac` })],
+        tracks: [
+          makePlaylistTrack({
+            index: 0,
+            title: `Track-${String(target)}`,
+            path: `C:\\${String(target)}.flac`,
+          }),
+        ],
       }));
       fbMock.playlist.duplicate.mockImplementationOnce(() => {
         playlistsState = [plA, plB, plCopy];
@@ -843,13 +894,17 @@ describe('Bloque 5 hardening regressions', () => {
       expect(onToast).not.toHaveBeenCalledWith(expect.stringMatching(/Stale switch|activate/i));
 
       // onActivated when active guid changed (e.g. previous selected playlist removed externally) reloads tracks
-      const loadsBeforeAct = fbMock.playlist.getTracks.mock.calls.filter((c) => c[0] === 'guid-a').length;
+      const loadsBeforeAct = fbMock.playlist.getTracks.mock.calls.filter(
+        (c) => c[0] === 'guid-a',
+      ).length;
       playlistsState = [{ ...plA, isActive: true }];
       act(() => {
         fbMock.emit('playlist:activated', { oldIndex: 1, newIndex: 0, newGuid: 'guid-a' });
       });
       await waitFor(() => {
-        const loadsAfterAct = fbMock.playlist.getTracks.mock.calls.filter((c) => c[0] === 'guid-a').length;
+        const loadsAfterAct = fbMock.playlist.getTracks.mock.calls.filter(
+          (c) => c[0] === 'guid-a',
+        ).length;
         expect(loadsAfterAct).toBeGreaterThan(loadsBeforeAct);
       });
     });
@@ -860,8 +915,20 @@ describe('Bloque 5 hardening regressions', () => {
       vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
       vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
 
-      const plA = makePlaylist({ index: 0, guid: 'guid-a', name: 'List A', isActive: true, trackCount: 1 });
-      const plB = makePlaylist({ index: 1, guid: 'guid-b', name: 'List B', isActive: false, trackCount: 1 });
+      const plA = makePlaylist({
+        index: 0,
+        guid: 'guid-a',
+        name: 'List A',
+        isActive: true,
+        trackCount: 1,
+      });
+      const plB = makePlaylist({
+        index: 1,
+        guid: 'guid-b',
+        name: 'List B',
+        isActive: false,
+        trackCount: 1,
+      });
       fbMock.playlist.getAll.mockResolvedValue({ success: true, playlists: [plA, plB] });
       fbMock.playlist.getCount.mockResolvedValue({ success: true, count: 1 });
       fbMock.playlist.getTracks.mockResolvedValue({
@@ -979,8 +1046,20 @@ describe('Bloque 5 hardening regressions', () => {
       vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
       vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
 
-      const plA = makePlaylist({ index: 0, guid: 'guid-p1', name: 'Paged A', isActive: true, trackCount: 4500 });
-      const plB = makePlaylist({ index: 1, guid: 'guid-p2', name: 'Paged B', isActive: false, trackCount: 1 });
+      const plA = makePlaylist({
+        index: 0,
+        guid: 'guid-p1',
+        name: 'Paged A',
+        isActive: true,
+        trackCount: 4500,
+      });
+      const plB = makePlaylist({
+        index: 1,
+        guid: 'guid-p2',
+        name: 'Paged B',
+        isActive: false,
+        trackCount: 1,
+      });
       const sharedWvPath = 'C:\\Music\\Shared.wv';
       const sharedWv = makePlaylistTrack({
         index: 0,
@@ -1199,7 +1278,9 @@ describe('Bloque 5 hardening regressions', () => {
       await user.click(screen.getByRole('button', { name: 'Cancel' }));
       expect(confirmSpy).not.toHaveBeenCalled();
       expect(onClose).not.toHaveBeenCalled();
-      expect(await screen.findByRole('alertdialog', { name: /Discard unsaved/i })).toBeInTheDocument();
+      expect(
+        await screen.findByRole('alertdialog', { name: /Discard unsaved/i }),
+      ).toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: 'Keep editing' }));
       expect(onClose).not.toHaveBeenCalled();
 
@@ -1264,9 +1345,9 @@ describe('Bloque 5 hardening regressions', () => {
       Object.defineProperty(navigator, 'clipboard', {
         configurable: true,
         value: {
-          writeText: vi.fn().mockRejectedValueOnce(
-            new DOMException('Document is not focused.', 'NotAllowedError'),
-          ),
+          writeText: vi
+            .fn()
+            .mockRejectedValueOnce(new DOMException('Document is not focused.', 'NotAllowedError')),
         },
       });
       try {
@@ -2056,6 +2137,16 @@ describe('Bloque 5 hardening regressions', () => {
       fireEvent.keyDown(audioFacetRow, { key: ' ', code: 'Space' });
       expect(onSelectFilter).toHaveBeenCalledTimes(1);
       expect(player.togglePlayPause).not.toHaveBeenCalled();
+
+      // TM-041 / kill 11.7E:M11: real click on Sidebar filter row invokes onSelectFilter with exact filter object
+      onSelectFilter.mockClear();
+      fireEvent.click(audioFacetRow);
+      expect(onSelectFilter).toHaveBeenCalledTimes(1);
+      expect(onSelectFilter).toHaveBeenCalledWith({
+        type: 'quality',
+        value: '16bit',
+        label: 'CD Quality',
+      });
 
       // Plain Space on non-interactive surface toggles play/pause
       fireEvent.keyDown(screen.getByTestId('neutral-surface'), { key: ' ', code: 'Space' });
@@ -3064,23 +3155,27 @@ describe('Bloque 7 GPU compositor, scrubber transforms, A11y & reduced-motion re
 
     // 5. Titlebar reveals on keyboard focus when auto-hidden in Now Playing
     vi.useFakeTimers();
-    const titleRender = render(
-      <Titlebar
-        activeTab="now-playing"
-        onTabChange={vi.fn()}
-        sidebarOpen={false}
-        onToggleSidebar={vi.fn()}
-      />,
-    );
-    const header = titleRender.container.querySelector('header.titlebar')!;
-    act(() => {
-      vi.advanceTimersByTime(700);
-    });
-    expect(header).toHaveClass('is-auto-hidden');
-    fireEvent.focus(screen.getByRole('button', { name: 'Back to Library' }));
-    expect(header).not.toHaveClass('is-auto-hidden');
-    vi.useRealTimers();
-    titleRender.unmount();
+    let titleRender: ReturnType<typeof render> | null = null;
+    try {
+      titleRender = render(
+        <Titlebar
+          activeTab="now-playing"
+          onTabChange={vi.fn()}
+          sidebarOpen={false}
+          onToggleSidebar={vi.fn()}
+        />,
+      );
+      const header = titleRender.container.querySelector('header.titlebar')!;
+      act(() => {
+        vi.advanceTimersByTime(700);
+      });
+      expect(header).toHaveClass('is-auto-hidden');
+      fireEvent.focus(screen.getByRole('button', { name: 'Back to Library' }));
+      expect(header).not.toHaveClass('is-auto-hidden');
+    } finally {
+      vi.useRealTimers();
+      titleRender?.unmount();
+    }
   });
 
   // (d) LibraryHeroStage uses behavior: 'auto' when prefers-reduced-motion: reduce
@@ -3215,9 +3310,21 @@ describe('Bloque 7 GPU compositor, scrubber transforms, A11y & reduced-motion re
     );
 
     // P1-22: signal-path.css transitions transform instead of width/left on gliding scrubber elements
-    expect(getCssDeclaration(getCssRuleBody(signalPathCss, '.wave-playhead.is-gliding'), 'transition')).toContain('transform');
-    expect(getCssDeclaration(getCssRuleBody(signalPathCss, '.pb-progress-fill.is-gliding'), 'transition')).toContain('transform');
-    expect(getCssDeclaration(getCssRuleBody(signalPathCss, '.pb-progress-thumb.is-gliding'), 'transition')).toContain('transform');
+    expect(
+      getCssDeclaration(getCssRuleBody(signalPathCss, '.wave-playhead.is-gliding'), 'transition'),
+    ).toContain('transform');
+    expect(
+      getCssDeclaration(
+        getCssRuleBody(signalPathCss, '.pb-progress-fill.is-gliding'),
+        'transition',
+      ),
+    ).toContain('transform');
+    expect(
+      getCssDeclaration(
+        getCssRuleBody(signalPathCss, '.pb-progress-thumb.is-gliding'),
+        'transition',
+      ),
+    ).toContain('transform');
     expect(signalPathCss).not.toMatch(/\.is-gliding\s*\{[^}]*transition:\s*(width|left)/s);
 
     // P1-20: .apple-track-play-btn uses opacity (not display: none), high-contrast :focus-visible, .pl-hero-rename-input:focus-visible, hover-only reveal
@@ -3482,9 +3589,13 @@ describe('Micro-Fix 8.2-B layout and inline favicon regressions', () => {
     expect(longTitleEl).toHaveTextContent(longTitle);
 
     const libraryCss = readStyleSheet('library.css');
-    expect(getCssDeclaration(getCssRuleBody(libraryCss, '.lib-recent-item'), 'min-width')).toBe('0');
+    expect(getCssDeclaration(getCssRuleBody(libraryCss, '.lib-recent-item'), 'min-width')).toBe(
+      '0',
+    );
     expect(getCssDeclaration(getCssRuleBody(libraryCss, '.album-card'), 'min-width')).toBe('0');
-    expect(getCssDeclaration(getCssRuleBody(libraryCss, '.album-card-meta'), 'min-width')).toBe('0');
+    expect(getCssDeclaration(getCssRuleBody(libraryCss, '.album-card-meta'), 'min-width')).toBe(
+      '0',
+    );
     expect(getCssDeclaration(getCssRuleBody(libraryCss, '.lib-recent-rail'), 'padding')).toBe(
       '8px 58px 18px 40px',
     );
@@ -3509,10 +3620,16 @@ describe('Micro-Fix 8.2-B layout and inline favicon regressions', () => {
       expect(getCssDeclaration(sideRule, 'padding-top')).not.toBeNull();
       expect(getCssDeclaration(sideRule, 'padding-bottom')).not.toBeNull();
       expect(
-        getCssDeclaration(getCssRuleBody(nowPlayingCss, '.np-content.has-side .np-player-column', mq), 'gap'),
+        getCssDeclaration(
+          getCssRuleBody(nowPlayingCss, '.np-content.has-side .np-player-column', mq),
+          'gap',
+        ),
       ).not.toBeNull();
       expect(
-        getCssDeclaration(getCssRuleBody(nowPlayingCss, '.np-content.has-side .np-controls-stage', mq), 'gap'),
+        getCssDeclaration(
+          getCssRuleBody(nowPlayingCss, '.np-content.has-side .np-controls-stage', mq),
+          'gap',
+        ),
       ).not.toBeNull();
     }
   });

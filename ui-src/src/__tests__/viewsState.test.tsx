@@ -36,6 +36,9 @@ vi.mock('@/services/uiPrefs', async (importOriginal) => {
 import type { PlaybackHookResult, OutputDeviceState } from '@/hooks/usePlayback';
 import type { AlbumGroup, PlaybackSnapshot, Track, ViewTab } from '@/types/models';
 import { DEFAULT_PALETTE } from '@/utils/colorExtract';
+import { artworkCache } from '@/services/artworkCache';
+import { clearDiagLog } from '@/services/diagLog';
+import { clearAlbumExtraMetaCache } from '@/services/fbActions';
 import { LibraryView } from '@/components/LibraryView';
 import { NowPlayingView } from '@/components/NowPlayingView';
 import { PlayerBar } from '@/components/PlayerBar';
@@ -153,15 +156,20 @@ function makeAlbum(): AlbumGroup {
   };
 }
 
+afterEach(async () => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  window.localStorage.clear();
+  clearDiagLog();
+  clearAlbumExtraMetaCache();
+  await artworkCache.clear(false, false);
+});
+
 describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)', () => {
   beforeEach(() => {
     resetMockFbSdk(fbMock);
     fbMock.isAvailable.mockReturnValue(true);
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
   });
 
   it('consumes outputPopoverRequest once and never replays it when switching between PlayerBar and NowPlayingView', async () => {
@@ -244,75 +252,79 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
 
   it('suspends Zen Idle in NowPlayingView whenever Audio Console or Output Device popover is open', async () => {
     vi.useFakeTimers();
-    const player = makePlayer({ state: 'playing' });
-    const consume = vi.fn();
+    try {
+      const player = makePlayer({ state: 'playing' });
+      const consume = vi.fn();
 
-    const { container, rerender } = render(
-      <NowPlayingView
-        player={player}
-        cacheVersion={0}
-        audioConsoleOpen={false}
-        onToggleAudioConsole={vi.fn()}
-        outputPopoverRequest={null}
-        onConsumeOutputPopoverRequest={consume}
-      />,
-    );
-    await act(async () => {
-      await advanceTimersAndFlush(0);
-    });
+      const { container, rerender } = render(
+        <NowPlayingView
+          player={player}
+          cacheVersion={0}
+          audioConsoleOpen={false}
+          onToggleAudioConsole={vi.fn()}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={consume}
+        />,
+      );
+      await act(async () => {
+        await advanceTimersAndFlush(0);
+      });
 
-    const stage = () => container.querySelector('.now-playing-stage')!;
-    expect(stage()).not.toHaveClass('is-zen-idle');
+      const stage = () => container.querySelector('.now-playing-stage')!;
+      expect(stage()).not.toHaveClass('is-zen-idle');
 
-    act(() => {
-      vi.advanceTimersByTime(5600);
-    });
-    expect(stage()).toHaveClass('is-zen-idle');
+      act(() => {
+        vi.advanceTimersByTime(5600);
+      });
+      expect(stage()).toHaveClass('is-zen-idle');
 
-    rerender(
-      <NowPlayingView
-        player={player}
-        cacheVersion={0}
-        audioConsoleOpen
-        onToggleAudioConsole={vi.fn()}
-        outputPopoverRequest={null}
-        onConsumeOutputPopoverRequest={consume}
-      />,
-    );
-    expect(stage()).not.toHaveClass('is-zen-idle');
+      rerender(
+        <NowPlayingView
+          player={player}
+          cacheVersion={0}
+          audioConsoleOpen
+          onToggleAudioConsole={vi.fn()}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={consume}
+        />,
+      );
+      expect(stage()).not.toHaveClass('is-zen-idle');
 
-    act(() => {
-      vi.advanceTimersByTime(10_000);
-    });
-    expect(stage()).not.toHaveClass('is-zen-idle');
+      act(() => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(stage()).not.toHaveClass('is-zen-idle');
 
-    rerender(
-      <NowPlayingView
-        player={player}
-        cacheVersion={0}
-        audioConsoleOpen={false}
-        onToggleAudioConsole={vi.fn()}
-        outputPopoverRequest={null}
-        onConsumeOutputPopoverRequest={consume}
-      />,
-    );
+      rerender(
+        <NowPlayingView
+          player={player}
+          cacheVersion={0}
+          audioConsoleOpen={false}
+          onToggleAudioConsole={vi.fn()}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={consume}
+        />,
+      );
 
-    const outputBtn = screen.getByRole('button', { name: 'Audio Output Device' });
-    fireEvent.click(outputBtn);
-    expect(container.querySelector('.output-popover')).not.toBeNull();
+      const outputBtn = screen.getByRole('button', { name: 'Audio Output Device' });
+      fireEvent.click(outputBtn);
+      expect(container.querySelector('.output-popover')).not.toBeNull();
 
-    act(() => {
-      vi.advanceTimersByTime(10_000);
-    });
-    expect(stage()).not.toHaveClass('is-zen-idle');
+      act(() => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(stage()).not.toHaveClass('is-zen-idle');
 
-    fireEvent.click(outputBtn);
-    expect(container.querySelector('.output-popover')).toBeNull();
+      fireEvent.click(outputBtn);
+      expect(container.querySelector('.output-popover')).toBeNull();
 
-    act(() => {
-      vi.advanceTimersByTime(5600);
-    });
-    expect(stage()).toHaveClass('is-zen-idle');
+      act(() => {
+        vi.advanceTimersByTime(5600);
+      });
+      expect(stage()).toHaveClass('is-zen-idle');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('applies optimistic track rating, supports toggle-clear, and rolls back cleanly on IPC failure', async () => {
@@ -1044,7 +1056,11 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
     Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: -1 });
     try {
       const { container, unmount } = render(
-        <SignalOutputMeter trackPath="C:\\Music\\NegDpr.flac" sampleRate={48000} isPlaying={false} />,
+        <SignalOutputMeter
+          trackPath="C:\\Music\\NegDpr.flac"
+          sampleRate={48000}
+          isPlaying={false}
+        />,
       );
       const canvas = container.querySelector('canvas')!;
       expect(canvas.width).toBeGreaterThan(0);
@@ -1114,7 +1130,10 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       const tone = new Float32Array(128).fill(1.0);
       const s: MockPcmStream = {
         subscriptionId: `stream-dt-${stepsMs.length}`,
-        ready: Promise.resolve({ ok: true as const, subscriptionId: `stream-dt-${stepsMs.length}` }),
+        ready: Promise.resolve({
+          ok: true as const,
+          subscriptionId: `stream-dt-${stepsMs.length}`,
+        }),
         format: { sampleRate: 48000, channels: 2, capacityFrames: 16384, epoch: 1 },
         ended: false,
         onFormat: vi.fn(() => () => {}),
@@ -1241,7 +1260,9 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       ultrasonicDb: Number.POSITIVE_INFINITY,
       brickwallCutoffHz: Number.NaN,
       spuriousToneHz: Number.POSITIVE_INFINITY,
-      tonalBands: [{ label: 'Mid', range: '250–2 kHz', db: Number.NaN, tiltDb: Number.NaN, norm: 0.5 }],
+      tonalBands: [
+        { label: 'Mid', range: '250–2 kHz', db: Number.NaN, tiltDb: Number.NaN, norm: 0.5 },
+      ],
     });
     const { container } = render(
       <StudioAuditDossier {...dossierBaseProps()} auditError={null} auditReport={corruptReport} />,
@@ -1327,5 +1348,143 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
     );
     expect(np.container.querySelector('[data-testid="mock-backdrop"]')).toBeNull();
     expect(np.container.querySelector('.np-ambient-mesh')).not.toBeNull();
+  });
+
+  // --- Ola 8: TM-041 (kill 11.7E:M08, 11.7E:M09, 11.7E:M10) ---
+  it('[TM-041 / kill 11.7E:M08] forwards PlaybackScrubber seeks inside PlayerBar to player.seekTo', () => {
+    const player = makePlayer({ duration: 255, position: 15 });
+    const { container } = render(
+      <PlayerBar
+        player={player}
+        cacheVersion={0}
+        audioConsoleOpen={false}
+        onToggleAudioConsole={vi.fn()}
+        outputPopoverRequest={null}
+        onConsumeOutputPopoverRequest={vi.fn()}
+        onOpenNowPlaying={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onToast={vi.fn()}
+      />,
+    );
+
+    const slider = container.querySelector<HTMLDivElement>(
+      '[role="slider"][aria-label="Playback position"]',
+    );
+    expect(slider).not.toBeNull();
+
+    vi.spyOn(slider!, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 200,
+      height: 20,
+      right: 200,
+      bottom: 20,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    fireEvent.pointerDown(slider!, { button: 0, clientX: 100, pointerId: 1 });
+    fireEvent.pointerUp(slider!, { button: 0, clientX: 100, pointerId: 1 });
+    expect(player.seekTo).toHaveBeenCalledWith(127.5);
+  });
+
+  it('[TM-041 / kill 11.7E:M09] mounts NowPlayingSidePanel on Toggle Lyrics and Toggle Playing Next clicks', async () => {
+    const user = userEvent.setup();
+    const player = makePlayer();
+    const { container } = render(
+      <NowPlayingView
+        player={player}
+        cacheVersion={0}
+        audioConsoleOpen={false}
+        onToggleAudioConsole={vi.fn()}
+        outputPopoverRequest={null}
+        onConsumeOutputPopoverRequest={vi.fn()}
+      />,
+    );
+
+    const lyricsBtn = screen.getByRole('button', { name: 'Toggle Lyrics' });
+    const queueBtn = screen.getByRole('button', { name: 'Toggle Playing Next' });
+
+    await user.click(lyricsBtn);
+    expect(lyricsBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(container.querySelector('.np-side-panel')).not.toBeNull();
+
+    await user.click(queueBtn);
+    expect(queueBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText(/Current Playlist \(/i)).toBeInTheDocument();
+  });
+
+  it('[TM-041 / kill 11.7E:M10] invokes onSelectAlbum when clicking an album card in LibraryView', async () => {
+    const user = userEvent.setup();
+    const album = makeAlbum();
+    const onSelectAlbum = vi.fn();
+
+    const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+    const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+      configurable: true,
+      get: () => 800,
+    });
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get: () => 800,
+    });
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 1000,
+      height: 800,
+      right: 1000,
+      bottom: 800,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    try {
+      const { container } = render(
+        <LibraryView
+          albums={[album]}
+          recentAlbums={[]}
+          totalTracks={1}
+          matchingTracks={[]}
+          searchQuery=""
+          activeFilter={null}
+          onClearFilter={vi.fn()}
+          sortMode="album-asc"
+          onSortModeChange={vi.fn()}
+          coverSize={216}
+          onCoverSizeChange={vi.fn()}
+          selectedAlbumId={null}
+          playingAlbumKey={null}
+          currentTrack={null}
+          isPlaying={false}
+          isLoading={false}
+          isReloading={false}
+          libraryEnabled
+          cacheVersion={0}
+          onSelectAlbum={onSelectAlbum}
+          onReloadLibrary={vi.fn()}
+        />,
+      );
+
+      const card = container.querySelector<HTMLElement>('.album-card');
+      expect(card).not.toBeNull();
+      await user.click(card!);
+      expect(onSelectAlbum).toHaveBeenCalledTimes(1);
+      expect(onSelectAlbum).toHaveBeenCalledWith(album);
+    } finally {
+      if (origClientHeight) {
+        Object.defineProperty(HTMLElement.prototype, 'clientHeight', origClientHeight);
+      } else {
+        delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+      }
+      if (origOffsetHeight) {
+        Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
+      } else {
+        delete (HTMLElement.prototype as { offsetHeight?: number }).offsetHeight;
+      }
+    }
   });
 });

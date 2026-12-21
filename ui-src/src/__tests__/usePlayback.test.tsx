@@ -76,8 +76,6 @@ async function flushAct(): Promise<void> {
 }
 
 describe('usePlayback', () => {
-  const originalImage = globalThis.Image;
-
   beforeEach(async () => {
     resetMockFbSdk(fbMock);
     resetVolumeState();
@@ -110,7 +108,7 @@ describe('usePlayback', () => {
 
   afterEach(() => {
     vi.useRealTimers();
-    vi.stubGlobal('Image', originalImage);
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -918,20 +916,18 @@ describe('usePlayback', () => {
   it('[EM-084.1] queues a pending output refresh when refreshOutputDevices is called concurrently', async () => {
     fbMock.isAvailable.mockReturnValue(true);
     const firstOutput = createDeferred<{ success: true; devices: [] }>();
-    fbMock.config.getOutputDevices
-      .mockReturnValueOnce(firstOutput.promise)
-      .mockResolvedValueOnce({
-        success: true,
-        devices: [
-          {
-            id: 'dac-2',
-            outputId: 'wasapi',
-            deviceId: 'dac-2',
-            name: 'Refreshed DAC',
-            isCurrent: true,
-          },
-        ],
-      });
+    fbMock.config.getOutputDevices.mockReturnValueOnce(firstOutput.promise).mockResolvedValueOnce({
+      success: true,
+      devices: [
+        {
+          id: 'dac-2',
+          outputId: 'wasapi',
+          deviceId: 'dac-2',
+          name: 'Refreshed DAC',
+          isCurrent: true,
+        },
+      ],
+    });
 
     const { result } = renderHook(() => usePlayback(0));
     await waitFor(() => {

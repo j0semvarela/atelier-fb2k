@@ -166,7 +166,21 @@ describe('audioEngine service', () => {
     fbMock.replaygain.getSettings.mockResolvedValueOnce({ success: false });
 
     const degraded = await fetchAudioEngineSnapshot(false);
-    expect(degraded.failedDomains).toEqual(expect.arrayContaining(['dsp', 'replaygain']));
+    expect(degraded.failedDomains).toEqual(['replaygain', 'dsp']);
+    expect(getDiagEntries()).toEqual([
+      expect.objectContaining({
+        scope: 'audio-console',
+        level: 'warn',
+        message: 'Failed to read ReplayGain settings',
+        detail: 'success=false',
+      }),
+      expect.objectContaining({
+        scope: 'audio-console',
+        level: 'warn',
+        message: 'Failed to read active DSP chain',
+        detail: 'DSP timeout',
+      }),
+    ]);
   });
 
   it('wraps audio spectrum/stream/console event subscriptions and logs setter IPC rejections safely', async () => {
@@ -175,7 +189,8 @@ describe('audioEngine service', () => {
     expect(subscribeAudioSpectrum(vi.fn())).toBeNull();
     expect(subscribeAudioStream()).toBeNull();
     const noopUnsub = subscribeAudioConsoleEvents(vi.fn());
-    expect(() => noopUnsub()).not.toThrow();
+    expect(noopUnsub()).toBeUndefined();
+    expect(fbMock.listenerCount()).toBe(0);
 
     // Online subscriptions (both bins & default spectrum modes, stream, and console events)
     fbMock.isAvailable.mockReturnValue(true);

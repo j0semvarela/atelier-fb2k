@@ -177,6 +177,7 @@ describe('StudioAnalyzerModal', () => {
     clearHiResAuditCache();
     clearSpectrogramCache();
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -500,34 +501,58 @@ describe('StudioAnalyzerModal', () => {
     );
   });
 
-  it('handles PNG export success/failure and closes modal on Escape key', async () => {
-    const user = userEvent.setup();
+  it('handles PNG export success/failure, resets Saved PNG after 1800ms, and closes modal on Escape key', async () => {
     const onClose = vi.fn();
     const showToast = vi.fn();
     runHiResAuditMock.mockResolvedValue(makeReport());
 
-    renderWithAppActions(
-      <StudioAnalyzerModal isOpen playback={makePlayback()} onClose={onClose} />,
-      showToast,
-    );
+    vi.useFakeTimers();
+    try {
+      renderWithAppActions(
+        <StudioAnalyzerModal isOpen playback={makePlayback()} onClose={onClose} />,
+        showToast,
+      );
 
-    await screen.findByText('Ultrasonic Content Observed');
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByText('Ultrasonic Content Observed')).toBeInTheDocument();
 
-    // 1) Export PNG success -> button transitions to Saved PNG
-    await user.click(screen.getByRole('button', { name: /Export PNG/i }));
-    expect(await screen.findByRole('button', { name: /Saved PNG/i })).toBeInTheDocument();
-    expect(exportAuditReportPngMock).toHaveBeenCalledTimes(1);
+      // 1) Export PNG success -> button transitions to Saved PNG
+      const exportBtn = screen.getByRole('button', { name: /Export PNG/i });
+      fireEvent.mouseDown(exportBtn);
+      fireEvent.click(exportBtn);
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(screen.getByRole('button', { name: /Saved PNG/i })).toBeInTheDocument();
+      expect(exportAuditReportPngMock).toHaveBeenCalledTimes(1);
 
-    // 2) Wait for Saved PNG reset or trigger failure on next export
-    exportAuditReportPngMock.mockRejectedValueOnce(new Error('Disk full'));
-    await user.click(screen.getByRole('button', { name: /Saved PNG/i }));
-    await waitFor(() => {
+      // 2) Advance the 1800ms reset timer -> button returns cleanly to Export PNG
+      await act(async () => {
+        vi.advanceTimersByTime(1800);
+      });
+      expect(screen.getByRole('button', { name: /Export PNG/i })).toBeInTheDocument();
+
+      // 3) Trigger failure on next export -> shows honest error toast and stays Export PNG
+      exportAuditReportPngMock.mockRejectedValueOnce(new Error('Disk full'));
+      const retryExportBtn = screen.getByRole('button', { name: /Export PNG/i });
+      fireEvent.mouseDown(retryExportBtn);
+      fireEvent.click(retryExportBtn);
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
       expect(showToast).toHaveBeenCalledWith('Failed to export PNG report');
-    });
+      expect(screen.getByRole('button', { name: /Export PNG/i })).toBeInTheDocument();
 
-    // 3) Escape closes modal
-    fireEvent.keyDown(window, { key: 'Escape' });
-    expect(onClose).toHaveBeenCalledTimes(1);
+      // 4) Escape closes modal
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(onClose).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('coalesces hover repaints in requestAnimationFrame, observes ResizeObserver, and cleans up on unmount', async () => {
@@ -575,6 +600,9 @@ describe('StudioAnalyzerModal', () => {
 
       const canvas = document.querySelector<HTMLCanvasElement>('canvas.spectrogram-canvas');
       expect(canvas).not.toBeNull();
+      await waitFor(() => {
+        expect(observed.size).toBe(1);
+      });
       vi.spyOn(canvas!, 'getBoundingClientRect').mockReturnValue({
         left: 0,
         top: 0,
@@ -846,9 +874,7 @@ describe('StudioAnalyzerModal', () => {
     rerenderWithActions(
       <StudioAnalyzerModal isOpen={false} playback={makePlayback()} onClose={vi.fn()} />,
     );
-    rerenderWithActions(
-      <StudioAnalyzerModal isOpen playback={makePlayback()} onClose={vi.fn()} />,
-    );
+    rerenderWithActions(<StudioAnalyzerModal isOpen playback={makePlayback()} onClose={vi.fn()} />);
     expect(screen.getByRole('radio', { name: 'Quick' })).toHaveAttribute('aria-checked', 'true');
   });
 

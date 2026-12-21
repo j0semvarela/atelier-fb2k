@@ -1,6 +1,12 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
 import type { DynamicPalette } from '@/types/models';
+
+vi.mock('foo-webview-sdk', async () => {
+  const { mockFbSdk } = await import('@/__tests__/helpers/mockFbSdk');
+  return { default: mockFbSdk };
+});
 
 const { idbPaletteMock } = vi.hoisted(() => ({
   idbPaletteMock: {
@@ -82,6 +88,7 @@ function mockSolidCanvas(r: number, g: number, b: number) {
 
 describe('colorExtract — error non-poisoning, generation safety & alias invalidation', () => {
   beforeEach(() => {
+    resetMockFbSdk(fbMock);
     clearPaletteCache();
     clearDiagLog();
     artworkCache.registerAlbumAliases([]);
@@ -275,7 +282,9 @@ describe('colorExtract — error non-poisoning, generation safety & alias invali
       mockSolidCanvas(c.rgb[0], c.rgb[1], c.rgb[2]);
       const pal = await extractPaletteFromUrl(c.url);
       for (const bg of [pal.canvasTop, pal.canvasMid, pal.canvasBottom]) {
-        expect(wcagContrast(pal.accent, bg), `${c.name} accent vs ${bg}`).toBeGreaterThanOrEqual(4.5);
+        expect(wcagContrast(pal.accent, bg), `${c.name} accent vs ${bg}`).toBeGreaterThanOrEqual(
+          4.5,
+        );
         expect(
           wcagContrast(pal.accentBright, bg),
           `${c.name} accentBright vs ${bg}`,

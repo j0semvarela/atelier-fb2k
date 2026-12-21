@@ -38,7 +38,8 @@ describe('waveformCache — IDB invalidation, concurrent deduplication & abort s
     idbWaveformMock.idbClearWaveforms.mockReset().mockResolvedValue(undefined);
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await clearWaveformCache(false);
     vi.restoreAllMocks();
   });
 
