@@ -1,6 +1,7 @@
 import type { DynamicPalette } from '@/types/models';
 import { idbGetAllPalettes, idbPutPalette } from '@/services/artworkDb';
 import { artworkCache, normalizeArtworkKey } from '@/services/artworkCache';
+import { logDiag } from '@/services/diagLog';
 
 export const DEFAULT_PALETTE: DynamicPalette = {
   accent: '#fa2d48',
@@ -16,29 +17,69 @@ export const DEFAULT_PALETTE: DynamicPalette = {
 };
 
 const MAX_PALETTE_URL_ENTRIES = 120;
+const MAX_PALETTE_PATH_ENTRIES = 600;
 
 const paletteByUrl = new Map<string, DynamicPalette>();
 const paletteByPath = new Map<string, DynamicPalette>();
 const urlsByPathKey = new Map<string, Set<string>>();
 const pathInvalidationEpoch = new Map<string, number>();
+const activeInFlightPathCounts = new Map<string, number>();
+const inFlightUrlDecodes = new Map<string, Promise<DynamicPalette | null>>();
 let paletteGen = 0;
+
+function pruneInactiveEpochs(): void {
+  if (pathInvalidationEpoch.size <= MAX_PALETTE_PATH_ENTRIES) return;
+  for (const key of pathInvalidationEpoch.keys()) {
+    if (pathInvalidationEpoch.size <= MAX_PALETTE_PATH_ENTRIES) break;
+    if ((activeInFlightPathCounts.get(key) ?? 0) === 0) {
+      pathInvalidationEpoch.delete(key);
+    }
+  }
+}
 
 function storePaletteByUrl(url: string, palette: DynamicPalette): void {
   if (paletteByUrl.has(url)) paletteByUrl.delete(url);
   paletteByUrl.set(url, palette);
   if (paletteByUrl.size > MAX_PALETTE_URL_ENTRIES) {
     const oldest = paletteByUrl.keys().next().value;
-    if (oldest !== undefined) paletteByUrl.delete(oldest);
+    if (oldest !== undefined) {
+      paletteByUrl.delete(oldest);
+      for (const [pathKey, urls] of urlsByPathKey.entries()) {
+        urls.delete(oldest);
+        if (urls.size === 0) {
+          urlsByPathKey.delete(pathKey);
+        }
+      }
+    }
   }
+}
+
+function storePaletteByPath(pathKey: string, palette: DynamicPalette): void {
+  if (paletteByPath.has(pathKey)) {
+    paletteByPath.delete(pathKey);
+  } else if (paletteByPath.size >= MAX_PALETTE_PATH_ENTRIES) {
+    const oldest = paletteByPath.keys().next().value;
+    if (oldest !== undefined) {
+      paletteByPath.delete(oldest);
+      urlsByPathKey.delete(oldest);
+    }
+  }
+  paletteByPath.set(pathKey, palette);
 }
 
 function linkUrlToPathKey(pathKey: string, url: string): void {
   let set = urlsByPathKey.get(pathKey);
-  if (!set) {
+  if (set) {
+    urlsByPathKey.delete(pathKey);
+  } else {
+    if (urlsByPathKey.size >= MAX_PALETTE_PATH_ENTRIES) {
+      const oldest = urlsByPathKey.keys().next().value;
+      if (oldest !== undefined) urlsByPathKey.delete(oldest);
+    }
     set = new Set<string>();
-    urlsByPathKey.set(pathKey, set);
   }
   set.add(url);
+  urlsByPathKey.set(pathKey, set);
 }
 
 // Hydrate all persisted album palettes from IndexedDB once at startup (<2ms!)
@@ -48,18 +89,22 @@ const paletteDbReady = idbGetAllPalettes()
     if (hydrationGen !== paletteGen) return;
     for (const [k, v] of loaded.entries()) {
       if (!paletteByPath.has(k) && !pathInvalidationEpoch.has(k)) {
-        paletteByPath.set(k, v);
+        storePaletteByPath(k, v);
       }
     }
   })
-  .catch(() => {
-    // Ignore IDB failure
+  .catch((err) => {
+    logDiag('artwork', 'Failed to hydrate persisted palettes from IndexedDB', err);
   });
 
+function finiteOr(value: number, fallback = 0): number {
+  return Number.isFinite(value) ? value : fallback;
+}
+
 function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
-  r /= 255;
-  g /= 255;
-  b /= 255;
+  r = finiteOr(r) / 255;
+  g = finiteOr(g) / 255;
+  b = finiteOr(b) / 255;
   const max = Math.max(r, g, b);
   const min = Math.min(r, g, b);
   const l = (max + min) / 2;
@@ -81,11 +126,13 @@ function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
     }
     h /= 6;
   }
-  return [h * 360, s, l];
+  return [finiteOr(h * 360), finiteOr(s), finiteOr(l)];
 }
 
 function hslToRgb(h: number, s: number, l: number): [number, number, number] {
-  h = (((h % 360) + 360) % 360) / 360;
+  h = (((finiteOr(h) % 360) + 360) % 360) / 360;
+  s = Math.max(0, Math.min(1, finiteOr(s)));
+  l = Math.max(0, Math.min(1, finiteOr(l)));
   if (s === 0) {
     const v = Math.round(l * 255);
     return [v, v, v];
@@ -112,12 +159,52 @@ function rgbToHex(r: number, g: number, b: number): string {
     '#' +
     [r, g, b]
       .map((x) =>
-        Math.max(0, Math.min(255, Math.round(x)))
+        Math.max(0, Math.min(255, Math.round(finiteOr(x))))
           .toString(16)
           .padStart(2, '0'),
       )
       .join('')
   );
+}
+
+function srgbToLinear(channel: number): number {
+  const c = Math.max(0, Math.min(255, finiteOr(channel))) / 255;
+  return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
+function relativeLuminance(r: number, g: number, b: number): number {
+  return 0.2126 * srgbToLinear(r) + 0.7152 * srgbToLinear(g) + 0.0722 * srgbToLinear(b);
+}
+
+function contrastRatio(lum1: number, lum2: number): number {
+  const lighter = Math.max(lum1, lum2);
+  const darker = Math.min(lum1, lum2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+function ensureAccentContrast(
+  h: number,
+  s: number,
+  l: number,
+  isNeutral: boolean,
+  canvasLums: readonly number[],
+  minRatio = 4.5,
+): [number, number, number] {
+  const maxBgLum = Math.max(...canvasLums);
+  let curL = Math.max(0, Math.min(0.96, finiteOr(l, 0.6)));
+  let curS = isNeutral ? 0 : Math.max(0, Math.min(1, finiteOr(s, 0.5)));
+  let rgb = hslToRgb(h, curS, curL);
+  while (
+    contrastRatio(relativeLuminance(rgb[0], rgb[1], rgb[2]), maxBgLum) < minRatio &&
+    curL < 0.96
+  ) {
+    curL = Math.min(0.96, curL + 0.02);
+    if (!isNeutral && curL > 0.88) {
+      curS = Math.max(0.25, curS - 0.02);
+    }
+    rgb = hslToRgb(h, curS, curL);
+  }
+  return rgb;
 }
 
 interface HueCluster {
@@ -137,6 +224,7 @@ export function clearPaletteCache(): void {
   paletteByPath.clear();
   urlsByPathKey.clear();
   pathInvalidationEpoch.clear();
+  inFlightUrlDecodes.clear();
 }
 
 export function invalidatePalettePaths(paths: string[]): void {
@@ -163,6 +251,7 @@ export function invalidatePalettePaths(paths: string[]): void {
     const cachedHiRes = artworkCache.getCachedHighRes(p);
     if (cachedHiRes) paletteByUrl.delete(cachedHiRes);
   }
+  pruneInactiveEpochs();
 }
 
 export function getCachedPaletteForPath(path: string | undefined): DynamicPalette | null {
@@ -171,81 +260,29 @@ export function getCachedPaletteForPath(path: string | undefined): DynamicPalett
   return paletteByPath.get(canonKey) ?? paletteByPath.get(normalizeArtworkKey(path)) ?? null;
 }
 
-export async function extractPaletteFromUrl(
-  imageUrl: string,
-  persistPath?: string,
-): Promise<DynamicPalette> {
-  const gen = paletteGen;
-  const rawPersistKey = persistPath ? normalizeArtworkKey(persistPath) : null;
-  const persistKey = persistPath ? artworkCache.resolveCanonicalKey(persistPath) : null;
-  const startRawEpoch = rawPersistKey ? (pathInvalidationEpoch.get(rawPersistKey) ?? 0) : 0;
-  const startCanonEpoch = persistKey ? (pathInvalidationEpoch.get(persistKey) ?? 0) : 0;
+function decodePaletteFromImageUrl(imageUrl: string): Promise<DynamicPalette | null> {
+  const existing = inFlightUrlDecodes.get(imageUrl);
+  if (existing) return existing;
 
-  const isStillCurrent = (): boolean => {
-    if (gen !== paletteGen) return false;
-    if (rawPersistKey && (pathInvalidationEpoch.get(rawPersistKey) ?? 0) !== startRawEpoch) {
-      return false;
-    }
-    if (persistKey && (pathInvalidationEpoch.get(persistKey) ?? 0) !== startCanonEpoch) {
-      return false;
-    }
-    return true;
-  };
-
-  if (persistKey) {
-    await paletteDbReady;
-    if (isStillCurrent()) {
-      const hit =
-        paletteByPath.get(persistKey) ??
-        (rawPersistKey ? paletteByPath.get(rawPersistKey) : undefined);
-      if (hit) return hit;
-    }
-  }
-
-  if (!imageUrl) return DEFAULT_PALETTE;
-  const urlHit = isStillCurrent() ? paletteByUrl.get(imageUrl) : undefined;
-  if (urlHit) {
-    storePaletteByUrl(imageUrl, urlHit);
-    if (persistKey && isStillCurrent()) {
-      paletteByPath.set(persistKey, urlHit);
-      linkUrlToPathKey(persistKey, imageUrl);
-      if (rawPersistKey && rawPersistKey !== persistKey) {
-        paletteByPath.set(rawPersistKey, urlHit);
-        linkUrlToPathKey(rawPersistKey, imageUrl);
-      }
-      void idbPutPalette(persistKey, urlHit);
-    }
-    return urlHit;
-  }
-
-  return new Promise((resolve) => {
+  const promise = new Promise<DynamicPalette | null>((resolve) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
 
-    const finish = (palette: DynamicPalette, persist = true) => {
-      if (persist && isStillCurrent()) {
-        storePaletteByUrl(imageUrl, palette);
-        if (persistKey) {
-          paletteByPath.set(persistKey, palette);
-          linkUrlToPathKey(persistKey, imageUrl);
-          if (rawPersistKey && rawPersistKey !== persistKey) {
-            paletteByPath.set(rawPersistKey, palette);
-            linkUrlToPathKey(rawPersistKey, imageUrl);
-          }
-          void idbPutPalette(persistKey, palette);
-        }
-      }
-      resolve(palette);
-    };
-
     img.onload = () => {
+      if (
+        (img.naturalWidth !== undefined && img.naturalWidth <= 0) ||
+        (img.naturalHeight !== undefined && img.naturalHeight <= 0)
+      ) {
+        resolve(null);
+        return;
+      }
       try {
         const size = 64;
         const canvas = document.createElement('canvas');
         canvas.width = size;
         canvas.height = size;
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        if (!ctx) return finish(DEFAULT_PALETTE, false);
+        if (!ctx) return resolve(null);
 
         ctx.drawImage(img, 0, 0, size, size);
         const { data } = ctx.getImageData(0, 0, size, size);
@@ -262,9 +299,9 @@ export async function extractPaletteFromUrl(
             const a = data[idx + 3];
             if (a < 180) continue;
 
-            const r = data[idx];
-            const g = data[idx + 1];
-            const b = data[idx + 2];
+            const r = finiteOr(data[idx]);
+            const g = finiteOr(data[idx + 1]);
+            const b = finiteOr(data[idx + 2]);
             const [h, s, l] = rgbToHsl(r, g, b);
 
             if (l > 0.94 || l < 0.05) continue;
@@ -292,7 +329,7 @@ export async function extractPaletteFromUrl(
         }
 
         if (totalWeight <= 0 || hueBins.size === 0) {
-          return finish(DEFAULT_PALETTE);
+          return resolve(null);
         }
 
         const clusters: HueCluster[] = [];
@@ -332,7 +369,7 @@ export async function extractPaletteFromUrl(
 
         clusters.sort((a, b) => b.score - a.score);
         const primary = clusters[0];
-        if (!primary) return finish(DEFAULT_PALETTE);
+        if (!primary) return resolve(null);
 
         const secondary =
           clusters.find((c) => {
@@ -359,14 +396,21 @@ export async function extractPaletteFromUrl(
         const [ctR, ctG, ctB] = hslToRgb(primary.h, canvasSat, topL);
         const [cmR, cmG, cmB] = hslToRgb(primary.h, Math.min(0.74, canvasSat * 1.04), midL);
         const [cbR, cbG, cbB] = hslToRgb(primary.h, Math.min(0.78, canvasSat * 1.06), botL);
+        const canvasLums = [
+          relativeLuminance(ctR, ctG, ctB),
+          relativeLuminance(cmR, cmG, cmB),
+          relativeLuminance(cbR, cbG, cbB),
+        ];
 
         const accentS = isNeutral ? 0.0 : Math.min(0.82, Math.max(0.32, primary.s * 1.08));
         const accentL = isNeutral ? 0.84 : Math.min(0.7, Math.max(0.58, primary.l));
-        const [ar, ag, ab] = hslToRgb(primary.h, accentS, accentL);
-        const [br, bg, bb] = hslToRgb(
+        const [ar, ag, ab] = ensureAccentContrast(primary.h, accentS, accentL, isNeutral, canvasLums);
+        const [br, bg, bb] = ensureAccentContrast(
           primary.h,
           isNeutral ? 0.0 : Math.min(0.88, accentS + 0.05),
           isNeutral ? 0.92 : Math.min(0.78, accentL + 0.08),
+          isNeutral,
+          canvasLums,
         );
 
         const [g1r, g1g, g1b] = hslToRgb(
@@ -385,7 +429,7 @@ export async function extractPaletteFromUrl(
           0.24,
         );
 
-        finish({
+        resolve({
           accent: rgbToHex(ar, ag, ab),
           accentBright: rgbToHex(br, bg, bb),
           accentRgb: `${ar}, ${ag}, ${ab}`,
@@ -397,12 +441,109 @@ export async function extractPaletteFromUrl(
           glow3: `rgba(${g3r}, ${g3g}, ${g3b}, 0.28)`,
           surfaceTint: `rgba(${ar}, ${ag}, ${ab}, 0.1)`,
         });
-      } catch {
-        finish(DEFAULT_PALETTE, false);
+      } catch (err) {
+        logDiag('artwork', 'Failed to extract palette from artwork', err);
+        resolve(null);
       }
     };
 
-    img.onerror = () => finish(DEFAULT_PALETTE, false);
+    img.onerror = () => resolve(null);
     img.src = imageUrl;
+  }).finally(() => {
+    if (inFlightUrlDecodes.get(imageUrl) === promise) {
+      inFlightUrlDecodes.delete(imageUrl);
+    }
   });
+
+  inFlightUrlDecodes.set(imageUrl, promise);
+  return promise;
+}
+
+export async function extractPaletteFromUrl(
+  imageUrl: string,
+  persistPath?: string,
+): Promise<DynamicPalette> {
+  const gen = paletteGen;
+  const rawPersistKey = persistPath ? normalizeArtworkKey(persistPath) : null;
+  const persistKey = persistPath ? artworkCache.resolveCanonicalKey(persistPath) : null;
+  const startRawEpoch = rawPersistKey ? (pathInvalidationEpoch.get(rawPersistKey) ?? 0) : 0;
+  const startCanonEpoch = persistKey ? (pathInvalidationEpoch.get(persistKey) ?? 0) : 0;
+
+  const isStillCurrent = (): boolean => {
+    if (gen !== paletteGen) return false;
+    if (rawPersistKey && (pathInvalidationEpoch.get(rawPersistKey) ?? 0) !== startRawEpoch) {
+      return false;
+    }
+    if (persistKey && (pathInvalidationEpoch.get(persistKey) ?? 0) !== startCanonEpoch) {
+      return false;
+    }
+    return true;
+  };
+
+  if (persistKey) {
+    await paletteDbReady;
+    if (isStillCurrent()) {
+      const hit =
+        paletteByPath.get(persistKey) ??
+        (rawPersistKey ? paletteByPath.get(rawPersistKey) : undefined);
+      if (hit) {
+        storePaletteByPath(persistKey, hit);
+        return hit;
+      }
+    }
+  }
+
+  if (!imageUrl) return DEFAULT_PALETTE;
+  const urlHit = isStillCurrent() ? paletteByUrl.get(imageUrl) : undefined;
+  if (urlHit) {
+    storePaletteByUrl(imageUrl, urlHit);
+    if (persistKey && isStillCurrent()) {
+      storePaletteByPath(persistKey, urlHit);
+      linkUrlToPathKey(persistKey, imageUrl);
+      if (rawPersistKey && rawPersistKey !== persistKey) {
+        storePaletteByPath(rawPersistKey, urlHit);
+        linkUrlToPathKey(rawPersistKey, imageUrl);
+      }
+      void idbPutPalette(persistKey, urlHit);
+    }
+    return urlHit;
+  }
+
+  const trackedKeys: string[] = [];
+  if (persistKey) trackedKeys.push(persistKey);
+  if (rawPersistKey && rawPersistKey !== persistKey) trackedKeys.push(rawPersistKey);
+  for (let i = 0; i < trackedKeys.length; i++) {
+    const k = trackedKeys[i];
+    activeInFlightPathCounts.set(k, (activeInFlightPathCounts.get(k) ?? 0) + 1);
+  }
+
+  try {
+    const palette = await decodePaletteFromImageUrl(imageUrl);
+    if (!palette) return DEFAULT_PALETTE;
+
+    if (isStillCurrent()) {
+      storePaletteByUrl(imageUrl, palette);
+      if (persistKey) {
+        storePaletteByPath(persistKey, palette);
+        linkUrlToPathKey(persistKey, imageUrl);
+        if (rawPersistKey && rawPersistKey !== persistKey) {
+          storePaletteByPath(rawPersistKey, palette);
+          linkUrlToPathKey(rawPersistKey, imageUrl);
+        }
+        void idbPutPalette(persistKey, palette);
+      }
+    }
+    return palette;
+  } finally {
+    for (let i = 0; i < trackedKeys.length; i++) {
+      const k = trackedKeys[i];
+      const next = (activeInFlightPathCounts.get(k) ?? 1) - 1;
+      if (next <= 0) {
+        activeInFlightPathCounts.delete(k);
+      } else {
+        activeInFlightPathCounts.set(k, next);
+      }
+    }
+    pruneInactiveEpochs();
+  }
 }

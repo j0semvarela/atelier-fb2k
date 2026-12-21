@@ -27,7 +27,36 @@ interface SyncedLyricsPanelProps {
   onToast?: (msg: string) => void;
 }
 
+const MAX_TRACK_OFFSETS = 200;
 const trackOffsets = new Map<string, number>();
+
+function getTrackOffset(key: string): number {
+  return key ? (trackOffsets.get(key) ?? 0) : 0;
+}
+
+function touchTrackOffset(key: string): number {
+  if (!key) return 0;
+  const hit = trackOffsets.get(key);
+  if (hit === undefined) return 0;
+  trackOffsets.delete(key);
+  trackOffsets.set(key, hit);
+  return hit;
+}
+
+function setTrackOffset(key: string, value: number): void {
+  if (!key) return;
+  if (value === 0) {
+    trackOffsets.delete(key);
+    return;
+  }
+  if (trackOffsets.has(key)) {
+    trackOffsets.delete(key);
+  } else if (trackOffsets.size >= MAX_TRACK_OFFSETS) {
+    const oldest = trackOffsets.keys().next().value;
+    if (oldest !== undefined) trackOffsets.delete(oldest);
+  }
+  trackOffsets.set(key, value);
+}
 
 const SCROLL_NAV_KEYS = new Set([
   'PageUp',
@@ -138,7 +167,7 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
     const parsed = useMemo(() => parseLyricsText(lyricsText), [lyricsText]);
 
     const trackKeyStr = buildCanonicalTrackKey(track);
-    const [offsetSec, setOffsetSec] = useState<number>(() => trackOffsets.get(trackKeyStr) ?? 0);
+    const [offsetSec, setOffsetSec] = useState<number>(() => getTrackOffset(trackKeyStr));
     const [fetchingOnline, setFetchingOnline] = useState(false);
     const [savingLrc, setSavingLrc] = useState(false);
     const [fetchedOnline, setFetchedOnline] = useState(false);
@@ -160,7 +189,7 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
     useEffect(() => {
       fetchSeqRef.current++;
       saveSeqRef.current++;
-      setOffsetSec(trackOffsets.get(trackKeyStr) ?? 0);
+      setOffsetSec(touchTrackOffset(trackKeyStr));
       setFetchedOnline(false);
       setFetchingOnline(false);
       setSavingLrc(savingKeysRef.current.has(trackKeyStr));
@@ -187,8 +216,7 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
       const clamped = clamp(Math.round(next * 10) / 10, -5, 5);
       setOffsetSec(clamped);
       if (trackKeyStr) {
-        if (clamped === 0) trackOffsets.delete(trackKeyStr);
-        else trackOffsets.set(trackKeyStr, clamped);
+        setTrackOffset(trackKeyStr, clamped);
       }
     };
 

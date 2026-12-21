@@ -118,4 +118,25 @@ describe('ErrorBoundary', () => {
     expect(screen.getByText(/This view encountered an unexpected error/i)).toBeInTheDocument();
     expect(getDiagEntries().some((e) => e.scope === 'settings')).toBe(true);
   });
+
+  it('[TM-064] resets on CUE subsong resetKey change and omits Close button when onDismiss is omitted', () => {
+    let shouldThrow = true;
+    const { rerender } = render(
+      <ErrorBoundary label="CUE View" resetKey="C:\\Music\\Live.cue|subsong:1">
+        <Boom getShouldThrow={() => shouldThrow} />
+      </ErrorBoundary>,
+    );
+
+    expect(screen.getByText(/CUE View encountered an unexpected error/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Close/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Retry/i })).toBeInTheDocument();
+
+    shouldThrow = false;
+    rerender(
+      <ErrorBoundary label="CUE View" resetKey="C:\\Music\\Live.cue|subsong:2">
+        <Boom getShouldThrow={() => shouldThrow} />
+      </ErrorBoundary>,
+    );
+    expect(screen.getByTestId('healthy')).toHaveTextContent('Recovered UI');
+  });
 });

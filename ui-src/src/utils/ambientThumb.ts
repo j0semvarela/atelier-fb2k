@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { logDiag } from '@/services/diagLog';
 
 export interface AmbientThumbInfo {
   dataUrl: string;
@@ -13,7 +14,12 @@ const MAX_AMBIENT_CACHE = 60;
 
 const ambientThumbCache = new Map<string, AmbientThumbInfo>();
 const inFlightThumbs = new Map<string, Promise<AmbientThumbInfo | null>>();
+const urlInvalidationEpoch = new Map<string, number>();
 let ambientGen = 0;
+
+function getUrlEpoch(url: string): number {
+  return urlInvalidationEpoch.get(url) ?? 0;
+}
 
 /**
  * Pure read of the ambient texture cache (safe during React render without mutating LRU order).
@@ -36,20 +42,17 @@ export function clearAmbientThumbCache(): void {
   ambientGen++;
   ambientThumbCache.clear();
   inFlightThumbs.clear();
+  urlInvalidationEpoch.clear();
 }
 
 export function invalidateAmbientThumb(urls: string | readonly string[]): void {
   const list = typeof urls === 'string' ? [urls] : urls;
-  let invalidatedAny = false;
   for (let i = 0; i < list.length; i++) {
     const u = list[i];
     if (!u) continue;
-    invalidatedAny = true;
+    urlInvalidationEpoch.set(u, getUrlEpoch(u) + 1);
     ambientThumbCache.delete(u);
     inFlightThumbs.delete(u);
-  }
-  if (invalidatedAny) {
-    ambientGen++;
   }
 }
 
@@ -76,15 +79,20 @@ export function buildAmbientThumb(src: string): Promise<AmbientThumbInfo | null>
   if (existing) return existing;
 
   const gen = ambientGen;
-  const fallbackInfo = (): AmbientThumbInfo => ({
-    dataUrl: src,
-    luminance: 0.42,
-    saturation: 0.35,
-  });
+  const startEpoch = getUrlEpoch(src);
+  const isCurrent = () => gen === ambientGen && getUrlEpoch(src) === startEpoch;
+  const fallbackInfo = (): AmbientThumbInfo | null => {
+    if (src.startsWith('blob:')) return null;
+    return {
+      dataUrl: src,
+      luminance: 0.42,
+      saturation: 0.35,
+    };
+  };
 
   if (typeof Image === 'undefined' || typeof document === 'undefined') {
     const fb = fallbackInfo();
-    if (gen === ambientGen) {
+    if (fb && isCurrent()) {
       storeThumb(src, fb);
     }
     return Promise.resolve(fb);
@@ -97,11 +105,18 @@ export function buildAmbientThumb(src: string): Promise<AmbientThumbInfo | null>
       img.decoding = 'async';
 
       const finishWithFallback = () => {
-        resolve(gen === ambientGen ? fallbackInfo() : null);
+        resolve(isCurrent() ? fallbackInfo() : null);
       };
 
       img.onload = () => {
-        if (gen !== ambientGen) {
+        if (!isCurrent()) {
+          resolve(null);
+          return;
+        }
+        if (
+          (img.naturalWidth !== undefined && img.naturalWidth <= 0) ||
+          (img.naturalHeight !== undefined && img.naturalHeight <= 0)
+        ) {
           resolve(null);
           return;
         }
@@ -122,6 +137,8 @@ export function buildAmbientThumb(src: string): Promise<AmbientThumbInfo | null>
           let count = 0;
           const { data } = ctx.getImageData(0, 0, AMBIENT_THUMB_SIZE, AMBIENT_THUMB_SIZE);
           for (let i = 0; i < data.length; i += 16) {
+            const a = data[i + 3];
+            if (a === 0) continue;
             const r = data[i] / 255;
             const g = data[i + 1] / 255;
             const b = data[i + 2] / 255;
@@ -179,13 +196,14 @@ export function buildAmbientThumb(src: string): Promise<AmbientThumbInfo | null>
             saturation: count > 0 ? satSum / count : 0.3,
           };
 
-          if (gen !== ambientGen) {
+          if (!isCurrent()) {
             resolve(null);
             return;
           }
           storeThumb(src, info);
           resolve(info);
-        } catch {
+        } catch (err) {
+          logDiag('artwork', 'Failed to generate ambient thumbnail', err);
           finishWithFallback();
         }
       };

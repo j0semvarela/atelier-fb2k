@@ -675,4 +675,76 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
     });
     expect(onLyricsFetched).not.toHaveBeenCalled();
   });
+
+  // --- Ola 5C: EM-091 (LRU bound on trackOffsets) ---
+  it('[EM-091] bounds trackOffsets to 200 entries with true LRU eviction (refreshes revisited track, evicts oldest)', () => {
+    const makeUniqueTrack = (idx: number) =>
+      makeTrack({
+        path: `C:\\Music\\LruOffset5C\\Track-${idx}.flac`,
+        title: `Track ${idx}`,
+        artist: 'Artist',
+        album: 'Album',
+        duration: 120,
+      });
+
+    const { rerender, unmount } = render(
+      <SyncedLyricsPanel
+        track={makeUniqueTrack(0)}
+        lyricsText="[00:01.00]Line"
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Advance lyrics by 100ms' }));
+    expect(screen.getByRole('button', { name: '+0.1s' })).toBeInTheDocument();
+
+    for (let i = 1; i < 200; i++) {
+      rerender(
+        <SyncedLyricsPanel
+          track={makeUniqueTrack(i)}
+          lyricsText="[00:01.00]Line"
+          onSeek={vi.fn(async () => {})}
+        />,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Advance lyrics by 100ms' }));
+    }
+
+    // Revisit track 0 so it becomes MRU (track 1 is now the oldest entry)
+    rerender(
+      <SyncedLyricsPanel
+        track={makeUniqueTrack(0)}
+        lyricsText="[00:01.00]Line"
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '+0.1s' })).toBeInTheDocument();
+
+    // Insert track 200 -> evicts track 1 (oldest), preserves track 0 (MRU)
+    rerender(
+      <SyncedLyricsPanel
+        track={makeUniqueTrack(200)}
+        lyricsText="[00:01.00]Line"
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Advance lyrics by 100ms' }));
+
+    rerender(
+      <SyncedLyricsPanel
+        track={makeUniqueTrack(0)}
+        lyricsText="[00:01.00]Line"
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '+0.1s' })).toBeInTheDocument();
+
+    rerender(
+      <SyncedLyricsPanel
+        track={makeUniqueTrack(1)}
+        lyricsText="[00:01.00]Line"
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '0.0s' })).toBeInTheDocument();
+    unmount();
+  });
 });

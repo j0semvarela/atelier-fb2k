@@ -1,4 +1,5 @@
 import type { DynamicPalette } from '@/types/models';
+import { logDiag } from '@/services/diagLog';
 
 const DB_NAME = 'atelier-cache-v1';
 const DB_VERSION = 4;
@@ -74,12 +75,20 @@ function openDb(): Promise<IDBDatabase | null> {
       };
       req.onsuccess = () => {
         const db = req.result;
+        if (settled) {
+          try {
+            db.close();
+          } catch (err) {
+            logDiag('artwork', 'Failed to close late IndexedDB connection', err);
+          }
+          return;
+        }
         db.onversionchange = () => {
           resetIfCurrent();
           try {
             db.close();
-          } catch {
-            // Ignore close errors
+          } catch (err) {
+            logDiag('artwork', 'Failed to close IndexedDB on versionchange', err);
           }
         };
         db.onclose = () => {
@@ -87,9 +96,16 @@ function openDb(): Promise<IDBDatabase | null> {
         };
         settle(db);
       };
-      req.onerror = () => settle(null);
-      req.onblocked = () => settle(null);
-    } catch {
+      req.onerror = () => {
+        logDiag('artwork', 'Failed to open IndexedDB cache', req.error);
+        settle(null);
+      };
+      req.onblocked = () => {
+        logDiag('artwork', 'IndexedDB open request blocked', req.error);
+        settle(null);
+      };
+    } catch (err) {
+      logDiag('artwork', 'IndexedDB open threw synchronously', err);
       settle(null);
     }
   });
@@ -143,10 +159,20 @@ export async function idbGetArtworkKeys(): Promise<Set<string>> {
         const keys = Array.isArray(req.result) ? req.result.map(String) : [];
         resolve(new Set(keys));
       };
-      req.onerror = () => resolve(new Set());
-      tx.onerror = () => resolve(new Set());
-      tx.onabort = () => resolve(new Set());
-    } catch {
+      req.onerror = () => {
+        logDiag('artwork', 'IndexedDB getAllKeys failed', req.error);
+        resolve(new Set());
+      };
+      tx.onerror = () => {
+        logDiag('artwork', 'IndexedDB getAllKeys transaction failed', tx.error);
+        resolve(new Set());
+      };
+      tx.onabort = () => {
+        logDiag('artwork', 'IndexedDB getAllKeys transaction aborted', tx.error);
+        resolve(new Set());
+      };
+    } catch (err) {
+      logDiag('artwork', 'IndexedDB getAllKeys threw', err);
       resolve(new Set());
     }
   });
@@ -163,27 +189,50 @@ export async function idbGetArtworkBlob(key: string): Promise<Blob | null> {
         const rec = req.result as ArtworkRecord | undefined;
         resolve(rec?.blob instanceof Blob ? rec.blob : null);
       };
-      req.onerror = () => resolve(null);
-      tx.onerror = () => resolve(null);
-      tx.onabort = () => resolve(null);
-    } catch {
+      req.onerror = () => {
+        logDiag('artwork', 'IndexedDB artwork read failed', req.error);
+        resolve(null);
+      };
+      tx.onerror = () => {
+        logDiag('artwork', 'IndexedDB artwork read transaction failed', tx.error);
+        resolve(null);
+      };
+      tx.onabort = () => {
+        logDiag('artwork', 'IndexedDB artwork read transaction aborted', tx.error);
+        resolve(null);
+      };
+    } catch (err) {
+      logDiag('artwork', 'IndexedDB artwork read threw', err);
       resolve(null);
     }
   });
 }
 
-export async function idbPutArtworkBlob(key: string, blob: Blob): Promise<void> {
+export async function idbPutArtworkBlob(key: string, blob: Blob): Promise<boolean> {
   const db = await openDb();
-  if (!db) return;
+  if (!db) return false;
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
+    };
     try {
       const tx = db.transaction(STORE_ARTWORK, 'readwrite');
       tx.objectStore(STORE_ARTWORK).put({ key, blob, ts: Date.now() } satisfies ArtworkRecord);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-      tx.onabort = () => resolve();
-    } catch {
-      resolve();
+      tx.oncomplete = () => finish(true);
+      tx.onerror = () => {
+        logDiag('artwork', 'IndexedDB artwork write failed', tx.error);
+        finish(false);
+      };
+      tx.onabort = () => {
+        logDiag('artwork', 'IndexedDB artwork write aborted', tx.error);
+        finish(false);
+      };
+    } catch (err) {
+      logDiag('artwork', 'IndexedDB artwork write threw', err);
+      finish(false);
     }
   });
 }
@@ -205,27 +254,50 @@ export async function idbGetAllPalettes(): Promise<Map<string, DynamicPalette>> 
         }
         resolve(map);
       };
-      req.onerror = () => resolve(new Map());
-      tx.onerror = () => resolve(new Map());
-      tx.onabort = () => resolve(new Map());
-    } catch {
+      req.onerror = () => {
+        logDiag('artwork', 'IndexedDB palette read failed', req.error);
+        resolve(new Map());
+      };
+      tx.onerror = () => {
+        logDiag('artwork', 'IndexedDB palette read transaction failed', tx.error);
+        resolve(new Map());
+      };
+      tx.onabort = () => {
+        logDiag('artwork', 'IndexedDB palette read transaction aborted', tx.error);
+        resolve(new Map());
+      };
+    } catch (err) {
+      logDiag('artwork', 'IndexedDB palette read threw', err);
       resolve(new Map());
     }
   });
 }
 
-export async function idbPutPalette(key: string, palette: DynamicPalette): Promise<void> {
+export async function idbPutPalette(key: string, palette: DynamicPalette): Promise<boolean> {
   const db = await openDb();
-  if (!db) return;
+  if (!db) return false;
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
+    };
     try {
       const tx = db.transaction(STORE_PALETTES, 'readwrite');
       tx.objectStore(STORE_PALETTES).put({ key, palette, ts: Date.now() } satisfies PaletteRecord);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-      tx.onabort = () => resolve();
-    } catch {
-      resolve();
+      tx.oncomplete = () => finish(true);
+      tx.onerror = () => {
+        logDiag('artwork', 'IndexedDB palette write failed', tx.error);
+        finish(false);
+      };
+      tx.onabort = () => {
+        logDiag('artwork', 'IndexedDB palette write aborted', tx.error);
+        finish(false);
+      };
+    } catch (err) {
+      logDiag('artwork', 'IndexedDB palette write threw', err);
+      finish(false);
     }
   });
 }
@@ -241,27 +313,50 @@ export async function idbGetWaveform(key: string): Promise<number[] | null> {
         const rec = req.result as WaveformRecord | undefined;
         resolve(Array.isArray(rec?.peaks) && rec.peaks.length > 0 ? rec.peaks : null);
       };
-      req.onerror = () => resolve(null);
-      tx.onerror = () => resolve(null);
-      tx.onabort = () => resolve(null);
-    } catch {
+      req.onerror = () => {
+        logDiag('artwork', 'IndexedDB waveform read failed', req.error);
+        resolve(null);
+      };
+      tx.onerror = () => {
+        logDiag('artwork', 'IndexedDB waveform read transaction failed', tx.error);
+        resolve(null);
+      };
+      tx.onabort = () => {
+        logDiag('artwork', 'IndexedDB waveform read transaction aborted', tx.error);
+        resolve(null);
+      };
+    } catch (err) {
+      logDiag('artwork', 'IndexedDB waveform read threw', err);
       resolve(null);
     }
   });
 }
 
-export async function idbPutWaveform(key: string, peaks: number[]): Promise<void> {
+export async function idbPutWaveform(key: string, peaks: number[]): Promise<boolean> {
   const db = await openDb();
-  if (!db) return;
+  if (!db) return false;
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolve(ok);
+    };
     try {
       const tx = db.transaction(STORE_WAVEFORMS, 'readwrite');
       tx.objectStore(STORE_WAVEFORMS).put({ key, peaks, ts: Date.now() } satisfies WaveformRecord);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-      tx.onabort = () => resolve();
-    } catch {
-      resolve();
+      tx.oncomplete = () => finish(true);
+      tx.onerror = () => {
+        logDiag('artwork', 'IndexedDB waveform write failed', tx.error);
+        finish(false);
+      };
+      tx.onabort = () => {
+        logDiag('artwork', 'IndexedDB waveform write aborted', tx.error);
+        finish(false);
+      };
+    } catch (err) {
+      logDiag('artwork', 'IndexedDB waveform write threw', err);
+      finish(false);
     }
   });
 }
@@ -280,9 +375,16 @@ export async function idbDeleteWaveformPrefixes(prefixes: string[]): Promise<voi
         deleteWaveformPrefixFromStore(waveStore, prefix);
       }
       tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-      tx.onabort = () => resolve();
-    } catch {
+      tx.onerror = () => {
+        logDiag('artwork', 'IndexedDB waveform prefix delete failed', tx.error);
+        resolve();
+      };
+      tx.onabort = () => {
+        logDiag('artwork', 'IndexedDB waveform prefix delete aborted', tx.error);
+        resolve();
+      };
+    } catch (err) {
+      logDiag('artwork', 'IndexedDB waveform prefix delete threw', err);
       resolve();
     }
   });
@@ -296,9 +398,16 @@ export async function idbClearWaveforms(): Promise<void> {
       const tx = db.transaction(STORE_WAVEFORMS, 'readwrite');
       tx.objectStore(STORE_WAVEFORMS).clear();
       tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-      tx.onabort = () => resolve();
-    } catch {
+      tx.onerror = () => {
+        logDiag('artwork', 'IndexedDB waveform clear failed', tx.error);
+        resolve();
+      };
+      tx.onabort = () => {
+        logDiag('artwork', 'IndexedDB waveform clear aborted', tx.error);
+        resolve();
+      };
+    } catch (err) {
+      logDiag('artwork', 'IndexedDB waveform clear threw', err);
       resolve();
     }
   });
@@ -321,9 +430,16 @@ export async function idbDeleteKeys(keys: string[]): Promise<void> {
         deleteWaveformPrefixFromStore(waveStore, `rms600:${k}`);
       }
       tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-      tx.onabort = () => resolve();
-    } catch {
+      tx.onerror = () => {
+        logDiag('artwork', 'IndexedDB delete keys failed', tx.error);
+        resolve();
+      };
+      tx.onabort = () => {
+        logDiag('artwork', 'IndexedDB delete keys aborted', tx.error);
+        resolve();
+      };
+    } catch (err) {
+      logDiag('artwork', 'IndexedDB delete keys threw', err);
       resolve();
     }
   });
@@ -335,19 +451,24 @@ async function pruneStoreByTimestamp(
   maxEntries: number,
 ): Promise<string[]> {
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (keys: string[]) => {
+      if (settled) return;
+      settled = true;
+      resolve(keys);
+    };
     try {
-      const countTx = db.transaction(storeName, 'readonly');
-      const countReq = countTx.objectStore(storeName).count();
+      const tx = db.transaction(storeName, 'readwrite');
+      const store = tx.objectStore(storeName);
+      let victimKeys: string[] = [];
+
+      const countReq = store.count();
       countReq.onsuccess = () => {
         const total = countReq.result || 0;
-        if (total <= maxEntries) {
-          resolve([]);
-          return;
-        }
+        if (total <= maxEntries) return;
         const toRemove = total - maxEntries;
         const rows: Array<{ key: string; ts: number }> = [];
-        const readTx = db.transaction(storeName, 'readonly');
-        const cursorReq = readTx.objectStore(storeName).openCursor();
+        const cursorReq = store.openCursor();
         cursorReq.onsuccess = () => {
           const cursor = cursorReq.result;
           if (cursor) {
@@ -356,30 +477,34 @@ async function pruneStoreByTimestamp(
             cursor.continue();
           } else {
             rows.sort((a, b) => a.ts - b.ts);
-            const victimKeys = rows.slice(0, toRemove).map((r) => r.key);
-            if (victimKeys.length === 0) {
-              resolve([]);
-              return;
+            const victims = rows.slice(0, toRemove).map((r) => r.key);
+            for (let i = 0; i < victims.length; i++) {
+              store.delete(victims[i]);
             }
-            const delTx = db.transaction(storeName, 'readwrite');
-            const delStore = delTx.objectStore(storeName);
-            for (let i = 0; i < victimKeys.length; i++) {
-              delStore.delete(victimKeys[i]);
-            }
-            delTx.oncomplete = () => resolve(victimKeys);
-            delTx.onerror = () => resolve([]);
-            delTx.onabort = () => resolve([]);
+            victimKeys = victims;
           }
         };
-        cursorReq.onerror = () => resolve([]);
-        readTx.onerror = () => resolve([]);
-        readTx.onabort = () => resolve([]);
+        cursorReq.onerror = () => {
+          logDiag('artwork', `IndexedDB prune cursor failed on ${storeName}`, cursorReq.error);
+          finish([]);
+        };
       };
-      countReq.onerror = () => resolve([]);
-      countTx.onerror = () => resolve([]);
-      countTx.onabort = () => resolve([]);
-    } catch {
-      resolve([]);
+      countReq.onerror = () => {
+        logDiag('artwork', `IndexedDB prune count failed on ${storeName}`, countReq.error);
+        finish([]);
+      };
+      tx.oncomplete = () => finish(victimKeys);
+      tx.onerror = () => {
+        logDiag('artwork', `IndexedDB prune failed on ${storeName}`, tx.error);
+        finish([]);
+      };
+      tx.onabort = () => {
+        logDiag('artwork', `IndexedDB prune aborted on ${storeName}`, tx.error);
+        finish([]);
+      };
+    } catch (err) {
+      logDiag('artwork', `IndexedDB prune threw on ${storeName}`, err);
+      finish([]);
     }
   });
 }
@@ -418,9 +543,16 @@ export async function idbClearAll(includeWaveforms = true): Promise<void> {
         tx.objectStore(STORE_WAVEFORMS).clear();
       }
       tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-      tx.onabort = () => resolve();
-    } catch {
+      tx.onerror = () => {
+        logDiag('artwork', 'IndexedDB clear all failed', tx.error);
+        resolve();
+      };
+      tx.onabort = () => {
+        logDiag('artwork', 'IndexedDB clear all aborted', tx.error);
+        resolve();
+      };
+    } catch (err) {
+      logDiag('artwork', 'IndexedDB clear all threw', err);
       resolve();
     }
   });

@@ -10,7 +10,7 @@ const { idbMock } = vi.hoisted(() => ({
     idbGetArtworkBlob: vi.fn(async () => null as Blob | null),
     idbGetArtworkKeys: vi.fn(async () => new Set<string>()),
     idbPruneOldEntries: vi.fn(async () => ({ evictedArtworks: [] as string[] })),
-    idbPutArtworkBlob: vi.fn(async () => {}),
+    idbPutArtworkBlob: vi.fn(async () => true),
   },
 }));
 
@@ -48,7 +48,7 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
     idbMock.idbClearAll.mockReset().mockResolvedValue(undefined);
     idbMock.idbDeleteKeys.mockReset().mockResolvedValue(undefined);
     idbMock.idbGetArtworkBlob.mockReset().mockResolvedValue(null);
-    idbMock.idbPutArtworkBlob.mockReset().mockResolvedValue(undefined);
+    idbMock.idbPutArtworkBlob.mockReset().mockResolvedValue(true);
 
     vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:mock-${++objUrlCounter}`);
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url) => {
@@ -570,5 +570,290 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
     expect(createdCanvas!.height).toBe(450);
     expect(drawImage).toHaveBeenCalledWith(expect.any(AspectImage), 0, 0, 720, 450);
     expect(onResult).toHaveBeenCalledWith('blob:mock-1');
+  });
+
+  it('[EM-029, TM-031] does not mark persistedKeys when idbPutArtworkBlob returns false or rejects', async () => {
+    const track = 'C:\\Music\\QuotaFail\\01.flac';
+    fbMock.artwork.getFb2kUrlByPathBatch.mockResolvedValue({
+      success: true,
+      artworks: [{ path: track, available: true, dataUrl: 'http://fb2k/art/quota.jpg' }],
+    });
+    idbMock.idbPutArtworkBlob.mockResolvedValueOnce(false);
+
+    artworkCache.request(track, () => {});
+    await vi.runAllTimersAsync();
+    expect(artworkCache.getCached(track)).toBe('blob:mock-1');
+
+    // Clear RAM only -> since put returned false, key must NOT be in persistedKeys so IDB get is NOT called
+    artworkCache.clear(false, false);
+    idbMock.idbGetArtworkBlob.mockClear();
+    artworkCache.request(track, () => {});
+    await vi.runAllTimersAsync();
+    expect(idbMock.idbGetArtworkBlob).not.toHaveBeenCalled();
+
+    // Rejected put must also not mark persistedKeys and must log diag
+    const track2 = 'C:\\Music\\QuotaFail\\02.flac';
+    fbMock.artwork.getFb2kUrlByPathBatch.mockResolvedValue({
+      success: true,
+      artworks: [{ path: track2, available: true, dataUrl: 'http://fb2k/art/quota2.jpg' }],
+    });
+    idbMock.idbPutArtworkBlob.mockRejectedValueOnce(new Error('IDB put rejected'));
+    artworkCache.request(track2, () => {});
+    await vi.runAllTimersAsync();
+    expect(getDiagEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          scope: 'artwork',
+          level: 'warn',
+          detail: 'IDB put rejected',
+        }),
+      ]),
+    );
+    artworkCache.clear(false, false);
+    idbMock.idbGetArtworkBlob.mockClear();
+    artworkCache.request(track2, () => {});
+    await vi.runAllTimersAsync();
+    expect(idbMock.idbGetArtworkBlob).not.toHaveBeenCalled();
+  });
+
+  it('[EM-030, TM-031] discards stale in-flight fetch and IDB reads after invalidatePaths([path])', async () => {
+    const track = 'C:\\Music\\RaceInv\\01.flac';
+
+    // 1) Seed persistedKeys then clear RAM only
+    fbMock.artwork.getFb2kUrlByPathBatch.mockResolvedValueOnce({
+      success: true,
+      artworks: [{ path: track, available: true, dataUrl: 'http://fb2k/art/seed.jpg' }],
+    });
+    artworkCache.request(track, () => {});
+    await vi.runAllTimersAsync();
+    artworkCache.clear(false, false);
+
+    // 2) Defer IDB read and invalidate while in flight -> stale blob must be discarded
+    const idbDef = createDeferred<Blob | null>();
+    idbMock.idbGetArtworkBlob.mockReturnValueOnce(idbDef.promise);
+    const idbListener = vi.fn();
+    artworkCache.request(track, idbListener);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    artworkCache.invalidatePaths([track]);
+    idbDef.resolve(new Blob([new Uint8Array([1, 2, 3])], { type: 'image/webp' }));
+    await vi.runAllTimersAsync();
+
+    expect(idbListener).not.toHaveBeenCalledWith(expect.stringMatching(/^blob:/));
+    expect(artworkCache.getCached(track)).toBeUndefined();
+
+    // 3) Defer fetch during batch resolution and invalidate while in flight -> must not repopulate memCache or persistedKeys
+    const fetchDef = createDeferred<{ ok: boolean; blob: () => Promise<Blob> }>();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => fetchDef.promise),
+    );
+    fbMock.artwork.getFb2kUrlByPathBatch.mockResolvedValueOnce({
+      success: true,
+      artworks: [{ path: track, available: true, dataUrl: 'http://fb2k/art/stale-fetch.jpg' }],
+    });
+    idbMock.idbPutArtworkBlob.mockClear();
+    const fetchListener = vi.fn();
+    artworkCache.request(track, fetchListener);
+    await vi.advanceTimersByTimeAsync(30);
+
+    artworkCache.invalidatePaths([track]);
+    fetchDef.resolve({
+      ok: true,
+      blob: async () => new Blob([new Uint8Array([9, 9, 9])], { type: 'image/webp' }),
+    });
+    await vi.runAllTimersAsync();
+
+    expect(fetchListener).not.toHaveBeenCalled();
+    expect(artworkCache.getCached(track)).toBeUndefined();
+    expect(idbMock.idbPutArtworkBlob).not.toHaveBeenCalled();
+  });
+
+  it('[EM-031, TM-031] rejects mismatched artwork.getCurrent fallback and caches only when canonical path matches', async () => {
+    const pathA = 'C:\\Music\\Mismatch\\A.flac';
+    const pathB = 'C:\\Music\\Mismatch\\B.flac';
+    fbMock.artwork.getFb2kUrlByPath.mockResolvedValue({ success: false });
+
+    // Player switched to B while requesting A -> must NOT poison hiResCache[A] with B's cover
+    fbMock.artwork.getCurrent.mockResolvedValueOnce({
+      success: true,
+      available: true,
+      type: 'front',
+      dataUrl: 'data:image/jpeg;base64,COVER_B',
+    });
+    fbMock.player.getCurrentTrack.mockResolvedValueOnce({
+      success: true,
+      found: true,
+      track: {
+        path: `file://${pathB}`,
+        title: 'B',
+        artist: 'Art',
+        album: 'Alb',
+        duration: 100,
+      } as never,
+    });
+    const resMismatch = await artworkCache.getCurrentHighResInfo(pathA, 1400);
+    expect(resMismatch.url).toBeNull();
+    expect(artworkCache.getCachedHighRes(pathA)).toBeUndefined();
+
+    // Player matches A canonically (file:// + forward slashes) -> allowed and cached
+    fbMock.artwork.getCurrent.mockResolvedValueOnce({
+      success: true,
+      available: true,
+      type: 'front',
+      dataUrl: 'data:image/jpeg;base64,COVER_A',
+    });
+    fbMock.player.getCurrentTrack.mockResolvedValueOnce({
+      success: true,
+      found: true,
+      track: {
+        path: 'file:///C:/Music/Mismatch/A.flac',
+        title: 'A',
+        artist: 'Art',
+        album: 'Alb',
+        duration: 100,
+      } as never,
+    });
+    const resMatch = await artworkCache.getCurrentHighResInfo(pathA, 1400);
+    expect(resMatch).toEqual({ url: 'data:image/jpeg;base64,COVER_A', isHiRes: true });
+    expect(artworkCache.getCachedHighRes(pathA)).toBe('data:image/jpeg;base64,COVER_A');
+  });
+
+  it('[EM-037, TM-031] distinguishes 404 (cache null) from HTTP 500 / oversized blob (logDiag, never cache fb2k://)', async () => {
+    // 1) HTTP 404 -> caches null
+    const track404 = 'C:\\Music\\Status\\404.flac';
+    fbMock.artwork.getFb2kUrlByPathBatch.mockResolvedValueOnce({
+      success: true,
+      artworks: [{ path: track404, available: true, dataUrl: 'fb2k://artwork/missing' }],
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false, status: 404, blob: async () => new Blob() })),
+    );
+    artworkCache.request(track404, () => {});
+    await vi.runAllTimersAsync();
+    expect(artworkCache.getCached(track404)).toBeNull();
+
+    // 2) HTTP 500 -> logs diag and does NOT poison memCache with fb2k:// URL
+    clearDiagLog();
+    const track500 = 'C:\\Music\\Status\\500.flac';
+    fbMock.artwork.getFb2kUrlByPathBatch.mockResolvedValueOnce({
+      success: true,
+      artworks: [{ path: track500, available: true, dataUrl: 'fb2k://artwork/server-error' }],
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false, status: 500, blob: async () => new Blob() })),
+    );
+    const l500 = vi.fn();
+    artworkCache.request(track500, l500);
+    await vi.runAllTimersAsync();
+    expect(artworkCache.getCached(track500)).toBeUndefined();
+    expect(l500).toHaveBeenCalledWith(null);
+    expect(getDiagEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          scope: 'artwork',
+          level: 'warn',
+          message: expect.stringMatching(/HTTP 500/i),
+        }),
+      ]),
+    );
+
+    // 3) Oversized blob (>= 4_500_000 bytes) -> logs diag and does NOT poison memCache
+    clearDiagLog();
+    const trackBig = 'C:\\Music\\Status\\huge.flac';
+    fbMock.artwork.getFb2kUrlByPathBatch.mockResolvedValueOnce({
+      success: true,
+      artworks: [{ path: trackBig, available: true, dataUrl: 'fb2k://artwork/huge' }],
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        blob: async () => new Blob([new Uint8Array(4_500_000)], { type: 'image/jpeg' }),
+      })),
+    );
+    artworkCache.request(trackBig, () => {});
+    await vi.runAllTimersAsync();
+    expect(artworkCache.getCached(trackBig)).toBeUndefined();
+    expect(getDiagEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          scope: 'artwork',
+          level: 'warn',
+          message: expect.stringMatching(/exceeded maximum size/i),
+        }),
+      ]),
+    );
+  });
+
+  it('[EM-088] normalizes file://, file:///, forward/back slashes, and casing identically', () => {
+    const a = normalizeArtworkKey('C:/Music/Red.flac');
+    const b = normalizeArtworkKey('file:///C:/Music/Red.flac');
+    const c = normalizeArtworkKey('file://C:\\Music\\Red.flac');
+    const d = normalizeArtworkKey('c:\\music\\red.flac');
+    expect(a).toBe('c:\\music\\red.flac');
+    expect(b).toBe(a);
+    expect(c).toBe(a);
+    expect(d).toBe(a);
+  });
+
+  it('[EM-092] cancels pending 9s prune timer on clear(true), resets pruneScheduled, and logs revoke/highRes errors', async () => {
+    idbMock.idbPruneOldEntries.mockClear();
+    // Trigger ensureIdbReady() which schedules 9s prune timer
+    artworkCache.request('C:\\Music\\Prune\\01.flac', () => {});
+    await vi.advanceTimersByTimeAsync(100);
+
+    // Clear with IDB wipe before 9s elapses -> timer must be cancelled
+    artworkCache.clear(true, false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(idbMock.idbPruneOldEntries).not.toHaveBeenCalled();
+
+    // After clear(true), pruneScheduled is reset so a later request reschedules prune cleanly
+    idbMock.idbPruneOldEntries.mockClear();
+    artworkCache.request('C:\\Music\\Prune\\02.flac', () => {});
+    await vi.advanceTimersByTimeAsync(9_500);
+    expect(idbMock.idbPruneOldEntries).toHaveBeenCalledTimes(1);
+
+    // getCurrentHighResInfo logs path lookup failure
+    clearDiagLog();
+    fbMock.artwork.getFb2kUrlByPath.mockRejectedValueOnce(new Error('hiRes path failed'));
+    await artworkCache.getCurrentHighResInfo('C:\\Music\\Prune\\err.flac', 1400);
+    expect(getDiagEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          scope: 'artwork',
+          level: 'warn',
+          message: 'High-res artwork path lookup failed',
+          detail: 'hiRes path failed',
+        }),
+      ]),
+    );
+
+    // Revoke error logs to diagLog('artwork')
+    clearDiagLog();
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementationOnce(() => {
+      throw new Error('revoke boom');
+    });
+    fbMock.artwork.getFb2kUrlByPathBatch.mockResolvedValueOnce({
+      success: true,
+      artworks: [{ path: 'C:\\Music\\Prune\\rev.flac', available: true, dataUrl: 'http://fb2k/rev.jpg' }],
+    });
+    artworkCache.request('C:\\Music\\Prune\\rev.flac', () => {});
+    await vi.runAllTimersAsync();
+    artworkCache.clear(false, false);
+    expect(getDiagEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          scope: 'artwork',
+          level: 'warn',
+          message: 'Failed to revoke artwork object URL',
+          detail: 'revoke boom',
+        }),
+      ]),
+    );
   });
 });
