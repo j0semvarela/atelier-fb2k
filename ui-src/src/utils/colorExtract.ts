@@ -404,7 +404,13 @@ function decodePaletteFromImageUrl(imageUrl: string): Promise<DynamicPalette | n
 
         const accentS = isNeutral ? 0.0 : Math.min(0.82, Math.max(0.32, primary.s * 1.08));
         const accentL = isNeutral ? 0.84 : Math.min(0.7, Math.max(0.58, primary.l));
-        const [ar, ag, ab] = ensureAccentContrast(primary.h, accentS, accentL, isNeutral, canvasLums);
+        const [ar, ag, ab] = ensureAccentContrast(
+          primary.h,
+          accentS,
+          accentL,
+          isNeutral,
+          canvasLums,
+        );
         const [br, bg, bb] = ensureAccentContrast(
           primary.h,
           isNeutral ? 0.0 : Math.min(0.88, accentS + 0.05),

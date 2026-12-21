@@ -46,10 +46,9 @@ describe('parseLyricsText', () => {
   });
 
   it('[EM-036] parses [hh:mm:ss.xx] and <hh:mm:ss.xx> timestamps for mixes/concerts over 1 hour', () => {
-    const raw = [
-      '[01:02:03.45]Hour mark',
-      '[01:05:10.50]<01:05:10.50>Long <01:05:11.00>jam',
-    ].join('\n');
+    const raw = ['[01:02:03.45]Hour mark', '[01:05:10.50]<01:05:10.50>Long <01:05:11.00>jam'].join(
+      '\n',
+    );
 
     const parsed = parseLyricsText(raw);
     expect(parsed.synced).toBe(true);
@@ -62,11 +61,7 @@ describe('parseLyricsText', () => {
 
   it('[EM-089] normalizes variable fractional digits, preserves multi-timestamp enhanced words, and rejects seconds >= 60', () => {
     const fracParsed = parseLyricsText(
-      [
-        '[00:10.5]Half second',
-        '[00:10.05]Fifty ms',
-        '[00:10.1234]Four digits',
-      ].join('\n'),
+      ['[00:10.5]Half second', '[00:10.05]Fifty ms', '[00:10.1234]Four digits'].join('\n'),
     );
     expect(fracParsed.synced).toBe(true);
     expect(fracParsed.lines).toEqual([

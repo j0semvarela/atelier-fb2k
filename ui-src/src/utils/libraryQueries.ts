@@ -46,10 +46,18 @@ export function getAlbumSampleRates(album: AlbumGroup): number[] {
       rates.add(sr);
     }
   }
-  if (typeof album.maxSampleRate === 'number' && Number.isFinite(album.maxSampleRate) && album.maxSampleRate > 0) {
+  if (
+    typeof album.maxSampleRate === 'number' &&
+    Number.isFinite(album.maxSampleRate) &&
+    album.maxSampleRate > 0
+  ) {
     rates.add(album.maxSampleRate);
   }
-  if (typeof album.minSampleRate === 'number' && Number.isFinite(album.minSampleRate) && album.minSampleRate > 0) {
+  if (
+    typeof album.minSampleRate === 'number' &&
+    Number.isFinite(album.minSampleRate) &&
+    album.minSampleRate > 0
+  ) {
     rates.add(album.minSampleRate);
   }
   return Array.from(rates);
@@ -71,7 +79,11 @@ export function getAlbumCodecs(album: AlbumGroup): string[] {
   return Array.from(codecs);
 }
 
-export function splitTaxonomyValues(raw: string | undefined, separator: RegExp, fallback: string): string[] {
+export function splitTaxonomyValues(
+  raw: string | undefined,
+  separator: RegExp,
+  fallback: string,
+): string[] {
   const trimmed = (raw || '').trim();
   if (!trimmed) return [fallback];
   const seen = new Set<string>();

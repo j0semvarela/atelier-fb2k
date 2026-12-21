@@ -10,7 +10,10 @@ import {
   invalidateAmbientThumb,
   useAmbientThumbUrl,
 } from '@/utils/ambientThumb';
-import { NowPlayingBackdrop, useAmbientBackdrop } from '@/components/now-playing/NowPlayingBackdrop';
+import {
+  NowPlayingBackdrop,
+  useAmbientBackdrop,
+} from '@/components/now-playing/NowPlayingBackdrop';
 
 describe('ambientThumb — shared 96px GPU texture cache', () => {
   beforeEach(() => {

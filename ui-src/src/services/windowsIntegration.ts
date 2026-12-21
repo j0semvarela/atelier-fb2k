@@ -615,7 +615,14 @@ export function useWindowsIntegration(
       if (bgTimer !== null) window.clearInterval(bgTimer);
       if (trailingTimer !== null) window.clearTimeout(trailingTimer);
     };
-  }, [hostReady, playback.state, trackPath, playback.duration, trackDuration, taskbarProgressEnabled]);
+  }, [
+    hostReady,
+    playback.state,
+    trackPath,
+    playback.duration,
+    trackDuration,
+    taskbarProgressEnabled,
+  ]);
 
   // 4) Clear taskbar progress strictly on unmount (never between active track/pause transitions)
   useEffect(() => {

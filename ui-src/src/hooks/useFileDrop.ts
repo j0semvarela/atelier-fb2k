@@ -39,9 +39,7 @@ export function useFileDrop(showToast: (msg: string) => void) {
           try {
             const asyncRes = await fb.dnd.getPathsAsync();
             if (asyncRes?.success && Array.isArray(asyncRes.paths) && asyncRes.paths.length > 0) {
-              const resolved = Array.isArray(asyncRes.resolvedPaths)
-                ? asyncRes.resolvedPaths
-                : [];
+              const resolved = Array.isArray(asyncRes.resolvedPaths) ? asyncRes.resolvedPaths : [];
               paths = asyncRes.paths.map((p, i) => resolved[i] || p);
             }
           } catch (asyncErr) {

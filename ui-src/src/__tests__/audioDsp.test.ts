@@ -794,7 +794,13 @@ describe('audioDsp — pure spectral & mastering primitives', () => {
     expect(clamp01(Number.NaN)).toBe(0);
 
     const ref48 = computeKWeightingCoeffs(48000);
-    for (const badFs of [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NaN, 0, -48000]) {
+    for (const badFs of [
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      Number.NaN,
+      0,
+      -48000,
+    ]) {
       const c = computeKWeightingCoeffs(badFs);
       expect(c.shelf.b0).toBeCloseTo(ref48.shelf.b0, 12);
       expect(c.highpass.a1).toBeCloseTo(ref48.highpass.a1, 12);

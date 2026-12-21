@@ -332,7 +332,9 @@ describe('windowsIntegration, miniPlayerLayout & Titlebar native chrome', () => 
     fbMock.ui.getDpiScale.mockRejectedValueOnce(new Error('DPI query crashed'));
     expect(await resolveHostDpiScale()).toBe(1.25);
     expect(
-      getDiagEntries().some((e) => e.scope === 'settings' && e.detail?.includes('DPI query crashed')),
+      getDiagEntries().some(
+        (e) => e.scope === 'settings' && e.detail?.includes('DPI query crashed'),
+      ),
     ).toBe(true);
 
     // 4) openMiniPlayerPopup uses bounded finite dimensions even if host returns extreme scale
@@ -512,10 +514,7 @@ describe('windowsIntegration, miniPlayerLayout & Titlebar native chrome', () => 
 
     const { rerender, unmount } = renderHook(
       ({ state }) =>
-        useWindowsIntegration(
-          makePlayback({ state, track, position: 10, duration: 100 }),
-          true,
-        ),
+        useWindowsIntegration(makePlayback({ state, track, position: 10, duration: 100 }), true),
       { initialProps: { state: 'playing' as 'playing' | 'paused' } },
     );
 

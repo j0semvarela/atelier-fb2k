@@ -58,14 +58,7 @@ function setTrackOffset(key: string, value: number): void {
   trackOffsets.set(key, value);
 }
 
-const SCROLL_NAV_KEYS = new Set([
-  'PageUp',
-  'PageDown',
-  'ArrowUp',
-  'ArrowDown',
-  'Home',
-  'End',
-]);
+const SCROLL_NAV_KEYS = new Set(['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
 
 function safeParseJson(body: string, context: string): unknown {
   try {

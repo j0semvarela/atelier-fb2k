@@ -840,7 +840,9 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
     });
     fbMock.artwork.getFb2kUrlByPathBatch.mockResolvedValueOnce({
       success: true,
-      artworks: [{ path: 'C:\\Music\\Prune\\rev.flac', available: true, dataUrl: 'http://fb2k/rev.jpg' }],
+      artworks: [
+        { path: 'C:\\Music\\Prune\\rev.flac', available: true, dataUrl: 'http://fb2k/rev.jpg' },
+      ],
     });
     artworkCache.request('C:\\Music\\Prune\\rev.flac', () => {});
     await vi.runAllTimersAsync();

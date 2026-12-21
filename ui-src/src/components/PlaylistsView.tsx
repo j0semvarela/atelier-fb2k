@@ -498,9 +498,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
             onToast?.(`Playlist “${trimmed}” created`);
             return true;
           }
-          onToast?.(
-            `Failed to create playlist “${trimmed}”${res.error ? `: ${res.error}` : ''}`,
-          );
+          onToast?.(`Failed to create playlist “${trimmed}”${res.error ? `: ${res.error}` : ''}`);
           return false;
         } finally {
           creatingNormalRef.current = false;
@@ -539,9 +537,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
             onToast?.(`Smart playlist “${trimmed}” created`);
             return true;
           }
-          onToast?.(
-            `Failed to create Smart Playlist${res.error ? `: ${res.error}` : ''}`,
-          );
+          onToast?.(`Failed to create Smart Playlist${res.error ? `: ${res.error}` : ''}`);
           return false;
         } finally {
           creatingSmartRef.current = false;
@@ -577,9 +573,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
             await loadPlaylists({ guid: pl.guid, index: pl.index });
             onToast?.(`Renamed to “${trimmed}”`);
           } else {
-            onToast?.(
-              `Failed to rename playlist “${pl.name}”${res.error ? `: ${res.error}` : ''}`,
-            );
+            onToast?.(`Failed to rename playlist “${pl.name}”${res.error ? `: ${res.error}` : ''}`);
           }
         } finally {
           renamingRef.current = false;
@@ -693,9 +687,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
           onToast?.('Playlist changed — reloading latest tracks');
           await loadPlaylistTracks(targetPlaylist);
         } else {
-          onToast?.(
-            `Failed to reorder playlist track${res.error ? `: ${res.error}` : ''}`,
-          );
+          onToast?.(`Failed to reorder playlist track${res.error ? `: ${res.error}` : ''}`);
         }
       } finally {
         mutatingTrackRef.current = false;
@@ -737,9 +729,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
           onToast?.('Playlist changed — reloading latest tracks');
           await loadPlaylistTracks(targetPlaylist);
         } else {
-          onToast?.(
-            `Failed to remove track from playlist${res.error ? `: ${res.error}` : ''}`,
-          );
+          onToast?.(`Failed to remove track from playlist${res.error ? `: ${res.error}` : ''}`);
         }
       } finally {
         mutatingTrackRef.current = false;

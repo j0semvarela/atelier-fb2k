@@ -468,11 +468,7 @@ export function usePlayback(cacheVersion = 0): PlaybackHookResult {
           const position = posRes.success ? posRes.position : 0;
           const duration =
             posRes.success && posRes.duration > 0 ? posRes.duration : track?.duration || 0;
-          const state = stateRes.success
-            ? stateRes.state
-            : track === null
-              ? 'stopped'
-              : 'playing';
+          const state = stateRes.success ? stateRes.state : track === null ? 'stopped' : 'playing';
 
           playbackClock.sync({ position, duration, playing: state === 'playing' });
           setPlayback((prev) => ({ ...prev, state, track, duration }));

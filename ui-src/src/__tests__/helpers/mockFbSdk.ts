@@ -99,7 +99,9 @@ type HttpRequestMock = Mock<
 >;
 
 type HttpAbortMock = Mock<
-  (requestId: string) => Promise<MockResponse<{ success: true } | { success: false; error: string }>>
+  (
+    requestId: string,
+  ) => Promise<MockResponse<{ success: true } | { success: false; error: string }>>
 >;
 
 type EvalFieldsBatchMock = Mock<
@@ -523,10 +525,12 @@ function createHttpRequestImpl(sdk: MockFbSdk) {
         );
       }, clientTimeoutMs);
       off = sdk.on('http:response', (raw) => {
-        const data = raw as (MockResponse<HttpGetSuccess> & {
-          requestId?: string;
-          error?: string;
-        }) | null;
+        const data = raw as
+          | (MockResponse<HttpGetSuccess> & {
+              requestId?: string;
+              error?: string;
+            })
+          | null;
         if (!data || data.requestId !== requestId) return;
         cleanup();
         if (data.success) {
@@ -644,7 +648,9 @@ function wireDefaultImplementations(sdk: MockFbSdk): void {
       index: -1,
     })),
   );
-  sdk.player.toggle.mockImplementation(gated('playback.toggle', () => ({ success: true as const })));
+  sdk.player.toggle.mockImplementation(
+    gated('playback.toggle', () => ({ success: true as const })),
+  );
   sdk.player.next.mockImplementation(gated('playback.next', () => ({ success: true as const })));
   sdk.player.prev.mockImplementation(gated('playback.prev', () => ({ success: true as const })));
   sdk.player.stop.mockImplementation(gated('playback.stop', () => ({ success: true as const })));
@@ -725,7 +731,9 @@ function wireDefaultImplementations(sdk: MockFbSdk): void {
     gated('queue.getCount', () => ({ success: true as const, count: 0 })),
   );
   sdk.queue.add.mockImplementation(gated('queue.add', () => ({ success: true as const })));
-  sdk.queue.addPaths.mockImplementation(gated('queue.addPaths', () => ({ success: true as const })));
+  sdk.queue.addPaths.mockImplementation(
+    gated('queue.addPaths', () => ({ success: true as const })),
+  );
   sdk.queue.insertNext.mockImplementation(
     gated('queue.insertNext', () => ({ success: true as const })),
   );
@@ -785,7 +793,9 @@ function wireDefaultImplementations(sdk: MockFbSdk): void {
   sdk.playlist.shuffle.mockImplementation(
     gated('playlist.shuffle', () => ({ success: true as const })),
   );
-  sdk.playlist.clear.mockImplementation(gated('playlist.clear', () => ({ success: true as const })));
+  sdk.playlist.clear.mockImplementation(
+    gated('playlist.clear', () => ({ success: true as const })),
+  );
   sdk.playlist.addHandles.mockImplementation(
     gated(
       'playlist.addHandles',
@@ -1040,7 +1050,9 @@ function wireDefaultImplementations(sdk: MockFbSdk): void {
                 typeof first === 'object' &&
                 'paths' in first &&
                 Array.isArray((first as { paths: unknown }).paths)
-              ? (first as { paths: unknown[] }).paths.filter((p): p is string => typeof p === 'string')
+              ? (first as { paths: unknown[] }).paths.filter(
+                  (p): p is string => typeof p === 'string',
+                )
               : [];
       return {
         success: true as const,

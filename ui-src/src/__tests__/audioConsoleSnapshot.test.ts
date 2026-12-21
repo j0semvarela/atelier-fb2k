@@ -163,10 +163,16 @@ describe('fetchAudioConsoleSnapshot & pure buildSignalPathReport', () => {
     expect(hostData.outputId).toBe('{wasapi-excl-guid}');
 
     vi.clearAllMocks();
-    const resampled = buildSignalPathReport(makeSamplePlayback(), sampleOutput, hostData, undefined, {
-      sampleRate: 192000,
-      channels: 2,
-    });
+    const resampled = buildSignalPathReport(
+      makeSamplePlayback(),
+      sampleOutput,
+      hostData,
+      undefined,
+      {
+        sampleRate: 192000,
+        channels: 2,
+      },
+    );
     expect(
       resampled.telemetryChips.some((c) => c.label === 'Resampled 96 kHz → 192 kHz' && c.warn),
     ).toBe(true);
@@ -194,7 +200,11 @@ describe('fetchAudioConsoleSnapshot & pure buildSignalPathReport', () => {
         }),
       ]),
     );
-    const deniedReport = buildSignalPathReport(makeSamplePlayback(), sampleOutput, deniedSnap.hostData);
+    const deniedReport = buildSignalPathReport(
+      makeSamplePlayback(),
+      sampleOutput,
+      deniedSnap.hostData,
+    );
     expect(deniedReport.verdict).not.toBe('bit-perfect');
 
     // 2) Row-level success: false inside top-level success: true
@@ -215,7 +225,11 @@ describe('fetchAudioConsoleSnapshot & pure buildSignalPathReport', () => {
         }),
       ]),
     );
-    const rowFailReport = buildSignalPathReport(makeSamplePlayback(), sampleOutput, rowFailSnap.hostData);
+    const rowFailReport = buildSignalPathReport(
+      makeSamplePlayback(),
+      sampleOutput,
+      rowFailSnap.hostData,
+    );
     expect(rowFailReport.verdict).not.toBe('bit-perfect');
 
     // 3) config.getOutputConfig failure -> output in failedDomains + not bit-perfect
@@ -236,7 +250,11 @@ describe('fetchAudioConsoleSnapshot & pure buildSignalPathReport', () => {
         }),
       ]),
     );
-    const outFailReport = buildSignalPathReport(makeSamplePlayback(), sampleOutput, outFailSnap.hostData);
+    const outFailReport = buildSignalPathReport(
+      makeSamplePlayback(),
+      sampleOutput,
+      outFailSnap.hostData,
+    );
     expect(outFailReport.verdict).not.toBe('bit-perfect');
   });
 });

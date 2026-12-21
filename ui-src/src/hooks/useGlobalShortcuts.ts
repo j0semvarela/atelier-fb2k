@@ -70,9 +70,9 @@ export function useGlobalShortcuts({
         target?.tagName === 'SELECT' ||
         Boolean(
           target?.isContentEditable ||
-            (typeof target?.getAttribute === 'function' &&
-              target.getAttribute('contenteditable') !== null &&
-              target.getAttribute('contenteditable')?.toLowerCase() !== 'false'),
+          (typeof target?.getAttribute === 'function' &&
+            target.getAttribute('contenteditable') !== null &&
+            target.getAttribute('contenteditable')?.toLowerCase() !== 'false'),
         );
       const isSliderFocused =
         typeof target?.getAttribute === 'function' && target.getAttribute('role') === 'slider';

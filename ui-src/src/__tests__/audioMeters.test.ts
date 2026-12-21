@@ -426,7 +426,11 @@ describe('StudioAudioMeters', () => {
       }
       for (let off = 0; off < total; off += chunkSize) {
         const end = Math.min(total, off + chunkSize);
-        meters.processPlanes([left.subarray(off, end), right.subarray(off, end)], fs, (off / fs) * 1000);
+        meters.processPlanes(
+          [left.subarray(off, end), right.subarray(off, end)],
+          fs,
+          (off / fs) * 1000,
+        );
       }
       return meters.getSnapshot();
     };

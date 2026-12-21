@@ -480,12 +480,7 @@ export const SpectrumAnalyzer: React.FC<SpectrumAnalyzerProps> = React.memo(
             const diagDetail = !outcome.ok
               ? [outcome.code, outcome.error].filter(Boolean).join(': ') || 'unknown error'
               : `unexpected output mode: ${String(outcome.output)}`;
-            logDiag(
-              'audio-console',
-              'Fallback spectrum subscription rejected',
-              diagDetail,
-              'warn',
-            );
+            logDiag('audio-console', 'Fallback spectrum subscription rejected', diagDetail, 'warn');
             setStats((prev) => ({ ...prev, tapMode: 'unavailable', specReady: false }));
           }
         });

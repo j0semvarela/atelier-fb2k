@@ -48,10 +48,7 @@ export function normalizeArtworkKey(path: string): string {
     .toLowerCase();
 }
 
-type FetchBlobResult =
-  | { kind: 'ok'; blob: Blob }
-  | { kind: 'missing' }
-  | { kind: 'error' };
+type FetchBlobResult = { kind: 'ok'; blob: Blob } | { kind: 'missing' } | { kind: 'error' };
 
 async function fetchUrlAsBlob(url: string): Promise<FetchBlobResult> {
   // Fast path: direct CORS fetch of the host-served image bytes (zero re-encoding!)
@@ -960,7 +957,11 @@ class ArtworkCacheService {
               currentPath = playing.track.path;
             }
           } catch (err) {
-            logDiag('artwork', 'Failed to verify playing track for getCurrent artwork fallback', err);
+            logDiag(
+              'artwork',
+              'Failed to verify playing track for getCurrent artwork fallback',
+              err,
+            );
           }
         }
         const normRequested = normalizeArtworkKey(trackPath);

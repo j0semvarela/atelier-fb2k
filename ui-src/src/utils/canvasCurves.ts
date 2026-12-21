@@ -324,7 +324,10 @@ export function prepareHiDpiCanvas(
 ): HiDpiCanvasFrame | null {
   let w = cssWidth !== undefined ? cssWidth : 0;
   let h = cssHeight !== undefined ? cssHeight : 0;
-  if ((cssWidth !== undefined && !Number.isFinite(cssWidth)) || (cssHeight !== undefined && !Number.isFinite(cssHeight))) {
+  if (
+    (cssWidth !== undefined && !Number.isFinite(cssWidth)) ||
+    (cssHeight !== undefined && !Number.isFinite(cssHeight))
+  ) {
     return null;
   }
   if (w <= 0 || h <= 0) {

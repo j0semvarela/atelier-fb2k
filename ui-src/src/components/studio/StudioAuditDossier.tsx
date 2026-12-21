@@ -71,7 +71,8 @@ interface SpectralGaugeModel {
  */
 function buildSpectralGauge(report: HiResAuditReport): SpectralGaugeModel {
   const safeNyq = Number.isFinite(report.nyquist) && report.nyquist > 0 ? report.nyquist : 0;
-  const safeCeil = Number.isFinite(report.ceilingHz) && report.ceilingHz >= 0 ? report.ceilingHz : 0;
+  const safeCeil =
+    Number.isFinite(report.ceilingHz) && report.ceilingHz >= 0 ? report.ceilingHz : 0;
   const isHiRes = safeNyq > 24500;
   if (!isHiRes) {
     const pct =
@@ -380,32 +381,33 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
                   </dd>
                 </div>
               )}
-              {auditReport.nyquist > 24500 && (() => {
-                const ultraHiKhz = Math.min(30, (auditReport.nyquist * 0.94) / 1000);
-                const ultraRange =
-                  ultraHiKhz < 29.95 ? `22.5–${ultraHiKhz.toFixed(1)}k` : '22.5–30k';
-                const ultraDbValid = Number.isFinite(auditReport.ultrasonicDb);
-                return (
-                  <div
-                    className="dossier-ledger-row"
-                    title={
-                      auditReport.isSampled
-                        ? `Estimated ${ultraRange} Hz broadband energy across ${auditReport.passageCount} sampled passages`
-                        : `Observed ${ultraRange} Hz broadband energy across full track`
-                    }
-                  >
-                    <dt>Ultrasonic ({ultraRange})</dt>
-                    <dd>
-                      {!ultraDbValid
-                        ? '—'
-                        : auditReport.ultrasonicDb > -115
-                          ? `${auditReport.isSampled ? '~' : ''}${safeDb(auditReport.ultrasonicDb)}`
-                          : 'Noise floor'}
-                      {auditReport.isSampled && <span className="dossier-dd-tag">Est.</span>}
-                    </dd>
-                  </div>
-                );
-              })()}
+              {auditReport.nyquist > 24500 &&
+                (() => {
+                  const ultraHiKhz = Math.min(30, (auditReport.nyquist * 0.94) / 1000);
+                  const ultraRange =
+                    ultraHiKhz < 29.95 ? `22.5–${ultraHiKhz.toFixed(1)}k` : '22.5–30k';
+                  const ultraDbValid = Number.isFinite(auditReport.ultrasonicDb);
+                  return (
+                    <div
+                      className="dossier-ledger-row"
+                      title={
+                        auditReport.isSampled
+                          ? `Estimated ${ultraRange} Hz broadband energy across ${auditReport.passageCount} sampled passages`
+                          : `Observed ${ultraRange} Hz broadband energy across full track`
+                      }
+                    >
+                      <dt>Ultrasonic ({ultraRange})</dt>
+                      <dd>
+                        {!ultraDbValid
+                          ? '—'
+                          : auditReport.ultrasonicDb > -115
+                            ? `${auditReport.isSampled ? '~' : ''}${safeDb(auditReport.ultrasonicDb)}`
+                            : 'Noise floor'}
+                        {auditReport.isSampled && <span className="dossier-dd-tag">Est.</span>}
+                      </dd>
+                    </div>
+                  );
+                })()}
               {auditReport.brickwallCutoffHz !== null && (
                 <div className="dossier-ledger-row is-amber">
                   <dt>Brickwall Cutoff</dt>

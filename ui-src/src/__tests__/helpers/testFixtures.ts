@@ -12,8 +12,7 @@ export function makeTrack(overrides: Partial<Track> = {}): Track {
   const rawPath = overrides.path ?? overrides.handle ?? 'C:\\Music\\Test\\01 Track.flac';
   const basePath = rawPath.replace(/\|subsong:\d+$/i, '');
   const path = overrides.path ?? rawPath;
-  const handle =
-    overrides.handle ?? (subsong > 0 ? `${basePath}|subsong:${subsong}` : rawPath);
+  const handle = overrides.handle ?? (subsong > 0 ? `${basePath}|subsong:${subsong}` : rawPath);
   return {
     handle,
     path,

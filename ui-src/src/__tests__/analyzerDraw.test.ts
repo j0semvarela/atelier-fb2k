@@ -1245,9 +1245,9 @@ describe('analyzerDraw & math utilities', () => {
     const emojiName = buildAuditExportFilename(`${'A'.repeat(71)}🎵`, '', 'response');
     expect(emojiName).toBe(`atelier-audit-${'A'.repeat(71)}🎵-response.png`);
     // Ensure zero lone high or low UTF-16 surrogates
-    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(emojiName)).toBe(
-      false,
-    );
+    expect(
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(emojiName),
+    ).toBe(false);
   });
 
   // --- Ola 3A: EM-113 ---
@@ -1698,12 +1698,12 @@ describe('analyzerDraw & math utilities', () => {
     expect(lastPixels[2]).not.toEqual(lastPixels[1]);
 
     // 4) EM-067: change nyquist on same specData -> must invalidate cache
-    drawAuditCanvas(
-      mainCanvas,
-      { ...baseReport, nyquist: 96000 },
-      'spectrogram',
-      { freqScale: 'linear', specPalette: 'thermal', cssWidth: 640, cssHeight: 256 },
-    );
+    drawAuditCanvas(mainCanvas, { ...baseReport, nyquist: 96000 }, 'spectrogram', {
+      freqScale: 'linear',
+      specPalette: 'thermal',
+      cssWidth: 640,
+      cssHeight: 256,
+    });
     expect(offCtx.createImageData).toHaveBeenCalledTimes(4);
 
     // 5) EM-067: change specCols x specRows on same specData -> must invalidate cache

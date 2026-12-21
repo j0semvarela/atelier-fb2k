@@ -84,7 +84,12 @@ const THERMAL_STOPS: ReadonlyArray<readonly [number, number, number, number]> = 
 
 export function dbToNorm(db: number, minDb: number, maxDb: number): number {
   if (db === Number.POSITIVE_INFINITY) return 1;
-  if (!Number.isFinite(db) || !Number.isFinite(minDb) || !Number.isFinite(maxDb) || maxDb === minDb) {
+  if (
+    !Number.isFinite(db) ||
+    !Number.isFinite(minDb) ||
+    !Number.isFinite(maxDb) ||
+    maxDb === minDb
+  ) {
     return 0;
   }
   return clamp01((db - minDb) / (maxDb - minDb));

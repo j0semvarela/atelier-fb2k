@@ -185,7 +185,8 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
           const activeOpt =
             container.querySelector<HTMLButtonElement>(
               'button.output-device-row[aria-selected="true"]:not(:disabled)',
-            ) ?? container.querySelector<HTMLButtonElement>('button.output-device-row:not(:disabled)');
+            ) ??
+            container.querySelector<HTMLButtonElement>('button.output-device-row:not(:disabled)');
           if (activeOpt) {
             activeOpt.focus();
           } else {

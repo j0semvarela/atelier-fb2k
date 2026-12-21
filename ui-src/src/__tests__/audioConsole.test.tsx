@@ -1787,9 +1787,9 @@ describe('AudioConsole', () => {
     });
 
     await waitFor(() => {
-      expect(
-        container.querySelector('.pb-output-btn')?.classList.contains('is-exclusive'),
-      ).toBe(true);
+      expect(container.querySelector('.pb-output-btn')?.classList.contains('is-exclusive')).toBe(
+        true,
+      );
     });
 
     // Resolve stale d1 as SHARED later -> MUST be ignored!
@@ -2303,7 +2303,9 @@ describe('AudioConsole', () => {
     expect(screen.getByText('DR12')).toBeInTheDocument();
     // Preserved rgTrackInfo keeps 'Album mode active · Peak 0.900' instead of wiping to 'Track untagged',
     // while badge honestly reports 'Unavailable' because the latest refresh failed.
-    expect(screen.getByText('Album mode active · Peak 0.900 · Telemetry unverified')).toBeInTheDocument();
+    expect(
+      screen.getByText('Album mode active · Peak 0.900 · Telemetry unverified'),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/Track untagged/i)).not.toBeInTheDocument();
     expect(screen.getByText('Unavailable')).toBeInTheDocument();
 
@@ -2433,7 +2435,9 @@ describe('AudioConsole', () => {
       />,
     );
 
-    expect(await screen.findByRole('button', { name: 'Decrease ReplayGain preamp' })).toBeDisabled();
+    expect(
+      await screen.findByRole('button', { name: 'Decrease ReplayGain preamp' }),
+    ).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Increase non-RG preamp' })).toBeDisabled();
 
     // Selecting current buffer ms (500) must be a no-op
@@ -2496,7 +2500,9 @@ describe('AudioConsole', () => {
       />,
     );
     await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
-    expect(screen.queryByText('Open in foobar2000 to switch audio devices')).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('Open in foobar2000 to switch audio devices'),
+    ).not.toBeInTheDocument();
   });
 
   it('[EM-103][TM-059] supports keyboard activation on SignalPathTab rows and focus/Escape restoration in OutputDevicePopover', async () => {

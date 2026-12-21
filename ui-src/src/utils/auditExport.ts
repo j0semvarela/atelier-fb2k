@@ -168,7 +168,8 @@ export function buildAuditLedgerRows(report: HiResAuditReport): AuditLedgerRow[]
       value: Number.isFinite(report.truePeakDb)
         ? `${estPrefix}${report.truePeakDb >= 0.005 ? '+' : ''}${report.truePeakDb.toFixed(2)} dBTP${estSuffix}`
         : '—',
-      accent: Number.isFinite(report.truePeakDb) && report.truePeakDb > 0.05 ? '#ff9c9c' : undefined,
+      accent:
+        Number.isFinite(report.truePeakDb) && report.truePeakDb > 0.05 ? '#ff9c9c' : undefined,
     },
   );
 

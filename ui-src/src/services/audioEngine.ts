@@ -238,7 +238,9 @@ export async function fetchAudioEngineSnapshot(
     logDiag(
       'audio-console',
       'Failed to read DSP presets',
-      presetsRes.status === 'rejected' ? presetsRes.reason : formatAudioApiFailure(presetsRes.value),
+      presetsRes.status === 'rejected'
+        ? presetsRes.reason
+        : formatAudioApiFailure(presetsRes.value),
     );
   }
 

@@ -449,7 +449,8 @@ describe('SettingsModal (TM-012)', () => {
           scope: 'settings',
           level: 'warn',
           message: 'Failed to copy diagnostic log to clipboard',
-          detail: "NotAllowedError: Failed to execute 'writeText' on 'Clipboard': Document is not focused.",
+          detail:
+            "NotAllowedError: Failed to execute 'writeText' on 'Clipboard': Document is not focused.",
         }),
       ]);
 
@@ -787,7 +788,11 @@ describe('useLibraryDerived (TM-012)', () => {
           selectedAlbumId: 'alb-miles',
           currentTrack: trackMiles,
         }),
-      { initialProps: { sortMode: 'album-asc' as 'album-asc' | 'artist-asc' | 'year-desc' | 'year-asc' } },
+      {
+        initialProps: {
+          sortMode: 'album-asc' as 'album-asc' | 'artist-asc' | 'year-desc' | 'year-asc',
+        },
+      },
     );
 
     expect(result.current.sortedAllAlbums.map((a) => a.id)).toEqual([

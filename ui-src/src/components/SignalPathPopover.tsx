@@ -85,7 +85,11 @@ export const SignalPathPopover: React.FC<SignalPathPopoverProps> = React.memo(
         }
         const failed = snap.failedDomains;
         const isGenericDefault = /^default$/i.test(
-          (snap.hostData.outputModuleName || outputStateRef.current.currentOutputModule || '').trim(),
+          (
+            snap.hostData.outputModuleName ||
+            outputStateRef.current.currentOutputModule ||
+            ''
+          ).trim(),
         );
         const entryMissingOnFailure = entriesFailed && isGenericDefault && nextEntries.length === 0;
         const verified =
@@ -127,7 +131,11 @@ export const SignalPathPopover: React.FC<SignalPathPopoverProps> = React.memo(
 
     const activeOutputEntry = useMemo(() => {
       const activeOutputId = currentDevice?.outputId ?? '';
-      return findMatchingOutputEntry(activeOutputId, outputState.currentOutputModule, outputEntries);
+      return findMatchingOutputEntry(
+        activeOutputId,
+        outputState.currentOutputModule,
+        outputEntries,
+      );
     }, [currentDevice?.outputId, outputState.currentOutputModule, outputEntries]);
 
     const pillTone = useMemo<PillTone>(() => {
@@ -151,7 +159,15 @@ export const SignalPathPopover: React.FC<SignalPathPopoverProps> = React.memo(
         return 'neutral';
       }
       return quick;
-    }, [hasTrack, verifiedHostData, playback, outputState, volumeState, postDspFormat, activeOutputEntry]);
+    }, [
+      hasTrack,
+      verifiedHostData,
+      playback,
+      outputState,
+      volumeState,
+      postDspFormat,
+      activeOutputEntry,
+    ]);
 
     if (variant === 'now-playing') {
       return (

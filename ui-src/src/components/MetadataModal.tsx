@@ -359,7 +359,11 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
         if (saveIdRef.current === saveId) {
           savingRef.current = false;
         }
-        if (mountedRef.current && activeKeyRef.current === saveKey && saveIdRef.current === saveId) {
+        if (
+          mountedRef.current &&
+          activeKeyRef.current === saveKey &&
+          saveIdRef.current === saveId
+        ) {
           setSaving(false);
         }
       }

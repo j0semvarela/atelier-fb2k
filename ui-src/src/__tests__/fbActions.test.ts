@@ -784,7 +784,9 @@ describe('fbActions — serialization, cancellation, cache bounds & wrappers', (
     await openLibraryPreferences();
 
     expect(fbMock.misc.showPreferences).toHaveBeenCalledTimes(1);
-    const diagDetails = getDiagEntries().map((e) => e.detail).join(' | ');
+    const diagDetails = getDiagEntries()
+      .map((e) => e.detail)
+      .join(' | ');
     expect(diagDetails).toContain('OPERATION_FAILED');
     expect(diagDetails).toContain('Media Library preferences blocked');
     expect(diagDetails).toContain('NOT_SUPPORTED');

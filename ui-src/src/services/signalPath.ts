@@ -794,7 +794,8 @@ export function buildSignalPathReport(
   });
 
   // 2. Decoder & Core Engine stage (real host versionInfo build architecture; never claims internal Float PCM precision)
-  const hostVersionLabel = versionInfo?.foobar2000?.trim() || versionInfo?.versionFull?.trim() || '';
+  const hostVersionLabel =
+    versionInfo?.foobar2000?.trim() || versionInfo?.versionFull?.trim() || '';
   const engineArchText =
     versionInfo?.is64bit === true
       ? '64-bit build (x64)'

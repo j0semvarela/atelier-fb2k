@@ -32,7 +32,12 @@ export interface AuditPlotRect {
 export function computeAuditPlotRect(
   cssWidth: number,
   cssHeight: number,
-  pad: { readonly left: number; readonly right: number; readonly top: number; readonly bottom: number },
+  pad: {
+    readonly left: number;
+    readonly right: number;
+    readonly top: number;
+    readonly bottom: number;
+  },
 ): AuditPlotRect {
   const width = Number.isFinite(cssWidth) ? Math.floor(cssWidth) : 0;
   const height = Number.isFinite(cssHeight) ? Math.floor(cssHeight) : 0;

@@ -31,9 +31,7 @@ export function useAmbientBackdrop(coverUrl: string | null): AmbientBackdropStat
       if (!active) return;
       if (!thumb) {
         setAmbient((prev) =>
-          prev.current === null
-            ? prev
-            : { current: null, previous: null, epoch: prev.epoch + 1 },
+          prev.current === null ? prev : { current: null, previous: null, epoch: prev.epoch + 1 },
         );
         return;
       }
@@ -92,12 +90,7 @@ export const NowPlayingBackdrop: React.FC<NowPlayingBackdropProps> = React.memo(
     <div className="np-ambient-mesh" aria-hidden="true">
       {prevUrl && <img src={prevUrl} alt="" className="np-art-backdrop is-prev" />}
       {currUrl ? (
-        <img
-          key={`bg-${ambient.epoch}`}
-          src={currUrl}
-          alt=""
-          className="np-art-backdrop is-curr"
-        />
+        <img key={`bg-${ambient.epoch}`} src={currUrl} alt="" className="np-art-backdrop is-curr" />
       ) : (
         <>
           <div className="np-orb np-orb-1" />

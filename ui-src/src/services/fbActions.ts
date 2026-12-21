@@ -138,10 +138,12 @@ export async function playAlbumTracks(tracks: Track[], startIndex = 0): Promise<
         signature === lastLibrarySignature &&
         resolvedTarget.trackCount === tracks.length
       ) {
-        const probe = await fb.playlist.getTracksAt(resolvedTarget.guid, [clampedStart], undefined, [
-          'path',
-          'subsong',
-        ]);
+        const probe = await fb.playlist.getTracksAt(
+          resolvedTarget.guid,
+          [clampedStart],
+          undefined,
+          ['path', 'subsong'],
+        );
         if (isStale()) return false;
         const row = probe.success ? probe.tracks[0] : undefined;
         const expected = tracks[clampedStart];
@@ -179,7 +181,11 @@ export async function playAlbumTracks(tracks: Track[], startIndex = 0): Promise<
       lastLibraryPlaylistGuid = null;
       lastLibrarySignature = null;
       if (isStale()) return false;
-      logDiag('playback', 'Fast-path playAlbumTracks failed; falling back to replaceAllAndPlay', err);
+      logDiag(
+        'playback',
+        'Fast-path playAlbumTracks failed; falling back to replaceAllAndPlay',
+        err,
+      );
     }
 
     if (isStale()) return false;

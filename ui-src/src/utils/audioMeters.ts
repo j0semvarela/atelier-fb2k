@@ -233,8 +233,7 @@ export class StudioAudioMeters {
       64,
       Math.min(INTERNAL_SUBBLOCK_FRAMES, Math.round(this.sampleRate * BALLISTIC_SLICE_SEC)),
     );
-    const numSlices =
-      rawLen <= targetSliceFrames * 1.5 ? 1 : Math.ceil(rawLen / targetSliceFrames);
+    const numSlices = rawLen <= targetSliceFrames * 1.5 ? 1 : Math.ceil(rawLen / targetSliceFrames);
 
     for (let sIdx = 0; sIdx < numSlices; sIdx++) {
       const sliceStart = Math.floor((sIdx * rawLen) / numSlices);
@@ -356,9 +355,13 @@ export class StudioAudioMeters {
       const rPeakDb = linearToDb(rPk);
       const allChPeakDb = linearToDb(allChPk);
       const lRmsDb =
-        Number.isFinite(lSq) && lSq > 1e-12 ? Math.max(-100, 10 * Math.log10(lSq / sliceLen)) : -100;
+        Number.isFinite(lSq) && lSq > 1e-12
+          ? Math.max(-100, 10 * Math.log10(lSq / sliceLen))
+          : -100;
       const rRmsDb =
-        Number.isFinite(rSq) && rSq > 1e-12 ? Math.max(-100, 10 * Math.log10(rSq / sliceLen)) : -100;
+        Number.isFinite(rSq) && rSq > 1e-12
+          ? Math.max(-100, 10 * Math.log10(rSq / sliceLen))
+          : -100;
       const lTpDb = linearToDb(lTp);
       const rTpDb = linearToDb(rTp);
       const allChTpDb = linearToDb(allChTp);
@@ -369,8 +372,10 @@ export class StudioAudioMeters {
       const aTp = Math.exp(-dt / TAU_TRUE_PEAK_DECAY_SEC);
       const aCorr = Math.exp(-dt / TAU_PHASE_CORR_SEC);
 
-      this.lPeakDb = lPeakDb > this.lPeakDb ? lPeakDb : this.lPeakDb * aPeak + lPeakDb * (1 - aPeak);
-      this.rPeakDb = rPeakDb > this.rPeakDb ? rPeakDb : this.rPeakDb * aPeak + rPeakDb * (1 - aPeak);
+      this.lPeakDb =
+        lPeakDb > this.lPeakDb ? lPeakDb : this.lPeakDb * aPeak + lPeakDb * (1 - aPeak);
+      this.rPeakDb =
+        rPeakDb > this.rPeakDb ? rPeakDb : this.rPeakDb * aPeak + rPeakDb * (1 - aPeak);
       this.lRmsDb = this.lRmsDb * aRms + lRmsDb * (1 - aRms);
       this.rRmsDb = this.rRmsDb * aRms + rRmsDb * (1 - aRms);
       this.lTruePeakDb =
