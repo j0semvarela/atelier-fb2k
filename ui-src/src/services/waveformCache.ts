@@ -46,7 +46,7 @@ function storeInMemory(key: string, peaks: number[]): void {
   memCache.set(key, peaks);
 }
 
-export function clearWaveformCache(): void {
+export function clearWaveformCache(clearDisk = true): Promise<void> {
   waveformGen++;
   memCache.clear();
   const pending = Array.from(inFlight.values());
@@ -54,7 +54,7 @@ export function clearWaveformCache(): void {
   for (let i = 0; i < pending.length; i++) {
     pending[i].controller.abort();
   }
-  void idbClearWaveforms();
+  return clearDisk ? idbClearWaveforms() : Promise.resolve();
 }
 
 export function invalidateWaveformPaths(paths: string[]): void {

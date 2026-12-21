@@ -1154,15 +1154,18 @@ function formatApiFailureDetail(res: { code?: string; error?: string }): string 
   return parts.join(': ') || 'Unknown error';
 }
 
-export async function openPreferences(): Promise<void> {
-  if (!fb.isAvailable()) return;
+export async function openPreferences(): Promise<boolean> {
+  if (!fb.isAvailable()) return false;
   try {
     const res = await fb.misc.showPreferences();
     if (!res.success) {
       logDiag('playback', 'misc.showPreferences failed', formatApiFailureDetail(res));
+      return false;
     }
+    return true;
   } catch (err) {
     logDiag('playback', 'misc.showPreferences IPC failed', err);
+    return false;
   }
 }
 

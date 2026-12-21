@@ -27,8 +27,8 @@ import {
 } from '@/services/waveformCache';
 
 describe('waveformCache — IDB invalidation, concurrent deduplication & abort safety', () => {
-  beforeEach(() => {
-    clearWaveformCache();
+  beforeEach(async () => {
+    await clearWaveformCache();
     clearDiagLog();
     fbWaveformMock.isAvailable.mockReset().mockReturnValue(true);
     fbWaveformMock.audio.generateFullWaveform.mockReset();
@@ -67,7 +67,7 @@ describe('waveformCache — IDB invalidation, concurrent deduplication & abort s
       'rms600:c:\\music\\live.cue',
     ]);
 
-    clearWaveformCache();
+    await clearWaveformCache();
     expect(idbWaveformMock.idbClearWaveforms).toHaveBeenCalledTimes(1);
   });
 
@@ -181,7 +181,7 @@ describe('waveformCache — IDB invalidation, concurrent deduplication & abort s
     await Promise.resolve();
     await Promise.resolve();
     expect(captured).toHaveLength(3);
-    clearWaveformCache();
+    await clearWaveformCache();
     expect(captured[2].aborted).toBe(true);
     expect(await pClr).toBeNull();
   });

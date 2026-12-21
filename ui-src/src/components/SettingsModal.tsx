@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Check,
   ChevronRight,
@@ -25,10 +25,10 @@ import {
   type ThemeMode,
 } from '@/services/uiPrefs';
 import { setScrubberMode, useScrubberMode } from '@/services/scrubberPrefs';
-import { isHostAvailable, openPreferences } from '@/services/fbActions';
+import { clearAlbumExtraMetaCache, isHostAvailable, openPreferences } from '@/services/fbActions';
 import { openMiniPlayerPopup } from '@/services/windowsIntegration';
 import { artworkCache } from '@/services/artworkCache';
-import { formatDiagReport, logDiag, useDiagEntries } from '@/services/diagLog';
+import { formatDiagReport, getDiagEntries, logDiag, useDiagEntries } from '@/services/diagLog';
 import { clearPaletteCache } from '@/utils/colorExtract';
 import { clearWaveformCache } from '@/services/waveformCache';
 
@@ -37,7 +37,7 @@ interface SettingsModalProps {
   hasActiveTrack: boolean;
   onClose: () => void;
   onOpenMetadata: () => void;
-  onClearCaches?: () => void;
+  onClearCaches?: () => void | Promise<void>;
   onToast?: (msg: string) => void;
 }
 
@@ -119,7 +119,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
     const diagEntries = useDiagEntries();
     const [tab, setTab] = useState<SettingsTab>('interface');
     const [cacheCleared, setCacheCleared] = useState(false);
+    const [clearingCaches, setClearingCaches] = useState(false);
     const [diagCopied, setDiagCopied] = useState(false);
+    const [miniPlayerOpening, setMiniPlayerOpening] = useState(false);
+    const [openingPreferences, setOpeningPreferences] = useState(false);
+
+    const mountedRef = useRef(true);
+    const clearingCachesRef = useRef(false);
+    const miniPlayerOpeningRef = useRef(false);
+    const openingPreferencesRef = useRef(false);
+
+    useEffect(() => {
+      mountedRef.current = true;
+      return () => {
+        mountedRef.current = false;
+      };
+    }, []);
 
     useEffect(() => {
       if (!isOpen) {
@@ -128,21 +143,98 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
       }
     }, [isOpen]);
 
-    const handleClearCache = () => {
-      if (onClearCaches) {
-        onClearCaches();
-      } else {
-        artworkCache.clear(true, true);
-        clearPaletteCache();
-        clearWaveformCache();
+    const diagCount = diagEntries.length;
+    const latestDiagId = diagCount > 0 ? diagEntries[diagCount - 1].id : 0;
+    useEffect(() => {
+      setDiagCopied(false);
+    }, [diagCount, latestDiagId]);
+
+    const handleClearCache = async () => {
+      if (clearingCachesRef.current) return;
+      clearingCachesRef.current = true;
+      setClearingCaches(true);
+      setCacheCleared(false);
+      try {
+        if (onClearCaches) {
+          await onClearCaches();
+        } else {
+          const diskClearPromise = artworkCache.clear(true, true);
+          clearPaletteCache();
+          const waveClearPromise = clearWaveformCache(false);
+          clearAlbumExtraMetaCache();
+          await Promise.all([diskClearPromise, waveClearPromise]);
+        }
+        if (!mountedRef.current) return;
+        setCacheCleared(true);
+        onToast?.('Artwork, palette & waveform caches cleared');
+      } catch (err) {
+        logDiag('settings', 'Failed to clear local caches', err);
+        if (mountedRef.current) {
+          setCacheCleared(false);
+          onToast?.('Failed to clear local caches');
+        }
+      } finally {
+        clearingCachesRef.current = false;
+        if (mountedRef.current) {
+          setClearingCaches(false);
+        }
       }
-      setCacheCleared(true);
-      onToast?.('Artwork, palette & waveform caches cleared');
     };
 
     const hostConnected = isHostAvailable();
 
+    const handleOpenMiniPlayer = async () => {
+      if (!hostConnected || miniPlayerOpeningRef.current) return;
+      miniPlayerOpeningRef.current = true;
+      setMiniPlayerOpening(true);
+      try {
+        const ok = await openMiniPlayerPopup();
+        if (!mountedRef.current) return;
+        if (ok) {
+          onClose();
+        } else {
+          onToast?.('Unable to open Floating Mini Player');
+        }
+      } catch (err) {
+        logDiag('settings', 'Failed to open Floating Mini Player', err);
+        if (mountedRef.current) {
+          onToast?.('Unable to open Floating Mini Player');
+        }
+      } finally {
+        miniPlayerOpeningRef.current = false;
+        if (mountedRef.current) {
+          setMiniPlayerOpening(false);
+        }
+      }
+    };
+
+    const handleOpenPreferences = async () => {
+      if (!hostConnected || openingPreferencesRef.current) return;
+      openingPreferencesRef.current = true;
+      setOpeningPreferences(true);
+      try {
+        const ok = await openPreferences();
+        if (!mountedRef.current) return;
+        if (ok) {
+          onClose();
+        } else {
+          onToast?.('Unable to open foobar2000 Preferences');
+        }
+      } catch (err) {
+        logDiag('settings', 'Failed to open foobar2000 Preferences', err);
+        if (mountedRef.current) {
+          onToast?.('Unable to open foobar2000 Preferences');
+        }
+      } finally {
+        openingPreferencesRef.current = false;
+        if (mountedRef.current) {
+          setOpeningPreferences(false);
+        }
+      }
+    };
+
     const handleCopyDiagLog = async () => {
+      const snapshotCount = getDiagEntries().length;
       const report = formatDiagReport({
         hostConnected,
         userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : undefined,
@@ -153,14 +245,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
         } else {
           throw new Error('Clipboard API unavailable');
         }
+        if (!mountedRef.current) return;
         setDiagCopied(true);
         onToast?.(
-          diagEntries.length > 0
-            ? `Diagnostic log copied (${diagEntries.length} ${diagEntries.length === 1 ? 'event' : 'events'})`
+          snapshotCount > 0
+            ? `Diagnostic log copied (${snapshotCount} ${snapshotCount === 1 ? 'event' : 'events'})`
             : 'Diagnostic report copied (0 warnings)',
         );
       } catch (err) {
         logDiag('settings', 'Failed to copy diagnostic log to clipboard', err);
+        if (!mountedRef.current) return;
+        setDiagCopied(false);
         onToast?.('Unable to access clipboard');
       }
     };
@@ -326,18 +421,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                 <button
                   type="button"
                   className="settings-tool-row"
+                  disabled={!hostConnected || miniPlayerOpening}
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    onClose();
-                    void openMiniPlayerPopup();
-                  }}
+                  onClick={() => void handleOpenMiniPlayer()}
                 >
                   <span className="settings-tool-icon" aria-hidden="true">
                     <PictureInPicture2 size={15} strokeWidth={1.75} />
                   </span>
                   <span className="settings-tool-copy">
                     <span className="settings-row-title">Floating Mini Player</span>
-                    <span className="settings-row-sub">Compact always-on-top playback window</span>
+                    <span className="settings-row-sub">
+                      {hostConnected
+                        ? 'Compact always-on-top playback window'
+                        : 'Connect to foobar2000 to open the Floating Mini Player'}
+                    </span>
                   </span>
                   <ChevronRight size={14} className="settings-tool-chevron" />
                 </button>
@@ -369,8 +466,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                 <button
                   type="button"
                   className="settings-tool-row"
+                  disabled={clearingCaches}
+                  aria-busy={clearingCaches}
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={handleClearCache}
+                  onClick={() => void handleClearCache()}
                 >
                   <span className="settings-tool-icon" aria-hidden="true">
                     <Trash2 size={15} strokeWidth={1.75} />
@@ -439,11 +538,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                 <button
                   type="button"
                   className="settings-tool-row"
+                  disabled={!hostConnected || openingPreferences}
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    onClose();
-                    void openPreferences();
-                  }}
+                  onClick={() => void handleOpenPreferences()}
                 >
                   <span className="settings-tool-icon" aria-hidden="true">
                     <Settings size={15} strokeWidth={1.75} />
@@ -451,7 +548,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                   <span className="settings-tool-copy">
                     <span className="settings-row-title">foobar2000 Native Preferences</span>
                     <span className="settings-row-sub">
-                      Output devices, DSP manager, media library &amp; components
+                      {hostConnected
+                        ? 'Output devices, DSP manager, media library & components'
+                        : 'Connect to foobar2000 to open native preferences'}
                     </span>
                   </span>
                   <ChevronRight size={14} className="settings-tool-chevron" />

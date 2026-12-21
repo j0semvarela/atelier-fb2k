@@ -78,10 +78,10 @@ async function flushAct(): Promise<void> {
 describe('usePlayback', () => {
   const originalImage = globalThis.Image;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     resetMockFbSdk(fbMock);
     resetVolumeState();
-    artworkCache.clear(false, false);
+    await artworkCache.clear(false, false);
     clearDiagLog();
     playbackClock.sync({ position: 0, duration: 0, playing: false });
     extractPaletteMock.mockReset().mockResolvedValue(WARM_PALETTE);
@@ -442,7 +442,7 @@ describe('usePlayback', () => {
     expect(retainSpy).toHaveBeenCalledWith(track.path);
 
     // Clearing cache while mounted must defer revoking the retained active blob URL
-    artworkCache.clear(false, false);
+    await artworkCache.clear(false, false);
     expect(revokeSpy).not.toHaveBeenCalledWith('blob:retained-cover-1');
 
     // Unmounting releases retention and flushes deferred revocation after microtask grace

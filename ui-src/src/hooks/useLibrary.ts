@@ -23,7 +23,7 @@ export interface LibraryHookResult {
   hostAvailable: boolean;
   error: string | null;
   reloadLibrary: () => Promise<void>;
-  clearCaches: () => void;
+  clearCaches: () => Promise<void>;
 }
 
 const FAST_SINGLE_FETCH_LIMIT = 4000;
@@ -443,7 +443,7 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
           setBitDepthMap(new Map());
           setEncodingMap(new Map());
           if (hadModifiedEvent) {
-            artworkCache.clear(true, false);
+            void artworkCache.clear(true, false);
             clearAmbientThumbCache();
             clearPaletteCache();
             clearAlbumExtraMetaCache();
@@ -587,13 +587,14 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
   );
   syncIncrementalRef.current = syncIncrementalChanges;
 
-  const clearCaches = useCallback(() => {
-    artworkCache.clear(true, true);
+  const clearCaches = useCallback(async (): Promise<void> => {
+    const diskClearPromise = artworkCache.clear(true, true);
     clearAmbientThumbCache();
     clearPaletteCache();
-    clearWaveformCache();
+    const waveClearPromise = clearWaveformCache(false);
     clearAlbumExtraMetaCache();
     setCacheVersion((v) => v + 1);
+    await Promise.all([diskClearPromise, waveClearPromise]);
   }, []);
 
   const reloadLibrary = useCallback(async () => {
@@ -609,11 +610,12 @@ export function useLibrary(onToast?: (msg: string) => void): LibraryHookResult {
       pendingSyncRef.current = false;
       pendingModifiedFlagRef.current = false;
 
-      artworkCache.clear(true, true);
+      const diskClearPromise = artworkCache.clear(true, true);
       clearAmbientThumbCache();
       clearPaletteCache();
-      clearWaveformCache();
+      const waveClearPromise = clearWaveformCache(false);
       clearAlbumExtraMetaCache();
+      await Promise.all([diskClearPromise, waveClearPromise]);
       bitDepthGenRef.current++;
       probedBitDepthKeysRef.current.clear();
       setBitDepthMap(new Map());

@@ -78,10 +78,10 @@ function PlaybackConsoleHarness({
 describe('usePlayback <-> AudioConsole real integration', () => {
   const originalImage = globalThis.Image;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     resetMockFbSdk(fbMock);
     resetVolumeState();
-    artworkCache.clear(false, false);
+    await artworkCache.clear(false, false);
     clearDiagLog();
 
     class FakeImage {

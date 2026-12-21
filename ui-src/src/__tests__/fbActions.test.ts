@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PlaylistInfo } from 'foo-webview-sdk';
 import { createDeferred } from '@/__tests__/helpers/asyncTestUtils';
 import {
@@ -1179,5 +1179,73 @@ describe('[TM-022] setupTests global afterEach singleton isolation', () => {
     expect(fbMock.playlist.getTracksAt).not.toHaveBeenCalled();
     expect(fbMock.playlist.clear).toHaveBeenCalledTimes(1);
     expect(fbMock.playlist.addHandles).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('EM-154 — openPreferences boolean contract', () => {
+  beforeEach(() => {
+    resetMockFbSdk(fbMock);
+    clearDiagLog();
+    fbMock.isAvailable.mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    clearDiagLog();
+    resetMockFbSdk(fbMock);
+  });
+
+  it('returns false without calling IPC or logging when host is unavailable', async () => {
+    fbMock.isAvailable.mockReturnValue(false);
+
+    const ok = await openPreferences();
+
+    expect(ok).toBe(false);
+    expect(fbMock.misc.showPreferences).not.toHaveBeenCalled();
+    expect(getDiagEntries()).toEqual([]);
+  });
+
+  it('returns false and logs scope:playback when misc.showPreferences resolves with { success: false }', async () => {
+    fbMock.misc.showPreferences.mockResolvedValueOnce({
+      success: false,
+      code: 'NOT_SUPPORTED',
+      error: 'unavailable',
+    });
+
+    const ok = await openPreferences();
+
+    expect(ok).toBe(false);
+    expect(getDiagEntries()).toEqual([
+      expect.objectContaining({
+        scope: 'playback',
+        level: 'warn',
+        message: 'misc.showPreferences failed',
+        detail: 'NOT_SUPPORTED: unavailable',
+      }),
+    ]);
+  });
+
+  it('returns false and logs scope:playback when misc.showPreferences rejects', async () => {
+    fbMock.misc.showPreferences.mockRejectedValueOnce(new Error('IPC bridge reset'));
+
+    const ok = await openPreferences();
+
+    expect(ok).toBe(false);
+    expect(getDiagEntries()).toEqual([
+      expect.objectContaining({
+        scope: 'playback',
+        level: 'warn',
+        message: 'misc.showPreferences IPC failed',
+        detail: 'IPC bridge reset',
+      }),
+    ]);
+  });
+
+  it('returns true with no diagLog entries when misc.showPreferences succeeds', async () => {
+    fbMock.misc.showPreferences.mockResolvedValueOnce({ success: true });
+
+    const ok = await openPreferences();
+
+    expect(ok).toBe(true);
+    expect(getDiagEntries()).toEqual([]);
   });
 });

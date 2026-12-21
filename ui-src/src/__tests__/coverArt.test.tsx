@@ -13,9 +13,9 @@ import { artworkCache } from '@/services/artworkCache';
 import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
 
 describe('CoverArt — double-buffered rendering & deterministic error recovery', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     resetMockFbSdk(fbMock);
-    artworkCache.clear(false, false);
+    await artworkCache.clear(false, false);
     clearDiagLog();
   });
 
@@ -144,7 +144,7 @@ describe('CoverArt — double-buffered rendering & deterministic error recovery'
 
     // 2) Clear caches & bump cacheVersion (exact flow of useLibrary.clearCaches / reloadLibrary)
     act(() => {
-      artworkCache.clear(false, false);
+      void artworkCache.clear(false, false);
     });
     rerender(<CoverArt path={trackPath} cacheVersion={1} alt="Refresh Album" />);
 
@@ -254,7 +254,7 @@ describe('CoverArt — double-buffered rendering & deterministic error recovery'
 
     // Clear cache while blobA is committed, then switch to pathB (keep same cacheVersion so crossfade mounts .cover-art-prev)
     act(() => {
-      artworkCache.clear(false, false);
+      void artworkCache.clear(false, false);
     });
     rerender(<CoverArt path={pathB} alt="Album B" />);
 
@@ -321,7 +321,7 @@ describe('CoverArt — double-buffered rendering & deterministic error recovery'
 
     // Clear cache while CoverArt displays blobA -> retainUrl keeps blobA alive
     act(() => {
-      artworkCache.clear(false, false);
+      void artworkCache.clear(false, false);
     });
     await Promise.resolve();
     expect(revokedUrls).not.toContain('blob:grace-src-1');

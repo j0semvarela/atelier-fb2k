@@ -987,7 +987,7 @@ class ArtworkCacheService {
     return result.url;
   }
 
-  clear(clearPersistentDisk = false, includeWaveforms = true): void {
+  clear(clearPersistentDisk = false, includeWaveforms = true): Promise<void> {
     this.generation++;
     if (this.flushTimer !== null) {
       window.clearTimeout(this.flushTimer);
@@ -1051,8 +1051,9 @@ class ArtworkCacheService {
       this.pruneScheduled = false;
       this.persistedKeys.clear();
       this.idbReadyPromise = Promise.resolve();
-      void idbClearAll(includeWaveforms);
+      return idbClearAll(includeWaveforms);
     }
+    return Promise.resolve();
   }
 }
 

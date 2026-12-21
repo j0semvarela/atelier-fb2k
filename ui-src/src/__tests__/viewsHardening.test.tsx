@@ -2548,11 +2548,11 @@ describe('Bloque 6 CSS architecture & NowPlaying popover stacking regressions', 
 });
 
 describe('Bloque 7 GPU compositor, scrubber transforms, A11y & reduced-motion regressions', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     resetMockFbSdk(fbMock);
     fbMock.isAvailable.mockReturnValue(true);
     clearAlbumExtraMetaCache();
-    clearWaveformCache();
+    await clearWaveformCache();
     setScrubberMode('minimal');
     playbackClock.sync({ playing: false, position: 60, duration: 240 });
     ambientThumbUrlOverride.mockReset();
@@ -2560,12 +2560,12 @@ describe('Bloque 7 GPU compositor, scrubber transforms, A11y & reduced-motion re
     waveformOverride.mockReset();
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     ambientThumbUrlOverride.mockReset();
     artworkOverride.mockReset();
     waveformOverride.mockReset();
     setScrubberMode('minimal');
-    clearWaveformCache();
+    await clearWaveformCache();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });

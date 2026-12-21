@@ -37,7 +37,7 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
   let objUrlCounter = 0;
   const revokedUrls: string[] = [];
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.useFakeTimers();
     objUrlCounter = 0;
     revokedUrls.length = 0;
@@ -63,13 +63,13 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
       })),
     );
 
-    artworkCache.clear(true, false);
+    await artworkCache.clear(true, false);
     artworkCache.registerAlbumAliases([]);
     clearDiagLog();
   });
 
-  afterEach(() => {
-    artworkCache.clear(false, false);
+  afterEach(async () => {
+    await artworkCache.clear(false, false);
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     vi.useRealTimers();
@@ -188,7 +188,7 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
     await vi.advanceTimersByTimeAsync(30);
 
     // Clear increments generation before host resolves
-    artworkCache.clear(false, false);
+    await artworkCache.clear(false, false);
     batchDeferred.resolve({
       success: true,
       artworks: [{ path: track, available: true, dataUrl: 'http://fb2k/stale.jpg' }],
@@ -328,7 +328,7 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
     expect(retainedUrl).toMatch(/^blob:mock-/);
     expect(unretainedUrl).toMatch(/^blob:mock-/);
 
-    artworkCache.clear(true, true);
+    await artworkCache.clear(true, true);
 
     // Cache entries are wiped immediately, unretained blob is revoked now, retained blob stays alive for mounted <img>
     expect(artworkCache.getCached(retained)).toBeUndefined();
@@ -381,7 +381,7 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
       // Re-seed and verify artworkCache.clear() clears ambientThumbCache too
       await buildAmbientThumb(hostUrl);
       expect(getCachedAmbientThumb(hostUrl)).not.toBeNull();
-      artworkCache.clear(false, false);
+      await artworkCache.clear(false, false);
       expect(getCachedAmbientThumb(hostUrl)).toBeNull();
 
       // Direct invalidateAmbientThumb removes targeted entry without touching others
@@ -472,7 +472,7 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
     });
     artworkCache.request(raceTrack, () => {});
     await vi.runAllTimersAsync();
-    artworkCache.clear(false, false);
+    await artworkCache.clear(false, false);
     revokedUrls.length = 0;
 
     // 2) Start a new request: first IDB read returns null -> host batch runs and hangs on fetch
@@ -585,7 +585,7 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
     expect(artworkCache.getCached(track)).toBe('blob:mock-1');
 
     // Clear RAM only -> since put returned false, key must NOT be in persistedKeys so IDB get is NOT called
-    artworkCache.clear(false, false);
+    await artworkCache.clear(false, false);
     idbMock.idbGetArtworkBlob.mockClear();
     artworkCache.request(track, () => {});
     await vi.runAllTimersAsync();
@@ -609,7 +609,7 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
         }),
       ]),
     );
-    artworkCache.clear(false, false);
+    await artworkCache.clear(false, false);
     idbMock.idbGetArtworkBlob.mockClear();
     artworkCache.request(track2, () => {});
     await vi.runAllTimersAsync();
@@ -626,7 +626,7 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
     });
     artworkCache.request(track, () => {});
     await vi.runAllTimersAsync();
-    artworkCache.clear(false, false);
+    await artworkCache.clear(false, false);
 
     // 2) Defer IDB read and invalidate while in flight -> stale blob must be discarded
     const idbDef = createDeferred<Blob | null>();
@@ -808,7 +808,7 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
     await vi.advanceTimersByTimeAsync(100);
 
     // Clear with IDB wipe before 9s elapses -> timer must be cancelled
-    artworkCache.clear(true, false);
+    await artworkCache.clear(true, false);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(idbMock.idbPruneOldEntries).not.toHaveBeenCalled();
 
@@ -844,7 +844,7 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
     });
     artworkCache.request('C:\\Music\\Prune\\rev.flac', () => {});
     await vi.runAllTimersAsync();
-    artworkCache.clear(false, false);
+    await artworkCache.clear(false, false);
     expect(getDiagEntries()).toEqual(
       expect.arrayContaining([
         expect.objectContaining({

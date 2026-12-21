@@ -52,9 +52,9 @@ async function flushAct(): Promise<void> {
 }
 
 describe('useLibrary', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     resetMockFbSdk(fbMock);
-    artworkCache.clear(false, false);
+    await artworkCache.clear(false, false);
     clearDiagLog();
     vi.spyOn(artworkCache, 'scheduleBackgroundPrewarm').mockImplementation(() => {});
   });
@@ -469,7 +469,7 @@ describe('useLibrary', () => {
     // 3) clearCaches() clears local caches and bumps cacheVersion so mounted CoverArt re-hydrates
     clearSpy.mockClear();
     act(() => {
-      result.current.clearCaches();
+      void result.current.clearCaches();
     });
     await flushAct();
     expect(clearSpy).toHaveBeenCalledWith(true, true);
@@ -777,7 +777,7 @@ describe('useLibrary', () => {
 
     // Trigger effect cleanup (cancelling chunk 2 mid-flight) via clearCaches() -> bumps cacheVersion
     act(() => {
-      result.current.clearCaches();
+      void result.current.clearCaches();
     });
 
     // Resolve stale chunk 2 after cancellation
@@ -1018,7 +1018,7 @@ describe('useLibrary', () => {
 
     // Bump cacheVersion to re-run probe effect: track must be retried because infoAvailable was false
     act(() => {
-      result.current.clearCaches();
+      void result.current.clearCaches();
     });
 
     await waitFor(() => {
