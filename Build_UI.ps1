@@ -94,6 +94,9 @@ function Remove-SafeDirectoryTree {
         $rootIsReparse = (($rootAttrs -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
 
         if (-not $rootIsDir) {
+            if (-not $rootIsReparse -and (($rootAttrs -band [System.IO.FileAttributes]::ReadOnly) -ne 0)) {
+                [System.IO.File]::SetAttributes($Path, ($rootAttrs -band (-bnot [System.IO.FileAttributes]::ReadOnly)))
+            }
             [System.IO.File]::Delete($Path)
             return
         }
@@ -133,8 +136,20 @@ function Remove-SafeDirectoryTree {
         for ($i = $itemsToDelete.Count - 1; $i -ge 0; $i--) {
             $entry = $itemsToDelete[$i]
             if ($entry.IsDir) {
+                if (-not $entry.IsReparse) {
+                    $dirAttrs = [System.IO.File]::GetAttributes($entry.Path)
+                    if ((($dirAttrs -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) -and (($dirAttrs -band [System.IO.FileAttributes]::ReadOnly) -ne 0)) {
+                        [System.IO.File]::SetAttributes($entry.Path, ($dirAttrs -band (-bnot [System.IO.FileAttributes]::ReadOnly)))
+                    }
+                }
                 [System.IO.Directory]::Delete($entry.Path, $false)
             } else {
+                if (-not $entry.IsReparse) {
+                    $fileAttrs = [System.IO.File]::GetAttributes($entry.Path)
+                    if ((($fileAttrs -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) -and (($fileAttrs -band [System.IO.FileAttributes]::ReadOnly) -ne 0)) {
+                        [System.IO.File]::SetAttributes($entry.Path, ($fileAttrs -band (-bnot [System.IO.FileAttributes]::ReadOnly)))
+                    }
+                }
                 [System.IO.File]::Delete($entry.Path)
             }
         }
@@ -236,9 +251,14 @@ if ($DistOnly) {
         $trimmedOut.Equals($allowedDistRelease, [System.StringComparison]::OrdinalIgnoreCase) -or
         $trimmedOut.StartsWith($allowedDistRelease + $sep, [System.StringComparison]::OrdinalIgnoreCase)
     )
+    $portableWebviewUiRoot = [System.IO.Path]::GetFullPath((Join-Path $ResolvedRootDir 'foobar2000-portable\profile\webview-ui')).TrimEnd('\', '/')
+    $isStrictlyInsidePortableWebViewUi = (
+        $trimmedOut.StartsWith($portableWebviewUiRoot + $sep, [System.StringComparison]::OrdinalIgnoreCase) -and
+        (-not $trimmedOut.Equals($portableWebviewUiRoot, [System.StringComparison]::OrdinalIgnoreCase))
+    )
     $isInsideRepo = $trimmedOut.StartsWith($repoRootPrefix, [System.StringComparison]::OrdinalIgnoreCase)
-    if ($isInsideRepo -and (-not $isInsideUiSrcDist) -and (-not $isInsideDistRelease)) {
-        throw "Refusing to use repository subpath outside ui-src\dist or dist-release as -OutDir: $ResolvedOutDir"
+    if ($isInsideRepo -and (-not $isInsideUiSrcDist) -and (-not $isInsideDistRelease) -and (-not $isStrictlyInsidePortableWebViewUi)) {
+        throw "Refusing to use repository subpath outside ui-src\dist, dist-release, or foobar2000-portable\profile\webview-ui\<slot> as -OutDir: $ResolvedOutDir"
     }
 
     if (Test-Path -LiteralPath $ResolvedOutDir -PathType Leaf) {

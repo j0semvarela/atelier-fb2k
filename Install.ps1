@@ -448,6 +448,9 @@ function Remove-SafeDirectoryTree {
         $rootIsReparse = (($rootAttrs -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
 
         if (-not $rootIsDir) {
+            if (-not $rootIsReparse -and (($rootAttrs -band [System.IO.FileAttributes]::ReadOnly) -ne 0)) {
+                [System.IO.File]::SetAttributes($Path, ($rootAttrs -band (-bnot [System.IO.FileAttributes]::ReadOnly)))
+            }
             [System.IO.File]::Delete($Path)
             return
         }
@@ -487,8 +490,20 @@ function Remove-SafeDirectoryTree {
         for ($i = $itemsToDelete.Count - 1; $i -ge 0; $i--) {
             $entry = $itemsToDelete[$i]
             if ($entry.IsDir) {
+                if (-not $entry.IsReparse) {
+                    $dirAttrs = [System.IO.File]::GetAttributes($entry.Path)
+                    if ((($dirAttrs -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) -and (($dirAttrs -band [System.IO.FileAttributes]::ReadOnly) -ne 0)) {
+                        [System.IO.File]::SetAttributes($entry.Path, ($dirAttrs -band (-bnot [System.IO.FileAttributes]::ReadOnly)))
+                    }
+                }
                 [System.IO.Directory]::Delete($entry.Path, $false)
             } else {
+                if (-not $entry.IsReparse) {
+                    $fileAttrs = [System.IO.File]::GetAttributes($entry.Path)
+                    if ((($fileAttrs -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) -and (($fileAttrs -band [System.IO.FileAttributes]::ReadOnly) -ne 0)) {
+                        [System.IO.File]::SetAttributes($entry.Path, ($fileAttrs -band (-bnot [System.IO.FileAttributes]::ReadOnly)))
+                    }
+                }
                 [System.IO.File]::Delete($entry.Path)
             }
         }
@@ -1413,7 +1428,7 @@ if ($IsGuiMode) {
     } catch {
         $errRecord = $_
         $errMessage = if ($errRecord.Exception) { $errRecord.Exception.Message } else { [string]$errRecord }
-        $errLogPath = Join-Path $env:TEMP 'atelier-installer-error.log'
+        $errLogPath = Join-Path ([System.IO.Path]::GetTempPath()) 'atelier-installer-error.log'
         $errDetail = @(
             ('Timestamp: ' + [DateTime]::UtcNow.ToString('o')),
             ('Error: ' + $errMessage),

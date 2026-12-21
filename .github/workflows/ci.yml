@@ -557,6 +557,57 @@ jobs:
               throw 'Case 12j failed: -Uninstall removed sibling default theme'
             }
 
+            # 12k. EM-122 Build_UI.ps1 portable webview-ui staging allowlist + ReadOnly hygiene in Remove-SafeDirectoryTree (both scripts)
+            $simRepo12k = Join-Path $smokeRoot 'sim-repo-12k'
+            New-Item -ItemType Directory -Force -Path (Join-Path $simRepo12k 'ui-src\src') | Out-Null
+            New-Item -ItemType Directory -Force -Path (Join-Path $simRepo12k 'scripts') | Out-Null
+            $simBuild12k = Join-Path $simRepo12k 'Build_UI.ps1'
+            $simInstall12k = Join-Path $simRepo12k 'Install.ps1'
+            Copy-Item -LiteralPath $buildScript -Destination $simBuild12k -Force
+            Copy-Item -LiteralPath (Resolve-Path 'Install.ps1').Path -Destination $simInstall12k -Force
+            $simPortable12k = Join-Path $simRepo12k 'foobar2000-portable'
+            $simProfile12k = Join-Path $simPortable12k 'profile'
+            $simWebViewRoot12k = Join-Path $simProfile12k 'webview-ui'
+            $simStage12k = Join-Path $simWebViewRoot12k '.atelier.staging-smoke'
+            New-Item -ItemType Directory -Force -Path (Join-Path $simStage12k 'assets') | Out-Null
+            Set-Content -LiteralPath (Join-Path $simStage12k 'index.html') -Value '<html>smoke</html>'
+            Set-Content -LiteralPath (Join-Path $simStage12k 'assets\smoke.js') -Value '/* smoke */'
+            $simSqlite12k = Join-Path $simProfile12k 'config.sqlite'
+            Set-Content -LiteralPath $simSqlite12k -Value 'sqlite-sentinel' -NoNewline
+            powershell -NoProfile -ExecutionPolicy Bypass -File $simBuild12k -SkipBuild -OutDir $simStage12k
+            if ($LASTEXITCODE -ne 0) { throw "Case 12k failed: Build_UI.ps1 rejected valid staging dir under portable webview-ui (exit $LASTEXITCODE)" }
+            foreach ($badOutDir in @($simPortable12k, $simProfile12k, $simWebViewRoot12k, (Join-Path $simRepo12k 'ui-src\src'))) {
+              powershell -NoProfile -ExecutionPolicy Bypass -File $simBuild12k -SkipBuild -OutDir $badOutDir
+              if ($LASTEXITCODE -eq 0) { throw "Case 12k failed: Build_UI.ps1 unexpectedly accepted forbidden -OutDir '$badOutDir'" }
+            }
+            if (-not (Test-Path -LiteralPath $simSqlite12k -PathType Leaf) -or (Get-Content -LiteralPath $simSqlite12k -Raw) -ne 'sqlite-sentinel') {
+              throw 'Case 12k failed: config.sqlite sentinel inside simulated profile was damaged'
+            }
+            $roTreeInst12k = Join-Path $smokeRoot 'ro-inst-12k'
+            $roTreeBuild12k = Join-Path $smokeRoot 'ro-build-12k'
+            New-Item -ItemType Directory -Force -Path $roTreeInst12k | Out-Null
+            New-Item -ItemType Directory -Force -Path $roTreeBuild12k | Out-Null
+            $roFileInst12k = Join-Path $roTreeInst12k 'locked.txt'
+            $roFileBuild12k = Join-Path $roTreeBuild12k 'locked.txt'
+            Set-Content -LiteralPath $roFileInst12k -Value 'ro'
+            Set-Content -LiteralPath $roFileBuild12k -Value 'ro'
+            [System.IO.File]::SetAttributes($roFileInst12k, [System.IO.FileAttributes]::ReadOnly)
+            [System.IO.File]::SetAttributes($roFileBuild12k, [System.IO.FileAttributes]::ReadOnly)
+            try {
+              powershell -NoProfile -ExecutionPolicy Bypass -Command ". '$($simInstall12k.Replace("'","''"))' -LoadFunctionsOnly; Remove-SafeDirectoryTree -Path '$($roTreeInst12k.Replace("'","''"))' -WarningLabel 'ro-inst-12k' -ThrowOnError"
+              if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $roTreeInst12k)) {
+                throw 'Case 12k failed: Install.ps1 Remove-SafeDirectoryTree did not remove ReadOnly tree'
+              }
+              powershell -NoProfile -ExecutionPolicy Bypass -Command "`$t=`$null; `$e=`$null; `$a=[System.Management.Automation.Language.Parser]::ParseFile('$($simBuild12k.Replace("'","''"))',[ref]`$t,[ref]`$e); `$f=`$a.Find({param(`$n) `$n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and `$n.Name -eq 'Remove-SafeDirectoryTree'},`$false); Invoke-Expression `$f.Extent.Text; Remove-SafeDirectoryTree -Path '$($roTreeBuild12k.Replace("'","''"))' -WarningLabel 'ro-build-12k' -ThrowOnError"
+              if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $roTreeBuild12k)) {
+                throw 'Case 12k failed: Build_UI.ps1 Remove-SafeDirectoryTree did not remove ReadOnly tree'
+              }
+            } finally {
+              foreach ($rf in @($roFileInst12k, $roFileBuild12k)) {
+                if ([System.IO.File]::Exists($rf)) { [System.IO.File]::SetAttributes($rf, [System.IO.FileAttributes]::Normal) }
+              }
+            }
+
             Write-Host 'All PowerShell smoke tests passed!'
           } finally {
             if (Test-Path -LiteralPath $smokeRoot) {
