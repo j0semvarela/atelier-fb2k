@@ -185,4 +185,71 @@ describe('diagLog — bounded diagnostic ring buffer & React store', () => {
     expect(circDetail).toContain('[Circular]');
     expect(circDetail).not.toBe('[object Object]');
   });
+
+  // --- Ola 7B: uncovered branches in diagLog.ts (lines 60, 86, 100, 118) ---
+  it('[Ola 7B] handles throwing toJSON, numeric Error.code, string/unserializable details, throwing Error getters, bigint, and function values', () => {
+    const throwingJsonObj = {
+      toJSON() {
+        throw new Error('toJSON boom');
+      },
+      toString() {
+        return 'custom-fallback';
+      },
+    };
+    expect(normalizeDiagDetail(throwingJsonObj)).toBe('custom-fallback');
+
+    const undefinedJsonObj = {
+      toJSON() {
+        return undefined;
+      },
+      toString() {
+        return 'undefined-json-fallback';
+      },
+    };
+    expect(normalizeDiagDetail(undefinedJsonObj)).toBe('undefined-json-fallback');
+
+    const richPayload = { count: 9007199254740993n, tag: Symbol('meta') };
+    expect(normalizeDiagDetail(richPayload)).toBe(
+      '{"count":"9007199254740993","tag":"Symbol(meta)"}',
+    );
+    expect(normalizeDiagDetail(42n)).toBe('42');
+
+    const numericCodeErr = Object.assign(new Error('Request failed'), {
+      code: -32602,
+      details: '  invalid param  ',
+    });
+    expect(normalizeDiagDetail(numericCodeErr)).toBe('Request failed [-32602] (invalid param)');
+
+    const unserializableDetailsErr = Object.assign(new Error('Host fault'), {
+      code: 500,
+      details: throwingJsonObj,
+    });
+    expect(normalizeDiagDetail(unserializableDetailsErr)).toBe(
+      'Host fault [500] (custom-fallback)',
+    );
+
+    const throwingGetterErr = new Error('hidden');
+    Object.defineProperty(throwingGetterErr, 'code', {
+      enumerable: true,
+      get() {
+        throw new Error('getter crash');
+      },
+    });
+    expect(normalizeDiagDetail(throwingGetterErr)).toBe('[Unserializable error]');
+
+    const handler = function diagCallback() {
+      return 'ok';
+    };
+    expect(normalizeDiagDetail(handler)).toBe(handler.toString());
+
+    const entry = logDiag('settings', 'Callback rejected', handler, 'error');
+    expect(entry.detail).toBe(handler.toString());
+    const stored = getDiagEntries();
+    expect(stored).toHaveLength(1);
+    expect(stored[0].detail).toBe(handler.toString());
+
+    const report = formatDiagReport({ hostConnected: false });
+    expect(report).toContain('Events: 1');
+    expect(report).toContain(`[ERROR] [settings] Callback rejected — ${handler.toString()}`);
+  });
 });

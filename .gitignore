@@ -1,6 +1,5 @@
 # Never commit local foobar2000 binaries, user profiles, music libraries, or proprietary encoder DLLs
 foobar2000-portable/
-foobar2000*/
 *.fb2k-component
 *.exe
 *.dll
@@ -12,10 +11,19 @@ node_modules/
 ui-src/node_modules/
 dist/
 dist-release/
+release-pkg/
+atelier-ui.zip
+SHA256SUMS.txt
 ui-src/dist/
 coverage/
 ui-src/coverage/
 *.tsbuildinfo
+
+# Certificates & private keys
+*.pfx
+*.pem
+*.key
+*.p12
 
 # Logs & local environment
 *.log

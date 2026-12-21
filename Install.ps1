@@ -58,7 +58,7 @@ function Get-AtelierVersion {
     foreach ($metaPath in $candidates) {
         if (Test-Path -LiteralPath $metaPath -PathType Leaf) {
             try {
-                $json = Get-Content -LiteralPath $metaPath -Raw | ConvertFrom-Json
+                $json = Get-Content -LiteralPath $metaPath -Raw -Encoding UTF8 | ConvertFrom-Json
                 if ($json -and -not [string]::IsNullOrWhiteSpace([string]$json.version)) {
                     return [string]$json.version
                 }

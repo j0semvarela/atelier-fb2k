@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Compiles the Atelier React/TypeScript UI (./ui-src).
   Deploys automatically into ./foobar2000-portable/profile/webview-ui/atelier when present,
@@ -15,6 +15,7 @@ param(
     [switch]$Install,
     [switch]$DistOnly,
     [switch]$PackageZip,
+    [switch]$SkipBuild,
     [string]$OutDir = '',
     [string]$ThemeName = 'atelier'
 )
@@ -146,6 +147,57 @@ function Remove-SafeDirectoryTree {
     }
 }
 
+function New-NormalizedZipFromDirectory {
+    param(
+        [Parameter(Mandatory = $true)][string]$SourceDir,
+        [Parameter(Mandatory = $true)][string]$DestinationZip
+    )
+
+    Add-Type -AssemblyName System.IO.Compression
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+    $resolvedSource = [System.IO.Path]::GetFullPath($SourceDir).TrimEnd('\', '/')
+    if (-not (Test-Path -LiteralPath $resolvedSource -PathType Container)) {
+        throw "ZIP source directory not found: $resolvedSource"
+    }
+    $sourcePrefix = $resolvedSource + [System.IO.Path]::DirectorySeparatorChar
+
+    $destParent = Split-Path -Parent $DestinationZip
+    if (-not [string]::IsNullOrWhiteSpace($destParent) -and (-not (Test-Path -LiteralPath $destParent -PathType Container))) {
+        New-Item -ItemType Directory -Force -Path $destParent | Out-Null
+    }
+    if (Test-Path -LiteralPath $DestinationZip) {
+        Remove-Item -LiteralPath $DestinationZip -Force
+    }
+
+    $files = @(Get-ChildItem -LiteralPath $resolvedSource -File -Recurse | Sort-Object FullName)
+    if ($files.Count -eq 0) {
+        throw "Refusing to create empty ZIP archive from: $resolvedSource"
+    }
+
+    $zip = [System.IO.Compression.ZipFile]::Open($DestinationZip, [System.IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($file in $files) {
+            $fullPath = [System.IO.Path]::GetFullPath($file.FullName)
+            if (-not $fullPath.StartsWith($sourcePrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                throw "Refusing to archive file outside source directory: $fullPath"
+            }
+            $entryKey = $fullPath.Substring($sourcePrefix.Length).Replace('\', '/')
+            if ([string]::IsNullOrWhiteSpace($entryKey) -or $entryKey.StartsWith('/') -or $entryKey.Contains('\')) {
+                throw "Invalid normalized ZIP entry name: '$entryKey'"
+            }
+            [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $zip,
+                $fullPath,
+                $entryKey,
+                [System.IO.Compression.CompressionLevel]::Optimal
+            )
+        }
+    } finally {
+        $zip.Dispose()
+    }
+}
+
 Assert-ValidThemeName -Name $ThemeName
 
 $ResolvedRootDir = [System.IO.Path]::GetFullPath($RootDir).TrimEnd('\', '/')
@@ -241,99 +293,116 @@ if ($DistOnly) {
 
 Write-Host '=== Atelier UI Build ===' -ForegroundColor Cyan
 
-if ($Install -or -not (Test-Path -LiteralPath (Join-Path $UiSrcDir 'node_modules') -PathType Container)) {
-    Write-Host '[1/2] Installing dependencies in ui-src...' -ForegroundColor Yellow
-    if (Test-Path -LiteralPath (Join-Path $UiSrcDir 'package-lock.json') -PathType Leaf) {
-        Invoke-NativeCommand -Command 'npm' -Arguments @('--prefix', $UiSrcDir, 'ci') -Description 'npm ci'
-    } else {
-        Invoke-NativeCommand -Command 'npm' -Arguments @('--prefix', $UiSrcDir, 'install') -Description 'npm install'
-    }
-}
-
-Write-Host '[2/2] Running TypeScript check and Vite production build...' -ForegroundColor Yellow
-
-$ParentDir = Split-Path -Parent $ResolvedOutDir
-$LeafName = Split-Path -Leaf $ResolvedOutDir
-New-Item -ItemType Directory -Force -Path $ParentDir | Out-Null
-
 $RunId = [System.Guid]::NewGuid().ToString('N').Substring(0, 8)
-$StagingDir = Join-Path $ParentDir ".$LeafName.staging-$RunId"
-$BackupDir = Join-Path $ParentDir ".$LeafName.backup-$RunId"
-New-Item -ItemType Directory -Force -Path $StagingDir | Out-Null
 
-$prevOutDir = $env:ATELIER_OUT_DIR
-$prevStagingDir = $env:ATELIER_STAGING_DIR
-$env:ATELIER_OUT_DIR = $StagingDir
-$env:ATELIER_STAGING_DIR = '1'
-try {
-    try {
-        Invoke-NativeCommand -Command 'npm' -Arguments @('--prefix', $UiSrcDir, 'run', 'build') -Description 'UI build'
-    } finally {
-        if ($null -eq $prevOutDir) {
-            Remove-Item Env:ATELIER_OUT_DIR -ErrorAction SilentlyContinue
-        } else {
-            $env:ATELIER_OUT_DIR = $prevOutDir
-        }
-        if ($null -eq $prevStagingDir) {
-            Remove-Item Env:ATELIER_STAGING_DIR -ErrorAction SilentlyContinue
-        } else {
-            $env:ATELIER_STAGING_DIR = $prevStagingDir
-        }
-    }
-
-    $IndexHtml = Join-Path $StagingDir 'index.html'
-    $AssetsDir = Join-Path $StagingDir 'assets'
-    $FirstAsset = Get-ChildItem -LiteralPath $AssetsDir -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($SkipBuild) {
+    Write-Host '[SkipBuild] Reusing existing built output...' -ForegroundColor Yellow
+    $ExistingIndex = Join-Path $ResolvedOutDir 'index.html'
+    $ExistingAssets = Join-Path $ResolvedOutDir 'assets'
+    $ExistingAssetFile = Get-ChildItem -LiteralPath $ExistingAssets -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
     if (
-        -not (Test-Path -LiteralPath $IndexHtml -PathType Leaf) -or
-        -not (Test-Path -LiteralPath $AssetsDir -PathType Container) -or
-        -not $FirstAsset
+        -not (Test-Path -LiteralPath $ExistingIndex -PathType Leaf) -or
+        -not (Test-Path -LiteralPath $ExistingAssets -PathType Container) -or
+        -not $ExistingAssetFile
     ) {
-        throw "Built output validation failed in staging directory: $StagingDir (expected index.html and non-empty assets/)."
+        throw "SkipBuild validation failed in output directory: $ResolvedOutDir (expected index.html and non-empty assets/)."
+    }
+} else {
+    if ($Install -or -not (Test-Path -LiteralPath (Join-Path $UiSrcDir 'node_modules') -PathType Container)) {
+        Write-Host '[1/2] Installing dependencies in ui-src...' -ForegroundColor Yellow
+        if (Test-Path -LiteralPath (Join-Path $UiSrcDir 'package-lock.json') -PathType Leaf) {
+            Invoke-NativeCommand -Command 'npm' -Arguments @('--prefix', $UiSrcDir, 'ci') -Description 'npm ci'
+        } else {
+            Invoke-NativeCommand -Command 'npm' -Arguments @('--prefix', $UiSrcDir, 'install') -Description 'npm install'
+        }
     }
 
-    $HadExisting = Test-Path -LiteralPath $ResolvedOutDir
-    $MovedToBackup = $false
-    $MovedStagingIn = $false
+    Write-Host '[2/2] Running TypeScript check and Vite production build...' -ForegroundColor Yellow
+
+    $ParentDir = Split-Path -Parent $ResolvedOutDir
+    $LeafName = Split-Path -Leaf $ResolvedOutDir
+    New-Item -ItemType Directory -Force -Path $ParentDir | Out-Null
+
+    $StagingDir = Join-Path $ParentDir ".$LeafName.staging-$RunId"
+    $BackupDir = Join-Path $ParentDir ".$LeafName.backup-$RunId"
+    New-Item -ItemType Directory -Force -Path $StagingDir | Out-Null
+
+    $prevOutDir = $env:ATELIER_OUT_DIR
+    $prevStagingDir = $env:ATELIER_STAGING_DIR
+    $env:ATELIER_OUT_DIR = $StagingDir
+    $env:ATELIER_STAGING_DIR = '1'
     try {
-        if ($HadExisting) {
-            Move-Item -LiteralPath $ResolvedOutDir -Destination $BackupDir -Force
-            $MovedToBackup = $true
-        }
-        Move-Item -LiteralPath $StagingDir -Destination $ResolvedOutDir -Force
-        $MovedStagingIn = $true
-    } catch {
-        if (
-            -not $MovedStagingIn -and
-            $MovedToBackup -and
-            (Test-Path -LiteralPath $BackupDir) -and
-            -not (Test-Path -LiteralPath $ResolvedOutDir)
-        ) {
-            try {
-                Move-Item -LiteralPath $BackupDir -Destination $ResolvedOutDir -Force
-            } catch {
-                Write-Warning "Rollback failed; previous build preserved at: $BackupDir"
+        try {
+            Invoke-NativeCommand -Command 'npm' -Arguments @('--prefix', $UiSrcDir, 'run', 'build') -Description 'UI build'
+        } finally {
+            if ($null -eq $prevOutDir) {
+                Remove-Item Env:ATELIER_OUT_DIR -ErrorAction SilentlyContinue
+            } else {
+                $env:ATELIER_OUT_DIR = $prevOutDir
+            }
+            if ($null -eq $prevStagingDir) {
+                Remove-Item Env:ATELIER_STAGING_DIR -ErrorAction SilentlyContinue
+            } else {
+                $env:ATELIER_STAGING_DIR = $prevStagingDir
             }
         }
-        throw
-    }
 
-    if ($MovedToBackup -and (Test-Path -LiteralPath $BackupDir)) {
-        Remove-SafeDirectoryTree -Path $BackupDir -WarningLabel 'Build backup directory'
-    }
-} finally {
-    if (Test-Path -LiteralPath $StagingDir) {
-        Remove-SafeDirectoryTree -Path $StagingDir -WarningLabel 'Build staging directory'
+        $IndexHtml = Join-Path $StagingDir 'index.html'
+        $AssetsDir = Join-Path $StagingDir 'assets'
+        $FirstAsset = Get-ChildItem -LiteralPath $AssetsDir -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (
+            -not (Test-Path -LiteralPath $IndexHtml -PathType Leaf) -or
+            -not (Test-Path -LiteralPath $AssetsDir -PathType Container) -or
+            -not $FirstAsset
+        ) {
+            throw "Built output validation failed in staging directory: $StagingDir (expected index.html and non-empty assets/)."
+        }
+
+        $HadExisting = Test-Path -LiteralPath $ResolvedOutDir
+        $MovedToBackup = $false
+        $MovedStagingIn = $false
+        try {
+            if ($HadExisting) {
+                Move-Item -LiteralPath $ResolvedOutDir -Destination $BackupDir -Force
+                $MovedToBackup = $true
+            }
+            Move-Item -LiteralPath $StagingDir -Destination $ResolvedOutDir -Force
+            $MovedStagingIn = $true
+        } catch {
+            if (
+                -not $MovedStagingIn -and
+                $MovedToBackup -and
+                (Test-Path -LiteralPath $BackupDir) -and
+                -not (Test-Path -LiteralPath $ResolvedOutDir)
+            ) {
+                try {
+                    Move-Item -LiteralPath $BackupDir -Destination $ResolvedOutDir -Force
+                } catch {
+                    Write-Warning "Rollback failed; previous build preserved at: $BackupDir"
+                }
+            }
+            throw
+        }
+
+        if ($MovedToBackup -and (Test-Path -LiteralPath $BackupDir)) {
+            Remove-SafeDirectoryTree -Path $BackupDir -WarningLabel 'Build backup directory'
+        }
+    } finally {
+        if (Test-Path -LiteralPath $StagingDir) {
+            Remove-SafeDirectoryTree -Path $StagingDir -WarningLabel 'Build staging directory'
+        }
     }
 }
 
 $PackagedZipPath = $null
+$ReleaseUiZipPath = $null
+$ShaSumsPath = $null
 if ($PackageZip) {
     $PackageJsonPath = Join-Path $UiSrcDir 'package.json'
     if (-not (Test-Path -LiteralPath $PackageJsonPath -PathType Leaf)) {
-        throw "Cannot package theme zip: missing $PackageJsonPath"
+        throw "Cannot package release archives: missing $PackageJsonPath"
     }
-    $PackageMeta = Get-Content -LiteralPath $PackageJsonPath -Raw | ConvertFrom-Json
+    $PackageMeta = Get-Content -LiteralPath $PackageJsonPath -Raw -Encoding UTF8 | ConvertFrom-Json
     $Version = [string]$PackageMeta.version
     if ([string]::IsNullOrWhiteSpace($Version) -or $Version -notmatch '^[0-9A-Za-z._-]+$') {
         throw "Invalid version '$Version' in $PackageJsonPath"
@@ -341,11 +410,14 @@ if ($PackageZip) {
 
     $LicensePath = Join-Path $RootDir 'LICENSE'
     $ThirdPartyLicensesPath = Join-Path $RootDir 'THIRD_PARTY_LICENSES.txt'
-    if (-not (Test-Path -LiteralPath $LicensePath -PathType Leaf)) {
-        throw "Cannot package theme zip: missing $LicensePath"
-    }
-    if (-not (Test-Path -LiteralPath $ThirdPartyLicensesPath -PathType Leaf)) {
-        throw "Cannot package theme zip: missing $ThirdPartyLicensesPath"
+    $InstallCmdPath = Join-Path $RootDir 'Install.cmd'
+    $InstallPs1Path = Join-Path $RootDir 'Install.ps1'
+    $InstallGuiPs1Path = Join-Path $RootDir 'scripts\InstallGui.ps1'
+    $ReleaseInstallMdPath = Join-Path $RootDir 'docs\RELEASE_INSTALL.md'
+    foreach ($reqFile in @($LicensePath, $ThirdPartyLicensesPath, $InstallCmdPath, $InstallPs1Path, $InstallGuiPs1Path, $ReleaseInstallMdPath)) {
+        if (-not (Test-Path -LiteralPath $reqFile -PathType Leaf)) {
+            throw "Cannot package release archives: missing $reqFile"
+        }
     }
 
     $ReleaseDir = Join-Path $RootDir 'dist-release'
@@ -360,21 +432,7 @@ if ($PackageZip) {
         Copy-Item -LiteralPath $LicensePath -Destination (Join-Path $ZipStageDir 'LICENSE') -Force
         Copy-Item -LiteralPath $ThirdPartyLicensesPath -Destination (Join-Path $ZipStageDir 'THIRD_PARTY_LICENSES.txt') -Force
 
-        if (Test-Path -LiteralPath $PackagedZipPath) {
-            Remove-Item -LiteralPath $PackagedZipPath -Force
-        }
-        $prevProgress = $ProgressPreference
-        $ProgressPreference = 'SilentlyContinue'
-        try {
-            Compress-Archive -Path @(
-                (Join-Path $ZipStageDir 'index.html'),
-                (Join-Path $ZipStageDir 'assets'),
-                (Join-Path $ZipStageDir 'LICENSE'),
-                (Join-Path $ZipStageDir 'THIRD_PARTY_LICENSES.txt')
-            ) -DestinationPath $PackagedZipPath -CompressionLevel Optimal -Force
-        } finally {
-            $ProgressPreference = $prevProgress
-        }
+        New-NormalizedZipFromDirectory -SourceDir $ZipStageDir -DestinationZip $PackagedZipPath
     } finally {
         if (Test-Path -LiteralPath $ZipStageDir) {
             Remove-SafeDirectoryTree -Path $ZipStageDir -WarningLabel 'Zip staging directory'
@@ -384,6 +442,39 @@ if ($PackageZip) {
     if (-not (Test-Path -LiteralPath $PackagedZipPath -PathType Leaf)) {
         throw "Failed to create theme zip archive at: $PackagedZipPath"
     }
+
+    $ReleasePkgDir = Join-Path $RootDir 'release-pkg'
+    if (Test-Path -LiteralPath $ReleasePkgDir) {
+        Remove-SafeDirectoryTree -Path $ReleasePkgDir -WarningLabel 'release-pkg directory' -ThrowOnError
+    }
+    New-Item -ItemType Directory -Force -Path $ReleasePkgDir | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $ReleasePkgDir 'scripts') | Out-Null
+
+    Copy-Item -LiteralPath (Join-Path $ResolvedOutDir 'index.html') -Destination (Join-Path $ReleasePkgDir 'index.html') -Force
+    Copy-Item -LiteralPath (Join-Path $ResolvedOutDir 'assets') -Destination (Join-Path $ReleasePkgDir 'assets') -Recurse -Force
+    Copy-Item -LiteralPath $InstallCmdPath -Destination (Join-Path $ReleasePkgDir 'Install.cmd') -Force
+    Copy-Item -LiteralPath $InstallPs1Path -Destination (Join-Path $ReleasePkgDir 'Install.ps1') -Force
+    Copy-Item -LiteralPath $InstallGuiPs1Path -Destination (Join-Path $ReleasePkgDir 'scripts\InstallGui.ps1') -Force
+    Copy-Item -LiteralPath $LicensePath -Destination (Join-Path $ReleasePkgDir 'LICENSE') -Force
+    Copy-Item -LiteralPath $ThirdPartyLicensesPath -Destination (Join-Path $ReleasePkgDir 'THIRD_PARTY_LICENSES.txt') -Force
+    Copy-Item -LiteralPath $ReleaseInstallMdPath -Destination (Join-Path $ReleasePkgDir 'INSTALL.md') -Force
+
+    $MetaJson = (@{ name = [string]$PackageMeta.name; version = $Version } | ConvertTo-Json)
+    $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText((Join-Path $ReleasePkgDir 'atelier-meta.json'), $MetaJson, $Utf8NoBom)
+
+    $ReleaseUiZipPath = Join-Path $RootDir 'atelier-ui.zip'
+    New-NormalizedZipFromDirectory -SourceDir $ReleasePkgDir -DestinationZip $ReleaseUiZipPath
+    if (-not (Test-Path -LiteralPath $ReleaseUiZipPath -PathType Leaf)) {
+        throw "Failed to create release zip archive at: $ReleaseUiZipPath"
+    }
+
+    $ShaSumsPath = Join-Path $RootDir 'SHA256SUMS.txt'
+    $uiHash = (Get-FileHash -LiteralPath $ReleaseUiZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $themeHash = (Get-FileHash -LiteralPath $PackagedZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $themeRel = "dist-release/atelier-v$Version-theme.zip"
+    $shaContent = "$uiHash  atelier-ui.zip`n$themeHash  $themeRel`n"
+    [System.IO.File]::WriteAllText($ShaSumsPath, $shaContent, $Utf8NoBom)
 }
 
 Write-Host ''
@@ -392,6 +483,14 @@ Write-Host "  $ResolvedOutDir"
 if ($PackagedZipPath) {
     Write-Host 'Pure theme zip packaged at:' -ForegroundColor Green
     Write-Host "  $PackagedZipPath"
+}
+if ($ReleaseUiZipPath) {
+    Write-Host 'Release installer zip packaged at:' -ForegroundColor Green
+    Write-Host "  $ReleaseUiZipPath"
+}
+if ($ShaSumsPath) {
+    Write-Host 'SHA-256 checksums written to:' -ForegroundColor Green
+    Write-Host "  $ShaSumsPath"
 }
 if ($ResolvedOutDir -like '*webview-ui*') {
     Write-Host 'Tip: If foobar2000 is already running, press F5 to reload.' -ForegroundColor DarkGray
