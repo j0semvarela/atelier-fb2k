@@ -27,10 +27,12 @@ import {
   fetchTrackEncodings,
   fetchTrackExplicit,
   fetchTrackTechInfo,
+  getPlaylistTracks,
   httpGetText,
   invalidateAlbumExtraMetaPaths,
   isInternalPlaylist,
   LIBRARY_PLAYBACK_PLAYLIST,
+  movePlaylistTracks,
   openLibraryPreferences,
   openPreferences,
   playAlbumTracks,
@@ -38,6 +40,7 @@ import {
   playTracksNext,
   pruneInternalQueuePlaylistIfIdle,
   queueTracks,
+  removePlaylistTracks,
   setTrackRating,
   subscribePlaylistEvents,
   TRACK_TECH_FIELD_SEP,
@@ -979,6 +982,116 @@ describe('fbActions — serialization, cancellation, cache bounds & wrappers', (
       .map((e) => e.detail ?? '')
       .join(' | ');
     expect(diagDetails).toContain('Playback order locked');
+  });
+
+  // --- Ola 6A: EM-135 (Red-safe using existing TS signature) ---
+  it('[EM-135] subscribePlaylistEvents listens to playlist:lockChanged, playlist:reordered, and playlist:autoplaylistConfigChanged', () => {
+    const onChange = vi.fn();
+    const unsub = subscribePlaylistEvents({ onChange });
+
+    expect(fbMock.listenerCount('playlist:lockChanged')).toBe(1);
+    expect(fbMock.listenerCount('playlist:reordered')).toBe(1);
+    expect(fbMock.listenerCount('playlist:autoplaylistConfigChanged')).toBe(1);
+
+    fbMock.emit('playlist:lockChanged', { playlist: 0, playlistGuid: 'g1', locked: true });
+    fbMock.emit('playlist:reordered', { count: 2, guids: ['g2', 'g1'] });
+    fbMock.emit('playlist:autoplaylistConfigChanged', { playlistGuid: 'g1', revision: 'r1' });
+    expect(onChange).toHaveBeenCalledTimes(3);
+
+    unsub();
+    expect(fbMock.listenerCount('playlist:lockChanged')).toBe(0);
+    expect(fbMock.listenerCount('playlist:reordered')).toBe(0);
+    expect(fbMock.listenerCount('playlist:autoplaylistConfigChanged')).toBe(0);
+  });
+
+  // --- Ola 6A: typed wrapper contracts (EM-123, EM-125, EM-135) ---
+  it('[EM-123/EM-125/EM-135] propagates string[] metadata writes, contentVersion, expectedVersion/STALE_TARGET, and dedicated playlist event handlers', async () => {
+    // 1) writeTrackMetadata accepts string[] multivalue tags and empty [] removal
+    const tr = makeTrack({ path: 'C:\\Music\\MultiWrap.flac' });
+    fbMock.metadata.write.mockResolvedValueOnce({
+      success: true,
+      path: tr.path,
+      dispatched: false,
+    });
+    const wRes = await writeTrackMetadata(tr.path, {
+      ARTIST: ['Miles Davis', 'John Coltrane'],
+      GENRE: [],
+      TITLE: 'Act I; Scene 2',
+    });
+    expect(wRes.success).toBe(true);
+    expect(fbMock.metadata.write).toHaveBeenCalledWith(
+      tr.path,
+      {
+        ARTIST: ['Miles Davis', 'John Coltrane'],
+        GENRE: [],
+        TITLE: 'Act I; Scene 2',
+      },
+      undefined,
+    );
+
+    // 2) getPlaylistTracks propagates contentVersion
+    fbMock.playlist.getTracks.mockResolvedValueOnce({
+      success: true,
+      tracks: [],
+      contentVersion: 'cv-abc-123',
+    });
+    const page = await getPlaylistTracks('pl-g', 0, 50);
+    expect(page).toEqual({ success: true, tracks: [], contentVersion: 'cv-abc-123' });
+
+    // 3) movePlaylistTracks / removePlaylistTracks pass expectedVersion when defined, omit when undefined, and surface STALE_TARGET
+    fbMock.playlist.moveTracks.mockResolvedValueOnce({
+      success: true,
+      contentVersion: 'cv-after-move',
+    });
+    expect(await movePlaylistTracks('pl-g', [0], 1, 'cv-abc-123')).toEqual({
+      success: true,
+      contentVersion: 'cv-after-move',
+    });
+    expect(fbMock.playlist.moveTracks).toHaveBeenCalledWith('pl-g', [0], 1, 'cv-abc-123');
+
+    fbMock.playlist.moveTracks.mockResolvedValueOnce({
+      success: false,
+      code: 'STALE_TARGET',
+      error: 'Version mismatch',
+    });
+    expect(await movePlaylistTracks('pl-g', [0], 1)).toEqual({
+      success: false,
+      code: 'STALE_TARGET',
+      error: 'Version mismatch',
+    });
+    expect(fbMock.playlist.moveTracks).toHaveBeenLastCalledWith('pl-g', [0], 1);
+
+    fbMock.playlist.removeTracks.mockResolvedValueOnce({
+      success: false,
+      code: 'STALE_TARGET',
+      error: 'Playlist changed',
+    });
+    expect(await removePlaylistTracks('pl-g', [2], 'cv-stale')).toEqual({
+      success: false,
+      code: 'STALE_TARGET',
+      error: 'Playlist changed',
+    });
+    expect(fbMock.playlist.removeTracks).toHaveBeenCalledWith('pl-g', [2], 'cv-stale');
+
+    // 4) subscribePlaylistEvents wires dedicated callbacks when provided
+    const onChange = vi.fn();
+    const onLockChanged = vi.fn();
+    const onReordered = vi.fn();
+    const onAutoplaylistConfigChanged = vi.fn();
+    const unsub = subscribePlaylistEvents({
+      onChange,
+      onLockChanged,
+      onReordered,
+      onAutoplaylistConfigChanged,
+    });
+    fbMock.emit('playlist:lockChanged');
+    fbMock.emit('playlist:reordered');
+    fbMock.emit('playlist:autoplaylistConfigChanged');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onLockChanged).toHaveBeenCalledTimes(1);
+    expect(onReordered).toHaveBeenCalledTimes(1);
+    expect(onAutoplaylistConfigChanged).toHaveBeenCalledTimes(1);
+    unsub();
   });
 });
 

@@ -427,12 +427,23 @@ export async function getPlaylistTracks(
   playlist: string | number,
   start: number,
   count: number,
-): Promise<{ success: boolean; tracks: PlaylistTrackPartial[]; error?: string }> {
+): Promise<{
+  success: boolean;
+  tracks: PlaylistTrackPartial[];
+  contentVersion?: string;
+  error?: string;
+}> {
   if (!fb.isAvailable()) return { success: false, tracks: [], error: 'Host unavailable' };
   try {
     const res = await fb.playlist.getTracks(playlist, start, count);
     if (res.success && Array.isArray(res.tracks)) {
-      return { success: true, tracks: res.tracks };
+      return {
+        success: true,
+        tracks: res.tracks,
+        ...(typeof res.contentVersion === 'string' && res.contentVersion.length > 0
+          ? { contentVersion: res.contentVersion }
+          : {}),
+      };
     }
     return {
       success: false,
@@ -504,31 +515,52 @@ export async function createManagedAutoplaylist(
   }
 }
 
-export async function renamePlaylist(playlist: string | number, newName: string): Promise<boolean> {
-  if (!fb.isAvailable()) return false;
+export interface PlaylistMutationResult {
+  success: boolean;
+  contentVersion?: string;
+  code?: string;
+  error?: string;
+}
+
+export async function renamePlaylist(
+  playlist: string | number,
+  newName: string,
+): Promise<{ success: boolean; error?: string }> {
+  if (!fb.isAvailable()) return { success: false, error: 'Host unavailable' };
   try {
     const res = await fb.playlist.rename(playlist, newName);
-    return Boolean(res.success);
+    if (res.success) return { success: true };
+    const errMsg = 'error' in res && res.error ? res.error : undefined;
+    if (errMsg) logDiag('playback', 'renamePlaylist failed', errMsg);
+    return { success: false, error: errMsg };
   } catch (err) {
     logDiag('playback', 'renamePlaylist IPC failed', err);
-    return false;
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to rename playlist',
+    };
   }
 }
 
 export async function duplicatePlaylist(
   playlist: string | number,
   newName?: string,
-): Promise<{ success: boolean; index?: number; guid?: string }> {
-  if (!fb.isAvailable()) return { success: false };
+): Promise<{ success: boolean; index?: number; guid?: string; error?: string }> {
+  if (!fb.isAvailable()) return { success: false, error: 'Host unavailable' };
   try {
     const res = await fb.playlist.duplicate(playlist, newName);
     if (res.success) {
       return { success: true, index: res.index, guid: res.guid };
     }
-    return { success: false };
+    const errMsg = 'error' in res && res.error ? res.error : undefined;
+    if (errMsg) logDiag('playback', 'duplicatePlaylist failed', errMsg);
+    return { success: false, error: errMsg };
   } catch (err) {
     logDiag('playback', 'duplicatePlaylist IPC failed', err);
-    return { success: false };
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to duplicate playlist',
+    };
   }
 }
 
@@ -547,28 +579,64 @@ export async function movePlaylistTracks(
   playlist: string | number,
   indices: number[],
   delta: number,
-): Promise<boolean> {
-  if (!fb.isAvailable()) return false;
+  expectedVersion?: string,
+): Promise<PlaylistMutationResult> {
+  if (!fb.isAvailable()) return { success: false, error: 'Host unavailable' };
   try {
-    const res = await fb.playlist.moveTracks(playlist, indices, delta);
-    return Boolean(res.success);
+    const res =
+      expectedVersion !== undefined
+        ? await fb.playlist.moveTracks(playlist, indices, delta, expectedVersion)
+        : await fb.playlist.moveTracks(playlist, indices, delta);
+    if (res.success) {
+      return {
+        success: true,
+        ...(typeof res.contentVersion === 'string' && res.contentVersion.length > 0
+          ? { contentVersion: res.contentVersion }
+          : {}),
+      };
+    }
+    const code = 'code' in res && typeof res.code === 'string' ? res.code : undefined;
+    const error = 'error' in res && typeof res.error === 'string' ? res.error : undefined;
+    logDiag('playback', 'movePlaylistTracks failed', formatApiFailureDetail({ code, error }));
+    return { success: false, ...(code ? { code } : {}), ...(error ? { error } : {}) };
   } catch (err) {
     logDiag('playback', 'movePlaylistTracks IPC failed', err);
-    return false;
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to move playlist tracks',
+    };
   }
 }
 
 export async function removePlaylistTracks(
   playlist: string | number,
   indices: number[],
-): Promise<boolean> {
-  if (!fb.isAvailable()) return false;
+  expectedVersion?: string,
+): Promise<PlaylistMutationResult> {
+  if (!fb.isAvailable()) return { success: false, error: 'Host unavailable' };
   try {
-    const res = await fb.playlist.removeTracks(playlist, indices);
-    return Boolean(res.success);
+    const res =
+      expectedVersion !== undefined
+        ? await fb.playlist.removeTracks(playlist, indices, expectedVersion)
+        : await fb.playlist.removeTracks(playlist, indices);
+    if (res.success) {
+      return {
+        success: true,
+        ...(typeof res.contentVersion === 'string' && res.contentVersion.length > 0
+          ? { contentVersion: res.contentVersion }
+          : {}),
+      };
+    }
+    const code = 'code' in res && typeof res.code === 'string' ? res.code : undefined;
+    const error = 'error' in res && typeof res.error === 'string' ? res.error : undefined;
+    logDiag('playback', 'removePlaylistTracks failed', formatApiFailureDetail({ code, error }));
+    return { success: false, ...(code ? { code } : {}), ...(error ? { error } : {}) };
   } catch (err) {
     logDiag('playback', 'removePlaylistTracks IPC failed', err);
-    return false;
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to remove playlist tracks',
+    };
   }
 }
 
@@ -612,6 +680,9 @@ export async function playPlaylistShuffled(
 export function subscribePlaylistEvents(handlers: {
   onChange: () => void;
   onActivated?: () => void;
+  onLockChanged?: () => void;
+  onReordered?: () => void;
+  onAutoplaylistConfigChanged?: () => void;
 }): () => void {
   const attach = (): Array<() => void> => {
     const attached = [
@@ -622,6 +693,12 @@ export function subscribePlaylistEvents(handlers: {
       fb.on('playlist:itemsRemoved', handlers.onChange),
       fb.on('playlist:itemsReordered', handlers.onChange),
       fb.on('playlist:itemsReplaced', handlers.onChange),
+      fb.on('playlist:lockChanged', handlers.onLockChanged ?? handlers.onChange),
+      fb.on('playlist:reordered', handlers.onReordered ?? handlers.onChange),
+      fb.on(
+        'playlist:autoplaylistConfigChanged',
+        handlers.onAutoplaylistConfigChanged ?? handlers.onChange,
+      ),
     ];
     if (handlers.onActivated) {
       attached.push(fb.on('playlist:activated', handlers.onActivated));
@@ -874,7 +951,7 @@ function extractSubsongFromPath(rawPath: string): number {
 
 export async function writeTrackMetadata(
   trackPath: string,
-  tags: Record<string, string>,
+  tags: Record<string, string | string[]>,
   subsong?: number,
 ): Promise<{ success: boolean; error?: string }> {
   if (!trackPath || !fb.isAvailable()) return { success: false, error: 'Host unavailable' };

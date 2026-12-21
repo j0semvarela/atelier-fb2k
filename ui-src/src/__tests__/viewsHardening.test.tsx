@@ -262,6 +262,7 @@ describe('Bloque 5 hardening regressions', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -352,11 +353,33 @@ describe('Bloque 5 hardening regressions', () => {
       expect(fbMock.playlist.getTracks).toHaveBeenCalledWith('guid-b', 0, 1500);
       expect(fbMock.playlist.getTracks).not.toHaveBeenCalledWith('guid-a', 0, 1500);
 
-      // Failed delete must emit failure toast, never false "Deleted" toast
+      // [TM-013 / EM-124] Destructive delete requires declarative DOM confirmation (0 window.confirm)
+      const confirmSpy = vi.fn(() => true);
+      vi.stubGlobal('confirm', confirmSpy);
       await user.click(screen.getByRole('button', { name: 'Playlist options' }));
       await user.click(screen.getByRole('menuitem', { name: 'Delete Playlist' }));
 
+      expect(confirmSpy).not.toHaveBeenCalled();
+      expect(fbMock.playlist.remove).not.toHaveBeenCalled();
+      const deleteConfirmDialog = await screen.findByRole('alertdialog', {
+        name: /Delete playlist/i,
+      });
+      expect(deleteConfirmDialog).toHaveTextContent('Playlist B');
+      expect(deleteConfirmDialog).toHaveTextContent('1 track');
+
+      // Canceling preserves the playlist with 0 IPC calls
+      await user.click(screen.getByRole('button', { name: 'Cancel delete' }));
+      expect(fbMock.playlist.remove).not.toHaveBeenCalled();
+      expect(screen.queryByRole('alertdialog', { name: /Delete playlist/i })).not.toBeInTheDocument();
+
+      // Confirming executes remove once and emits failure toast on { success: false }
+      await user.click(screen.getByRole('button', { name: 'Playlist options' }));
+      await user.click(screen.getByRole('menuitem', { name: 'Delete Playlist' }));
+      await user.click(await screen.findByRole('button', { name: 'Confirm delete' }));
+
       await waitFor(() => {
+        expect(fbMock.playlist.remove).toHaveBeenCalledTimes(1);
+        expect(fbMock.playlist.remove).toHaveBeenCalledWith('guid-b');
         expect(onToast).toHaveBeenCalledWith('Failed to delete playlist “Playlist B”');
       });
       expect(onToast).not.toHaveBeenCalledWith('Deleted playlist “Playlist B”');
@@ -482,6 +505,529 @@ describe('Bloque 5 hardening regressions', () => {
       });
       expect(statsEl).not.toHaveTextContent('Filtered by');
     });
+
+    it('[EM-124] requires declarative DOM confirmation before removePlaylistTracks without window.confirm', async () => {
+      const user = userEvent.setup();
+      const confirmSpy = vi.fn(() => true);
+      vi.stubGlobal('confirm', confirmSpy);
+      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
+
+      const pl = makePlaylist({ guid: 'guid-rm', name: 'Remove Test', trackCount: 2 });
+      fbMock.playlist.getAll.mockResolvedValue({ success: true, playlists: [pl] });
+      fbMock.playlist.getCount.mockResolvedValue({ success: true, count: 2 });
+      fbMock.playlist.getTracks.mockResolvedValue({
+        success: true,
+        tracks: [
+          makePlaylistTrack({ index: 0, title: 'First Track', path: 'C:\\Music\\1.flac' }),
+          makePlaylistTrack({ index: 1, title: 'Second Track', path: 'C:\\Music\\2.flac' }),
+        ],
+        contentVersion: 'cv-1',
+      });
+
+      render(
+        <PlaylistsView currentTrack={null} isPlaying={false} cacheVersion={0} searchQuery="" />,
+      );
+
+      const removeBtns = await screen.findAllByRole('button', { name: 'Remove track' });
+      await user.click(removeBtns[0]);
+
+      expect(confirmSpy).not.toHaveBeenCalled();
+      expect(fbMock.playlist.removeTracks).not.toHaveBeenCalled();
+
+      const dialog = await screen.findByRole('alertdialog', { name: /Remove track/i });
+      expect(dialog).toHaveTextContent('First Track');
+
+      // Cancel preserves track
+      await user.click(screen.getByRole('button', { name: 'Cancel remove' }));
+      expect(fbMock.playlist.removeTracks).not.toHaveBeenCalled();
+
+      // Confirm removes track once
+      await user.click(removeBtns[0]);
+      await user.click(await screen.findByRole('button', { name: 'Confirm remove' }));
+      await waitFor(() => {
+        expect(fbMock.playlist.removeTracks).toHaveBeenCalledTimes(1);
+        expect(fbMock.playlist.removeTracks).toHaveBeenCalledWith('guid-rm', [0], 'cv-1');
+      });
+    });
+
+    it('[EM-125] discards divergent contentVersion pages, retries up to 2 times, aborts honestly, locks row controls, and handles STALE_TARGET', async () => {
+      const user = userEvent.setup();
+      const onToast = vi.fn();
+      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
+
+      // 1) Persistent contentVersion mismatch across pages -> 1 initial + 2 retries = 3 count calls, then error alert
+      const plDiv = makePlaylist({ guid: 'guid-div', name: 'Divergent', trackCount: 3000 });
+      fbMock.playlist.getAll.mockResolvedValue({ success: true, playlists: [plDiv] });
+      fbMock.playlist.getCount.mockResolvedValue({ success: true, count: 3000 });
+      fbMock.playlist.getTracks.mockImplementation(async (_target, start = 0) => ({
+        success: true,
+        tracks: [makePlaylistTrack({ index: start, title: `Track ${start}`, path: `C:\\${start}.flac` })],
+        contentVersion: start === 0 ? 'ver-A' : 'ver-B',
+      }));
+
+      const first = render(
+        <PlaylistsView
+          currentTrack={null}
+          isPlaying={false}
+          cacheVersion={0}
+          searchQuery=""
+          onToast={onToast}
+        />,
+      );
+
+      const divAlert = await screen.findByRole('alert');
+      expect(divAlert).toHaveTextContent(/changed|diverg/i);
+      expect(fbMock.playlist.getCount).toHaveBeenCalledTimes(3);
+      expect(screen.queryByText('Track 0')).not.toBeInTheDocument();
+      first.unmount();
+
+      // 2) expectedVersion + disabled row controls + sync ref double-click guard + STALE_TARGET recovery
+      onToast.mockClear();
+      fbMock.playlist.getCount.mockClear();
+      fbMock.playlist.getTracks.mockClear();
+      const pl = makePlaylist({ guid: 'guid-ver', name: 'Versioned', trackCount: 2 });
+      const moveDeferred = createDeferred<{
+        success: false;
+        code: 'STALE_TARGET';
+        error: string;
+      }>();
+
+      fbMock.playlist.getAll.mockResolvedValue({ success: true, playlists: [pl] });
+      fbMock.playlist.getCount.mockResolvedValue({ success: true, count: 2 });
+      fbMock.playlist.getTracks.mockResolvedValue({
+        success: true,
+        tracks: [
+          makePlaylistTrack({ index: 0, title: 'Row 0', path: 'C:\\r0.flac' }),
+          makePlaylistTrack({ index: 1, title: 'Row 1', path: 'C:\\r1.flac' }),
+        ],
+        contentVersion: 'cv-42',
+      });
+      fbMock.playlist.moveTracks.mockReturnValueOnce(moveDeferred.promise);
+
+      render(
+        <PlaylistsView
+          currentTrack={null}
+          isPlaying={false}
+          cacheVersion={0}
+          searchQuery=""
+          onToast={onToast}
+        />,
+      );
+
+      const downBtns = await screen.findAllByRole('button', { name: 'Move track down' });
+      const upBtns = screen.getAllByRole('button', { name: 'Move track up' });
+      const rmBtns = screen.getAllByRole('button', { name: 'Remove track' });
+
+      // Fire two clicks synchronously -> ref guard must dispatch only once with expectedVersion
+      fireEvent.click(downBtns[0]);
+      fireEvent.click(downBtns[0]);
+
+      expect(fbMock.playlist.moveTracks).toHaveBeenCalledTimes(1);
+      expect(fbMock.playlist.moveTracks).toHaveBeenCalledWith('guid-ver', [0], 1, 'cv-42');
+      await waitFor(() => {
+        expect(downBtns[0]).toBeDisabled();
+        expect(upBtns[1]).toBeDisabled();
+        expect(rmBtns[0]).toBeDisabled();
+      });
+
+      const loadsBeforeStale = fbMock.playlist.getTracks.mock.calls.length;
+      moveDeferred.resolve({
+        success: false,
+        code: 'STALE_TARGET',
+        error: 'Playlist changed',
+      });
+
+      await waitFor(() => {
+        expect(onToast).toHaveBeenCalledWith(expect.stringMatching(/changed|reload/i));
+        expect(fbMock.playlist.getTracks.mock.calls.length).toBeGreaterThan(loadsBeforeStale);
+      });
+      // Silence unused user warning when checking pointer interactions later
+      expect(user).toBeDefined();
+    });
+
+    it('[EM-134] does not reload Playlist A over Playlist B when user switches during pending removeTracks', async () => {
+      const user = userEvent.setup();
+      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
+
+      const plA = makePlaylist({ index: 0, guid: 'guid-a', name: 'Playlist A', isActive: true, trackCount: 1 });
+      const plB = makePlaylist({ index: 1, guid: 'guid-b', name: 'Playlist B', isActive: false, trackCount: 1 });
+      const removeDeferred = createDeferred<{ success: true; contentVersion: string }>();
+
+      fbMock.playlist.getAll.mockResolvedValue({ success: true, playlists: [plA, plB] });
+      fbMock.playlist.getCount.mockResolvedValue({ success: true, count: 1 });
+      fbMock.playlist.getTracks.mockImplementation(async (target: string | number) => ({
+        success: true,
+        tracks: [
+          makePlaylistTrack({
+            index: 0,
+            title: target === 'guid-a' ? 'Song In A' : 'Song In B',
+            path: target === 'guid-a' ? 'C:\\A.flac' : 'C:\\B.flac',
+          }),
+        ],
+        contentVersion: target === 'guid-a' ? 'va-1' : 'vb-1',
+      }));
+      fbMock.playlist.removeTracks.mockReturnValueOnce(removeDeferred.promise);
+
+      render(
+        <PlaylistsView currentTrack={null} isPlaying={false} cacheVersion={0} searchQuery="" />,
+      );
+
+      await screen.findByText('Song In A');
+      await user.click(screen.getByRole('button', { name: 'Remove track' }));
+      await user.click(await screen.findByRole('button', { name: 'Confirm remove' }));
+
+      // Switch to Playlist B while A's removal is still in flight
+      await user.click(screen.getByRole('tab', { name: 'Playlist B' }));
+      await screen.findByText('Song In B');
+      const aCallsBeforeResolve = fbMock.playlist.getTracks.mock.calls.filter(
+        (c) => c[0] === 'guid-a',
+      ).length;
+
+      removeDeferred.resolve({ success: true, contentVersion: 'va-2' });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      const aCallsAfterResolve = fbMock.playlist.getTracks.mock.calls.filter(
+        (c) => c[0] === 'guid-a',
+      ).length;
+      expect(aCallsAfterResolve).toBe(aCallsBeforeResolve);
+      expect(screen.getByRole('heading', { name: 'Playlist B' })).toBeInTheDocument();
+      expect(screen.getByText('Song In B')).toBeInTheDocument();
+    });
+
+    it('[EM-135] hides Delete Playlist for Library Playback, reacts to playlist:lockChanged, and refuses index fallback when guid is empty', async () => {
+      const user = userEvent.setup();
+      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
+
+      const libPl = makePlaylist({
+        index: 0,
+        guid: 'guid-lib',
+        name: 'Library Playback',
+        trackCount: 1,
+        isActive: true,
+      });
+      const userPl = makePlaylist({
+        index: 1,
+        guid: 'guid-user',
+        name: 'User Mix',
+        trackCount: 1,
+        isActive: false,
+      });
+      const noGuidPl = makePlaylist({
+        index: 2,
+        guid: '',
+        name: 'No Guid List',
+        trackCount: 1,
+        isActive: false,
+      });
+
+      let playlistsState = [libPl, userPl, noGuidPl];
+      fbMock.playlist.getAll.mockImplementation(async () => ({
+        success: true,
+        playlists: playlistsState,
+      }));
+      fbMock.playlist.getCount.mockResolvedValue({ success: true, count: 1 });
+      fbMock.playlist.getTracks.mockResolvedValue({
+        success: true,
+        tracks: [makePlaylistTrack({ index: 0, title: 'Editable Track' })],
+      });
+
+      render(
+        <PlaylistsView currentTrack={null} isPlaying={false} cacheVersion={0} searchQuery="" />,
+      );
+
+      // 1) Library Playback hides Delete Playlist and row edit controls
+      await screen.findByRole('heading', { name: 'Library Playback' });
+      expect(screen.queryByRole('button', { name: 'Remove track' })).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Playlist options' }));
+      expect(screen.queryByRole('menuitem', { name: 'Delete Playlist' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('menuitem', { name: 'Rename' })).not.toBeInTheDocument();
+
+      // 2) Switch to User Mix -> editable, then lock via playlist:lockChanged
+      await user.click(screen.getByRole('tab', { name: 'User Mix' }));
+      expect(await screen.findByRole('button', { name: 'Remove track' })).toBeInTheDocument();
+
+      playlistsState = [
+        libPl,
+        { ...userPl, isLocked: true },
+        noGuidPl,
+      ];
+      act(() => {
+        fbMock.emit('playlist:lockChanged', {
+          playlist: 1,
+          playlistGuid: 'guid-user',
+          locked: true,
+        });
+      });
+
+      await waitFor(() => {
+        expect(screen.queryByRole('button', { name: 'Remove track' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Playlist options' })).not.toBeInTheDocument();
+      });
+
+      // 3) Playlist without guid exposes no row mutation controls (never falls back to numeric index)
+      await user.click(screen.getByRole('tab', { name: 'No Guid List' }));
+      await screen.findByRole('heading', { name: 'No Guid List' });
+      expect(screen.queryByRole('button', { name: 'Remove track' })).not.toBeInTheDocument();
+      expect(fbMock.playlist.removeTracks).not.toHaveBeenCalled();
+    });
+
+    it('[EM-139] prevents duplicatePlaylist double-click, selects new guid, sequences setActivePlaylist, and reloads tracks on activation change', async () => {
+      const user = userEvent.setup();
+      const onToast = vi.fn();
+      const plA = makePlaylist({ index: 0, guid: 'guid-a', name: 'Alpha', isActive: true, trackCount: 1 });
+      const plB = makePlaylist({ index: 1, guid: 'guid-b', name: 'Beta', isActive: false, trackCount: 1 });
+      const plCopy = makePlaylist({ index: 2, guid: 'guid-copy', name: 'Alpha (Copy)', isActive: false, trackCount: 1 });
+
+      const dupDeferred = createDeferred<{ success: true; index: number; guid: string }>();
+      let playlistsState = [plA, plB];
+
+      fbMock.playlist.getAll.mockImplementation(async () => ({
+        success: true,
+        playlists: playlistsState,
+      }));
+      fbMock.playlist.getCount.mockResolvedValue({ success: true, count: 1 });
+      fbMock.playlist.getTracks.mockImplementation(async (target: string | number) => ({
+        success: true,
+        tracks: [makePlaylistTrack({ index: 0, title: `Track-${String(target)}`, path: `C:\\${String(target)}.flac` })],
+      }));
+      fbMock.playlist.duplicate.mockImplementationOnce(() => {
+        playlistsState = [plA, plB, plCopy];
+        return dupDeferred.promise;
+      });
+
+      render(
+        <PlaylistsView
+          currentTrack={null}
+          isPlaying={false}
+          cacheVersion={0}
+          searchQuery=""
+          onToast={onToast}
+        />,
+      );
+
+      await screen.findByRole('heading', { name: 'Alpha' });
+      await user.click(screen.getByRole('button', { name: 'Playlist options' }));
+      const dupItem = screen.getByRole('menuitem', { name: 'Duplicate' });
+      fireEvent.click(dupItem);
+      fireEvent.click(dupItem);
+
+      expect(fbMock.playlist.duplicate).toHaveBeenCalledTimes(1);
+      dupDeferred.resolve({ success: true, index: 2, guid: 'guid-copy' });
+
+      await waitFor(() => {
+        expect(screen.getByRole('heading', { name: 'Alpha (Copy)' })).toBeInTheDocument();
+      });
+
+      // Out-of-order setActivePlaylist: click Alpha (slow false), then Beta (fast true) -> no false error for Alpha
+      const setActiveA = createDeferred<{ success: false; error: string }>();
+      fbMock.playlist.setActive.mockImplementation((target: string | number) => {
+        if (target === 'guid-a') return setActiveA.promise;
+        return Promise.resolve({ success: true });
+      });
+
+      await user.click(screen.getByRole('tab', { name: 'Alpha' }));
+      await user.click(screen.getByRole('tab', { name: 'Beta' }));
+      setActiveA.resolve({ success: false, error: 'Stale switch' });
+      await act(async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+      expect(screen.getByRole('heading', { name: 'Beta' })).toBeInTheDocument();
+      expect(onToast).not.toHaveBeenCalledWith(expect.stringMatching(/Stale switch|activate/i));
+
+      // onActivated when active guid changed (e.g. previous selected playlist removed externally) reloads tracks
+      const loadsBeforeAct = fbMock.playlist.getTracks.mock.calls.filter((c) => c[0] === 'guid-a').length;
+      playlistsState = [{ ...plA, isActive: true }];
+      act(() => {
+        fbMock.emit('playlist:activated', { oldIndex: 1, newIndex: 0, newGuid: 'guid-a' });
+      });
+      await waitFor(() => {
+        const loadsAfterAct = fbMock.playlist.getTracks.mock.calls.filter((c) => c[0] === 'guid-a').length;
+        expect(loadsAfterAct).toBeGreaterThan(loadsBeforeAct);
+      });
+    });
+
+    it('[EM-151] emits error toast when setActivePlaylist, playPlaylistTrack, playPlaylistShuffled, or showNativeContextMenu returns false', async () => {
+      const user = userEvent.setup();
+      const onToast = vi.fn();
+      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
+
+      const plA = makePlaylist({ index: 0, guid: 'guid-a', name: 'List A', isActive: true, trackCount: 1 });
+      const plB = makePlaylist({ index: 1, guid: 'guid-b', name: 'List B', isActive: false, trackCount: 1 });
+      fbMock.playlist.getAll.mockResolvedValue({ success: true, playlists: [plA, plB] });
+      fbMock.playlist.getCount.mockResolvedValue({ success: true, count: 1 });
+      fbMock.playlist.getTracks.mockResolvedValue({
+        success: true,
+        tracks: [makePlaylistTrack({ index: 0, title: 'Demo Song' })],
+      });
+      fbMock.playlist.setActive.mockResolvedValue({ success: false, error: 'Cannot activate' });
+      fbMock.playlist.playTrack.mockResolvedValue({ success: false, error: 'Cannot play' });
+      fbMock.player.setOrder.mockResolvedValue({ success: false, error: 'Order locked' });
+      fbMock.menu.showNativePopup.mockResolvedValue({ success: false, error: 'Menu blocked' });
+
+      const { container } = render(
+        <PlaylistsView
+          currentTrack={null}
+          isPlaying={false}
+          cacheVersion={0}
+          searchQuery=""
+          onToast={onToast}
+        />,
+      );
+
+      await screen.findByRole('heading', { name: 'List A' });
+
+      await user.click(screen.getByRole('button', { name: 'Play' }));
+      await waitFor(() => {
+        expect(onToast).toHaveBeenCalledWith(expect.stringMatching(/play/i));
+      });
+
+      onToast.mockClear();
+      await user.click(screen.getByRole('button', { name: 'Shuffle Playlist' }));
+      await waitFor(() => {
+        expect(onToast).toHaveBeenCalledWith(expect.stringMatching(/shuffle|play/i));
+      });
+
+      onToast.mockClear();
+      const row = container.querySelector<HTMLElement>('.pl-track-row')!;
+      fireEvent.contextMenu(row);
+      await waitFor(() => {
+        expect(onToast).toHaveBeenCalledWith(expect.stringMatching(/context menu|menu/i));
+      });
+
+      onToast.mockClear();
+      await user.click(screen.getByRole('tab', { name: 'List B' }));
+      await waitFor(() => {
+        expect(onToast).toHaveBeenCalledWith(expect.stringMatching(/activate|switch/i));
+      });
+    });
+
+    it('[EM-153] validates duplicate names and paren depth client-side, allows valid smart query, propagates res.error, and preserves popover on failure', async () => {
+      const user = userEvent.setup();
+      const onToast = vi.fn();
+      const pl = makePlaylist({ guid: 'guid-existing', name: 'Jazz Essentials' });
+      fbMock.playlist.getAll.mockResolvedValue({ success: true, playlists: [pl] });
+      fbMock.playlist.getCount.mockResolvedValue({ success: true, count: 0 });
+
+      render(
+        <PlaylistsView
+          currentTrack={null}
+          isPlaying={false}
+          cacheVersion={0}
+          searchQuery=""
+          onToast={onToast}
+        />,
+      );
+
+      await screen.findByRole('heading', { name: 'Jazz Essentials' });
+
+      // 1) Duplicate normal playlist name (case-insensitive) -> rejected client-side, 0 IPC calls
+      await user.click(screen.getByRole('button', { name: 'New Playlist' }));
+      const normalInput = screen.getByRole('textbox', { name: 'Playlist name' });
+      await user.type(normalInput, 'jazz essentials');
+      await user.click(screen.getByRole('button', { name: 'Create' }));
+
+      expect(fbMock.playlist.create).not.toHaveBeenCalled();
+      expect(await screen.findByRole('alert')).toHaveTextContent(/already exists|duplicate/i);
+      expect(normalInput).toHaveValue('jazz essentials');
+
+      // 2) Smart playlist invalid paren depth ')(' -> rejected client-side
+      await user.click(screen.getByRole('button', { name: 'New Smart Autoplaylist' }));
+      const smartName = screen.getByRole('textbox', { name: 'Smart playlist name' });
+      const smartQuery = screen.getByRole('textbox', { name: 'Smart playlist query' });
+      await user.clear(smartName);
+      await user.type(smartName, 'Bad Depth');
+      await user.type(smartQuery, ')(');
+      await user.click(screen.getByRole('button', { name: 'Create' }));
+
+      expect(fbMock.playlist.createManagedAutoplaylist).not.toHaveBeenCalled();
+      expect(await screen.findByRole('alert')).toHaveTextContent(/parenthes/i);
+      expect(smartQuery).toHaveValue(')(');
+
+      // 3) Valid nested query passes client validation, host returns error -> toast propagates res.error & popover stays open
+      const validQuery = '(%rating% GREATER 3) AND NOT %genre% IS Live';
+      fbMock.playlist.createManagedAutoplaylist.mockResolvedValueOnce({
+        success: false,
+        error: 'Syntax error near %%%',
+      });
+      await user.clear(smartQuery);
+      fireEvent.change(smartQuery, { target: { value: validQuery } });
+      await user.click(screen.getByRole('button', { name: 'Create' }));
+
+      await waitFor(() => {
+        expect(fbMock.playlist.createManagedAutoplaylist).toHaveBeenCalledWith(
+          'Bad Depth',
+          validQuery,
+          expect.any(String),
+          true,
+        );
+        expect(onToast).toHaveBeenCalledWith(expect.stringContaining('Syntax error near %%%'));
+      });
+      expect(screen.getByRole('textbox', { name: 'Smart playlist query' })).toHaveValue(validQuery);
+    });
+
+    it('[EM-155] breaks pagination immediately on empty page and clears localEncodings when switching playlists', async () => {
+      const user = userEvent.setup();
+      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600);
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
+
+      const plA = makePlaylist({ index: 0, guid: 'guid-p1', name: 'Paged A', isActive: true, trackCount: 4500 });
+      const plB = makePlaylist({ index: 1, guid: 'guid-p2', name: 'Paged B', isActive: false, trackCount: 1 });
+      const sharedWvPath = 'C:\\Music\\Shared.wv';
+      const sharedWv = makePlaylistTrack({
+        index: 0,
+        path: sharedWvPath,
+        codec: 'WavPack',
+        sampleRate: 44100,
+      });
+
+      fbMock.playlist.getAll.mockResolvedValue({ success: true, playlists: [plA, plB] });
+      fbMock.playlist.getCount.mockImplementation(async (target: string | number) => ({
+        success: true,
+        count: target === 'guid-p1' ? 4500 : 1,
+      }));
+      fbMock.playlist.getTracks.mockImplementation(async (target: string | number, start = 0) => {
+        if (target === 'guid-p1') {
+          if (start === 0) return { success: true, tracks: [sharedWv] };
+          return { success: true, tracks: [] };
+        }
+        return { success: true, tracks: [sharedWv] };
+      });
+      fbMock.titleformat.evalFieldsBatch
+        .mockResolvedValueOnce({
+          success: true,
+          results: [{ path: sharedWvPath, success: true, encoding: 'lossy' }],
+        })
+        .mockResolvedValue({ success: true, results: [] });
+
+      const { container } = render(
+        <PlaylistsView currentTrack={null} isPlaying={false} cacheVersion={0} searchQuery="" />,
+      );
+
+      await waitFor(() => {
+        expect(fbMock.playlist.getTracks).toHaveBeenCalledWith('guid-p1', 1500, 1500);
+        // With encoding 'lossy' fetched for Paged A, WavPack must NOT show the lossless wave glyph
+        expect(container.querySelector('.pl-track-row')).not.toBeNull();
+        expect(container.querySelector('.pl-lossless-wave')).toBeNull();
+      });
+      expect(fbMock.playlist.getTracks).not.toHaveBeenCalledWith('guid-p1', 3000, 1500);
+
+      // Switch to Paged B where evalFieldsBatch returns {} -> stale 'lossy' encoding from A must be cleared
+      // so WavPack falls back to its default lossless classification and renders .pl-lossless-wave
+      await user.click(screen.getByRole('tab', { name: 'Paged B' }));
+      await waitFor(() => {
+        expect(screen.getByRole('heading', { name: 'Paged B' })).toBeInTheDocument();
+        expect(container.querySelector('.pl-lossless-wave')).not.toBeNull();
+      });
+    });
   });
 
   // (b) MetadataModal
@@ -540,6 +1086,308 @@ describe('Bloque 5 hardening regressions', () => {
 
       expect(await screen.findByDisplayValue('Track B')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Write Tags' })).toBeDisabled();
+    });
+
+    it('[EM-123] round-trips multivalue tags as string[], keeps scalar semicolon strings as string, and clears multivalue with []', async () => {
+      const user = userEvent.setup();
+      const tr = makeTrack({
+        path: 'C:\\Music\\Multi.flac',
+        title: 'Act I; Scene 2',
+        artist: 'Artist A; Artist B',
+        genre: 'Jazz; Modal Jazz',
+      });
+
+      fbMock.metadata.read.mockResolvedValueOnce({
+        success: true,
+        tags: {
+          TITLE: 'Act I; Scene 2',
+          ARTIST: ['Artist A', 'Artist B'],
+          GENRE: ['Jazz', 'Modal Jazz'],
+        },
+        info: { codec: 'FLAC', sampleRate: 44100, channels: 2, duration: 200, bitrate: 900 },
+      });
+
+      render(<MetadataModal isOpen track={tr} onClose={vi.fn()} onToast={vi.fn()} />);
+
+      const artistInput = await screen.findByLabelText('Artist');
+      const genreInput = screen.getByLabelText('Genre');
+      const titleInput = screen.getByLabelText('Title');
+
+      await user.clear(artistInput);
+      await user.type(artistInput, 'Artist A; Artist C');
+      await user.clear(genreInput);
+      await user.clear(titleInput);
+      await user.type(titleInput, 'Act I; Scene 3');
+
+      await user.click(screen.getByRole('button', { name: 'Write Tags' }));
+
+      await waitFor(() => {
+        expect(fbMock.metadata.write).toHaveBeenCalledTimes(1);
+      });
+      expect(fbMock.metadata.write).toHaveBeenCalledWith(
+        tr.path,
+        {
+          ARTIST: ['Artist A', 'Artist C'],
+          GENRE: [],
+          TITLE: 'Act I; Scene 3',
+        },
+        undefined,
+      );
+    });
+
+    it('[EM-136] trusts res.tags exclusively on success and enters read-only alert state on read failure', async () => {
+      const tr = makeTrack({
+        path: 'C:\\Music\\ReadHonest.flac',
+        title: 'Stale Title',
+        artist: 'Stale Artist',
+      });
+
+      fbMock.metadata.read.mockResolvedValueOnce({
+        success: true,
+        tags: { TITLE: 'Disk Title' },
+        info: { codec: 'FLAC', sampleRate: 44100, channels: 2, duration: 100, bitrate: 800 },
+      });
+
+      const first = render(<MetadataModal isOpen track={tr} onClose={vi.fn()} onToast={vi.fn()} />);
+      expect(await screen.findByDisplayValue('Disk Title')).toBeInTheDocument();
+      expect(screen.getByLabelText('Artist')).toHaveValue('');
+      first.unmount();
+
+      fbMock.metadata.read.mockResolvedValueOnce({
+        success: false,
+        code: 'OPERATION_FAILED',
+        error: 'Failed to get track info',
+      });
+
+      render(<MetadataModal isOpen track={tr} onClose={vi.fn()} onToast={vi.fn()} />);
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent('Failed to get track info');
+      expect(screen.getByRole('button', { name: 'Write Tags' })).toBeDisabled();
+      expect(screen.getByLabelText('Title')).toBeDisabled();
+    });
+
+    it('[EM-137] prevents save reentrancy, blocks inputs/close during save, requires declarative discard confirm, and emits toast after track switch', async () => {
+      const user = userEvent.setup();
+      const onClose = vi.fn();
+      const onToast = vi.fn();
+      const confirmSpy = vi.fn(() => true);
+      vi.stubGlobal('confirm', confirmSpy);
+      const trackA = makeTrack({ path: 'C:\\Music\\SaveA.flac', title: 'Track A' });
+      const trackB = makeTrack({ path: 'C:\\Music\\SaveB.flac', title: 'Track B' });
+      const writeDeferred = createDeferred<{
+        success: true;
+        path: string;
+        dispatched: true;
+      }>();
+
+      fbMock.metadata.read.mockImplementation(async (key: string) => ({
+        success: true,
+        tags: { TITLE: key === trackA.path ? 'Track A' : 'Track B' },
+        info: { codec: 'FLAC', sampleRate: 44100, channels: 2, duration: 120, bitrate: 900 },
+      }));
+      fbMock.metadata.write.mockReturnValueOnce(writeDeferred.promise);
+
+      const { rerender } = render(
+        <MetadataModal isOpen track={trackA} onClose={onClose} onToast={onToast} />,
+      );
+
+      const titleInput = await screen.findByLabelText('Title');
+      await user.clear(titleInput);
+      await user.type(titleInput, 'Track A Edited');
+
+      // 1) Closing with unsaved edits requires declarative DOM confirmation (0 window.confirm)
+      await user.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(confirmSpy).not.toHaveBeenCalled();
+      expect(onClose).not.toHaveBeenCalled();
+      expect(await screen.findByRole('alertdialog', { name: /Discard unsaved/i })).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Keep editing' }));
+      expect(onClose).not.toHaveBeenCalled();
+
+      // 2) Save blocks reentrancy, disables inputs, blocks Escape/Cancel
+      const saveBtn = screen.getByRole('button', { name: 'Write Tags' });
+      fireEvent.click(saveBtn);
+      fireEvent.submit(titleInput.closest('form')!);
+      expect(fbMock.metadata.write).toHaveBeenCalledTimes(1);
+      expect(titleInput).toBeDisabled();
+
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await user.click(screen.getByRole('button', { name: 'Cancel' }));
+      expect(onClose).not.toHaveBeenCalled();
+
+      // 3) Switching track while write is in flight must NOT silence completion toast
+      rerender(<MetadataModal isOpen track={trackB} onClose={onClose} onToast={onToast} />);
+      await screen.findByDisplayValue('Track B');
+
+      writeDeferred.resolve({ success: true, path: trackA.path, dispatched: true });
+      await Promise.resolve();
+      act(() => {
+        fbMock.emit('metadata:writeComplete', {
+          operation: 'write',
+          path: trackA.path,
+          subsong: 0,
+          code: 0,
+          success: true,
+          status: 'ok',
+        });
+      });
+
+      await waitFor(() => {
+        expect(onToast).toHaveBeenCalledWith('Updated 1 metadata tag');
+      });
+    });
+
+    it('[EM-151] logs read, clipboard (NotAllowedError & missing), and save failures to diagLog and toasts on Explorer false', async () => {
+      const user = userEvent.setup();
+      const onToast = vi.fn();
+      const tr = makeTrack({ path: 'C:\\Music\\Diag.flac', title: 'Diag Track' });
+
+      // 1) Read rejection logged to diagLog
+      fbMock.metadata.read.mockRejectedValueOnce(new Error('Read disk error'));
+      const r1 = render(<MetadataModal isOpen track={tr} onClose={vi.fn()} onToast={onToast} />);
+      await screen.findByRole('alert');
+      expect(getDiagEntries()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            scope: 'playback',
+            level: 'warn',
+            message: 'MetadataModal readTrackMetadata failed',
+            detail: expect.stringContaining('Read disk error'),
+          }),
+        ]),
+      );
+      r1.unmount();
+
+      // 2) Clipboard NotAllowedError + missing clipboard + Explorer false + Save rejection
+      clearDiagLog();
+      onToast.mockClear();
+      const origClipboard = navigator.clipboard;
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: vi.fn().mockRejectedValueOnce(
+            new DOMException('Document is not focused.', 'NotAllowedError'),
+          ),
+        },
+      });
+      try {
+        fbMock.metadata.read.mockResolvedValueOnce({
+          success: true,
+          tags: { TITLE: 'Diag Track' },
+          info: { codec: 'FLAC', sampleRate: 44100, channels: 2, duration: 100, bitrate: 900 },
+        });
+        fbMock.shell.showInExplorer.mockResolvedValueOnce({ success: false, error: 'Not found' });
+        fbMock.metadata.write.mockRejectedValueOnce(new Error('Write I/O failed'));
+
+        render(<MetadataModal isOpen track={tr} onClose={vi.fn()} onToast={onToast} />);
+        await screen.findByDisplayValue('Diag Track');
+
+        await user.click(screen.getByRole('button', { name: 'Copy file path' }));
+        await waitFor(() => {
+          expect(onToast).toHaveBeenCalledWith(expect.stringMatching(/clipboard|copy/i));
+          expect(getDiagEntries()).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                scope: 'playback',
+                level: 'warn',
+                message: 'MetadataModal copy path failed',
+                detail: expect.stringContaining('NotAllowedError'),
+              }),
+            ]),
+          );
+        });
+
+        // Missing navigator.clipboard.writeText
+        clearDiagLog();
+        onToast.mockClear();
+        Object.defineProperty(navigator, 'clipboard', {
+          configurable: true,
+          value: undefined,
+        });
+        await user.click(screen.getByRole('button', { name: 'Copy file path' }));
+        expect(onToast).toHaveBeenCalledWith(expect.stringMatching(/clipboard|copy/i));
+        expect(getDiagEntries()).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              scope: 'playback',
+              level: 'warn',
+              message: 'MetadataModal clipboard API unavailable',
+            }),
+          ]),
+        );
+
+        // showFileInExplorer returning false emits error toast
+        onToast.mockClear();
+        await user.click(screen.getByRole('button', { name: 'Explorer' }));
+        await waitFor(() => {
+          expect(onToast).toHaveBeenCalledWith(expect.stringMatching(/explorer/i));
+        });
+
+        // Save failure logged to diagLog
+        clearDiagLog();
+        const titleInput = screen.getByLabelText('Title');
+        await user.type(titleInput, ' X');
+        await user.click(screen.getByRole('button', { name: 'Write Tags' }));
+        await waitFor(() => {
+          expect(getDiagEntries()).toEqual(
+            expect.arrayContaining([
+              expect.objectContaining({
+                scope: 'playback',
+                level: 'warn',
+                message: 'metadata.write IPC failed',
+                detail: expect.stringContaining('Write I/O failed'),
+              }),
+            ]),
+          );
+        });
+      } finally {
+        Object.defineProperty(navigator, 'clipboard', {
+          configurable: true,
+          value: origClipboard,
+        });
+      }
+    });
+
+    it('[EM-152] disables Explorer and Write Tags for http:// streams and unavailable host, and validates TRACKNUMBER/DISCNUMBER/DATE inline', async () => {
+      const user = userEvent.setup();
+      const streamTrack = makeTrack({
+        path: 'http://example.invalid/stream',
+        title: 'Live Radio',
+      });
+      const rStream = render(
+        <MetadataModal isOpen track={streamTrack} onClose={vi.fn()} onToast={vi.fn()} />,
+      );
+      expect(screen.getByRole('button', { name: 'Explorer' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Write Tags' })).toBeDisabled();
+      rStream.unmount();
+
+      const localTrack = makeTrack({ path: 'C:\\Music\\Val.flac', title: 'Val' });
+      fbMock.isAvailable.mockReturnValue(false);
+      const rOffline = render(
+        <MetadataModal isOpen track={localTrack} onClose={vi.fn()} onToast={vi.fn()} />,
+      );
+      expect(screen.getByRole('button', { name: 'Explorer' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Write Tags' })).toBeDisabled();
+      rOffline.unmount();
+
+      fbMock.isAvailable.mockReturnValue(true);
+      fbMock.metadata.read.mockResolvedValueOnce({
+        success: true,
+        tags: { TITLE: 'Val', TRACKNUMBER: '1', DATE: '2024' },
+        info: { codec: 'FLAC', sampleRate: 44100, channels: 2, duration: 100, bitrate: 900 },
+      });
+
+      render(<MetadataModal isOpen track={localTrack} onClose={vi.fn()} onToast={vi.fn()} />);
+      const trackNum = await screen.findByLabelText('Track #');
+      const dateInput = screen.getByLabelText('Date / Year');
+      await user.clear(trackNum);
+      await user.type(trackNum, 'abc');
+      await user.clear(dateInput);
+      await user.type(dateInput, 'not-a-year');
+      await user.click(screen.getByRole('button', { name: 'Write Tags' }));
+
+      const alert = await screen.findByRole('alert');
+      expect(alert).toHaveTextContent(/track|date/i);
+      expect(fbMock.metadata.write).not.toHaveBeenCalled();
     });
   });
 

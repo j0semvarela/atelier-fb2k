@@ -1,5 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Copy, FolderOpen, RefreshCw, RotateCcw, Save, Tag } from 'lucide-react';
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  FolderOpen,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Tag,
+} from 'lucide-react';
 import type { Track } from '@/types/models';
 import {
   formatBitrate,
@@ -8,6 +17,7 @@ import {
   formatSampleRate,
   trackKey,
 } from '@/utils/format';
+import { logDiag } from '@/services/diagLog';
 import {
   isHostAvailable,
   readTrackMetadata,
@@ -39,15 +49,41 @@ const EDITABLE_FIELDS: Array<{ key: string; label: string; placeholder?: string 
   { key: 'COMMENT', label: 'Comment' },
 ];
 
-function extractTagString(tags: Record<string, unknown>, targetKey: string): string {
+const REMOTE_STREAM_RE = /^https?:\/\//i;
+const TRACK_OR_DISC_RE = /^\d+(?:\/\d+)?$/;
+const DATE_RE = /^\d{4}(?:-\d{2}(?:-\d{2})?)?$/;
+
+function extractTagEntry(
+  tags: Record<string, unknown>,
+  targetKey: string,
+): { value: string; isArray: boolean } {
   const lower = targetKey.toLowerCase();
   for (const [k, v] of Object.entries(tags)) {
     if (k.toLowerCase() === lower) {
-      if (Array.isArray(v)) return v.map(String).join('; ');
-      return v == null ? '' : String(v);
+      if (Array.isArray(v)) {
+        return { value: v.map(String).join('; '), isArray: true };
+      }
+      return { value: v == null ? '' : String(v), isArray: false };
     }
   }
-  return '';
+  return { value: '', isArray: false };
+}
+
+function validateMetadataFields(values: Record<string, string>): string | null {
+  const errors: string[] = [];
+  const trackNum = (values.TRACKNUMBER ?? '').trim();
+  if (trackNum && !TRACK_OR_DISC_RE.test(trackNum)) {
+    errors.push('Track # must be a number (e.g. 1 or 1/12).');
+  }
+  const discNum = (values.DISCNUMBER ?? '').trim();
+  if (discNum && !TRACK_OR_DISC_RE.test(discNum)) {
+    errors.push('Disc # must be a number (e.g. 1 or 1/2).');
+  }
+  const dateVal = (values.DATE ?? '').trim();
+  if (dateVal && !DATE_RE.test(dateVal)) {
+    errors.push('Date / Year must match YYYY, YYYY-MM, or YYYY-MM-DD.');
+  }
+  return errors.length > 0 ? errors.join(' ') : null;
 }
 
 function formatBytes(bytes: number | undefined): string {
@@ -62,11 +98,17 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
     const [saving, setSaving] = useState(false);
     const [copiedPath, setCopiedPath] = useState(false);
     const [initialValues, setInitialValues] = useState<Record<string, string>>({});
+    const [initialIsArray, setInitialIsArray] = useState<Record<string, boolean>>({});
     const [values, setValues] = useState<Record<string, string>>({});
+    const [readError, setReadError] = useState<string | null>(null);
+    const [validationError, setValidationError] = useState<string | null>(null);
+    const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
     const [techLine, setTechLine] = useState<string>('');
     const trackRef = useRef(track);
     trackRef.current = track;
     const mountedRef = useRef(true);
+    const savingRef = useRef(false);
+    const saveIdRef = useRef(0);
     const copyTimerRef = useRef<number | null>(null);
 
     const currentTrackKey = track?.path ? trackKey(track) : '';
@@ -87,9 +129,14 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
     useEffect(() => {
       const tr = trackRef.current;
       setInitialValues({});
+      setInitialIsArray({});
       setValues({});
+      setReadError(null);
+      setValidationError(null);
+      setConfirmDiscardOpen(false);
       setTechLine('');
       setSaving(false);
+      savingRef.current = false;
       setCopiedPath(false);
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
@@ -127,7 +174,7 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
         .filter(Boolean)
         .join(' · ');
 
-      if (!isHostAvailable()) {
+      if (!isHostAvailable() || REMOTE_STREAM_RE.test(tr.path.trim())) {
         setInitialValues(fallback);
         setValues(fallback);
         setTechLine(fallbackTech);
@@ -140,11 +187,16 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
           if (!active) return;
           if (res.success && res.tags) {
             const next: Record<string, string> = {};
+            const nextIsArray: Record<string, boolean> = {};
             for (const f of EDITABLE_FIELDS) {
-              next[f.key] = extractTagString(res.tags, f.key) || fallback[f.key] || '';
+              const entry = extractTagEntry(res.tags, f.key);
+              next[f.key] = entry.value;
+              nextIsArray[f.key] = entry.isArray;
             }
             setInitialValues(next);
+            setInitialIsArray(nextIsArray);
             setValues(next);
+            setReadError(null);
             const info = res.info;
             const parts = [
               (info?.codec || tr.codec || '').toUpperCase(),
@@ -158,13 +210,18 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
             ].filter(Boolean);
             setTechLine(parts.join(' · '));
           } else {
+            const errMsg = res.error || 'Failed to read file metadata';
+            logDiag('playback', 'MetadataModal readTrackMetadata failed', errMsg);
+            setReadError(errMsg);
             setInitialValues(fallback);
             setValues(fallback);
             setTechLine(fallbackTech);
           }
         })
-        .catch(() => {
+        .catch((err) => {
           if (active) {
+            logDiag('playback', 'MetadataModal readTrackMetadata failed', err);
+            setReadError(err instanceof Error ? err.message : 'Failed to read file metadata');
             setInitialValues(fallback);
             setValues(fallback);
             setTechLine(fallbackTech);
@@ -182,11 +239,24 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
 
     if (!isOpen || !track) return null;
 
-    const dirtyEntries: Record<string, string> = {};
-    if (!loading) {
+    const hostAvailable = isHostAvailable();
+    const isRemoteStream = REMOTE_STREAM_RE.test(track.path.trim());
+    const isReadOnly = !hostAvailable || isRemoteStream || Boolean(readError);
+
+    const dirtyEntries: Record<string, string | string[]> = {};
+    if (!loading && !isReadOnly) {
       for (const f of EDITABLE_FIELDS) {
-        if ((values[f.key] ?? '') !== (initialValues[f.key] ?? '')) {
-          dirtyEntries[f.key] = values[f.key] ?? '';
+        const nextVal = values[f.key] ?? '';
+        const prevVal = initialValues[f.key] ?? '';
+        if (nextVal !== prevVal) {
+          if (initialIsArray[f.key]) {
+            dirtyEntries[f.key] = nextVal
+              .split(';')
+              .map((part) => part.trim())
+              .filter(Boolean);
+          } else {
+            dirtyEntries[f.key] = nextVal;
+          }
         }
       }
     }
@@ -194,7 +264,12 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
     const filePath = track.absolutePath || track.path;
 
     const handleCopyPath = () => {
-      if (!filePath || !navigator.clipboard?.writeText) return;
+      if (!filePath) return;
+      if (!navigator.clipboard?.writeText) {
+        logDiag('playback', 'MetadataModal clipboard API unavailable');
+        onToast?.('Failed to copy file path: clipboard unavailable');
+        return;
+      }
       void navigator.clipboard
         .writeText(filePath)
         .then(() => {
@@ -209,41 +284,82 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
             if (mountedRef.current) setCopiedPath(false);
           }, 1800);
         })
-        .catch(() => {
-          // Ignore clipboard denial
+        .catch((err) => {
+          logDiag('playback', 'MetadataModal copy path failed', err);
+          onToast?.('Failed to copy file path to clipboard');
         });
     };
 
+    const handleOpenExplorer = async () => {
+      if (!hostAvailable || isRemoteStream || !filePath) return;
+      const ok = await showFileInExplorer(filePath);
+      if (!ok) {
+        onToast?.('Failed to reveal file in Explorer');
+      }
+    };
+
     const handleRevert = () => {
-      if (loading || saving) return;
+      if (loading || saving || isReadOnly) return;
       setValues({ ...initialValues });
+      setValidationError(null);
+      setConfirmDiscardOpen(false);
+    };
+
+    const handleRequestClose = () => {
+      if (savingRef.current || saving) return;
+      if (dirtyCount > 0) {
+        setConfirmDiscardOpen(true);
+        return;
+      }
+      onClose();
     };
 
     const handleSave = async (e: React.FormEvent) => {
       e.preventDefault();
-      if (loading || dirtyCount === 0 || saving || !isHostAvailable()) return;
+      if (loading || dirtyCount === 0 || savingRef.current || saving || isReadOnly) return;
+      const errMsg = validateMetadataFields(values);
+      if (errMsg) {
+        setValidationError(errMsg);
+        return;
+      }
+      setValidationError(null);
+      setConfirmDiscardOpen(false);
+
+      const saveId = ++saveIdRef.current;
       const saveKey = currentTrackKey;
       const saveValues = { ...values };
       const saveDirtyCount = dirtyCount;
       const savePath = track.path;
       const saveSubsong = track.subsong;
+      const payload = { ...dirtyEntries };
+
+      savingRef.current = true;
       setSaving(true);
       try {
-        const res = await writeTrackMetadata(savePath, dirtyEntries, saveSubsong);
-        if (!mountedRef.current || activeKeyRef.current !== saveKey) return;
+        const res = await writeTrackMetadata(savePath, payload, saveSubsong);
+        const stillSameActive = mountedRef.current && activeKeyRef.current === saveKey;
         if (res.success) {
-          setInitialValues(saveValues);
           onToast?.(`Updated ${saveDirtyCount} metadata tag${saveDirtyCount > 1 ? 's' : ''}`);
-          onClose();
+          if (stillSameActive) {
+            setInitialValues(saveValues);
+            onClose();
+          }
         } else {
+          logDiag(
+            'playback',
+            'MetadataModal writeTrackMetadata failed',
+            res.error || 'Unknown error',
+          );
           onToast?.(`Tag write failed: ${res.error || 'Unknown error'}`);
         }
-      } catch {
-        if (mountedRef.current && activeKeyRef.current === saveKey) {
-          onToast?.('Tag write failed');
-        }
+      } catch (err) {
+        logDiag('playback', 'MetadataModal writeTrackMetadata failed', err);
+        onToast?.('Tag write failed');
       } finally {
-        if (mountedRef.current && activeKeyRef.current === saveKey) {
+        if (saveIdRef.current === saveId) {
+          savingRef.current = false;
+        }
+        if (mountedRef.current && activeKeyRef.current === saveKey && saveIdRef.current === saveId) {
           setSaving(false);
         }
       }
@@ -252,7 +368,7 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
     return (
       <ModalShell
         isOpen={isOpen}
-        onClose={onClose}
+        onClose={handleRequestClose}
         ariaLabel="Track Metadata Inspector"
         cardClassName="metadata-modal-card"
         kickerIcon={<Tag size={12} />}
@@ -274,9 +390,16 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
           <button
             type="button"
             className="engine-mini-btn"
+            disabled={!hostAvailable || isRemoteStream}
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => void showFileInExplorer(filePath)}
-            title="Show file in Windows Explorer"
+            onClick={() => void handleOpenExplorer()}
+            title={
+              isRemoteStream
+                ? 'Unavailable for remote streams'
+                : !hostAvailable
+                  ? 'Host unavailable'
+                  : 'Show file in Windows Explorer'
+            }
           >
             <FolderOpen size={12} />
             <span>Explorer</span>
@@ -284,6 +407,40 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
         }
       >
         <form className="metadata-form" onSubmit={(e) => void handleSave(e)}>
+          {readError && (
+            <div className="library-error-banner" role="alert">
+              <AlertTriangle size={14} className="library-error-banner-icon" aria-hidden="true" />
+              <span className="library-error-banner-text">
+                Unable to read file tags (read-only) — {readError}
+              </span>
+            </div>
+          )}
+
+          {!readError && isRemoteStream && (
+            <div className="library-error-banner" role="status">
+              <AlertTriangle size={14} className="library-error-banner-icon" aria-hidden="true" />
+              <span className="library-error-banner-text">
+                Remote stream metadata is read-only.
+              </span>
+            </div>
+          )}
+
+          {!readError && !isRemoteStream && !hostAvailable && (
+            <div className="library-error-banner" role="status">
+              <AlertTriangle size={14} className="library-error-banner-icon" aria-hidden="true" />
+              <span className="library-error-banner-text">
+                Host unavailable — tag editing and Explorer are disabled.
+              </span>
+            </div>
+          )}
+
+          {validationError && (
+            <div className="library-error-banner" role="alert">
+              <AlertTriangle size={14} className="library-error-banner-icon" aria-hidden="true" />
+              <span className="library-error-banner-text">{validationError}</span>
+            </div>
+          )}
+
           {loading ? (
             <div className="output-empty">
               <RefreshCw size={15} className="spin-icon" /> Reading file tags…
@@ -302,12 +459,49 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
                       type="text"
                       className={`metadata-input ${isDirty ? 'is-dirty' : ''}`}
                       value={values[f.key] ?? ''}
+                      disabled={saving || isReadOnly}
                       placeholder={f.placeholder}
-                      onChange={(e) => setValues((prev) => ({ ...prev, [f.key]: e.target.value }))}
+                      onChange={(e) => {
+                        setValues((prev) => ({ ...prev, [f.key]: e.target.value }));
+                        if (validationError) setValidationError(null);
+                      }}
                     />
                   </label>
                 );
               })}
+            </div>
+          )}
+
+          {confirmDiscardOpen && !saving && (
+            <div
+              className="engine-confirm-bar"
+              role="alertdialog"
+              aria-label="Discard unsaved changes"
+            >
+              <span className="engine-confirm-text">
+                Discard {dirtyCount} unsaved change{dirtyCount > 1 ? 's' : ''}?
+              </span>
+              <div className="engine-confirm-actions">
+                <button
+                  type="button"
+                  className="engine-confirm-btn"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setConfirmDiscardOpen(false)}
+                >
+                  Keep editing
+                </button>
+                <button
+                  type="button"
+                  className="engine-confirm-btn is-danger"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setConfirmDiscardOpen(false);
+                    onClose();
+                  }}
+                >
+                  Discard
+                </button>
+              </div>
             </div>
           )}
 
@@ -338,7 +532,7 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
                 <button
                   type="button"
                   className="btn-ghost-sm"
-                  disabled={loading || saving}
+                  disabled={loading || saving || isReadOnly}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={handleRevert}
                   title="Discard unsaved edits"
@@ -350,15 +544,16 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
               <button
                 type="button"
                 className="btn-secondary-sm"
+                disabled={saving}
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={onClose}
+                onClick={handleRequestClose}
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 className="btn-primary-sm"
-                disabled={loading || dirtyCount === 0 || saving}
+                disabled={loading || dirtyCount === 0 || saving || isReadOnly}
               >
                 <Save size={12} />
                 <span>{saving ? 'Writing…' : 'Write Tags'}</span>

@@ -36,8 +36,21 @@ interface PlaylistSwitcherBarProps {
   selectedGuid?: string | null;
   hasError?: boolean;
   onSelectPlaylist: (pl: PlaylistInfo) => void;
-  onCreateNormal: (name: string) => Promise<void>;
-  onCreateSmart: (name: string, query: string, sort: string) => Promise<void>;
+  onCreateNormal: (name: string) => Promise<boolean>;
+  onCreateSmart: (name: string, query: string, sort: string) => Promise<boolean>;
+}
+
+function hasBalancedParens(input: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      depth--;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0;
 }
 
 export const PlaylistSwitcherBar: React.FC<PlaylistSwitcherBarProps> = React.memo(
@@ -56,28 +69,73 @@ export const PlaylistSwitcherBar: React.FC<PlaylistSwitcherBarProps> = React.mem
     const [smartSort, setSmartSort] = useState(
       '%album artist% | %date% | %album% | %discnumber% | %tracknumber%',
     );
+    const [formError, setFormError] = useState<string | null>(null);
+    const [submitting, setSubmitting] = useState(false);
     const createPopoverRef = useRef<HTMLDivElement>(null);
+    const submittingRef = useRef(false);
 
-    useDismissable(createMode !== 'none', createPopoverRef, () => setCreateMode('none'));
+    useDismissable(createMode !== 'none', createPopoverRef, () => {
+      if (!submittingRef.current) {
+        setCreateMode('none');
+        setFormError(null);
+      }
+    });
 
     const handleSubmit = async (e: React.FormEvent) => {
       e.preventDefault();
-      const trimmed = newName.trim();
-      if (!trimmed) return;
+      if (submittingRef.current) return;
 
-      if (createMode === 'smart') {
-        const q = smartQuery.trim();
-        if (!q) return;
-        setNewName('');
-        setSmartQuery('');
-        setCreateMode('none');
-        await onCreateSmart(trimmed, q, smartSort.trim());
+      const trimmed = newName.trim();
+      if (!trimmed) {
+        setFormError('Playlist name cannot be empty.');
+        return;
+      }
+      const dup = playlists.some((p) => p.name.trim().toLowerCase() === trimmed.toLowerCase());
+      if (dup) {
+        setFormError(`A playlist named “${trimmed}” already exists.`);
         return;
       }
 
-      setNewName('');
-      setCreateMode('none');
-      await onCreateNormal(trimmed);
+      if (createMode === 'smart') {
+        const q = smartQuery.trim();
+        if (!q) {
+          setFormError('Smart playlist query cannot be empty.');
+          return;
+        }
+        if (!hasBalancedParens(q)) {
+          setFormError('Smart playlist query has unbalanced parentheses.');
+          return;
+        }
+        setFormError(null);
+        submittingRef.current = true;
+        setSubmitting(true);
+        try {
+          const ok = await onCreateSmart(trimmed, q, smartSort.trim());
+          if (ok) {
+            setNewName('');
+            setSmartQuery('');
+            setCreateMode('none');
+          }
+        } finally {
+          submittingRef.current = false;
+          setSubmitting(false);
+        }
+        return;
+      }
+
+      setFormError(null);
+      submittingRef.current = true;
+      setSubmitting(true);
+      try {
+        const ok = await onCreateNormal(trimmed);
+        if (ok) {
+          setNewName('');
+          setCreateMode('none');
+        }
+      } finally {
+        submittingRef.current = false;
+        setSubmitting(false);
+      }
     };
 
     return (
@@ -111,7 +169,10 @@ export const PlaylistSwitcherBar: React.FC<PlaylistSwitcherBarProps> = React.mem
             type="button"
             className={`pl-tool-btn ${createMode === 'smart' ? 'is-active' : ''}`}
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => setCreateMode((m) => (m === 'smart' ? 'none' : 'smart'))}
+            onClick={() => {
+              setFormError(null);
+              setCreateMode((m) => (m === 'smart' ? 'none' : 'smart'));
+            }}
             title="New Smart Autoplaylist"
             aria-label="New Smart Autoplaylist"
             aria-haspopup="dialog"
@@ -123,7 +184,10 @@ export const PlaylistSwitcherBar: React.FC<PlaylistSwitcherBarProps> = React.mem
             type="button"
             className={`pl-tool-btn ${createMode === 'normal' ? 'is-active' : ''}`}
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => setCreateMode((m) => (m === 'normal' ? 'none' : 'normal'))}
+            onClick={() => {
+              setFormError(null);
+              setCreateMode((m) => (m === 'normal' ? 'none' : 'normal'));
+            }}
             title="New Playlist"
             aria-label="New Playlist"
             aria-haspopup="dialog"
@@ -162,7 +226,10 @@ export const PlaylistSwitcherBar: React.FC<PlaylistSwitcherBarProps> = React.mem
                 type="text"
                 className="pl-matte-input"
                 value={newName}
-                onChange={(e) => setNewName(e.target.value)}
+                onChange={(e) => {
+                  setNewName(e.target.value);
+                  if (formError) setFormError(null);
+                }}
                 placeholder={createMode === 'smart' ? 'Smart playlist name…' : 'Playlist name…'}
                 aria-label={createMode === 'smart' ? 'Smart playlist name' : 'Playlist name'}
                 autoFocus
@@ -173,22 +240,35 @@ export const PlaylistSwitcherBar: React.FC<PlaylistSwitcherBarProps> = React.mem
                   type="text"
                   className="pl-matte-input is-mono"
                   value={smartQuery}
-                  onChange={(e) => setSmartQuery(e.target.value)}
+                  onChange={(e) => {
+                    setSmartQuery(e.target.value);
+                    if (formError) setFormError(null);
+                  }}
                   placeholder="Query (e.g. %samplerate% GREATER 48000)"
                   aria-label="Smart playlist query"
                   spellCheck={false}
                 />
               )}
 
+              {formError && (
+                <div className="library-error-banner" role="alert">
+                  <span className="library-error-banner-text">{formError}</span>
+                </div>
+              )}
+
               <div className="pl-create-footer">
                 <button
                   type="button"
                   className="pl-cancel-btn"
-                  onClick={() => setCreateMode('none')}
+                  disabled={submitting}
+                  onClick={() => {
+                    setFormError(null);
+                    setCreateMode('none');
+                  }}
                 >
                   Cancel
                 </button>
-                <button type="submit" className="pl-submit-btn">
+                <button type="submit" className="pl-submit-btn" disabled={submitting}>
                   Create
                 </button>
               </div>

@@ -52,6 +52,31 @@ interface PreferredSelection {
   index?: number;
 }
 
+interface PendingRemoveTrack {
+  index: number;
+  title: string;
+  targetGuid: string;
+}
+
+const MAX_CONTENT_VERSION_RETRIES = 2;
+
+function isLibAutoPlaylist(pl: PlaylistInfo): boolean {
+  return pl.name.trim().toLowerCase() === LIBRARY_PLAYBACK_PLAYLIST.toLowerCase();
+}
+
+function hasBalancedQueryParens(query: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < query.length; i++) {
+    const ch = query[i];
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      depth--;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0;
+}
+
 export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
   ({
     currentTrack,
@@ -71,6 +96,8 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
     const [playlistsError, setPlaylistsError] = useState<string | null>(null);
     const [tracksError, setTracksError] = useState<string | null>(null);
     const [tracksOffsetTop, setTracksOffsetTop] = useState(0);
+    const [mutatingTrack, setMutatingTrack] = useState(false);
+    const [pendingRemoveTrack, setPendingRemoveTrack] = useState<PendingRemoveTrack | null>(null);
 
     const scrollRef = useRef<HTMLDivElement>(null);
     const heroRef = useRef<HTMLElement>(null);
@@ -78,9 +105,17 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
     const mountedRef = useRef(true);
     const playlistsSeqRef = useRef(0);
     const tracksSeqRef = useRef(0);
+    const selectSeqRef = useRef(0);
     const refreshTimerRef = useRef<number | null>(null);
     const selectedGuidRef = useRef<string | null>(null);
     const selectedIndexRef = useRef<number>(-1);
+    const contentVersionRef = useRef<string | undefined>(undefined);
+    const mutatingTrackRef = useRef(false);
+    const creatingNormalRef = useRef(false);
+    const creatingSmartRef = useRef(false);
+    const renamingRef = useRef(false);
+    const duplicatingRef = useRef(false);
+    const deletingRef = useRef(false);
 
     const loadPlaylists = useCallback(
       async (
@@ -127,56 +162,95 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
       [],
     );
 
-    const loadPlaylistTracks = useCallback(async (playlist: PlaylistInfo | null) => {
-      const seq = ++tracksSeqRef.current;
-      if (!playlist || !isHostAvailable()) {
-        if (mountedRef.current) {
-          setTracks([]);
-          setTracksError(null);
-          setLoadingTracks(false);
+    const loadPlaylistTracks = useCallback(
+      async (playlist: PlaylistInfo | null) => {
+        const seq = ++tracksSeqRef.current;
+        if (!playlist || !isHostAvailable()) {
+          if (mountedRef.current) {
+            contentVersionRef.current = undefined;
+            setTracks([]);
+            setTracksError(null);
+            setLoadingTracks(false);
+          }
+          return;
         }
-        return;
-      }
 
-      const targetId = playlist.guid || playlist.index;
-      setLoadingTracks(true);
-      setTracksError(null);
-      try {
-        const countRes = await getPlaylistTrackCount(targetId);
-        if (!mountedRef.current || seq !== tracksSeqRef.current) return;
-        if (!countRes.success) {
-          setTracks([]);
-          setTracksError(countRes.error || 'Failed to load playlist tracks');
-          return;
-        }
-        const total = countRes.count;
-        if (total <= 0) {
-          setTracks([]);
-          setTracksError(null);
-          return;
-        }
-        const collected: PlaylistTrackPartial[] = [];
-        const pageSize = 1500;
-        for (let start = 0; start < total; start += pageSize) {
-          const res = await getPlaylistTracks(targetId, start, pageSize);
-          if (!mountedRef.current || seq !== tracksSeqRef.current) return;
-          if (!res.success) {
-            setTracks(collected);
-            setTracksError(res.error || 'Failed to load playlist tracks');
+        const targetId = playlist.guid || playlist.index;
+        setLoadingTracks(true);
+        setTracksError(null);
+        try {
+          for (let attempt = 0; attempt <= MAX_CONTENT_VERSION_RETRIES; attempt++) {
+            const countRes = await getPlaylistTrackCount(targetId);
+            if (!mountedRef.current || seq !== tracksSeqRef.current) return;
+            if (!countRes.success) {
+              contentVersionRef.current = undefined;
+              setTracks([]);
+              setTracksError(countRes.error || 'Failed to load playlist tracks');
+              return;
+            }
+            const total = countRes.count;
+            if (total <= 0) {
+              contentVersionRef.current = undefined;
+              setTracks([]);
+              setTracksError(null);
+              return;
+            }
+
+            const collected: PlaylistTrackPartial[] = [];
+            const pageSize = 1500;
+            let attemptVersion: string | undefined;
+            let versionDiverged = false;
+
+            for (let start = 0; start < total; start += pageSize) {
+              const res = await getPlaylistTracks(targetId, start, pageSize);
+              if (!mountedRef.current || seq !== tracksSeqRef.current) return;
+              if (!res.success) {
+                contentVersionRef.current = undefined;
+                setTracks(collected);
+                setTracksError(res.error || 'Failed to load playlist tracks');
+                return;
+              }
+              if (res.tracks.length === 0) {
+                break;
+              }
+              if (res.contentVersion !== undefined) {
+                if (attemptVersion === undefined) {
+                  attemptVersion = res.contentVersion;
+                } else if (res.contentVersion !== attemptVersion) {
+                  versionDiverged = true;
+                  break;
+                }
+              }
+              collected.push(...res.tracks);
+            }
+
+            if (versionDiverged) {
+              if (attempt < MAX_CONTENT_VERSION_RETRIES) {
+                continue;
+              }
+              contentVersionRef.current = undefined;
+              setTracks([]);
+              const msg = 'Playlist changed while loading. Please retry.';
+              setTracksError(msg);
+              onToast?.(msg);
+              return;
+            }
+
+            if (mountedRef.current && seq === tracksSeqRef.current) {
+              contentVersionRef.current = attemptVersion;
+              setTracks(collected);
+              setTracksError(null);
+            }
             return;
           }
-          collected.push(...res.tracks);
+        } finally {
+          if (mountedRef.current && seq === tracksSeqRef.current) {
+            setLoadingTracks(false);
+          }
         }
-        if (mountedRef.current && seq === tracksSeqRef.current) {
-          setTracks(collected);
-          setTracksError(null);
-        }
-      } finally {
-        if (mountedRef.current && seq === tracksSeqRef.current) {
-          setLoadingTracks(false);
-        }
-      }
-    }, []);
+      },
+      [onToast],
+    );
 
     const refreshSequenced = useCallback(
       async (preferred?: PreferredSelection) => {
@@ -204,9 +278,29 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
           void refreshSequenced();
         }, 150);
       };
+      const handleImmediateLockChange = () => {
+        if (refreshTimerRef.current !== null) {
+          window.clearTimeout(refreshTimerRef.current);
+          refreshTimerRef.current = null;
+        }
+        void refreshSequenced();
+      };
+      const handleActivated = () => {
+        const prevGuid = selectedGuidRef.current;
+        void loadPlaylists().then((result) => {
+          if (!mountedRef.current || !result.ok) return;
+          const nextGuid = result.playlist?.guid || null;
+          if (nextGuid !== prevGuid) {
+            void loadPlaylistTracks(result.playlist);
+          }
+        });
+      };
       const unsub = subscribePlaylistEvents({
         onChange: scheduleRefresh,
-        onActivated: () => void loadPlaylists(),
+        onActivated: handleActivated,
+        onLockChanged: handleImmediateLockChange,
+        onReordered: scheduleRefresh,
+        onAutoplaylistConfigChanged: scheduleRefresh,
       });
       return () => {
         if (refreshTimerRef.current !== null) {
@@ -215,7 +309,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
         }
         unsub();
       };
-    }, [loadPlaylists, refreshSequenced]);
+    }, [loadPlaylists, loadPlaylistTracks, refreshSequenced]);
 
     const activeSearchQuery = searchQuery.trim();
     const filteredTracks = useMemo(() => {
@@ -263,19 +357,23 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
       }
       return playlists.find((p) => p.index === selectedIndex) ?? null;
     }, [playlists, selectedGuid, selectedIndex]);
-    const isLibAuto = Boolean(
-      selectedPlaylist &&
-      selectedPlaylist.name.toLowerCase() === LIBRARY_PLAYBACK_PLAYLIST.toLowerCase(),
-    );
+    const isLibAuto = Boolean(selectedPlaylist && isLibAutoPlaylist(selectedPlaylist));
     const canEditSelectedTracks = Boolean(
       selectedPlaylist &&
+      selectedPlaylist.guid &&
       !selectedPlaylist.isLocked &&
       !selectedPlaylist.isAutoplaylist &&
+      !isLibAuto &&
       !activeSearchQuery,
     );
+
     useEffect(() => {
+      setPendingRemoveTrack(null);
+    }, [selectedPlaylist?.guid, selectedPlaylist?.index, canEditSelectedTracks]);
+
+    useEffect(() => {
+      setLocalEncodings({});
       if (!isHostAvailable() || tracks.length === 0) {
-        setLocalEncodings({});
         return;
       }
       const missing: string[] = [];
@@ -301,7 +399,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
       return () => {
         active = false;
       };
-    }, [tracks, encodingByPath]);
+    }, [selectedPlaylist?.guid, selectedPlaylist?.index, tracks, encodingByPath]);
 
     const currentKey = currentTrack ? trackKey(currentTrack) : null;
 
@@ -363,79 +461,180 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
       (pl: PlaylistInfo) => {
         selectedGuidRef.current = pl.guid || null;
         selectedIndexRef.current = pl.index;
+        contentVersionRef.current = undefined;
+        setPendingRemoveTrack(null);
+        setLocalEncodings({});
         setSelectedGuid(pl.guid || null);
         setSelectedIndex(pl.index);
-        void setActivePlaylist(pl.guid || pl.index);
+        const seq = ++selectSeqRef.current;
+        void setActivePlaylist(pl.guid || pl.index).then((ok) => {
+          if (!mountedRef.current || seq !== selectSeqRef.current) return;
+          if (!ok) {
+            onToast?.(`Failed to activate playlist “${pl.name}”`);
+          }
+        });
         void loadPlaylistTracks(pl);
       },
-      [loadPlaylistTracks],
+      [loadPlaylistTracks, onToast],
     );
 
     const handleCreateNormal = useCallback(
-      async (name: string) => {
-        if (!isHostAvailable()) return;
-        const res = await createPlaylist(name);
-        if (res.success && (res.guid || typeof res.index === 'number')) {
-          await refreshSequenced({ guid: res.guid || null, index: res.index });
-          onToast?.(`Playlist “${name}” created`);
-        } else {
-          onToast?.(`Failed to create playlist “${name}”`);
+      async (name: string): Promise<boolean> => {
+        if (!isHostAvailable() || creatingNormalRef.current) return false;
+        const trimmed = name.trim();
+        if (!trimmed) {
+          onToast?.('Playlist name cannot be empty');
+          return false;
+        }
+        if (playlists.some((p) => p.name.trim().toLowerCase() === trimmed.toLowerCase())) {
+          onToast?.(`Playlist “${trimmed}” already exists`);
+          return false;
+        }
+        creatingNormalRef.current = true;
+        try {
+          const res = await createPlaylist(trimmed);
+          if (res.success && (res.guid || typeof res.index === 'number')) {
+            await refreshSequenced({ guid: res.guid || null, index: res.index });
+            onToast?.(`Playlist “${trimmed}” created`);
+            return true;
+          }
+          onToast?.(
+            `Failed to create playlist “${trimmed}”${res.error ? `: ${res.error}` : ''}`,
+          );
+          return false;
+        } finally {
+          creatingNormalRef.current = false;
         }
       },
-      [refreshSequenced, onToast],
+      [playlists, refreshSequenced, onToast],
     );
 
     const handleCreateSmart = useCallback(
-      async (name: string, query: string, sort: string) => {
-        if (!isHostAvailable()) return;
-        const res = await createManagedAutoplaylist(name, query, sort || undefined, true);
-        if (res.success) {
-          await refreshSequenced(res.playlistGuid ? { guid: res.playlistGuid } : undefined);
-          onToast?.(`Smart playlist “${name}” created`);
-        } else {
-          onToast?.('Failed to create Smart Playlist');
+      async (name: string, query: string, sort: string): Promise<boolean> => {
+        if (!isHostAvailable() || creatingSmartRef.current) return false;
+        const trimmed = name.trim();
+        const trimmedQuery = query.trim();
+        if (!trimmed) {
+          onToast?.('Smart playlist name cannot be empty');
+          return false;
+        }
+        if (playlists.some((p) => p.name.trim().toLowerCase() === trimmed.toLowerCase())) {
+          onToast?.(`Playlist “${trimmed}” already exists`);
+          return false;
+        }
+        if (!trimmedQuery || !hasBalancedQueryParens(trimmedQuery)) {
+          onToast?.('Smart playlist query is invalid or has unbalanced parentheses');
+          return false;
+        }
+        creatingSmartRef.current = true;
+        try {
+          const res = await createManagedAutoplaylist(
+            trimmed,
+            trimmedQuery,
+            sort || undefined,
+            true,
+          );
+          if (res.success) {
+            await refreshSequenced(res.playlistGuid ? { guid: res.playlistGuid } : undefined);
+            onToast?.(`Smart playlist “${trimmed}” created`);
+            return true;
+          }
+          onToast?.(
+            `Failed to create Smart Playlist${res.error ? `: ${res.error}` : ''}`,
+          );
+          return false;
+        } finally {
+          creatingSmartRef.current = false;
         }
       },
-      [refreshSequenced, onToast],
+      [playlists, refreshSequenced, onToast],
     );
 
     const handleRenamePlaylist = useCallback(
       async (pl: PlaylistInfo, nextName: string) => {
-        if (!isHostAvailable()) return;
-        const ok = await renamePlaylist(pl.guid || pl.index, nextName);
-        if (ok) {
-          await loadPlaylists({ guid: pl.guid || null, index: pl.index });
-          onToast?.(`Renamed to “${nextName}”`);
-        } else {
-          onToast?.(`Failed to rename playlist “${pl.name}”`);
+        if (!isHostAvailable() || renamingRef.current) return;
+        if (!pl.guid || pl.isLocked || isLibAutoPlaylist(pl)) {
+          onToast?.(`Cannot rename playlist “${pl.name}”`);
+          return;
+        }
+        const trimmed = nextName.trim();
+        if (!trimmed) {
+          onToast?.('Playlist name cannot be empty');
+          return;
+        }
+        if (
+          playlists.some(
+            (p) => p.guid !== pl.guid && p.name.trim().toLowerCase() === trimmed.toLowerCase(),
+          )
+        ) {
+          onToast?.(`Playlist “${trimmed}” already exists`);
+          return;
+        }
+        renamingRef.current = true;
+        try {
+          const res = await renamePlaylist(pl.guid, trimmed);
+          if (res.success) {
+            await loadPlaylists({ guid: pl.guid, index: pl.index });
+            onToast?.(`Renamed to “${trimmed}”`);
+          } else {
+            onToast?.(
+              `Failed to rename playlist “${pl.name}”${res.error ? `: ${res.error}` : ''}`,
+            );
+          }
+        } finally {
+          renamingRef.current = false;
         }
       },
-      [loadPlaylists, onToast],
+      [loadPlaylists, playlists, onToast],
     );
 
     const handleDuplicatePlaylist = useCallback(
       async (pl: PlaylistInfo) => {
-        if (!isHostAvailable()) return;
-        const res = await duplicatePlaylist(pl.guid || pl.index, `${pl.name} (Copy)`);
-        if (res.success) {
-          await loadPlaylists();
-          onToast?.(`Duplicated “${pl.name}”`);
-        } else {
-          onToast?.(`Failed to duplicate playlist “${pl.name}”`);
+        if (!isHostAvailable() || duplicatingRef.current) return;
+        if (!pl.guid) {
+          onToast?.(`Cannot duplicate playlist “${pl.name}”: missing identifier`);
+          return;
+        }
+        duplicatingRef.current = true;
+        try {
+          const res = await duplicatePlaylist(pl.guid, `${pl.name} (Copy)`);
+          if (res.success) {
+            if (res.guid) {
+              await refreshSequenced({ guid: res.guid });
+            } else {
+              await loadPlaylists();
+            }
+            onToast?.(`Duplicated “${pl.name}”`);
+          } else {
+            onToast?.(
+              `Failed to duplicate playlist “${pl.name}”${res.error ? `: ${res.error}` : ''}`,
+            );
+          }
+        } finally {
+          duplicatingRef.current = false;
         }
       },
-      [loadPlaylists, onToast],
+      [loadPlaylists, refreshSequenced, onToast],
     );
 
     const handleDeletePlaylist = useCallback(
       async (pl: PlaylistInfo) => {
-        if (!isHostAvailable()) return;
-        const ok = await removePlaylist(pl.guid || pl.index);
-        if (ok) {
-          await refreshSequenced();
-          onToast?.(`Deleted playlist “${pl.name}”`);
-        } else {
-          onToast?.(`Failed to delete playlist “${pl.name}”`);
+        if (!isHostAvailable() || deletingRef.current) return;
+        if (!pl.guid || pl.isLocked || isLibAutoPlaylist(pl)) {
+          onToast?.(`Cannot delete playlist “${pl.name}”`);
+          return;
+        }
+        deletingRef.current = true;
+        try {
+          const ok = await removePlaylist(pl.guid);
+          if (ok) {
+            await refreshSequenced();
+            onToast?.(`Deleted playlist “${pl.name}”`);
+          } else {
+            onToast?.(`Failed to delete playlist “${pl.name}”`);
+          }
+        } finally {
+          deletingRef.current = false;
         }
       },
       [refreshSequenced, onToast],
@@ -445,40 +644,108 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
       if (!selectedPlaylist || filteredTracks.length === 0) return;
       const first = filteredTracks[0];
       const firstIdx = typeof first?.index === 'number' ? first.index : 0;
-      void playPlaylistTrack(selectedPlaylist.guid || selectedPlaylist.index, firstIdx);
-    }, [filteredTracks, selectedPlaylist]);
+      void playPlaylistTrack(selectedPlaylist.guid || selectedPlaylist.index, firstIdx).then(
+        (ok) => {
+          if (!ok) onToast?.('Failed to play playlist track');
+        },
+      );
+    }, [filteredTracks, onToast, selectedPlaylist]);
 
     const handleShufflePlay = useCallback(async () => {
       if (!selectedPlaylist || filteredTracks.length === 0) return;
       const pickIdx = Math.floor(Math.random() * filteredTracks.length);
       const chosen = filteredTracks[pickIdx];
       const targetTrackIdx = typeof chosen?.index === 'number' ? chosen.index : pickIdx;
-      await playPlaylistShuffled(selectedPlaylist.guid || selectedPlaylist.index, targetTrackIdx);
-    }, [filteredTracks, selectedPlaylist]);
+      const ok = await playPlaylistShuffled(
+        selectedPlaylist.guid || selectedPlaylist.index,
+        targetTrackIdx,
+      );
+      if (!ok) {
+        onToast?.('Failed to start shuffled playback');
+      }
+    }, [filteredTracks, onToast, selectedPlaylist]);
 
     const handleMoveTrack = async (rowIndex: number, delta: number) => {
-      if (!selectedPlaylist || !isHostAvailable()) return;
-      const ok = await movePlaylistTracks(
-        selectedPlaylist.guid || selectedPlaylist.index,
-        [rowIndex],
-        delta,
-      );
-      if (ok) {
-        await loadPlaylistTracks(selectedPlaylist);
-      } else {
-        onToast?.('Failed to reorder playlist track');
+      if (!selectedPlaylist || !isHostAvailable() || mutatingTrackRef.current) return;
+      if (
+        !selectedPlaylist.guid ||
+        selectedPlaylist.isLocked ||
+        selectedPlaylist.isAutoplaylist ||
+        isLibAutoPlaylist(selectedPlaylist)
+      ) {
+        return;
+      }
+      const targetPlaylist = selectedPlaylist;
+      const targetGuid = selectedPlaylist.guid;
+      const expectedVersion = contentVersionRef.current;
+
+      mutatingTrackRef.current = true;
+      setMutatingTrack(true);
+      try {
+        const res = await movePlaylistTracks(targetGuid, [rowIndex], delta, expectedVersion);
+        if (!mountedRef.current || selectedGuidRef.current !== targetGuid) return;
+        if (res.success) {
+          if (res.contentVersion) {
+            contentVersionRef.current = res.contentVersion;
+          }
+          await loadPlaylistTracks(targetPlaylist);
+        } else if (res.code === 'STALE_TARGET') {
+          onToast?.('Playlist changed — reloading latest tracks');
+          await loadPlaylistTracks(targetPlaylist);
+        } else {
+          onToast?.(
+            `Failed to reorder playlist track${res.error ? `: ${res.error}` : ''}`,
+          );
+        }
+      } finally {
+        mutatingTrackRef.current = false;
+        if (mountedRef.current) {
+          setMutatingTrack(false);
+        }
       }
     };
 
-    const handleRemoveTrack = async (rowIndex: number) => {
-      if (!selectedPlaylist || !isHostAvailable()) return;
-      const ok = await removePlaylistTracks(selectedPlaylist.guid || selectedPlaylist.index, [
-        rowIndex,
-      ]);
-      if (ok) {
-        await loadPlaylistTracks(selectedPlaylist);
-      } else {
-        onToast?.('Failed to remove track from playlist');
+    const handleConfirmRemoveTrack = async () => {
+      const pending = pendingRemoveTrack;
+      if (!pending || !selectedPlaylist || !isHostAvailable() || mutatingTrackRef.current) return;
+      if (
+        !selectedPlaylist.guid ||
+        selectedPlaylist.guid !== pending.targetGuid ||
+        selectedPlaylist.isLocked ||
+        selectedPlaylist.isAutoplaylist ||
+        isLibAutoPlaylist(selectedPlaylist)
+      ) {
+        setPendingRemoveTrack(null);
+        return;
+      }
+      const targetPlaylist = selectedPlaylist;
+      const targetGuid = selectedPlaylist.guid;
+      const expectedVersion = contentVersionRef.current;
+
+      mutatingTrackRef.current = true;
+      setMutatingTrack(true);
+      try {
+        const res = await removePlaylistTracks(targetGuid, [pending.index], expectedVersion);
+        if (!mountedRef.current || selectedGuidRef.current !== targetGuid) return;
+        setPendingRemoveTrack(null);
+        if (res.success) {
+          if (res.contentVersion) {
+            contentVersionRef.current = res.contentVersion;
+          }
+          await loadPlaylistTracks(targetPlaylist);
+        } else if (res.code === 'STALE_TARGET') {
+          onToast?.('Playlist changed — reloading latest tracks');
+          await loadPlaylistTracks(targetPlaylist);
+        } else {
+          onToast?.(
+            `Failed to remove track from playlist${res.error ? `: ${res.error}` : ''}`,
+          );
+        }
+      } finally {
+        mutatingTrackRef.current = false;
+        if (mountedRef.current) {
+          setMutatingTrack(false);
+        }
       }
     };
 
@@ -567,6 +834,38 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
               />
 
               <div ref={tracksCanvasRef} className="pl-tracklist-section">
+                {pendingRemoveTrack && canEditSelectedTracks && (
+                  <div
+                    className="engine-confirm-bar"
+                    role="alertdialog"
+                    aria-label={`Remove track ${pendingRemoveTrack.title}`}
+                  >
+                    <span className="engine-confirm-text">
+                      Remove “{pendingRemoveTrack.title}” from “{selectedPlaylist.name}”?
+                    </span>
+                    <div className="engine-confirm-actions">
+                      <button
+                        type="button"
+                        className="engine-confirm-btn"
+                        disabled={mutatingTrack}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => setPendingRemoveTrack(null)}
+                      >
+                        Cancel remove
+                      </button>
+                      <button
+                        type="button"
+                        className="engine-confirm-btn is-danger"
+                        disabled={mutatingTrack}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => void handleConfirmRemoveTrack()}
+                      >
+                        Confirm remove
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {tracksError && filteredTracks.length > 0 && (
                   <div className="library-error-banner" role="alert">
                     <AlertTriangle
@@ -672,7 +971,9 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
                                 void playPlaylistTrack(
                                   selectedPlaylist.guid || selectedPlaylist.index,
                                   tIndex,
-                                );
+                                ).then((ok) => {
+                                  if (!ok) onToast?.('Failed to play playlist track');
+                                });
                               }
                             }}
                             onKeyDown={(e) => {
@@ -684,14 +985,18 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
                                   void playPlaylistTrack(
                                     selectedPlaylist.guid || selectedPlaylist.index,
                                     tIndex,
-                                  );
+                                  ).then((ok) => {
+                                    if (!ok) onToast?.('Failed to play playlist track');
+                                  });
                                 }
                               }
                             }}
                             onContextMenu={(e) => {
                               e.preventDefault();
                               if (track.path) {
-                                void showNativeContextMenu([track as Track]);
+                                void showNativeContextMenu([track as Track]).then((ok) => {
+                                  if (!ok) onToast?.('Failed to open context menu');
+                                });
                               }
                             }}
                           >
@@ -748,7 +1053,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
                               <div className="pl-row-controls">
                                 <button
                                   type="button"
-                                  disabled={tIndex === 0}
+                                  disabled={mutatingTrack || tIndex === 0}
                                   onMouseDown={(e) => e.preventDefault()}
                                   onClick={(e) => {
                                     e.stopPropagation();
@@ -761,7 +1066,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
                                 </button>
                                 <button
                                   type="button"
-                                  disabled={tIndex >= filteredTracks.length - 1}
+                                  disabled={mutatingTrack || tIndex >= filteredTracks.length - 1}
                                   onMouseDown={(e) => e.preventDefault()}
                                   onClick={(e) => {
                                     e.stopPropagation();
@@ -775,10 +1080,15 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
                                 <button
                                   type="button"
                                   className="is-remove"
+                                  disabled={mutatingTrack}
                                   onMouseDown={(e) => e.preventDefault()}
                                   onClick={(e) => {
                                     e.stopPropagation();
-                                    void handleRemoveTrack(tIndex);
+                                    setPendingRemoveTrack({
+                                      index: tIndex,
+                                      title: track.title || track.path || `Track ${tIndex + 1}`,
+                                      targetGuid: selectedPlaylist!.guid,
+                                    });
                                   }}
                                   title="Remove from playlist"
                                   aria-label="Remove track"
