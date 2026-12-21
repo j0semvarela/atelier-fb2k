@@ -26,17 +26,22 @@ function createControlledStream(initialFormat: PcmStreamFormat | null): {
   offFormat: ReturnType<typeof vi.fn>;
   offEnded: ReturnType<typeof vi.fn>;
   emitFormat: (fmt: PcmStreamFormat) => void;
+  emitEnded: () => void;
   setNextChunk: (chunk: PcmRingRead | null) => void;
   resolveReady: () => void;
 } {
   let currentFormat = initialFormat;
   let nextChunk: PcmRingRead | null = null;
   let formatCb: ((fmt: PcmStreamFormat) => void) | null = null;
+  let endedCb: (() => void) | null = null;
+  let isEnded = false;
   let resolveReadyFn: ((v: { ok: true; subscriptionId: string }) => void) | null = null;
   const offFormat = vi.fn(() => {
     formatCb = null;
   });
-  const offEnded = vi.fn();
+  const offEnded = vi.fn(() => {
+    endedCb = null;
+  });
 
   const ready = new Promise<{ ok: true; subscriptionId: string }>((resolve) => {
     resolveReadyFn = resolve;
@@ -48,12 +53,17 @@ function createControlledStream(initialFormat: PcmStreamFormat | null): {
     get format() {
       return currentFormat;
     },
-    ended: false,
+    get ended() {
+      return isEnded;
+    },
     onFormat: vi.fn((cb: (fmt: PcmStreamFormat) => void) => {
       formatCb = cb;
       return offFormat;
     }),
-    onEnded: vi.fn(() => offEnded),
+    onEnded: vi.fn((cb: () => void) => {
+      endedCb = cb;
+      return offEnded;
+    }),
     read: vi.fn(() => {
       const out = nextChunk;
       nextChunk = null;
@@ -69,6 +79,10 @@ function createControlledStream(initialFormat: PcmStreamFormat | null): {
     emitFormat: (fmt: PcmStreamFormat) => {
       currentFormat = fmt;
       formatCb?.(fmt);
+    },
+    emitEnded: () => {
+      isEnded = true;
+      endedCb?.();
     },
     setNextChunk: (chunk: PcmRingRead | null) => {
       nextChunk = chunk;
@@ -734,6 +748,86 @@ describe('SpectrumAnalyzer single-source PCM architecture', () => {
         configurable: true,
         writable: true,
       });
+    }
+  });
+
+  it('[TM-035] forwards dynamic onFormat post-DSP updates and clears on onEnded (kills 11.7D:M09)', () => {
+    const ctrl = createControlledStream(null);
+    fbMock.audio.subscribeStream.mockReturnValue(ctrl.stream);
+    const onPostDspFormatChange = vi.fn();
+
+    render(
+      <SpectrumAnalyzer
+        trackPath="C:\\Music\\DynamicFormat.flac"
+        sampleRate={44100}
+        isPlaying={true}
+        onPostDspFormatChange={onPostDspFormatChange}
+      />,
+    );
+
+    act(() => {
+      ctrl.emitFormat({
+        sampleRate: 96000,
+        channels: 2,
+        capacityFrames: 16384,
+        epoch: 2,
+      });
+    });
+    expect(onPostDspFormatChange).toHaveBeenCalledWith({ sampleRate: 96000, channels: 2 });
+
+    act(() => {
+      ctrl.emitEnded();
+    });
+    expect(onPostDspFormatChange).toHaveBeenLastCalledWith(null);
+  });
+
+  it('[TM-059] cancels rAF when document.hidden becomes true and resumes on visibilitychange', () => {
+    const ctrl = createControlledStream({
+      sampleRate: 48000,
+      channels: 2,
+      capacityFrames: 16384,
+      epoch: 1,
+    });
+    fbMock.audio.subscribeStream.mockReturnValue(ctrl.stream);
+
+    const origHidden = Object.getOwnPropertyDescriptor(document, 'hidden');
+    let hiddenVal = false;
+    Object.defineProperty(document, 'hidden', {
+      get: () => hiddenVal,
+      configurable: true,
+    });
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 42);
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+
+    try {
+      const { unmount } = render(
+        <SpectrumAnalyzer
+          trackPath="C:\\Music\\Visibility.flac"
+          sampleRate={48000}
+          isPlaying={true}
+        />,
+      );
+      expect(rafSpy).toHaveBeenCalled();
+      const callsBefore = rafSpy.mock.calls.length;
+
+      hiddenVal = true;
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(cancelSpy).toHaveBeenCalledWith(42);
+
+      hiddenVal = false;
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(rafSpy.mock.calls.length).toBeGreaterThan(callsBefore);
+      unmount();
+    } finally {
+      if (origHidden) {
+        Object.defineProperty(document, 'hidden', origHidden);
+      } else {
+        delete (document as { hidden?: boolean }).hidden;
+      }
     }
   });
 });

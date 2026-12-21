@@ -15,12 +15,14 @@ import {
   X,
 } from 'lucide-react';
 import type { HostOutputEntry, PlaybackOrder, PlaybackSnapshot } from '@/types/models';
-import type {
-  AudioEngineSnapshot,
-  HostRuntimeCapabilities,
-  HostVersionInfo,
-  RgProcessingMode,
-  RgSourceMode,
+import {
+  REPLAYGAIN_PREAMP_MAX_DB,
+  REPLAYGAIN_PREAMP_MIN_DB,
+  type AudioEngineSnapshot,
+  type HostRuntimeCapabilities,
+  type HostVersionInfo,
+  type RgProcessingMode,
+  type RgSourceMode,
 } from '@/services/audioEngine';
 import { classifyOutputBackend } from '@/services/signalPath';
 import { ToggleSwitch } from '@/components/FloatingControls';
@@ -36,16 +38,28 @@ export const RG_SOURCE_OPTIONS: Array<{ value: RgSourceMode; label: string }> = 
   { value: 'auto', label: 'Auto' },
 ];
 
+const ORDER_LABEL_MAP: Record<PlaybackOrder, string> = {
+  default: 'Sequential',
+  'repeat-playlist': 'Repeat All',
+  'repeat-track': 'Repeat One',
+  'shuffle-tracks': 'Shuffle Tracks',
+  'shuffle-albums': 'Shuffle Albums',
+  'shuffle-folders': 'Shuffle Folders',
+  random: 'Random',
+};
+
 export const ORDER_OPTIONS: Array<{ value: PlaybackOrder; label: string }> = [
-  { value: 'default', label: 'Sequential' },
-  { value: 'repeat-playlist', label: 'Repeat All' },
-  { value: 'repeat-track', label: 'Repeat One' },
-  { value: 'shuffle-tracks', label: 'Shuffle Tracks' },
-  { value: 'shuffle-albums', label: 'Shuffle Albums' },
-  { value: 'random', label: 'Random' },
+  { value: 'default', label: ORDER_LABEL_MAP.default },
+  { value: 'repeat-playlist', label: ORDER_LABEL_MAP['repeat-playlist'] },
+  { value: 'repeat-track', label: ORDER_LABEL_MAP['repeat-track'] },
+  { value: 'shuffle-tracks', label: ORDER_LABEL_MAP['shuffle-tracks'] },
+  { value: 'shuffle-albums', label: ORDER_LABEL_MAP['shuffle-albums'] },
+  { value: 'shuffle-folders', label: ORDER_LABEL_MAP['shuffle-folders'] },
+  { value: 'random', label: ORDER_LABEL_MAP.random },
 ];
 
 const RG_PROC_OPTIONS: Array<{ value: RgProcessingMode; label: string }> = [
+  { value: 'none', label: 'Off' },
   { value: 'gain', label: 'Gain Only' },
   { value: 'gain_and_peak', label: 'Gain + Peak' },
   { value: 'peak', label: 'Peak Only' },
@@ -125,6 +139,8 @@ interface AudioEngineTabProps {
   showComponents: boolean;
   onToggleShowComponents: () => void;
   mutating: boolean;
+  refreshError?: string | null;
+  availableDspsLoaded?: boolean;
   showAddDsp: boolean;
   bypassSnapshot: SavedBypassState | null;
   pendingDspClearAction: 'bypass' | 'pure' | null;
@@ -164,6 +180,8 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
     showComponents,
     onToggleShowComponents,
     mutating,
+    refreshError,
+    availableDspsLoaded = false,
     showAddDsp,
     bypassSnapshot,
     pendingDspClearAction,
@@ -201,7 +219,7 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
     }, [engine.availableDsps, dspQuery]);
 
     const currentOrderLabel =
-      ORDER_OPTIONS.find((o) => o.value === playback.order)?.label ?? 'Sequential';
+      ORDER_OPTIONS.find((o) => o.value === playback.order)?.label ?? playback.order ?? 'Unknown';
 
     const hasSavedPreset =
       engine.activePresetIndex >= 0 &&
@@ -233,6 +251,11 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
 
     return (
       <div className="engine-body">
+        {refreshError && (
+          <div className="engine-refresh-error output-empty" role="alert">
+            {refreshError}
+          </div>
+        )}
         {pendingPureSteps.length > 0 && (
           <div className="engine-pure-bar">
             <button
@@ -283,11 +306,11 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
             <span className="engine-section-title">ReplayGain</span>
             <div className="engine-head-actions">
               <span className="engine-section-status">
-                {engine.rgSourceMode === 'none'
+                {engine.rgSourceMode === 'none' || engine.rgProcessingMode === 'none'
                   ? 'Bypassed'
                   : rgStageBadge && rgStageBadge !== 'Off'
                     ? rgStageBadge
-                    : 'Active'}
+                    : 'Off'}
               </span>
             </div>
           </div>
@@ -379,7 +402,7 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
                   <div className="engine-stepper">
                     <button
                       type="button"
-                      disabled={mutating}
+                      disabled={mutating || engine.preampWithRg <= REPLAYGAIN_PREAMP_MIN_DB}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => onPreampStep('with', engine.preampWithRg - 0.5)}
                       aria-label="Decrease ReplayGain preamp"
@@ -398,7 +421,7 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
                     </button>
                     <button
                       type="button"
-                      disabled={mutating}
+                      disabled={mutating || engine.preampWithRg >= REPLAYGAIN_PREAMP_MAX_DB}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => onPreampStep('with', engine.preampWithRg + 0.5)}
                       aria-label="Increase ReplayGain preamp"
@@ -413,7 +436,7 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
                   <div className="engine-stepper">
                     <button
                       type="button"
-                      disabled={mutating}
+                      disabled={mutating || engine.preampWithoutRg <= REPLAYGAIN_PREAMP_MIN_DB}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => onPreampStep('without', engine.preampWithoutRg - 0.5)}
                       aria-label="Decrease non-RG preamp"
@@ -432,7 +455,7 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
                     </button>
                     <button
                       type="button"
-                      disabled={mutating}
+                      disabled={mutating || engine.preampWithoutRg >= REPLAYGAIN_PREAMP_MAX_DB}
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => onPreampStep('without', engine.preampWithoutRg + 0.5)}
                       aria-label="Increase non-RG preamp"
@@ -490,6 +513,7 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
               <button
                 type="button"
                 className={`engine-text-action ${showAddDsp ? 'is-active' : ''}`}
+                disabled={mutating}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={onToggleAddDsp}
               >
@@ -616,7 +640,9 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
                   <div className="engine-empty-note">
                     {engine.failedDomains.includes('dsp-available')
                       ? 'Unable to load installed DSP processors'
-                      : 'Loading installed DSP processors…'}
+                      : availableDspsLoaded
+                        ? 'No DSP processors installed'
+                        : 'Loading installed DSP processors…'}
                   </div>
                 ) : filteredAvailableDsps.length === 0 ? (
                   <div className="engine-empty-note">No DSP matching “{dspQuery}”</div>
@@ -756,6 +782,7 @@ export const AudioEngineTab: React.FC<AudioEngineTabProps> = React.memo(
                   checked={playback.stopAfterCurrent}
                   onChange={onToggleStopAfter}
                   ariaLabel="Stop after current track"
+                  disabled={mutating}
                 />
               </div>
             )}

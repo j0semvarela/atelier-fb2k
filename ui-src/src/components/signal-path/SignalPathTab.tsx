@@ -19,12 +19,13 @@ import {
 } from 'lucide-react';
 import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
 import { SignalOutputMeter } from '@/components/signal-path/SignalOutputMeter';
-import type { PlaybackSnapshot, VolumeSnapshot } from '@/types/models';
+import type { HostOutputEntry, PlaybackSnapshot, VolumeSnapshot } from '@/types/models';
 import type { OutputDeviceState } from '@/hooks/usePlayback';
 import {
   classifyOutputBackend,
   type OutputBackendKind,
   type PostDspFormat,
+  type QuickSignalVerdict,
   type SignalPathReport,
   type SignalVerdictKind,
   type StageIconKind,
@@ -43,7 +44,8 @@ interface SignalPathTabProps {
   playback: PlaybackSnapshot;
   volumeState?: VolumeSnapshot;
   outputState: OutputDeviceState;
-  quickTone: SignalVerdictKind;
+  activeOutputEntry?: HostOutputEntry | null;
+  quickTone: SignalVerdictKind | QuickSignalVerdict;
   loading: boolean;
   refreshError?: string | null;
   mutating: boolean;
@@ -109,6 +111,7 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
     playback,
     volumeState,
     outputState,
+    activeOutputEntry,
     quickTone,
     loading,
     refreshError,
@@ -123,7 +126,7 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
     onLockVolume,
     onPostDspFormatChange,
   }) => {
-    const verdict = report ? report.verdict : quickTone === 'bit-perfect' ? 'idle' : quickTone;
+    const verdict = report ? report.verdict : quickTone === 'unverified' ? 'idle' : quickTone;
     const effectiveVolume = volumeState ?? playback;
     const sourceStage = report?.stages.find((s) => s.id === 'source');
     const outputStage = report?.stages.find((s) => s.id === 'output') ?? null;
@@ -144,6 +147,7 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
     const backendKind = classifyOutputBackend(
       outputState.currentOutputModule,
       outputState.currentDeviceName || outputState.currentOutputName,
+      activeOutputEntry,
     );
     const drChip = report?.telemetryChips.find((c) => /^DR\d+$/i.test(c.label));
     const hasWarnChip = Boolean(report?.telemetryChips.some((c) => c.warn));
@@ -255,6 +259,11 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
         </div>
 
         <div className="signal-rows">
+          {refreshError && report && pipelineStages.length > 0 && (
+            <div className="signal-refresh-error output-empty" role="alert">
+              {refreshError}
+            </div>
+          )}
           {!report || pipelineStages.length === 0 ? (
             <div className="output-empty" role={refreshError ? 'alert' : undefined}>
               {loading
@@ -286,8 +295,21 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
               return (
                 <div
                   key={stage.id}
+                  role={isInteractive ? 'button' : undefined}
+                  tabIndex={isInteractive ? 0 : undefined}
                   className={`signal-row ${isInteractive ? 'is-interactive' : ''} ${isBypassed ? 'is-bypassed' : ''} ${isFirst ? 'is-first' : ''} ${isLast ? 'is-last' : ''}`}
                   onClick={handleRowClick}
+                  onKeyDown={
+                    handleRowClick
+                      ? (e) => {
+                          if (e.target !== e.currentTarget) return;
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleRowClick();
+                          }
+                        }
+                      : undefined
+                  }
                   title={
                     isBypassed
                       ? `${stage.subtitle}${opensEngine ? ' · Configure in Audio Engine' : ''}`
@@ -323,6 +345,7 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
                       <button
                         type="button"
                         className="signal-lock-link"
+                        disabled={mutating}
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -350,8 +373,20 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
           <div className="signal-output-dock">
             <div className="signal-output-head">Output Hardware</div>
             <div
+              role={onOpenOutputDevice ? 'button' : undefined}
+              tabIndex={onOpenOutputDevice ? 0 : undefined}
               className={`signal-row signal-output-endpoint is-first is-last ${onOpenOutputDevice ? 'is-interactive' : ''}`}
               onClick={onOpenOutputDevice}
+              onKeyDown={
+                onOpenOutputDevice
+                  ? (e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onOpenOutputDevice();
+                      }
+                    }
+                  : undefined
+              }
               title={onOpenOutputDevice ? 'Switch audio output device' : undefined}
             >
               <div className="signal-rail-col" aria-hidden="true">
@@ -388,6 +423,7 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
               isPlaying={playback.state === 'playing'}
               sampleRate={sr}
               trackPath={track?.path}
+              trackSubsong={track?.subsong}
               onPostDspFormatChange={onPostDspFormatChange}
             />
           </div>

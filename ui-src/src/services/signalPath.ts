@@ -32,6 +32,7 @@ interface ActiveDspItem {
 
 export type SignalVerdictKind =
   'bit-perfect' | 'enhanced' | 'bit-truncated' | 'os-mixer' | 'lossy' | 'idle';
+export type QuickSignalVerdict = Exclude<SignalVerdictKind, 'bit-perfect'> | 'unverified';
 export type StageTone = 'pure' | 'enhanced' | 'warn' | 'muted';
 export type StageIconKind =
   'source' | 'decoder' | 'replaygain' | 'dsp' | 'volume' | 'dither' | 'transport' | 'output';
@@ -219,7 +220,7 @@ export function deriveQuickSignalVerdict(
   outputState: OutputDeviceState,
   volumeState?: VolumeSnapshot,
   activeOutputEntry?: OutputEntryCapabilityFlags | null,
-): SignalVerdictKind {
+): QuickSignalVerdict {
   const track = playback.track;
   if (!track) return 'idle';
 
@@ -252,7 +253,7 @@ export function deriveQuickSignalVerdict(
   const effectiveDitherActive = supportsDitherConfig && outputState.useDither;
   const vol = volumeState ?? playback;
   const isUnity = isUnityVolume(vol);
-  return isUnity && !outputState.useFades && !effectiveDitherActive ? 'bit-perfect' : 'enhanced';
+  return isUnity && !outputState.useFades && !effectiveDitherActive ? 'unverified' : 'enhanced';
 }
 
 export function formatBackendLabel(kind: OutputBackendKind): string {
@@ -487,18 +488,14 @@ export async function fetchAudioConsoleSnapshot(
       const row = rgTrackRes.value.results?.[0];
       if (row && row.success) {
         hostData.rgTrackInfo = row;
-      } else if (row && !row.success) {
+      } else {
         failedDomains.push('replaygain-track');
         logDiag(
           'audio-console',
           'Failed to read track ReplayGain tags',
-          row.error || 'success=false',
+          row ? row.error || 'success=false' : 'Missing track row in replaygain.get response',
         );
       }
-      // NOTE (EM-006 partial): empty `results: []` is intentionally not pushed to `failedDomains`
-      // here because out-of-scope mockFbSdk.ts:1032 defaults to `{ success: true, results: [] }`
-      // and AudioConsole.tsx:244 clears `lastSyncedKeyRef` when `failedDomains.length > 0`,
-      // breaking audioConsole.test.tsx:691.
     } else {
       failedDomains.push('replaygain-track');
       let errDetail: unknown = 'success=false';

@@ -520,7 +520,8 @@ describe('inspectSignalPath', () => {
     expect(deriveQuickSignalVerdict(makePlayback({ volume: 80, volumeDb: -5 }), makeOutput())).toBe(
       'enhanced',
     );
-    expect(deriveQuickSignalVerdict(makePlayback(), makeOutput())).toBe('bit-perfect');
+    expect(deriveQuickSignalVerdict(makePlayback(), makeOutput())).not.toBe('bit-perfect');
+    expect(deriveQuickSignalVerdict(makePlayback(), makeOutput())).toBe('unverified');
   });
 
   it('classifies MP3 as Lossy Source', async () => {
@@ -1079,5 +1080,34 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
     expect(Object.isFrozen(EMPTY_SIGNAL_HOST_DATA)).toBe(true);
     expect(Object.isFrozen(EMPTY_SIGNAL_HOST_DATA.dsps)).toBe(true);
     expect(Object.isFrozen(EMPTY_SIGNAL_HOST_DATA.failedDomains)).toBe(true);
+  });
+
+  it('[EM-006] marks replaygain-track failed with exact diagLog entry when replaygain.get returns empty results: [] for a track', async () => {
+    clearDiagLog();
+    fbMock.replaygain.getSettings.mockResolvedValueOnce({
+      success: true,
+      sourceMode: 'album',
+      processingMode: 'gain',
+      preampWithRg: 0,
+      preampWithoutRg: 0,
+    });
+    fbMock.replaygain.get.mockResolvedValueOnce({
+      success: true,
+      results: [],
+    });
+    const snap = await fetchAudioConsoleSnapshot(makeTrack(), makeOutput(), false);
+    expect(snap.failedDomains).toContain('replaygain-track');
+    expect(getDiagEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: 'warn',
+          scope: 'audio-console',
+          message: 'Failed to read track ReplayGain tags',
+        }),
+      ]),
+    );
+    expect(buildSignalPathReport(makePlayback(), makeOutput(), snap.hostData).verdict).not.toBe(
+      'bit-perfect',
+    );
   });
 });

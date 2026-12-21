@@ -1029,7 +1029,24 @@ function wireDefaultImplementations(sdk: MockFbSdk): void {
     })),
   );
   sdk.replaygain.get.mockImplementation(
-    gated('replaygain.get', () => ({ success: true as const, results: [] })),
+    gated('replaygain.get', (...args: unknown[]) => {
+      const first = args[0];
+      const paths =
+        typeof first === 'string'
+          ? [first]
+          : Array.isArray(first)
+            ? first.filter((p): p is string => typeof p === 'string')
+            : first &&
+                typeof first === 'object' &&
+                'paths' in first &&
+                Array.isArray((first as { paths: unknown }).paths)
+              ? (first as { paths: unknown[] }).paths.filter((p): p is string => typeof p === 'string')
+              : [];
+      return {
+        success: true as const,
+        results: paths.map((path) => ({ path, hasReplayGain: false, success: true as const })),
+      };
+    }),
   );
   sdk.replaygain.setMode.mockImplementation(
     gated('replaygain.setMode', () => ({ success: true as const })),

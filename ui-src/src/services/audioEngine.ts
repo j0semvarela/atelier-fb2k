@@ -36,6 +36,8 @@ export interface AvailableDspItem {
 
 export const OUTPUT_BUFFER_MIN_MS = 50;
 export const OUTPUT_BUFFER_MAX_MS = 2000;
+export const REPLAYGAIN_PREAMP_MIN_DB = -20;
+export const REPLAYGAIN_PREAMP_MAX_DB = 20;
 
 export interface HostPluginInfo {
   name: string;
@@ -306,7 +308,8 @@ export async function setReplayGainPreamp(withRg?: number, withoutRg?: number): 
     return false;
   }
   try {
-    const snapVal = (v: number) => clamp(Math.round(v * 2) / 2, -20, 20);
+    const snapVal = (v: number) =>
+      clamp(Math.round(v * 2) / 2, REPLAYGAIN_PREAMP_MIN_DB, REPLAYGAIN_PREAMP_MAX_DB);
     const res = await fb.replaygain.setPreamp(
       withRg !== undefined ? snapVal(withRg) : undefined,
       withoutRg !== undefined ? snapVal(withoutRg) : undefined,
