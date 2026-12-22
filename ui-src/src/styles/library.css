@@ -20,7 +20,7 @@
   background: transparent;
 }
 
-/* Live Dual-Layer A/B Spotlight Wash (pure opacity crossfade on data: thumbnails) */
+/* Live Dual-Layer A/B Spotlight Wash (isolated group alpha + 3-phase opaque crossfade) */
 .library-spotlight-wash {
   position: absolute;
   inset: 0;
@@ -28,7 +28,10 @@
   z-index: 0;
   overflow: hidden;
   contain: strict;
-  opacity: 1;
+  isolation: isolate;
+  opacity: 0;
+  transition: opacity var(--motion-ambient) var(--ease-out-soft);
+  will-change: opacity;
   -webkit-mask-image: radial-gradient(
     ellipse 95% 88% at 50% 42%,
     #000 0%,
@@ -43,6 +46,11 @@
   );
 }
 
+.library-spotlight-wash[data-visible='true'],
+.library-spotlight-wash.is-visible {
+  opacity: 0.4;
+}
+
 .library-spotlight-img {
   position: absolute;
   inset: -24%;
@@ -50,13 +58,28 @@
   height: 148%;
   object-fit: cover;
   filter: blur(18px) saturate(1.65) brightness(0.48);
+  z-index: 1;
   opacity: 0;
-  transition: opacity var(--motion-ambient) var(--ease-silky);
+  transition: none;
   will-change: opacity;
 }
 
-.library-spotlight-img.is-active {
-  opacity: 0.4;
+.library-spotlight-img[data-phase='idle'] {
+  z-index: 1;
+  opacity: 0;
+  transition: none;
+}
+
+.library-spotlight-img[data-phase='outgoing'] {
+  z-index: 1;
+  opacity: 1;
+  transition: none;
+}
+
+.library-spotlight-img[data-phase='active'] {
+  z-index: 2;
+  opacity: 1;
+  transition: opacity var(--motion-ambient) var(--ease-out-soft);
 }
 
 .library-subbar {
@@ -906,6 +929,7 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-width: none;
   padding-bottom: calc(var(--playerbar-offset) + 34px);
   -webkit-mask-image: linear-gradient(
     180deg,
@@ -921,6 +945,12 @@
   );
 }
 
+.library-scroll::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
 .album-grid-row {
   display: grid;
   align-items: start;
@@ -933,7 +963,12 @@
   max-width: 100%;
   border-radius: 12px;
   cursor: pointer;
-  transition: opacity var(--motion-silky) var(--ease-silky);
+  transition: opacity var(--motion-hover-out) var(--ease-silky);
+}
+
+.album-card:hover,
+.album-card.is-spotlight {
+  transition: opacity var(--motion-hover-in) var(--ease-out-soft);
 }
 
 .album-card.is-dimmed,
@@ -946,7 +981,7 @@
   position: relative;
   border-radius: 12px;
   overflow: visible;
-  transition: transform var(--motion-silky) var(--ease-silky);
+  transition: transform var(--motion-hover-out) var(--ease-silky);
 }
 
 .album-card-art-wrap::before {
@@ -957,20 +992,43 @@
   border-radius: 12px;
   pointer-events: none;
   box-shadow:
-    0 20px 44px rgba(0, 0, 0, 0.62),
-    0 6px 14px rgba(0, 0, 0, 0.3);
+    0 22px 48px rgba(0, 0, 0, 0.66),
+    0 8px 18px rgba(0, 0, 0, 0.34);
   opacity: 0;
-  transition: opacity var(--motion-silky) var(--ease-silky);
+  transition: opacity var(--motion-hover-out) var(--ease-silky);
+}
+
+.album-card-art-wrap::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: 12px;
+  pointer-events: none;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  opacity: 0;
+  transition: opacity var(--motion-hover-out) var(--ease-silky);
 }
 
 .album-card:hover .album-card-art-wrap,
 .album-card.is-spotlight .album-card-art-wrap {
-  transform: translate3d(0, -2px, 0) scale(1.016);
+  transform: translate3d(0, -3px, 0) scale(1.022);
+  transition: transform var(--motion-hover-in) var(--ease-out-soft);
 }
 
 .album-card:hover .album-card-art-wrap::before,
-.album-card.is-spotlight .album-card-art-wrap::before {
+.album-card.is-spotlight .album-card-art-wrap::before,
+.album-card:hover .album-card-art-wrap::after,
+.album-card.is-spotlight .album-card-art-wrap::after {
   opacity: 1;
+  transition: opacity var(--motion-hover-in) var(--ease-out-soft);
+}
+
+.album-card:active .album-card-art-wrap {
+  transform: translate3d(0, -1px, 0) scale(0.994);
+  transition: transform var(--motion-fast) var(--ease-silky);
 }
 
 /* Real Chromatic Under-Glow blooming softly beneath the hovered sleeve (pure CSS @keyframes fade) */
@@ -982,10 +1040,10 @@
   object-fit: cover;
   border-radius: 16px;
   filter: blur(14px) saturate(1.7) brightness(0.74);
-  opacity: 0.34;
+  opacity: 0.32;
   pointer-events: none;
   z-index: 0;
-  animation: cardGlowIn var(--motion-silky) var(--ease-silky) both;
+  animation: cardGlowIn var(--motion-hover-in) var(--ease-out-soft) both;
 }
 
 @keyframes cardGlowIn {
@@ -993,7 +1051,7 @@
     opacity: 0;
   }
   to {
-    opacity: 0.34;
+    opacity: 0.32;
   }
 }
 
@@ -1032,13 +1090,14 @@
   );
   opacity: 0;
   pointer-events: none;
-  transition: opacity var(--motion-silky) var(--ease-silky);
+  transition: opacity var(--motion-hover-out) var(--ease-silky);
 }
 
 .album-card:hover .album-card-pure-overlay,
 .album-card.is-spotlight .album-card-pure-overlay,
 .album-card:focus-within .album-card-pure-overlay {
   opacity: 1;
+  transition: opacity var(--motion-hover-in) var(--ease-out-soft);
 }
 
 .album-card-pure-title {
@@ -1078,8 +1137,8 @@
   opacity: 0;
   transform: translate3d(0, 4px, 0) scale(0.94);
   transition:
-    opacity var(--motion-base) var(--ease-silky),
-    transform var(--motion-silky) var(--ease-silky);
+    opacity var(--motion-hover-out) var(--ease-silky),
+    transform var(--motion-hover-out) var(--ease-silky);
 }
 
 .album-card:hover .album-card-play,
@@ -1087,6 +1146,9 @@
 .album-card-play:focus-visible {
   opacity: 1;
   transform: translate3d(0, 0, 0) scale(1);
+  transition:
+    opacity var(--motion-hover-in) var(--ease-out-soft),
+    transform var(--motion-hover-in) var(--ease-out-soft);
 }
 
 .album-card-play:hover {
@@ -1113,12 +1175,6 @@
   z-index: 2;
   min-width: 0;
   padding: 10px 2px 0;
-  transition: transform var(--motion-silky) var(--ease-silky);
-}
-
-.album-card:hover .album-card-meta,
-.album-card.is-spotlight .album-card-meta {
-  transform: translate3d(0, -1px, 0);
 }
 
 .album-card-title {

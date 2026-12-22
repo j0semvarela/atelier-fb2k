@@ -54,6 +54,8 @@
   --motion-fast: 140ms;
   --motion-base: 180ms;
   --motion-silky: 200ms;
+  --motion-hover-in: 220ms;
+  --motion-hover-out: 170ms;
   /* Reserved exclusively for ambient LibrarySpotlightWash background crossfade */
   --motion-ambient: 600ms;
   --ease-silky: cubic-bezier(0.22, 1, 0.36, 1);
@@ -687,6 +689,8 @@ svg {
     --motion-fast: 0.01ms;
     --motion-base: 0.01ms;
     --motion-silky: 0.01ms;
+    --motion-hover-in: 0.01ms;
+    --motion-hover-out: 0.01ms;
     --motion-ambient: 0.01ms;
   }
 
@@ -701,8 +705,13 @@ svg {
 
   .album-card:hover .album-card-art-wrap,
   .album-card.is-spotlight .album-card-art-wrap,
+  .album-card:active .album-card-art-wrap,
   .album-card:hover .album-card-meta,
   .album-card.is-spotlight .album-card-meta,
+  .album-card:hover .album-card-play,
+  .album-card:focus-within .album-card-play,
+  .album-card-play:focus-visible,
+  .album-card-play:hover,
   .lib-hero-art-wrap:hover,
   .album-hero-art-wrap:hover,
   .np-back-arrow:hover,
