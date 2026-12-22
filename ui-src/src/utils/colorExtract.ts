@@ -260,199 +260,228 @@ export function getCachedPaletteForPath(path: string | undefined): DynamicPalett
   return paletteByPath.get(canonKey) ?? paletteByPath.get(normalizeArtworkKey(path)) ?? null;
 }
 
-function decodePaletteFromImageUrl(imageUrl: string): Promise<DynamicPalette | null> {
+function scheduleDeferredWork(cb: () => void): void {
+  if (typeof requestIdleCallback === 'function') {
+    requestIdleCallback(cb, { timeout: 80 });
+  } else {
+    window.setTimeout(cb, 0);
+  }
+}
+
+function extractPaletteFromDrawable(
+  drawable: CanvasImageSource,
+  width: number,
+  height: number,
+): DynamicPalette | null {
+  if ((width !== undefined && width <= 0) || (height !== undefined && height <= 0)) {
+    return null;
+  }
+  try {
+    const size = 64;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+
+    ctx.drawImage(drawable, 0, 0, size, size);
+    const { data } = ctx.getImageData(0, 0, size, size);
+
+    const hueBins = new Map<number, { rSum: number; gSum: number; bSum: number; weight: number }>();
+    let totalWeight = 0;
+
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const idx = (y * size + x) * 4;
+        const a = data[idx + 3];
+        if (a < 180) continue;
+
+        const r = finiteOr(data[idx]);
+        const g = finiteOr(data[idx + 1]);
+        const b = finiteOr(data[idx + 2]);
+        const [h, s, l] = rgbToHsl(r, g, b);
+
+        if (l > 0.94 || l < 0.05) continue;
+
+        const isEdge = x < 10 || x >= size - 10 || y < 10 || y >= size - 10;
+        const pixelWeight = isEdge ? 1.8 : 1.0;
+        totalWeight += pixelWeight;
+
+        const binKey = s < 0.06 ? -1 : Math.floor(((h + 7.5) % 360) / 15);
+        const entry = hueBins.get(binKey);
+        if (entry) {
+          entry.rSum += r * pixelWeight;
+          entry.gSum += g * pixelWeight;
+          entry.bSum += b * pixelWeight;
+          entry.weight += pixelWeight;
+        } else {
+          hueBins.set(binKey, {
+            rSum: r * pixelWeight,
+            gSum: g * pixelWeight,
+            bSum: b * pixelWeight,
+            weight: pixelWeight,
+          });
+        }
+      }
+    }
+
+    if (totalWeight <= 0 || hueBins.size === 0) {
+      return null;
+    }
+
+    const clusters: HueCluster[] = [];
+    for (const [binKey, bin] of hueBins.entries()) {
+      let rSum = bin.rSum;
+      let gSum = bin.gSum;
+      let bSum = bin.bSum;
+      let weight = bin.weight;
+
+      if (binKey >= 0) {
+        const prev = hueBins.get((binKey + 23) % 24);
+        const next = hueBins.get((binKey + 1) % 24);
+        if (prev) {
+          rSum += prev.rSum * 0.45;
+          gSum += prev.gSum * 0.45;
+          bSum += prev.bSum * 0.45;
+          weight += prev.weight * 0.45;
+        }
+        if (next) {
+          rSum += next.rSum * 0.45;
+          gSum += next.gSum * 0.45;
+          bSum += next.bSum * 0.45;
+          weight += next.weight * 0.45;
+        }
+      }
+
+      const avgR = rSum / weight;
+      const avgG = gSum / weight;
+      const avgB = bSum / weight;
+      const [h, s, l] = rgbToHsl(avgR, avgG, avgB);
+      const areaFraction = bin.weight / totalWeight;
+      const chromaFactor = binKey === -1 ? 0.55 : 0.78 + Math.min(0.65, s * 0.95);
+      const score = areaFraction * chromaFactor;
+
+      clusters.push({ rSum, gSum, bSum, weight, h, s, l, score });
+    }
+
+    clusters.sort((a, b) => b.score - a.score);
+    const primary = clusters[0];
+    if (!primary) return null;
+
+    const secondary =
+      clusters.find((c) => {
+        const diff = Math.abs(c.h - primary.h);
+        const dist = Math.min(diff, 360 - diff);
+        return dist >= 30 && c.s >= 0.1;
+      }) ||
+      clusters[1] ||
+      primary;
+
+    const tertiary =
+      clusters.find((c) => {
+        const d1 = Math.min(Math.abs(c.h - primary.h), 360 - Math.abs(c.h - primary.h));
+        const d2 = Math.min(Math.abs(c.h - secondary.h), 360 - Math.abs(c.h - secondary.h));
+        return d1 >= 42 && d2 >= 30;
+      }) || secondary;
+
+    const isNeutral = primary.s < 0.065;
+    const canvasSat = isNeutral ? 0.03 : Math.min(0.7, Math.max(0.14, primary.s * 0.92));
+    const topL = isNeutral ? 0.2 : primary.l > 0.65 ? 0.26 : 0.24;
+    const midL = isNeutral ? 0.15 : 0.18;
+    const botL = isNeutral ? 0.1 : 0.125;
+
+    const [ctR, ctG, ctB] = hslToRgb(primary.h, canvasSat, topL);
+    const [cmR, cmG, cmB] = hslToRgb(primary.h, Math.min(0.74, canvasSat * 1.04), midL);
+    const [cbR, cbG, cbB] = hslToRgb(primary.h, Math.min(0.78, canvasSat * 1.06), botL);
+    const canvasLums = [
+      relativeLuminance(ctR, ctG, ctB),
+      relativeLuminance(cmR, cmG, cmB),
+      relativeLuminance(cbR, cbG, cbB),
+    ];
+
+    const accentS = isNeutral ? 0.0 : Math.min(0.82, Math.max(0.32, primary.s * 1.08));
+    const accentL = isNeutral ? 0.84 : Math.min(0.7, Math.max(0.58, primary.l));
+    const [ar, ag, ab] = ensureAccentContrast(primary.h, accentS, accentL, isNeutral, canvasLums);
+    const [br, bg, bb] = ensureAccentContrast(
+      primary.h,
+      isNeutral ? 0.0 : Math.min(0.88, accentS + 0.05),
+      isNeutral ? 0.92 : Math.min(0.78, accentL + 0.08),
+      isNeutral,
+      canvasLums,
+    );
+
+    const [g1r, g1g, g1b] = hslToRgb(
+      primary.h,
+      isNeutral ? 0.05 : Math.min(0.8, canvasSat * 1.15),
+      0.34,
+    );
+    const [g2r, g2g, g2b] = hslToRgb(
+      secondary.h,
+      isNeutral ? 0.04 : Math.min(0.72, Math.max(0.14, secondary.s)),
+      0.28,
+    );
+    const [g3r, g3g, g3b] = hslToRgb(
+      tertiary.h,
+      isNeutral ? 0.03 : Math.min(0.65, Math.max(0.12, tertiary.s)),
+      0.24,
+    );
+
+    return {
+      accent: rgbToHex(ar, ag, ab),
+      accentBright: rgbToHex(br, bg, bb),
+      accentRgb: `${ar}, ${ag}, ${ab}`,
+      canvasTop: rgbToHex(ctR, ctG, ctB),
+      canvasMid: rgbToHex(cmR, cmG, cmB),
+      canvasBottom: rgbToHex(cbR, cbG, cbB),
+      glow1: `rgba(${g1r}, ${g1g}, ${g1b}, 0.54)`,
+      glow2: `rgba(${g2r}, ${g2g}, ${g2b}, 0.4)`,
+      glow3: `rgba(${g3r}, ${g3g}, ${g3b}, 0.28)`,
+      surfaceTint: `rgba(${ar}, ${ag}, ${ab}, 0.1)`,
+    };
+  } catch (err) {
+    logDiag('artwork', 'Failed to extract palette from artwork', err);
+    return null;
+  }
+}
+
+function decodePaletteFromImageUrl(
+  imageUrl: string,
+  preCapturedBlob?: Blob | null,
+): Promise<DynamicPalette | null> {
   const existing = inFlightUrlDecodes.get(imageUrl);
   if (existing) return existing;
 
-  const promise = new Promise<DynamicPalette | null>((resolve) => {
+  // Capture Blob synchronously BEFORE deferring work to idle/timer callbacks
+  const cachedBlob =
+    preCapturedBlob !== undefined ? preCapturedBlob : artworkCache.getBlobForUrl(imageUrl);
+
+  const promise: Promise<DynamicPalette | null> = new Promise<DynamicPalette | null>((resolve) => {
+    if (typeof createImageBitmap === 'function' && cachedBlob !== null) {
+      scheduleDeferredWork(() => {
+        void (async () => {
+          try {
+            const bitmap = await createImageBitmap(cachedBlob);
+            try {
+              resolve(extractPaletteFromDrawable(bitmap, bitmap.width, bitmap.height));
+            } finally {
+              bitmap.close();
+            }
+          } catch (err) {
+            logDiag('artwork', 'Failed to decode artwork bitmap for palette extraction', err);
+            resolve(null);
+          }
+        })();
+      });
+      return;
+    }
+
     const img = new Image();
     img.crossOrigin = 'anonymous';
-
     img.onload = () => {
-      if (
-        (img.naturalWidth !== undefined && img.naturalWidth <= 0) ||
-        (img.naturalHeight !== undefined && img.naturalHeight <= 0)
-      ) {
-        resolve(null);
-        return;
-      }
-      try {
-        const size = 64;
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        if (!ctx) return resolve(null);
-
-        ctx.drawImage(img, 0, 0, size, size);
-        const { data } = ctx.getImageData(0, 0, size, size);
-
-        const hueBins = new Map<
-          number,
-          { rSum: number; gSum: number; bSum: number; weight: number }
-        >();
-        let totalWeight = 0;
-
-        for (let y = 0; y < size; y++) {
-          for (let x = 0; x < size; x++) {
-            const idx = (y * size + x) * 4;
-            const a = data[idx + 3];
-            if (a < 180) continue;
-
-            const r = finiteOr(data[idx]);
-            const g = finiteOr(data[idx + 1]);
-            const b = finiteOr(data[idx + 2]);
-            const [h, s, l] = rgbToHsl(r, g, b);
-
-            if (l > 0.94 || l < 0.05) continue;
-
-            const isEdge = x < 10 || x >= size - 10 || y < 10 || y >= size - 10;
-            const pixelWeight = isEdge ? 1.8 : 1.0;
-            totalWeight += pixelWeight;
-
-            const binKey = s < 0.06 ? -1 : Math.floor(((h + 7.5) % 360) / 15);
-            const entry = hueBins.get(binKey);
-            if (entry) {
-              entry.rSum += r * pixelWeight;
-              entry.gSum += g * pixelWeight;
-              entry.bSum += b * pixelWeight;
-              entry.weight += pixelWeight;
-            } else {
-              hueBins.set(binKey, {
-                rSum: r * pixelWeight,
-                gSum: g * pixelWeight,
-                bSum: b * pixelWeight,
-                weight: pixelWeight,
-              });
-            }
-          }
-        }
-
-        if (totalWeight <= 0 || hueBins.size === 0) {
-          return resolve(null);
-        }
-
-        const clusters: HueCluster[] = [];
-        for (const [binKey, bin] of hueBins.entries()) {
-          let rSum = bin.rSum;
-          let gSum = bin.gSum;
-          let bSum = bin.bSum;
-          let weight = bin.weight;
-
-          if (binKey >= 0) {
-            const prev = hueBins.get((binKey + 23) % 24);
-            const next = hueBins.get((binKey + 1) % 24);
-            if (prev) {
-              rSum += prev.rSum * 0.45;
-              gSum += prev.gSum * 0.45;
-              bSum += prev.bSum * 0.45;
-              weight += prev.weight * 0.45;
-            }
-            if (next) {
-              rSum += next.rSum * 0.45;
-              gSum += next.gSum * 0.45;
-              bSum += next.bSum * 0.45;
-              weight += next.weight * 0.45;
-            }
-          }
-
-          const avgR = rSum / weight;
-          const avgG = gSum / weight;
-          const avgB = bSum / weight;
-          const [h, s, l] = rgbToHsl(avgR, avgG, avgB);
-          const areaFraction = bin.weight / totalWeight;
-          const chromaFactor = binKey === -1 ? 0.55 : 0.78 + Math.min(0.65, s * 0.95);
-          const score = areaFraction * chromaFactor;
-
-          clusters.push({ rSum, gSum, bSum, weight, h, s, l, score });
-        }
-
-        clusters.sort((a, b) => b.score - a.score);
-        const primary = clusters[0];
-        if (!primary) return resolve(null);
-
-        const secondary =
-          clusters.find((c) => {
-            const diff = Math.abs(c.h - primary.h);
-            const dist = Math.min(diff, 360 - diff);
-            return dist >= 30 && c.s >= 0.1;
-          }) ||
-          clusters[1] ||
-          primary;
-
-        const tertiary =
-          clusters.find((c) => {
-            const d1 = Math.min(Math.abs(c.h - primary.h), 360 - Math.abs(c.h - primary.h));
-            const d2 = Math.min(Math.abs(c.h - secondary.h), 360 - Math.abs(c.h - secondary.h));
-            return d1 >= 42 && d2 >= 30;
-          }) || secondary;
-
-        const isNeutral = primary.s < 0.065;
-        const canvasSat = isNeutral ? 0.03 : Math.min(0.7, Math.max(0.14, primary.s * 0.92));
-        const topL = isNeutral ? 0.2 : primary.l > 0.65 ? 0.26 : 0.24;
-        const midL = isNeutral ? 0.15 : 0.18;
-        const botL = isNeutral ? 0.1 : 0.125;
-
-        const [ctR, ctG, ctB] = hslToRgb(primary.h, canvasSat, topL);
-        const [cmR, cmG, cmB] = hslToRgb(primary.h, Math.min(0.74, canvasSat * 1.04), midL);
-        const [cbR, cbG, cbB] = hslToRgb(primary.h, Math.min(0.78, canvasSat * 1.06), botL);
-        const canvasLums = [
-          relativeLuminance(ctR, ctG, ctB),
-          relativeLuminance(cmR, cmG, cmB),
-          relativeLuminance(cbR, cbG, cbB),
-        ];
-
-        const accentS = isNeutral ? 0.0 : Math.min(0.82, Math.max(0.32, primary.s * 1.08));
-        const accentL = isNeutral ? 0.84 : Math.min(0.7, Math.max(0.58, primary.l));
-        const [ar, ag, ab] = ensureAccentContrast(
-          primary.h,
-          accentS,
-          accentL,
-          isNeutral,
-          canvasLums,
-        );
-        const [br, bg, bb] = ensureAccentContrast(
-          primary.h,
-          isNeutral ? 0.0 : Math.min(0.88, accentS + 0.05),
-          isNeutral ? 0.92 : Math.min(0.78, accentL + 0.08),
-          isNeutral,
-          canvasLums,
-        );
-
-        const [g1r, g1g, g1b] = hslToRgb(
-          primary.h,
-          isNeutral ? 0.05 : Math.min(0.8, canvasSat * 1.15),
-          0.34,
-        );
-        const [g2r, g2g, g2b] = hslToRgb(
-          secondary.h,
-          isNeutral ? 0.04 : Math.min(0.72, Math.max(0.14, secondary.s)),
-          0.28,
-        );
-        const [g3r, g3g, g3b] = hslToRgb(
-          tertiary.h,
-          isNeutral ? 0.03 : Math.min(0.65, Math.max(0.12, tertiary.s)),
-          0.24,
-        );
-
-        resolve({
-          accent: rgbToHex(ar, ag, ab),
-          accentBright: rgbToHex(br, bg, bb),
-          accentRgb: `${ar}, ${ag}, ${ab}`,
-          canvasTop: rgbToHex(ctR, ctG, ctB),
-          canvasMid: rgbToHex(cmR, cmG, cmB),
-          canvasBottom: rgbToHex(cbR, cbG, cbB),
-          glow1: `rgba(${g1r}, ${g1g}, ${g1b}, 0.54)`,
-          glow2: `rgba(${g2r}, ${g2g}, ${g2b}, 0.4)`,
-          glow3: `rgba(${g3r}, ${g3g}, ${g3b}, 0.28)`,
-          surfaceTint: `rgba(${ar}, ${ag}, ${ab}, 0.1)`,
-        });
-      } catch (err) {
-        logDiag('artwork', 'Failed to extract palette from artwork', err);
-        resolve(null);
-      }
+      scheduleDeferredWork(() => {
+        resolve(extractPaletteFromDrawable(img, img.naturalWidth, img.naturalHeight));
+      });
     };
-
     img.onerror = () => resolve(null);
     img.src = imageUrl;
   }).finally(() => {
@@ -469,6 +498,8 @@ export async function extractPaletteFromUrl(
   imageUrl: string,
   persistPath?: string,
 ): Promise<DynamicPalette> {
+  // Capture Blob synchronously at entry before any await (e.g. paletteDbReady)
+  const cachedBlob = imageUrl ? artworkCache.getBlobForUrl(imageUrl) : null;
   const gen = paletteGen;
   const rawPersistKey = persistPath ? normalizeArtworkKey(persistPath) : null;
   const persistKey = persistPath ? artworkCache.resolveCanonicalKey(persistPath) : null;
@@ -524,7 +555,7 @@ export async function extractPaletteFromUrl(
   }
 
   try {
-    const palette = await decodePaletteFromImageUrl(imageUrl);
+    const palette = await decodePaletteFromImageUrl(imageUrl, cachedBlob);
     if (!palette) return DEFAULT_PALETTE;
 
     if (isStillCurrent()) {

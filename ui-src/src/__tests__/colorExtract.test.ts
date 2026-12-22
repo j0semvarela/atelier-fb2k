@@ -244,22 +244,29 @@ describe('colorExtract — error non-poisoning, generation safety & alias invali
   });
 
   it('[EM-039] enforces LRU cap on paletteByPath and cleans evicted URLs from urlsByPathKey', async () => {
-    mockSolidCanvas(80, 140, 200);
-    class OkImage {
-      crossOrigin = '';
-      onload: (() => void) | null = null;
-      onerror: (() => void) | null = null;
-      set src(_val: string) {
-        queueMicrotask(() => this.onload?.());
+    vi.useFakeTimers();
+    try {
+      mockSolidCanvas(80, 140, 200);
+      class OkImage {
+        crossOrigin = '';
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        set src(_val: string) {
+          queueMicrotask(() => this.onload?.());
+        }
       }
-    }
-    vi.stubGlobal('Image', OkImage);
+      vi.stubGlobal('Image', OkImage);
 
-    for (let i = 0; i < 605; i++) {
-      await extractPaletteFromUrl(`blob:lru-pal-${i}`, `C:\\Music\\LruPal\\${i}.flac`);
+      for (let i = 0; i < 605; i++) {
+        const p = extractPaletteFromUrl(`blob:lru-pal-${i}`, `C:\\Music\\LruPal\\${i}.flac`);
+        await vi.runAllTimersAsync();
+        await p;
+      }
+      expect(getCachedPaletteForPath('C:\\Music\\LruPal\\0.flac')).toBeNull();
+      expect(getCachedPaletteForPath('C:\\Music\\LruPal\\604.flac')).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
     }
-    expect(getCachedPaletteForPath('C:\\Music\\LruPal\\0.flac')).toBeNull();
-    expect(getCachedPaletteForPath('C:\\Music\\LruPal\\604.flac')).not.toBeNull();
   });
 
   it('[EM-040] ensures WCAG 2.1 contrast >= 4.5:1 for accent & accentBright on saturated red and blue covers', async () => {
@@ -434,5 +441,177 @@ describe('colorExtract — error non-poisoning, generation safety & alias invali
         }),
       ]),
     );
+  });
+
+  it('[PERF-09] captures Blob synchronously, uses createImageBitmap with 0 new Image(), always closes bitmap, enforces WCAG >= 4.5:1, and cleans in-flight map on reject', async () => {
+    vi.useFakeTimers();
+    try {
+      const sampleBlob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'image/webp' });
+      const url = 'blob:bitmap-fast-1';
+      let currentBlob: Blob | null = sampleBlob;
+      const getBlobSpy = vi
+        .spyOn(artworkCache, 'getBlobForUrl')
+        .mockImplementation((u) => (u === url ? currentBlob : null));
+
+      let imageCtorCalls = 0;
+      class GuardedImage {
+        constructor() {
+          imageCtorCalls++;
+        }
+      }
+      vi.stubGlobal('Image', GuardedImage);
+
+      const closeSpy = vi.fn();
+      const createBitmapMock = vi.fn(async () => ({
+        width: 64,
+        height: 64,
+        close: closeSpy,
+      }));
+      vi.stubGlobal('createImageBitmap', createBitmapMock);
+
+      const idleCallbacks: Array<() => void> = [];
+      vi.stubGlobal('requestIdleCallback', (cb: () => void) => {
+        idleCallbacks.push(cb);
+        return idleCallbacks.length;
+      });
+      vi.stubGlobal('cancelIdleCallback', vi.fn());
+
+      // Saturated red cover to confirm WCAG AA >= 4.5:1
+      mockSolidCanvas(0xdc, 0x28, 0x28);
+
+      // 1) Normal flow: Blob captured synchronously BEFORE idle callback runs
+      const promise = extractPaletteFromUrl(url);
+      expect(getBlobSpy).toHaveBeenCalledWith(url);
+      // Simulate revocation AFTER synchronous call entry, BEFORE idle callback fires
+      currentBlob = null;
+      expect(createBitmapMock).not.toHaveBeenCalled();
+      expect(idleCallbacks.length).toBeGreaterThan(0);
+
+      // Run idle callback -> createImageBitmap invoked once with captured Blob, 0 new Image(), bitmap closed
+      idleCallbacks.shift()!();
+      const pal = await promise;
+      expect(imageCtorCalls).toBe(0);
+      expect(createBitmapMock).toHaveBeenCalledTimes(1);
+      expect(createBitmapMock).toHaveBeenCalledWith(sampleBlob);
+      expect(closeSpy).toHaveBeenCalledTimes(1);
+      for (const bg of [pal.canvasTop, pal.canvasMid, pal.canvasBottom]) {
+        expect(wcagContrast(pal.accent, bg)).toBeGreaterThanOrEqual(4.5);
+        expect(wcagContrast(pal.accentBright, bg)).toBeGreaterThanOrEqual(4.5);
+      }
+
+      // 2) Canvas processing error must STILL close bitmap in finally
+      const errCloseSpy = vi.fn();
+      const errUrl = 'blob:bitmap-canvas-err';
+      currentBlob = sampleBlob;
+      getBlobSpy.mockImplementation((u) => (u === errUrl ? currentBlob : null));
+      createBitmapMock.mockResolvedValueOnce({ width: 64, height: 64, close: errCloseSpy });
+      const origCreateElement = document.createElement.bind(document);
+      vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+        if (tagName === 'canvas') {
+          return {
+            width: 0,
+            height: 0,
+            getContext: () => ({
+              drawImage: () => {
+                throw new Error('draw boom');
+              },
+              getImageData: () => ({ data: new Uint8ClampedArray(64 * 64 * 4) }),
+            }),
+          } as unknown as HTMLCanvasElement;
+        }
+        return origCreateElement(tagName);
+      });
+
+      const errPromise = extractPaletteFromUrl(errUrl);
+      idleCallbacks.shift()!();
+      expect(await errPromise).toEqual(DEFAULT_PALETTE);
+      expect(errCloseSpy).toHaveBeenCalledTimes(1);
+
+      // 3) Rejected createImageBitmap cleans in-flight map so retry succeeds
+      const retryUrl = 'blob:bitmap-reject-retry';
+      const retryCloseSpy = vi.fn();
+      getBlobSpy.mockImplementation((u) => (u === retryUrl ? sampleBlob : null));
+      createBitmapMock
+        .mockRejectedValueOnce(new Error('decode failed'))
+        .mockResolvedValueOnce({ width: 64, height: 64, close: retryCloseSpy });
+      mockSolidCanvas(40, 120, 220);
+
+      const pFail = extractPaletteFromUrl(retryUrl);
+      idleCallbacks.shift()!();
+      expect(await pFail).toEqual(DEFAULT_PALETTE);
+
+      const pRetry = extractPaletteFromUrl(retryUrl);
+      idleCallbacks.shift()!();
+      const retryPal = await pRetry;
+      expect(retryPal).not.toEqual(DEFAULT_PALETTE);
+      expect(retryCloseSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('[PERF-09] falls back cleanly to new Image() when createImageBitmap is unavailable or Blob is absent, deferring extraction work', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubGlobal('createImageBitmap', undefined);
+      vi.spyOn(artworkCache, 'getBlobForUrl').mockReturnValue(null);
+
+      let drawCalls = 0;
+      const origCreateElement = document.createElement.bind(document);
+      const pixels = new Uint8ClampedArray(64 * 64 * 4);
+      for (let i = 0; i < pixels.length; i += 4) {
+        pixels[i] = 50;
+        pixels[i + 1] = 180;
+        pixels[i + 2] = 90;
+        pixels[i + 3] = 255;
+      }
+      vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+        if (tagName === 'canvas') {
+          return {
+            width: 0,
+            height: 0,
+            getContext: () => ({
+              drawImage: () => {
+                drawCalls++;
+              },
+              getImageData: () => ({ data: pixels }),
+            }),
+          } as unknown as HTMLCanvasElement;
+        }
+        return origCreateElement(tagName);
+      });
+
+      const imgs: Array<{ onload: (() => void) | null }> = [];
+      class FallbackImage {
+        crossOrigin = '';
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        set src(_v: string) {
+          imgs.push(this);
+        }
+      }
+      vi.stubGlobal('Image', FallbackImage);
+
+      const idleCallbacks: Array<() => void> = [];
+      vi.stubGlobal('requestIdleCallback', (cb: () => void) => {
+        idleCallbacks.push(cb);
+        return idleCallbacks.length;
+      });
+
+      const promise = extractPaletteFromUrl('blob:fallback-no-bitmap');
+      expect(imgs.length).toBe(1);
+
+      // Firing onload must defer canvas drawImage/clustering to idle callback, NOT run synchronously
+      imgs[0].onload?.();
+      expect(drawCalls).toBe(0);
+      expect(idleCallbacks.length).toBeGreaterThan(0);
+
+      idleCallbacks.shift()!();
+      const pal = await promise;
+      expect(drawCalls).toBe(1);
+      expect(pal).not.toEqual(DEFAULT_PALETTE);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

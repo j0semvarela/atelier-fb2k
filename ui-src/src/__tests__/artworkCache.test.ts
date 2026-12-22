@@ -259,10 +259,12 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
     expect(artworkCache.getCached(track)).toBeUndefined();
     expect(revokedUrls).not.toContain('blob:mock-1');
 
-    // Releasing the last holder defers revocation by one microtask grace window, then revokes cleanly
+    // Releasing the last holder defers revocation outside microtasks (idle/timer), then revokes cleanly
     artworkCache.release(track);
     expect(revokedUrls).not.toContain('blob:mock-1');
     await Promise.resolve();
+    expect(revokedUrls).not.toContain('blob:mock-1');
+    await vi.runAllTimersAsync();
     expect(revokedUrls).toContain('blob:mock-1');
   });
 
@@ -300,9 +302,11 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
     releaseFirst();
     expect(revokedUrls).not.toContain('blob:mock-1');
 
-    // Releasing the second handle drops the original key's refCount to 0 and revokes after microtask grace
+    // Releasing the second handle drops the original key's refCount to 0 and revokes after deferred idle/timer window
     releaseSecond();
     await Promise.resolve();
+    expect(revokedUrls).not.toContain('blob:mock-1');
+    await vi.runAllTimersAsync();
     expect(revokedUrls).toContain('blob:mock-1');
   });
 
@@ -336,9 +340,11 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
     expect(revokedUrls).toContain(unretainedUrl);
     expect(revokedUrls).not.toContain(retainedUrl);
 
-    // Once the component re-renders on cacheVersion bump and releases old handle, blob is revoked after microtask grace
+    // Once the component re-renders on cacheVersion bump and releases old handle, blob is revoked after deferred idle/timer window
     releaseRetained();
     await Promise.resolve();
+    expect(revokedUrls).not.toContain(retainedUrl);
+    await vi.runAllTimersAsync();
     expect(revokedUrls).toContain(retainedUrl);
   });
 
@@ -857,5 +863,247 @@ describe('artworkCache — 3-tier LRU, aliasing & lifecycle', () => {
         }),
       ]),
     );
+  });
+
+  it('[PERF-03] coalesces async deliveries via rAF at <= 4 callbacks per frame while keeping memCache hits synchronous', async () => {
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+
+    const paths = Array.from(
+      { length: 20 },
+      (_, i) => `C:\\Music\\Burst\\${String(i).padStart(2, '0')}.flac`,
+    );
+    fbMock.artwork.getFb2kUrlByPathBatch.mockImplementation(async (items) => ({
+      success: true,
+      artworks: items.map((it) => {
+        const p = typeof it === 'string' ? it : it.path;
+        return {
+          path: p,
+          available: true,
+          dataUrl: `http://fb2k/art/${encodeURIComponent(p)}`,
+        };
+      }),
+    }));
+
+    const delivered: Array<string | null> = [];
+    for (const p of paths) {
+      artworkCache.request(p, (url) => {
+        delivered.push(url);
+      });
+    }
+
+    // Advance past BATCH_DELAY_MS (22ms) to trigger batch fetch, without running rAF callbacks
+    await vi.advanceTimersByTimeAsync(30);
+    // Flush microtasks so fetch + blob resolve and enqueue deliveries
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+
+    expect(delivered.length).toBe(0);
+    expect(rafQueue.length).toBeGreaterThan(0);
+
+    // Tick 1: at most 4 callbacks delivered per frame
+    let maxPerFrame = 0;
+    let ticks = 0;
+    while (rafQueue.length > 0 && ticks < 20) {
+      ticks++;
+      const before = delivered.length;
+      const batch = rafQueue.splice(0, rafQueue.length);
+      for (const cb of batch) cb(ticks * 16);
+      const count = delivered.length - before;
+      maxPerFrame = Math.max(maxPerFrame, count);
+      expect(count).toBeLessThanOrEqual(4);
+    }
+
+    expect(maxPerFrame).toBeLessThanOrEqual(4);
+    expect(delivered.length).toBe(20);
+    expect(delivered.every((u) => typeof u === 'string' && u.startsWith('blob:mock-'))).toBe(true);
+
+    // Synchronous hit for an already-cached entry must bypass rAF entirely
+    const syncListener = vi.fn();
+    artworkCache.request(paths[0], syncListener);
+    expect(syncListener).toHaveBeenCalledTimes(1);
+    expect(syncListener).toHaveBeenCalledWith(artworkCache.getCached(paths[0]));
+    expect(rafQueue.length).toBe(0);
+  });
+
+  it('[PERF-03] skips unsubscribed listeners in rAF queue and protects queued blob URLs from eviction/cleanup', async () => {
+    const rafQueue: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', vi.fn());
+
+    const retainCounts = new Map<string, number>();
+    const releaseCounts = new Map<string, number>();
+    const origRetainUrl = artworkCache.retainUrl.bind(artworkCache);
+    vi.spyOn(artworkCache, 'retainUrl').mockImplementation((url) => {
+      if (url) retainCounts.set(url, (retainCounts.get(url) ?? 0) + 1);
+      const release = origRetainUrl(url);
+      let done = false;
+      return () => {
+        if (done) return;
+        done = true;
+        if (url) releaseCounts.set(url, (releaseCounts.get(url) ?? 0) + 1);
+        release();
+      };
+    });
+
+    const pUnsub = 'C:\\Music\\QueueSafe\\unsub.flac';
+    const pKeep = 'C:\\Music\\QueueSafe\\keep.flac';
+    fbMock.artwork.getFb2kUrlByPathBatch.mockImplementation(async (items) => ({
+      success: true,
+      artworks: items.map((it) => {
+        const p = typeof it === 'string' ? it : it.path;
+        return {
+          path: p,
+          available: true,
+          dataUrl: `http://fb2k/art/${encodeURIComponent(p)}`,
+        };
+      }),
+    }));
+
+    const unsubListener = vi.fn();
+    const keepResults: Array<string | null> = [];
+    const cancelUnsub = artworkCache.request(pUnsub, unsubListener);
+    artworkCache.request(pKeep, (url) => {
+      keepResults.push(url);
+    });
+
+    await vi.advanceTimersByTimeAsync(30);
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+
+    const unsubUrl = artworkCache.getCached(pUnsub)!;
+    const keepUrl = artworkCache.getCached(pKeep)!;
+    expect(unsubUrl).toMatch(/^blob:mock-/);
+    expect(keepUrl).toMatch(/^blob:mock-/);
+
+    // Unsubscribe first listener while queued in rAF -> 0 invocations and immediate hold release
+    cancelUnsub();
+
+    // Force eviction pressure (> 600 entries) and run cleanup timers while keepUrl is still queued
+    const fillerPaths = Array.from(
+      { length: 610 },
+      (_, i) => `C:\\Music\\QueueEvict\\${String(i).padStart(4, '0')}.flac`,
+    );
+    for (const fp of fillerPaths) {
+      artworkCache.request(fp, () => {});
+    }
+    await vi.advanceTimersByTimeAsync(200);
+    for (let i = 0; i < 30; i++) await Promise.resolve();
+
+    // While keepUrl is queued, it must NOT have been revoked
+    expect(revokedUrls).not.toContain(keepUrl);
+
+    // Drain rAF queue completely
+    let ticks = 0;
+    while (rafQueue.length > 0 && ticks < 300) {
+      ticks++;
+      const batch = rafQueue.splice(0, rafQueue.length);
+      for (const cb of batch) cb(ticks * 16);
+    }
+
+    expect(unsubListener).not.toHaveBeenCalled();
+    expect(keepResults.length).toBe(1);
+    if (keepResults[0]) {
+      expect(revokedUrls).not.toContain(keepResults[0]);
+    }
+    // Every temporary retainUrl acquired by the queue must close with exact balance 0
+    for (const [url, count] of retainCounts.entries()) {
+      expect(releaseCounts.get(url) ?? 0).toBe(count);
+    }
+  });
+
+  it('[PERF-08] handles 700 entries with deferred pins outside microtasks and unpins old URL on deferred key overwrite', async () => {
+    const paths = Array.from(
+      { length: 700 },
+      (_, i) => `C:\\Music\\Stress\\${String(i).padStart(4, '0')}.flac`,
+    );
+    fbMock.artwork.getFb2kUrlByPathBatch.mockImplementation(async (items) => ({
+      success: true,
+      artworks: items.map((it) => {
+        const p = typeof it === 'string' ? it : it.path;
+        return {
+          path: p,
+          available: true,
+          dataUrl: `http://fb2k/art/${encodeURIComponent(p)}`,
+        };
+      }),
+    }));
+
+    // Retain first 50 entries so deferredRevocations is populated when invalidated
+    const pinnedPaths = paths.slice(0, 50);
+    const releasers = pinnedPaths.map((p) => artworkCache.retain(p));
+    for (const p of paths) {
+      artworkCache.request(p, () => {});
+    }
+    await vi.runAllTimersAsync();
+
+    const pinnedUrls = pinnedPaths.map((p) => artworkCache.getCached(p)!);
+    expect(pinnedUrls[0]).toMatch(/^blob:mock-/);
+
+    // Invalidate pinned paths -> URLs stay alive while keys are retained
+    artworkCache.invalidatePaths(pinnedPaths);
+    expect(revokedUrls).not.toContain(pinnedUrls[0]);
+
+    // Release key 0 -> must NOT revoke synchronously in microtasks
+    releasers[0]();
+    await Promise.resolve();
+    expect(revokedUrls).not.toContain(pinnedUrls[0]);
+
+    // Advancing timers/idle callback revokes key 0 while key 1..49 remain pinned
+    await vi.runAllTimersAsync();
+    expect(revokedUrls).toContain(pinnedUrls[0]);
+    expect(revokedUrls).not.toContain(pinnedUrls[1]);
+
+    // Overwrite deferred key 1 (urlA -> urlB): re-populate key 1 with urlB while still retained, then invalidate again
+    const urlA = pinnedUrls[1];
+    artworkCache.request(pinnedPaths[1], () => {});
+    await vi.runAllTimersAsync();
+    const urlB = artworkCache.getCached(pinnedPaths[1])!;
+    expect(urlB).toMatch(/^blob:mock-/);
+    expect(urlB).not.toBe(urlA);
+
+    artworkCache.invalidatePaths([pinnedPaths[1]]);
+    await vi.runAllTimersAsync();
+    // urlA is no longer pinned by key 1 and must be revoked; urlB remains protected while key 1 is held
+    expect(revokedUrls).toContain(urlA);
+    expect(revokedUrls).not.toContain(urlB);
+
+    // Release remaining holders and flush deferred cleanup
+    for (let i = 1; i < releasers.length; i++) releasers[i]();
+    await vi.runAllTimersAsync();
+    expect(revokedUrls).toContain(urlB);
+  });
+
+  it('[PERF-09] exposes Blob via getBlobForUrl() while active and returns null after revocation or clear', async () => {
+    const track = 'C:\\Music\\BlobBridge\\01.flac';
+    const expectedBlob = new Blob([new Uint8Array([10, 20, 30])], { type: 'image/webp' });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        blob: async () => expectedBlob,
+      })),
+    );
+    fbMock.artwork.getFb2kUrlByPathBatch.mockResolvedValueOnce({
+      success: true,
+      artworks: [{ path: track, available: true, dataUrl: 'http://fb2k/art/blob-bridge.jpg' }],
+    });
+
+    artworkCache.request(track, () => {});
+    await vi.runAllTimersAsync();
+
+    const url = artworkCache.getCached(track)!;
+    expect(url).toMatch(/^blob:mock-/);
+    expect(artworkCache.getBlobForUrl(url)).toBe(expectedBlob);
+    expect(artworkCache.getBlobForUrl(null)).toBeNull();
+    expect(artworkCache.getBlobForUrl('blob:missing')).toBeNull();
+
+    await artworkCache.clear(false, false);
+    expect(artworkCache.getBlobForUrl(url)).toBeNull();
   });
 });

@@ -25,6 +25,7 @@ const BATCH_CHUNK_SIZE = 24;
 const MAX_MEM_ENTRIES = 600;
 const MAX_HIRES_MEM_ENTRIES = 20;
 const MAX_CONCURRENT_BLOB_FETCHES = 6;
+const MAX_DELIVERIES_PER_FRAME = 4;
 const PREWARM_CHUNK_SIZE = 10;
 const PREWARM_INTERVAL_MS = 320;
 const MAX_PREWARM_PER_SESSION = 180;
@@ -38,6 +39,19 @@ interface PendingRequest {
   path: string;
   key: string;
   listeners: Set<ArtworkListener>;
+}
+
+interface DeliverySubscription {
+  isActive: () => boolean;
+  queued: Set<QueuedDelivery>;
+}
+
+interface QueuedDelivery {
+  deliver: ArtworkListener;
+  url: string | null;
+  subscription: DeliverySubscription | undefined;
+  release: () => void;
+  settled: boolean;
 }
 
 export function normalizeArtworkKey(path: string): string {
@@ -117,11 +131,19 @@ class ArtworkCacheService {
   private refCounts = new Map<string, number>();
   private urlRefCounts = new Map<string, number>();
   private objectUrls = new Set<string>();
-  private deferredRevocations = new Map<string, Set<string>>();
+  private blobByUrl = new Map<string, Blob>();
+  private deferredRevocations = new Map<string, string>();
+  private deferredUrlPinCounts = new Map<string, number>();
   private deferredUrlRevocations = new Set<string>();
   private pendingRevokeUrls = new Set<string>();
   private revokeScheduled = false;
   private evictScheduled = false;
+  private cleanupIdleId: number | null = null;
+  private cleanupTimerId: number | null = null;
+  private deliveryQueue: QueuedDelivery[] = [];
+  private deliverySubscriptions = new WeakMap<ArtworkListener, DeliverySubscription>();
+  private deliveryRafId: number | null = null;
+  private deliveryTimerId: number | null = null;
   private decodedUrls = new Set<string>();
 
   // Album track-path alias map so every track of a known album hits the same cached cover at 0ms
@@ -193,13 +215,14 @@ class ArtworkCacheService {
       this.decodedUrls.delete(prevUrl);
       this.revokeOrDefer(key, prevUrl);
     }
-    this.evictIfNeeded();
+    this.evictIfNeeded(key);
   }
 
-  private evictIfNeeded(): void {
+  private evictIfNeeded(protectedKey?: string): void {
     if (this.memCache.size <= MAX_MEM_ENTRIES) return;
     for (const [key, url] of this.memCache.entries()) {
       if (this.memCache.size <= MAX_MEM_ENTRIES) break;
+      if (key === protectedKey) continue;
       if ((this.refCounts.get(key) ?? 0) > 0) continue;
       if (url && (this.urlRefCounts.get(url) ?? 0) > 0) continue;
       this.memCache.delete(key);
@@ -348,13 +371,129 @@ class ArtworkCacheService {
     }
   }
 
-  private isUrlPinnedByDeferredKey(url: string): boolean {
-    for (const [key, bucket] of this.deferredRevocations.entries()) {
-      if (bucket.has(url) && (this.refCounts.get(key) ?? 0) > 0) {
-        return true;
+  private decrementDeferredUrlPin(url: string): void {
+    const next = (this.deferredUrlPinCounts.get(url) ?? 0) - 1;
+    if (next <= 0) {
+      this.deferredUrlPinCounts.delete(url);
+    } else {
+      this.deferredUrlPinCounts.set(url, next);
+    }
+  }
+
+  private setDeferredPin(key: string, url: string): void {
+    const prevUrl = this.deferredRevocations.get(key);
+    if (prevUrl === url) return;
+    if (prevUrl !== undefined) {
+      this.decrementDeferredUrlPin(prevUrl);
+      if ((this.urlRefCounts.get(prevUrl) ?? 0) > 0) {
+        if (this.objectUrls.has(prevUrl)) {
+          this.deferredUrlRevocations.add(prevUrl);
+        }
+      } else if (this.objectUrls.has(prevUrl) && !this.isUrlPinnedByDeferredKey(prevUrl)) {
+        this.pendingRevokeUrls.add(prevUrl);
+        this.scheduleDeferredCleanup(false);
       }
     }
-    return false;
+    this.deferredRevocations.set(key, url);
+    this.deferredUrlPinCounts.set(url, (this.deferredUrlPinCounts.get(url) ?? 0) + 1);
+  }
+
+  private isUrlPinnedByDeferredKey(url: string): boolean {
+    return (this.deferredUrlPinCounts.get(url) ?? 0) > 0;
+  }
+
+  private cancelDeferredCleanup(): void {
+    if (this.cleanupIdleId !== null) {
+      if (typeof cancelIdleCallback === 'function') {
+        cancelIdleCallback(this.cleanupIdleId);
+      }
+      this.cleanupIdleId = null;
+    }
+    if (this.cleanupTimerId !== null) {
+      window.clearTimeout(this.cleanupTimerId);
+      this.cleanupTimerId = null;
+    }
+    this.revokeScheduled = false;
+  }
+
+  private cancelDeliverySchedule(): void {
+    if (this.deliveryRafId !== null) {
+      if (typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(this.deliveryRafId);
+      }
+      this.deliveryRafId = null;
+    }
+    if (this.deliveryTimerId !== null) {
+      window.clearTimeout(this.deliveryTimerId);
+      this.deliveryTimerId = null;
+    }
+  }
+
+  private settleQueuedDelivery(item: QueuedDelivery): void {
+    if (item.settled) return;
+    item.settled = true;
+    item.subscription?.queued.delete(item);
+    item.release();
+  }
+
+  private flushDeliveryQueue(): void {
+    let delivered = 0;
+    while (this.deliveryQueue.length > 0 && delivered < MAX_DELIVERIES_PER_FRAME) {
+      const item = this.deliveryQueue.shift();
+      if (!item || item.settled) continue;
+      if (item.subscription && !item.subscription.isActive()) {
+        this.settleQueuedDelivery(item);
+        continue;
+      }
+      const safeUrl =
+        item.url && item.url.startsWith('blob:') && !this.objectUrls.has(item.url)
+          ? null
+          : item.url;
+      item.settled = true;
+      item.subscription?.queued.delete(item);
+      try {
+        item.deliver(safeUrl);
+      } finally {
+        item.release();
+      }
+      delivered++;
+    }
+    if (this.deliveryQueue.length > 0) {
+      this.scheduleDeliveryFlush();
+    }
+  }
+
+  private scheduleDeliveryFlush(): void {
+    if (this.deliveryRafId !== null || this.deliveryTimerId !== null) return;
+    if (typeof requestAnimationFrame === 'function') {
+      this.deliveryRafId = requestAnimationFrame(() => {
+        this.deliveryRafId = null;
+        this.flushDeliveryQueue();
+      });
+    } else {
+      this.deliveryTimerId = window.setTimeout(() => {
+        this.deliveryTimerId = null;
+        this.flushDeliveryQueue();
+      }, 0);
+    }
+  }
+
+  private enqueueDelivery(deliver: ArtworkListener, url: string | null): void {
+    const subscription = this.deliverySubscriptions.get(deliver);
+    if (subscription && !subscription.isActive()) return;
+    const isActiveBlob = Boolean(url && url.startsWith('blob:') && this.objectUrls.has(url));
+    const safeUrl = url && url.startsWith('blob:') && !isActiveBlob ? null : url;
+    const release = isActiveBlob && safeUrl ? this.retainUrl(safeUrl) : () => {};
+    const item: QueuedDelivery = {
+      deliver,
+      url: safeUrl,
+      subscription,
+      release,
+      settled: false,
+    };
+    subscription?.queued.add(item);
+    this.deliveryQueue.push(item);
+    this.scheduleDeliveryFlush();
   }
 
   private scheduleDeferredCleanup(withEvict: boolean): void {
@@ -364,6 +503,8 @@ class ArtworkCacheService {
     if (this.revokeScheduled) return;
     this.revokeScheduled = true;
     const run = () => {
+      this.cleanupIdleId = null;
+      this.cleanupTimerId = null;
       this.revokeScheduled = false;
       const urls = Array.from(this.pendingRevokeUrls);
       this.pendingRevokeUrls.clear();
@@ -385,14 +526,15 @@ class ArtworkCacheService {
         this.evictIfNeeded();
       }
     };
-    if (typeof queueMicrotask === 'function') {
-      queueMicrotask(run);
+    if (typeof requestIdleCallback === 'function') {
+      this.cleanupIdleId = requestIdleCallback(run, { timeout: 250 });
     } else {
-      void Promise.resolve().then(run);
+      this.cleanupTimerId = window.setTimeout(run, 32);
     }
   }
 
   private revokeUrlNow(url: string): void {
+    this.blobByUrl.delete(url);
     if (!this.objectUrls.has(url)) return;
     this.objectUrls.delete(url);
     this.deferredUrlRevocations.delete(url);
@@ -410,39 +552,29 @@ class ArtworkCacheService {
     const keyHeld = (this.refCounts.get(key) ?? 0) > 0;
     const urlHeld = (this.urlRefCounts.get(url) ?? 0) > 0;
     if (keyHeld) {
-      let bucket = this.deferredRevocations.get(key);
-      if (!bucket) {
-        bucket = new Set<string>();
-        this.deferredRevocations.set(key, bucket);
-      }
-      bucket.add(url);
+      this.setDeferredPin(key, url);
     }
     if (urlHeld) {
       this.deferredUrlRevocations.add(url);
     }
-    if (!keyHeld && !urlHeld) {
+    if (!keyHeld && !urlHeld && !this.isUrlPinnedByDeferredKey(url)) {
       this.revokeUrlNow(url);
     }
   }
 
   private flushDeferredRevocations(key: string): void {
-    const bucket = this.deferredRevocations.get(key);
-    if (!bucket) return;
+    const url = this.deferredRevocations.get(key);
+    if (url === undefined) return;
     this.deferredRevocations.delete(key);
-    let queued = false;
-    for (const url of bucket) {
-      if ((this.urlRefCounts.get(url) ?? 0) > 0) {
-        if (this.objectUrls.has(url)) {
-          this.deferredUrlRevocations.add(url);
-        }
-        continue;
-      }
+    this.decrementDeferredUrlPin(url);
+    if ((this.urlRefCounts.get(url) ?? 0) > 0) {
       if (this.objectUrls.has(url)) {
-        this.pendingRevokeUrls.add(url);
-        queued = true;
+        this.deferredUrlRevocations.add(url);
       }
+      return;
     }
-    if (queued) {
+    if (this.objectUrls.has(url) && !this.isUrlPinnedByDeferredKey(url)) {
+      this.pendingRevokeUrls.add(url);
       this.scheduleDeferredCleanup(false);
     }
   }
@@ -458,6 +590,11 @@ class ArtworkCacheService {
 
   markDecoded(url: string): void {
     this.decodedUrls.add(url);
+  }
+
+  getBlobForUrl(url: string | null | undefined): Blob | null {
+    if (!url) return null;
+    return this.blobByUrl.get(url) ?? null;
   }
 
   /**
@@ -490,28 +627,33 @@ class ArtworkCacheService {
     const gen = this.generation;
     const startEpoch = this.getKeyEpoch(key);
 
-    const deliver = (url: string | null) => {
-      if (!cancelled && gen === this.generation && startEpoch === this.getKeyEpoch(key)) {
+    const isActive = () =>
+      !cancelled && gen === this.generation && startEpoch === this.getKeyEpoch(key);
+
+    const deliver: ArtworkListener = (url: string | null) => {
+      if (isActive()) {
         onResult(url);
       }
     };
+    const subscription: DeliverySubscription = { isActive, queued: new Set() };
+    this.deliverySubscriptions.set(deliver, subscription);
 
     // 1) Try persistent IndexedDB cache first (instant ~1ms, zero C++ IPC, survives foobar restarts!)
     void this.tryReadFromIdb(key).then((blobUrl) => {
-      if (cancelled || gen !== this.generation || startEpoch !== this.getKeyEpoch(key)) return;
+      if (!isActive()) return;
       if (blobUrl) {
-        deliver(blobUrl);
+        this.enqueueDelivery(deliver, blobUrl);
         return;
       }
 
       // Re-check memCache in case another request resolved while awaiting IDB
       if (this.memCache.has(key)) {
-        deliver(this.memCache.get(key) ?? null);
+        this.enqueueDelivery(deliver, this.memCache.get(key) ?? null);
         return;
       }
 
       if (!fb.isAvailable()) {
-        deliver(null);
+        this.enqueueDelivery(deliver, null);
         return;
       }
 
@@ -540,6 +682,9 @@ class ArtworkCacheService {
 
     return () => {
       cancelled = true;
+      for (const item of Array.from(subscription.queued)) {
+        this.settleQueuedDelivery(item);
+      }
       const existing = this.pending.get(key);
       if (existing) {
         existing.listeners.delete(deliver);
@@ -572,6 +717,7 @@ class ArtworkCacheService {
         if (!blob || gen !== this.generation || epoch !== this.getKeyEpoch(key)) return null;
         const objUrl = URL.createObjectURL(blob);
         this.objectUrls.add(objUrl);
+        this.blobByUrl.set(objUrl, blob);
         this.touchLru(key, objUrl);
         return objUrl;
       } catch (err) {
@@ -619,6 +765,7 @@ class ArtworkCacheService {
             });
           const objUrl = URL.createObjectURL(blob);
           this.objectUrls.add(objUrl);
+          this.blobByUrl.set(objUrl, blob);
           this.touchLru(key, objUrl);
           return objUrl;
         }
@@ -712,7 +859,7 @@ class ArtworkCacheService {
               const hostUrl = byKey.get(req.key) ?? null;
               if (!hostUrl) {
                 this.touchLru(req.key, null);
-                for (const listener of req.listeners) listener(null);
+                for (const listener of req.listeners) this.enqueueDelivery(listener, null);
                 return;
               }
               const resolved = await this.resolveAndPersistOnce(
@@ -728,18 +875,18 @@ class ArtworkCacheService {
               ) {
                 return;
               }
-              for (const listener of req.listeners) listener(resolved);
+              for (const listener of req.listeners) this.enqueueDelivery(listener, resolved);
             });
           } else {
             logDiag('artwork', 'Batch artwork host query returned unsuccessful response');
             for (const req of chunk) {
-              for (const listener of req.listeners) listener(null);
+              for (const listener of req.listeners) this.enqueueDelivery(listener, null);
             }
           }
         } catch (err) {
           logDiag('artwork', 'Batch artwork host query failed', err);
           for (const req of chunk) {
-            for (const listener of req.listeners) listener(null);
+            for (const listener of req.listeners) this.enqueueDelivery(listener, null);
           }
         } finally {
           for (const req of chunk) {
@@ -1004,6 +1151,14 @@ class ArtworkCacheService {
       this.pruneScheduled = false;
     }
 
+    // Cancel pending rAF delivery queue and release temporary holds before revoking unretained URLs
+    this.cancelDeliverySchedule();
+    const queued = this.deliveryQueue;
+    this.deliveryQueue = [];
+    for (let i = 0; i < queued.length; i++) {
+      this.settleQueuedDelivery(queued[i]);
+    }
+
     // Defer revocation for any blob URL still retained by a mounted <img>; revoke all others now
     for (const [key, url] of this.memCache.entries()) {
       if (url) this.revokeOrDefer(key, url);
@@ -1013,9 +1168,9 @@ class ArtworkCacheService {
     }
 
     const protectedUrls = new Set<string>();
-    for (const [key, bucket] of Array.from(this.deferredRevocations.entries())) {
+    for (const [key, url] of Array.from(this.deferredRevocations.entries())) {
       if ((this.refCounts.get(key) ?? 0) > 0) {
-        for (const u of bucket) protectedUrls.add(u);
+        protectedUrls.add(url);
       } else {
         this.flushDeferredRevocations(key);
       }
@@ -1029,13 +1184,20 @@ class ArtworkCacheService {
       }
     }
     for (const url of this.pendingRevokeUrls) {
-      protectedUrls.add(url);
+      if (!protectedUrls.has(url)) {
+        this.pendingRevokeUrls.delete(url);
+      }
     }
 
     for (const u of Array.from(this.objectUrls)) {
       if (!protectedUrls.has(u)) {
         this.revokeUrlNow(u);
       }
+    }
+
+    this.evictScheduled = false;
+    if (this.pendingRevokeUrls.size === 0) {
+      this.cancelDeferredCleanup();
     }
 
     this.memCache.clear();
