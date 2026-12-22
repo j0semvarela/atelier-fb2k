@@ -1,10 +1,16 @@
 // @vitest-environment happy-dom
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
 import { createDeferred } from '@/__tests__/helpers/asyncTestUtils';
 import { makeOutput, makePlayback, makeTrack } from '@/__tests__/helpers/testFixtures';
+
+const childPropsSpy = vi.hoisted(() => ({
+  outputMeter: null as Record<string, unknown> | null,
+  spectrumAnalyzer: null as Record<string, unknown> | null,
+}));
 
 vi.mock('foo-webview-sdk', async () => {
   const { mockFbSdk } = await import('@/__tests__/helpers/mockFbSdk');
@@ -12,11 +18,17 @@ vi.mock('foo-webview-sdk', async () => {
 });
 
 vi.mock('@/components/signal-path/SignalOutputMeter', () => ({
-  SignalOutputMeter: () => <div data-testid="mock-output-meter" />,
+  SignalOutputMeter: (props: Record<string, unknown>) => {
+    childPropsSpy.outputMeter = props;
+    return <div data-testid="mock-output-meter" />;
+  },
 }));
 
 vi.mock('@/components/SpectrumAnalyzer', () => ({
-  SpectrumAnalyzer: () => <div data-testid="mock-spectrum-analyzer" />,
+  SpectrumAnalyzer: (props: Record<string, unknown>) => {
+    childPropsSpy.spectrumAnalyzer = props;
+    return <div data-testid="mock-spectrum-analyzer" />;
+  },
 }));
 
 import { AudioConsole, type AudioConsoleTab } from '@/components/AudioConsole';
@@ -32,6 +44,8 @@ describe('AudioConsole', () => {
     resetVolumeState();
     clearHostRuntimeCapabilitiesCache();
     clearDiagLog();
+    childPropsSpy.outputMeter = null;
+    childPropsSpy.spectrumAnalyzer = null;
     fbMock.isAvailable.mockReturnValue(true);
     fbMock.config.getOutputConfig.mockResolvedValue({
       success: true,
@@ -47,6 +61,9 @@ describe('AudioConsole', () => {
   });
 
   afterEach(() => {
+    clearDiagLog();
+    clearHostRuntimeCapabilitiesCache();
+    resetMockFbSdk(fbMock);
     vi.restoreAllMocks();
   });
 
@@ -141,9 +158,19 @@ describe('AudioConsole', () => {
     expect(screen.getByText('Low Latency · Bit-Depth · Dither')).toBeInTheDocument();
     expect(screen.getByText('2 supported')).toBeInTheDocument();
 
-    // All 6 Output Buffer steps present in a single horizontal scale
-    for (const ms of ['50', '150', '350', '500', '1000', '2000']) {
-      expect(screen.getByRole('radio', { name: ms })).toBeInTheDocument();
+    // All 6 Output Buffer steps present in a single horizontal scale with exact aria-checked
+    const bufferGroup = screen.getByRole('radiogroup', { name: 'Output buffer length' });
+    const bufferRadios = within(bufferGroup).getAllByRole('radio');
+    expect(bufferRadios.map((el) => el.textContent)).toEqual([
+      '50',
+      '150',
+      '350',
+      '500',
+      '1000',
+      '2000',
+    ]);
+    for (const radio of bufferRadios) {
+      expect(radio).toHaveAttribute('aria-checked', 'false');
     }
 
     // Compact Installed Components: name + subtle DLL id + tabular version, comp.about NEVER in visible DOM text
@@ -254,15 +281,26 @@ describe('AudioConsole', () => {
 
     const pureBtn = await screen.findByRole('button', { name: /Restore Bit-Perfect/i });
 
-    // 1) Simulate DSP clear failing -> must report failure toast, NOT success
+    // 1) Simulate DSP clear failing -> honest failure toast + detailed per-step breakdown in diagLog
+    clearDiagLog();
     fbMock.dsp.setChain.mockResolvedValueOnce({ success: false });
     await user.click(pureBtn);
     await waitFor(() => {
       expect(onToast).toHaveBeenCalledWith('Failed to apply full Bit-Perfect mode');
     });
+    expect(getDiagEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: 'warn',
+          scope: 'audio-console',
+          message: 'Partial Bit-Perfect failure (applied: RG Off, 0 dB; failed: DSP)',
+        }),
+      ]),
+    );
 
-    // 2) Simulate volume lock returning false -> must also report failure toast
+    // 2) Simulate volume lock returning false -> honest failure toast + detailed per-step breakdown in diagLog
     onToast.mockClear();
+    clearDiagLog();
     fbMock.dsp.setChain.mockResolvedValueOnce({ success: true });
     fbMock.replaygain.setMode.mockResolvedValueOnce({ success: true });
     onLockBitPerfectVolume.mockResolvedValueOnce(false);
@@ -270,6 +308,15 @@ describe('AudioConsole', () => {
     await waitFor(() => {
       expect(onToast).toHaveBeenCalledWith('Failed to apply full Bit-Perfect mode');
     });
+    expect(getDiagEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: 'warn',
+          scope: 'audio-console',
+          message: 'Partial Bit-Perfect failure (applied: DSP, RG Off; failed: 0 dB)',
+        }),
+      ]),
+    );
 
     // 3) Now all steps succeed
     onToast.mockClear();
@@ -1305,8 +1352,12 @@ describe('AudioConsole', () => {
     );
 
     await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
-    expect(await screen.findByText('WASAPI Exclusive')).toBeInTheDocument();
-    expect(screen.getByText('Exclusive')).toBeInTheDocument();
+    const listbox = await screen.findByRole('listbox', { name: 'Available output devices' });
+    expect(within(listbox).getByText('WASAPI Exclusive')).toBeInTheDocument();
+    const option = within(listbox).getByRole('option', { name: /Chord Qutest DAC/i });
+    expect(option).toHaveAttribute('aria-selected', 'true');
+    expect(option.classList.contains('is-exclusive')).toBe(true);
+    expect(within(option).getByText('Exclusive')).toBeInTheDocument();
   });
 
   it('groups generic "Default" WASAPI Exclusive under WASAPI Exclusive and omits 16-bit in OutputDevicePopover subtitle for WASAPI Shared', async () => {
@@ -1479,8 +1530,19 @@ describe('AudioConsole', () => {
     );
 
     expect(await screen.findByText('Active Output')).toBeInTheDocument();
-    expect(screen.getByText('WASAPI Exclusive')).toBeInTheDocument();
-    expect(screen.getByText('Low Latency · Bit-Depth · Dither')).toBeInTheDocument();
+    const runtimeDl = document.querySelector<HTMLElement>('.engine-runtime-ledger');
+    expect(runtimeDl).not.toBeNull();
+    const rows = Array.from(runtimeDl!.querySelectorAll('.engine-runtime-ledger-row'));
+    const pairs = rows.map((r) => [
+      r.querySelector('dt')?.textContent?.trim(),
+      r.querySelector('dd')?.textContent?.trim(),
+    ]);
+    expect(pairs).toEqual(
+      expect.arrayContaining([
+        ['Active Output', 'WASAPI Exclusive'],
+        ['Capabilities', 'Low Latency · Bit-Depth · Dither'],
+      ]),
+    );
   });
 
   it('shows Unavailable instead of fabricating 1000 ms when output buffer length is 0', async () => {
@@ -1510,5 +1572,1073 @@ describe('AudioConsole', () => {
 
     expect(await screen.findByText('Unavailable')).toBeInTheDocument();
     expect(screen.queryByText('1000 ms')).not.toBeInTheDocument();
+  });
+
+  // --- Ola 4B: EM-048..EM-055, EM-097..EM-103, EM-070, TM-033, TM-036, TM-038, TM-040, TM-056, TM-059 ---
+
+  it('[EM-048][TM-056] includes all 7 PlaybackOrder options including shuffle-folders and never masks unknown order as Sequential', async () => {
+    const user = userEvent.setup();
+    const onSetPlaybackOrder = vi.fn(async () => true);
+    const { rerender } = render(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="engine"
+        onTabChange={vi.fn()}
+        playback={makePlayback({ order: 'shuffle-folders' })}
+        outputState={makeOutput()}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+        onSetPlaybackOrder={onSetPlaybackOrder}
+      />,
+    );
+
+    const orderToggle = await screen.findByRole('button', { name: /Playback Order/i });
+    expect(within(orderToggle).getByText('Shuffle Folders')).toBeInTheDocument();
+
+    await user.click(orderToggle);
+    const orderGroup = screen.getByRole('radiogroup', { name: 'Playback order' });
+    const radios = within(orderGroup).getAllByRole('radio');
+    expect(radios.map((el) => el.textContent?.trim())).toEqual([
+      'Sequential',
+      'Repeat All',
+      'Repeat One',
+      'Shuffle Tracks',
+      'Shuffle Albums',
+      'Shuffle Folders',
+      'Random',
+    ]);
+    radios.forEach((radio, idx) => {
+      expect(radio).toHaveAttribute('aria-checked', idx === 5 ? 'true' : 'false');
+    });
+
+    // Unknown runtime value must NOT masquerade as Sequential
+    rerender(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="engine"
+        onTabChange={vi.fn()}
+        playback={makePlayback({ order: 'future-order' as never })}
+        outputState={makeOutput()}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+        onSetPlaybackOrder={onSetPlaybackOrder}
+      />,
+    );
+    expect(within(orderToggle).queryByText('Sequential')).not.toBeInTheDocument();
+  });
+
+  it('[EM-049][TM-040] exposes processingMode none in RG_PROC_OPTIONS and shows Bypassed/Off header status when processingMode is none', async () => {
+    fbMock.replaygain.getSettings.mockResolvedValue({
+      success: true,
+      sourceMode: 'track',
+      processingMode: 'none',
+      preampWithRg: 0,
+      preampWithoutRg: 0,
+      active: false,
+    });
+
+    render(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="engine"
+        onTabChange={vi.fn()}
+        playback={makePlayback()}
+        outputState={makeOutput()}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+      />,
+    );
+
+    const procGroup = await screen.findByRole('radiogroup', { name: 'ReplayGain processing' });
+    const procRadios = within(procGroup).getAllByRole('radio');
+    expect(procRadios.map((r) => r.textContent?.trim())).toContain('Off');
+    expect(within(procGroup).getByRole('radio', { name: 'Off' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    const rgSection = procGroup.closest('section')!;
+    const statusText = rgSection.querySelector('.engine-section-status')?.textContent?.trim();
+    expect(statusText).not.toBe('Active');
+    expect(statusText).toMatch(/Off|Bypassed/);
+  });
+
+  it('[EM-050][TM-038] closes AudioConsole overlay when clicking SignalPathPopover trigger while open without reopening', async () => {
+    const user = userEvent.setup();
+    function Harness() {
+      const [open, setOpen] = useState(true);
+      return (
+        <div>
+          <SignalPathPopover
+            variant="now-playing"
+            playback={makePlayback()}
+            outputState={makeOutput()}
+            pillLabel="Hi-Res Lossless"
+            pillMeta="24-bit/96 kHz"
+            isOpen={open}
+            onToggle={() => setOpen((v) => !v)}
+          />
+          <AudioConsole
+            isOpen={open}
+            variant="now-playing"
+            activeTab="signal"
+            onTabChange={vi.fn()}
+            playback={makePlayback()}
+            outputState={makeOutput()}
+            onClose={() => setOpen(false)}
+            onLockBitPerfectVolume={vi.fn(async () => true)}
+          />
+        </div>
+      );
+    }
+
+    render(<Harness />);
+    expect(screen.getByRole('complementary', { name: 'Audio Console' })).toBeInTheDocument();
+
+    const trigger = screen.getByRole('button', {
+      name: 'Inspect Signal Path and Audio Engine',
+    });
+    await user.click(trigger);
+
+    expect(screen.queryByRole('complementary', { name: 'Audio Console' })).not.toBeInTheDocument();
+  });
+
+  it('[EM-051] discards out-of-order loadOutputLookup responses and preserves previous lookup on partial output-entries failure', async () => {
+    const user = userEvent.setup();
+    const d1Entries = createDeferred<{
+      success: true;
+      count: number;
+      entries: Array<{
+        guid: string;
+        name: string;
+        needsBitdepthConfig: boolean;
+        needsDitherConfig: boolean;
+        supportsMultipleStreams: boolean;
+        isHighLatency: boolean;
+        isLowLatency: boolean;
+      }>;
+    }>();
+    const d2Entries = createDeferred<{
+      success: true;
+      count: number;
+      entries: Array<{
+        guid: string;
+        name: string;
+        needsBitdepthConfig: boolean;
+        needsDitherConfig: boolean;
+        supportsMultipleStreams: boolean;
+        isHighLatency: boolean;
+        isLowLatency: boolean;
+      }>;
+    }>();
+
+    const output = makeOutput({
+      currentOutputModule: 'Default',
+      currentDeviceName: 'DAC',
+      currentOutputName: 'DAC',
+      devices: [
+        {
+          id: '{0DD9B977-765B-4804-BF2D-B28EBF0C510D}:{dac}',
+          outputId: '{0DD9B977-765B-4804-BF2D-B28EBF0C510D}',
+          deviceId: '{dac}',
+          name: 'DAC',
+          isCurrent: true,
+        },
+      ],
+    });
+
+    // First mount call (d1) stays pending while user opens & clicks Refresh (d2)
+    fbMock.output.getEntries
+      .mockImplementationOnce(() => d1Entries.promise)
+      .mockImplementationOnce(() => d2Entries.promise)
+      .mockResolvedValueOnce({ success: false, error: 'entries temporarily unavailable' });
+
+    const { container } = render(
+      <OutputDevicePopover
+        variant="bar"
+        outputState={output}
+        refreshOutputDevices={vi.fn(async () => {})}
+        selectOutputDevice={vi.fn(async () => true)}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
+    await user.click(screen.getByRole('button', { name: 'Refresh audio devices' }));
+
+    // Resolve newer d2 as EXCLUSIVE first
+    await act(async () => {
+      d2Entries.resolve({
+        success: true,
+        count: 1,
+        entries: [
+          {
+            guid: '{0DD9B977-765B-4804-BF2D-B28EBF0C510D}',
+            name: 'Default',
+            needsBitdepthConfig: true,
+            needsDitherConfig: true,
+            supportsMultipleStreams: false,
+            isHighLatency: false,
+            isLowLatency: true,
+          },
+        ],
+      });
+    });
+
+    await waitFor(() => {
+      expect(container.querySelector('.pb-output-btn')?.classList.contains('is-exclusive')).toBe(
+        true,
+      );
+    });
+
+    // Resolve stale d1 as SHARED later -> MUST be ignored!
+    await act(async () => {
+      d1Entries.resolve({
+        success: true,
+        count: 1,
+        entries: [
+          {
+            guid: '{0DD9B977-765B-4804-BF2D-B28EBF0C510D}',
+            name: 'Default',
+            needsBitdepthConfig: false,
+            needsDitherConfig: false,
+            supportsMultipleStreams: true,
+            isHighLatency: false,
+            isLowLatency: true,
+          },
+        ],
+      });
+    });
+
+    expect(container.querySelector('.pb-output-btn')?.classList.contains('is-exclusive')).toBe(
+      true,
+    );
+
+    // Next refresh fails output-entries domain -> previous exclusive lookup MUST be preserved
+    await user.click(screen.getByRole('button', { name: 'Refresh audio devices' }));
+    await waitFor(() => {
+      expect(fbMock.output.getEntries).toHaveBeenCalledTimes(3);
+    });
+    expect(container.querySelector('.pb-output-btn')?.classList.contains('is-exclusive')).toBe(
+      true,
+    );
+  });
+
+  it('[EM-052][TM-040] refreshes AudioConsole and SignalPathPopover when only outputId changes between Default modules', async () => {
+    const baseOut = makeOutput({
+      currentOutputModule: 'Default',
+      currentDeviceName: 'Speakers',
+      currentOutputName: 'Speakers',
+      devices: [
+        {
+          id: '{0DD9B977-765B-4804-BF2D-B28EBF0C510D}:{spk}',
+          outputId: '{0DD9B977-765B-4804-BF2D-B28EBF0C510D}',
+          deviceId: '{spk}',
+          name: 'Speakers',
+          isCurrent: true,
+        },
+      ],
+    });
+    const switchedOut = makeOutput({
+      ...baseOut,
+      devices: [
+        {
+          id: '{D41D2423-B1F0-4E31-A7A0-2A1E2F3A4B5C}:{spk}',
+          outputId: '{D41D2423-B1F0-4E31-A7A0-2A1E2F3A4B5C}',
+          deviceId: '{spk}',
+          name: 'Speakers',
+          isCurrent: true,
+        },
+      ],
+    });
+
+    const { rerender } = render(
+      <>
+        <SignalPathPopover
+          variant="now-playing"
+          playback={makePlayback()}
+          outputState={baseOut}
+          pillLabel="Lossless"
+          isOpen={false}
+          onToggle={vi.fn()}
+        />
+        <AudioConsole
+          isOpen
+          variant="docked"
+          activeTab="signal"
+          onTabChange={vi.fn()}
+          playback={makePlayback()}
+          outputState={baseOut}
+          onClose={vi.fn()}
+          onLockBitPerfectVolume={vi.fn(async () => true)}
+        />
+      </>,
+    );
+
+    await waitFor(() => {
+      expect(fbMock.config.getOutputConfig).toHaveBeenCalledTimes(2);
+    });
+
+    rerender(
+      <>
+        <SignalPathPopover
+          variant="now-playing"
+          playback={makePlayback()}
+          outputState={switchedOut}
+          pillLabel="Lossless"
+          isOpen={false}
+          onToggle={vi.fn()}
+        />
+        <AudioConsole
+          isOpen
+          variant="docked"
+          activeTab="signal"
+          onTabChange={vi.fn()}
+          playback={makePlayback()}
+          outputState={switchedOut}
+          onClose={vi.fn()}
+          onLockBitPerfectVolume={vi.fn(async () => true)}
+        />
+      </>,
+    );
+
+    await waitFor(() => {
+      expect(fbMock.config.getOutputConfig).toHaveBeenCalledTimes(4);
+    });
+  });
+
+  it('[EM-053][TM-036] classifies LHP-12 generic Default Exclusive on mount before opening OutputDevicePopover', async () => {
+    const user = userEvent.setup();
+    fbMock.output.getEntries.mockResolvedValue({
+      success: true,
+      count: 2,
+      entries: [
+        {
+          guid: '{0DD9B977-765B-4804-BF2D-B28EBF0C510D}',
+          name: 'Default',
+          needsBitdepthConfig: true,
+          needsDitherConfig: true,
+          supportsMultipleStreams: false,
+          isHighLatency: false,
+          isLowLatency: true,
+        },
+        {
+          guid: '{D41D2423-7777-4444-8888-111111111111}',
+          name: 'Default',
+          needsBitdepthConfig: false,
+          needsDitherConfig: false,
+          supportsMultipleStreams: true,
+          isHighLatency: false,
+          isLowLatency: true,
+        },
+      ],
+    });
+    const output = makeOutput({
+      currentOutputModule: 'Default',
+      currentDeviceName: 'DAC',
+      currentOutputName: 'DAC',
+      devices: [
+        {
+          id: '{0DD9B977-765B-4804-BF2D-B28EBF0C510D}:{dac}',
+          outputId: '{0DD9B977-765B-4804-BF2D-B28EBF0C510D}',
+          deviceId: '{dac}',
+          name: 'DAC',
+          isCurrent: true,
+        },
+      ],
+    });
+
+    const { container } = render(
+      <OutputDevicePopover
+        variant="bar"
+        outputState={output}
+        refreshOutputDevices={vi.fn(async () => {})}
+        selectOutputDevice={vi.fn(async () => true)}
+      />,
+    );
+
+    // BEFORE opening popover: trigger MUST reflect exclusive mode via proactive mount lookup
+    await waitFor(() => {
+      const trigger = container.querySelector('.pb-output-btn');
+      expect(trigger?.classList.contains('is-exclusive')).toBe(true);
+      expect(trigger?.querySelector('.exclusive-dot')).not.toBeNull();
+    });
+
+    // After opening: subtitle also shows .is-exclusive
+    await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
+    expect(container.querySelector('.output-popover-sub.is-exclusive')).not.toBeNull();
+  });
+
+  it('[EM-054][TM-040] does not degrade SignalPathPopover glyph to os-mixer on output-entries failure for Default Exclusive', async () => {
+    fbMock.config.getOutputConfig.mockResolvedValue({
+      success: true,
+      outputId: '{0DD9B977-765B-4804-BF2D-B28EBF0C510D}',
+      deviceId: '{dac}',
+      outputName: 'Default',
+      deviceName: 'Speakers',
+      bitDepth: 24,
+      bufferLength: 250,
+      useDither: false,
+      useFades: false,
+    });
+    fbMock.output.getEntries.mockResolvedValue({
+      success: false,
+      error: 'output entries unavailable',
+    });
+
+    const output = makeOutput({
+      currentOutputModule: 'Default',
+      currentDeviceName: 'Speakers',
+      currentOutputName: 'Speakers',
+      devices: [
+        {
+          id: '{0DD9B977-765B-4804-BF2D-B28EBF0C510D}:{dac}',
+          outputId: '{0DD9B977-765B-4804-BF2D-B28EBF0C510D}',
+          deviceId: '{dac}',
+          name: 'Speakers',
+          isCurrent: true,
+        },
+      ],
+    });
+
+    const { container } = render(
+      <SignalPathPopover
+        variant="now-playing"
+        playback={makePlayback()}
+        outputState={output}
+        pillLabel="Hi-Res Lossless"
+        isOpen={false}
+        onToggle={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(fbMock.output.getEntries).toHaveBeenCalled();
+    });
+    const glyph = container.querySelector('.np-lossless-glyph');
+    expect(glyph?.classList.contains('is-os-mixer')).toBe(false);
+  });
+
+  it('[EM-054] forwards optional postDspFormat prop to buildSignalPathReport in SignalPathPopover', async () => {
+    const { container } = render(
+      <SignalPathPopover
+        variant="now-playing"
+        playback={makePlayback()}
+        outputState={makeOutput()}
+        postDspFormat={{ sampleRate: 192000, channels: 2 }}
+        pillLabel="Hi-Res Lossless"
+        isOpen={false}
+        onToggle={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('.np-lossless-glyph')?.classList.contains('is-enhanced')).toBe(
+        true,
+      );
+    });
+    expect(
+      container.querySelector('.np-lossless-glyph')?.classList.contains('is-bit-perfect'),
+    ).toBe(false);
+  });
+
+  it('[EM-055][TM-040] aligns executePureBitPerfect with pendingPureSteps on untagged tracks and reports partial step results', async () => {
+    const user = userEvent.setup();
+    const onToast = vi.fn();
+    fbMock.replaygain.getSettings.mockResolvedValue({
+      success: true,
+      sourceMode: 'auto',
+      processingMode: 'gain',
+      preampWithRg: 0,
+      preampWithoutRg: 0,
+      active: false,
+    });
+    fbMock.replaygain.get.mockResolvedValue({
+      success: true,
+      results: [{ path: 'C:\\Music\\Test\\01 Track.flac', hasReplayGain: false, success: true }],
+    });
+    syncVolumeState({ volume: 80, volumeDb: -5, isMuted: false });
+
+    const onLock = vi.fn(async () => true);
+    const { rerender } = render(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="signal"
+        onTabChange={vi.fn()}
+        playback={makePlayback({ volume: 80, volumeDb: -5 })}
+        outputState={makeOutput()}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={onLock}
+        onToast={onToast}
+      />,
+    );
+
+    const pureBtn = await screen.findByRole('button', { name: /Restore Bit-Perfect/i });
+    expect(pureBtn.textContent).not.toContain('RG Off');
+    await user.click(pureBtn);
+
+    await waitFor(() => {
+      expect(onToast).toHaveBeenCalled();
+    });
+    expect(fbMock.replaygain.setMode).not.toHaveBeenCalled();
+
+    // Partial failure across DSP + 0 dB must name which succeeded and which failed
+    onToast.mockClear();
+    fbMock.dsp.getChain.mockResolvedValue({
+      success: true,
+      activePreset: 'Studio EQ',
+      activePresetIndex: 0,
+      dsps: [{ index: 0, guid: '{eq}', name: 'EQ' }],
+    });
+    fbMock.dsp.setChain.mockResolvedValueOnce({ success: false });
+    onLock.mockResolvedValueOnce(true);
+    rerender(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="signal"
+        onTabChange={vi.fn()}
+        playback={makePlayback({ volume: 80, volumeDb: -5 })}
+        outputState={makeOutput({ bufferLength: 500 })}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={onLock}
+        onToast={onToast}
+      />,
+    );
+    await waitFor(() => {
+      expect(fbMock.dsp.getChain).toHaveBeenCalledTimes(3);
+    });
+    await user.click(await screen.findByRole('button', { name: /Restore Bit-Perfect/i }));
+    await waitFor(() => {
+      expect(onToast).toHaveBeenCalledWith('Failed to apply full Bit-Perfect mode');
+    });
+    expect(getDiagEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: 'warn',
+          scope: 'audio-console',
+          message: 'Partial Bit-Perfect failure (applied: 0 dB; failed: DSP)',
+        }),
+      ]),
+    );
+  });
+
+  it('[EM-097][TM-040] clears bypassSnapshot on restore/remove and preserves preset whitespace verbatim', async () => {
+    const user = userEvent.setup();
+    const spacedPreset = '  Studio Master  ';
+    let chain = [{ index: 0, guid: '{eq}', name: 'EQ' }];
+    let preset = spacedPreset;
+    let presetIdx = 0;
+
+    fbMock.dsp.getChain.mockImplementation(async () => ({
+      success: true,
+      activePreset: preset,
+      activePresetIndex: presetIdx,
+      dsps: chain,
+    }));
+    fbMock.dsp.setChain.mockImplementation(async (nextDsps) => {
+      chain = nextDsps as typeof chain;
+      if (chain.length === 0) {
+        preset = '';
+        presetIdx = -1;
+      }
+      return { success: true };
+    });
+    fbMock.dsp.applyPreset.mockImplementation(async () => {
+      chain = [{ index: 0, guid: '{eq}', name: 'EQ' }];
+      preset = spacedPreset;
+      presetIdx = 0;
+      return { success: true };
+    });
+    fbMock.dsp.removeDsp.mockImplementation(async () => {
+      chain = [];
+      preset = '';
+      presetIdx = -1;
+      return { success: true };
+    });
+
+    render(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="engine"
+        onTabChange={vi.fn()}
+        playback={makePlayback()}
+        outputState={makeOutput()}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+      />,
+    );
+
+    // 1) Bypass saves preset name verbatim (with spaces), then Restore sends it verbatim and clears snapshot
+    await user.click(await screen.findByRole('button', { name: 'Bypass' }));
+    const restoreBtn = await screen.findByRole('button', { name: 'Restore' });
+    await user.click(restoreBtn);
+    await waitFor(() => {
+      expect(fbMock.dsp.applyPreset).toHaveBeenCalledWith(spacedPreset);
+    });
+    await screen.findByRole('button', { name: 'Bypass' });
+
+    // 2) Bypass again, verify Restore appears, then remove a DSP after restoring -> no stale Restore
+    await user.click(screen.getByRole('button', { name: 'Bypass' }));
+    await user.click(await screen.findByRole('button', { name: 'Restore' }));
+    await screen.findByRole('button', { name: 'Bypass' });
+    await user.click(screen.getByRole('button', { name: 'Remove EQ' }));
+    await waitFor(() => {
+      expect(fbMock.dsp.removeDsp).toHaveBeenCalledWith(0);
+    });
+    expect(screen.queryByRole('button', { name: 'Restore' })).not.toBeInTheDocument();
+  });
+
+  it('[EM-098] logs errors via diagLog in executePureBitPerfect volume lock catch and SignalPathPopover catch', async () => {
+    const user = userEvent.setup();
+    syncVolumeState({ volume: 80, volumeDb: -5, isMuted: false });
+    const onLock = vi.fn(async () => {
+      throw new Error('Volume lock boom');
+    });
+
+    render(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="signal"
+        onTabChange={vi.fn()}
+        playback={makePlayback({ volume: 80, volumeDb: -5 })}
+        outputState={makeOutput()}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={onLock}
+      />,
+    );
+
+    await user.click(await screen.findByRole('button', { name: /Restore Bit-Perfect/i }));
+    await waitFor(() => {
+      expect(getDiagEntries()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            level: 'warn',
+            scope: 'audio-console',
+            message: 'Failed to lock volume at 0.00 dB',
+            detail: expect.stringContaining('Volume lock boom'),
+          }),
+        ]),
+      );
+    });
+
+    clearDiagLog();
+    fbMock.config.getOutputConfig.mockImplementationOnce(() => {
+      throw new Error('Popover verify boom');
+    });
+    render(
+      <SignalPathPopover
+        variant="now-playing"
+        playback={makePlayback()}
+        outputState={makeOutput()}
+        pillLabel="Lossless"
+        isOpen={false}
+        onToggle={vi.fn()}
+      />,
+    );
+    await waitFor(() => {
+      expect(getDiagEntries()).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            level: 'warn',
+            scope: 'audio-console',
+            message: 'Failed to verify signal path',
+            detail: expect.stringContaining('Popover verify boom'),
+          }),
+        ]),
+      );
+    });
+  });
+
+  it('[EM-099] preserves prior rgTrackInfo/dynamicRange on partial domain failure and keeps refreshError visible with prior report', async () => {
+    const user = userEvent.setup();
+    fbMock.replaygain.getSettings.mockResolvedValue({
+      success: true,
+      sourceMode: 'album',
+      processingMode: 'gain_and_peak',
+      preampWithRg: 0,
+      preampWithoutRg: 0,
+    });
+    fbMock.replaygain.get.mockResolvedValueOnce({
+      success: true,
+      results: [
+        {
+          path: 'C:\\Music\\Test\\01 Track.flac',
+          success: true,
+          hasReplayGain: true,
+          albumGainRaw: -4.2,
+          trackPeakRaw: 0.9,
+        },
+      ],
+    });
+    fbMock.titleformat.eval.mockResolvedValueOnce({ success: true, result: '12' });
+
+    const { rerender } = render(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="signal"
+        onTabChange={vi.fn()}
+        playback={makePlayback()}
+        outputState={makeOutput()}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+      />,
+    );
+
+    expect(await screen.findByText('DR12')).toBeInTheDocument();
+    expect(screen.getByText('-4.20 dB')).toBeInTheDocument();
+
+    // Refresh with partial failures on dynamic-range and replaygain-track -> previous values MUST persist
+    fbMock.titleformat.eval.mockResolvedValueOnce({ success: false });
+    fbMock.replaygain.get.mockResolvedValueOnce({ success: false, error: 'rg denied' });
+    await user.click(screen.getByRole('button', { name: 'Refresh live state' }));
+    await waitFor(() => {
+      expect(fbMock.titleformat.eval).toHaveBeenCalledTimes(2);
+    });
+    expect(screen.getByText('DR12')).toBeInTheDocument();
+    // Preserved rgTrackInfo keeps 'Album mode active · Peak 0.900' instead of wiping to 'Track untagged',
+    // while badge honestly reports 'Unavailable' because the latest refresh failed.
+    expect(
+      screen.getByText('Album mode active · Peak 0.900 · Telemetry unverified'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Track untagged/i)).not.toBeInTheDocument();
+    expect(screen.getByText('Unavailable')).toBeInTheDocument();
+
+    // Full throw on refresh -> refreshError MUST be visible even though report exists (Signal & Engine)
+    fbMock.config.getOutputConfig.mockImplementationOnce(() => {
+      throw new Error('Lost host');
+    });
+    await user.click(screen.getByRole('button', { name: 'Refresh live state' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Unable to read audio pipeline telemetry from foobar2000.',
+    );
+
+    rerender(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="engine"
+        onTabChange={vi.fn()}
+        playback={makePlayback()}
+        outputState={makeOutput()}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+      />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Unable to read audio pipeline telemetry from foobar2000.',
+    );
+  });
+
+  it('[EM-100] disables Refresh/Lock/Add/StopAfter controls during loading/mutating and queues forceRefresh capabilities', async () => {
+    const user = userEvent.setup();
+    const pendingRefresh = createDeferred<{
+      success: true;
+      outputName: string;
+      deviceName: string;
+      bitDepth: number;
+      bufferLength: number;
+      useDither: boolean;
+      useFades: boolean;
+    }>();
+    fbMock.config.getOutputConfig.mockImplementationOnce(() => pendingRefresh.promise);
+
+    render(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="engine"
+        onTabChange={vi.fn()}
+        playback={makePlayback()}
+        outputState={makeOutput()}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+        onToggleStopAfterCurrent={vi.fn(async () => ({ ok: true, enabled: true }))}
+      />,
+    );
+
+    expect(screen.getByRole('button', { name: 'Refresh live state' })).toBeDisabled();
+
+    await act(async () => {
+      pendingRefresh.resolve({
+        success: true,
+        outputName: 'WASAPI (exclusive)',
+        deviceName: 'Topping E30 II',
+        bitDepth: 24,
+        bufferLength: 250,
+        useDither: false,
+        useFades: false,
+      });
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Refresh live state' })).not.toBeDisabled();
+    });
+
+    // OutputDevicePopover Refresh disabled while refreshing
+    const pendingDevRefresh = createDeferred<void>();
+    const refreshDevices = vi.fn(() => pendingDevRefresh.promise);
+    render(
+      <OutputDevicePopover
+        variant="bar"
+        outputState={makeOutput()}
+        refreshOutputDevices={refreshDevices}
+        selectOutputDevice={vi.fn(async () => true)}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
+    const devRefreshBtn = screen.getByRole('button', { name: 'Refresh audio devices' });
+    fireEvent.click(devRefreshBtn);
+    expect(devRefreshBtn).toBeDisabled();
+    await act(async () => {
+      pendingDevRefresh.resolve();
+    });
+  });
+
+  it('[EM-101] disables preamp steppers at -20/+20 dB and skips no-op buffer/device IPC calls', async () => {
+    const user = userEvent.setup();
+    const onSetBuffer = vi.fn(async () => true);
+    fbMock.config.getOutputConfig.mockResolvedValue({
+      success: true,
+      outputId: '{wasapi-excl}',
+      deviceId: '{dac-1}',
+      outputName: 'WASAPI (exclusive)',
+      deviceName: 'Topping E30 II',
+      bitDepth: 24,
+      bufferLength: 500,
+      useDither: false,
+      useFades: false,
+    });
+    fbMock.replaygain.getSettings.mockResolvedValue({
+      success: true,
+      sourceMode: 'track',
+      processingMode: 'gain',
+      preampWithRg: -20,
+      preampWithoutRg: 20,
+    });
+
+    render(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="engine"
+        onTabChange={vi.fn()}
+        playback={makePlayback()}
+        outputState={makeOutput({ bufferLength: 500 })}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+        onSetOutputBufferMs={onSetBuffer}
+      />,
+    );
+
+    expect(
+      await screen.findByRole('button', { name: 'Decrease ReplayGain preamp' }),
+    ).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Increase non-RG preamp' })).toBeDisabled();
+
+    // Selecting current buffer ms (500) must be a no-op
+    await user.click(screen.getByRole('radio', { name: '500' }));
+    expect(onSetBuffer).not.toHaveBeenCalled();
+
+    const selectOutputDevice = vi.fn(async () => true);
+    const onToast = vi.fn();
+    render(
+      <OutputDevicePopover
+        variant="bar"
+        outputState={makeOutput({
+          devices: [
+            {
+              id: 'wasapi:dac',
+              outputId: 'wasapi',
+              deviceId: 'dac',
+              name: 'Speakers [exclusive]',
+              isCurrent: true,
+            },
+          ],
+        })}
+        refreshOutputDevices={vi.fn(async () => {})}
+        selectOutputDevice={selectOutputDevice}
+        onToast={onToast}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
+    await user.click(screen.getByRole('option', { name: /Speakers/i }));
+    expect(selectOutputDevice).not.toHaveBeenCalled();
+    expect(onToast).not.toHaveBeenCalled();
+  });
+
+  it('[EM-102] distinguishes empty loaded DSP list from loading and connected empty devices from disconnected host', async () => {
+    const user = userEvent.setup();
+    fbMock.dsp.getAvailable.mockResolvedValue({ success: true, dsps: [] });
+
+    render(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="engine"
+        onTabChange={vi.fn()}
+        playback={makePlayback()}
+        outputState={makeOutput()}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+      />,
+    );
+
+    await user.click(await screen.findByRole('button', { name: /Add/i }));
+    expect(await screen.findByText('No DSP processors installed')).toBeInTheDocument();
+
+    render(
+      <OutputDevicePopover
+        variant="bar"
+        outputState={makeOutput({ devices: [] })}
+        refreshOutputDevices={vi.fn(async () => {})}
+        selectOutputDevice={vi.fn(async () => true)}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
+    expect(
+      screen.queryByText('Open in foobar2000 to switch audio devices'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('[EM-103][TM-059] supports keyboard activation on SignalPathTab rows and focus/Escape restoration in OutputDevicePopover', async () => {
+    const user = userEvent.setup();
+    const onTabChange = vi.fn();
+    render(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="signal"
+        onTabChange={onTabChange}
+        playback={makePlayback()}
+        outputState={makeOutput()}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+      />,
+    );
+
+    const rgRowLabel = await screen.findByText('ReplayGain');
+    const rgRow = rgRowLabel.closest('.signal-row')!;
+    expect(rgRow).toHaveAttribute('role', 'button');
+    expect(rgRow).toHaveAttribute('tabindex', '0');
+    fireEvent.keyDown(rgRow, { key: 'Enter' });
+    expect(onTabChange).toHaveBeenCalledWith('engine');
+
+    const output = makeOutput({
+      devices: [
+        {
+          id: 'wasapi:dac',
+          outputId: 'wasapi',
+          deviceId: 'dac',
+          name: 'Speakers [exclusive]',
+          isCurrent: true,
+        },
+      ],
+    });
+    render(
+      <OutputDevicePopover
+        variant="bar"
+        outputState={output}
+        refreshOutputDevices={vi.fn(async () => {})}
+        selectOutputDevice={vi.fn(async () => true)}
+      />,
+    );
+    const trigger = screen.getByRole('button', { name: 'Audio Output Device' });
+    await user.click(trigger);
+    const option = screen.getByRole('option', { name: /Speakers/i });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(option);
+    });
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(trigger);
+    });
+  });
+
+  it('[EM-070][TM-040] forwards trackSubsong to SignalOutputMeter and SpectrumAnalyzer', async () => {
+    const cueTrack = makeTrack({
+      path: 'C:\\Music\\CueAlbum.flac',
+      subsong: 3,
+      title: 'Subsong 3',
+    });
+    const { rerender } = render(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="signal"
+        onTabChange={vi.fn()}
+        playback={makePlayback({ track: cueTrack })}
+        outputState={makeOutput()}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+      />,
+    );
+
+    await screen.findByText('Bit-Perfect');
+    expect(childPropsSpy.outputMeter?.trackSubsong).toBe(3);
+
+    rerender(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="spectrum"
+        onTabChange={vi.fn()}
+        playback={makePlayback({ track: cueTrack })}
+        outputState={makeOutput()}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+      />,
+    );
+    await waitFor(() => {
+      expect(childPropsSpy.spectrumAnalyzer?.trackSubsong).toBe(3);
+    });
+  });
+
+  it('[TM-033] discards stale out-of-order refresh snapshot so DR14 never reverts to DR8', async () => {
+    const d1Dr = createDeferred<{ success: true; result: string }>();
+    const d2Dr = createDeferred<{ success: true; result: string }>();
+
+    fbMock.titleformat.eval
+      .mockImplementationOnce(() => d1Dr.promise)
+      .mockImplementationOnce(() => d2Dr.promise);
+
+    render(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="signal"
+        onTabChange={vi.fn()}
+        playback={makePlayback()}
+        outputState={makeOutput()}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+      />,
+    );
+
+    // Wait for initial call to register d1, then trigger overlapping refresh via external event for d2
+    await waitFor(() => {
+      expect(fbMock.titleformat.eval).toHaveBeenCalledTimes(1);
+    });
+    act(() => {
+      fbMock.emit('audio:dspPresetChanged');
+    });
+    await waitFor(() => {
+      expect(fbMock.titleformat.eval).toHaveBeenCalledTimes(2);
+    });
+
+    await act(async () => {
+      d2Dr.resolve({ success: true, result: '14' });
+    });
+    expect(await screen.findByText('DR14')).toBeInTheDocument();
+
+    await act(async () => {
+      d1Dr.resolve({ success: true, result: '8' });
+    });
+    expect(screen.getByText('DR14')).toBeInTheDocument();
+    expect(screen.queryByText('DR8')).not.toBeInTheDocument();
   });
 });

@@ -25,14 +25,18 @@ export function buildAuditExportFilename(
   title: string | undefined,
   vizMode: 'response' | 'spectrogram',
 ): string {
-  const raw = [artist, title].filter((s): s is string => Boolean(s && s.trim())).join(' - ');
-  const clean = (raw || 'track')
-    // eslint-disable-next-line no-control-regex -- Strip ASCII control characters for Windows-safe filenames
-    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 72);
-  return `atelier-audit-${clean}-${vizMode}.png`;
+  const sanitizePart = (value: string | undefined): string =>
+    (value ?? '')
+      // eslint-disable-next-line no-control-regex -- Strip ASCII control characters for Windows-safe filenames
+      .replace(/[<>:"/\\|?*\x00-\x1f]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const joined = [sanitizePart(artist), sanitizePart(title)].filter(Boolean).join(' - ');
+  const clean = Array.from(joined || 'track')
+    .slice(0, 72)
+    .join('')
+    .trim();
+  return `atelier-audit-${clean || 'track'}-${vizMode}.png`;
 }
 
 const COVER_LOAD_TIMEOUT_MS = 4000;
@@ -143,27 +147,37 @@ export function buildAuditLedgerRows(report: HiResAuditReport): AuditLedgerRow[]
   rows.push(
     {
       label: 'Effective Ceiling',
-      value: `${estPrefix}${(report.ceilingHz / 1000).toFixed(1)} kHz${estSuffix}`,
+      value: Number.isFinite(report.ceilingHz)
+        ? `${estPrefix}${(report.ceilingHz / 1000).toFixed(1)} kHz${estSuffix}`
+        : '—',
     },
-    { label: 'Nyquist Limit', value: `${(report.nyquist / 1000).toFixed(1)} kHz` },
+    {
+      label: 'Nyquist Limit',
+      value: Number.isFinite(report.nyquist) ? `${(report.nyquist / 1000).toFixed(1)} kHz` : '—',
+    },
     {
       label: 'Dynamic Range',
-      value: report.drIsEstimated
-        ? `~DR${report.estimatedDr} · Est. (${describeDrShort(report.estimatedDr)})`
-        : `DR${report.estimatedDr} · ${describeDrShort(report.estimatedDr)}`,
+      value: Number.isFinite(report.estimatedDr)
+        ? report.drIsEstimated
+          ? `~DR${report.estimatedDr} · Est. (${describeDrShort(report.estimatedDr)})`
+          : `DR${report.estimatedDr} · ${describeDrShort(report.estimatedDr)}`
+        : '—',
     },
     {
       label: `${tpFactor}× True Peak`,
-      value: `${estPrefix}${report.truePeakDb >= 0.005 ? '+' : ''}${report.truePeakDb.toFixed(2)} dBTP${estSuffix}`,
-      accent: report.truePeakDb > 0.05 ? '#ff9c9c' : undefined,
+      value: Number.isFinite(report.truePeakDb)
+        ? `${estPrefix}${report.truePeakDb >= 0.005 ? '+' : ''}${report.truePeakDb.toFixed(2)} dBTP${estSuffix}`
+        : '—',
+      accent:
+        Number.isFinite(report.truePeakDb) && report.truePeakDb > 0.05 ? '#ff9c9c' : undefined,
     },
   );
 
-  if (report.integratedLufs !== null) {
+  if (report.integratedLufs != null && Number.isFinite(report.integratedLufs)) {
     const prefix = report.loudnessIsEstimated ? '~' : '';
     const suffix = report.loudnessIsEstimated
       ? ' · Est.'
-      : report.loudnessRangeLu !== null
+      : report.loudnessRangeLu != null && Number.isFinite(report.loudnessRangeLu)
         ? ` · LRA ${report.loudnessRangeLu.toFixed(1)} LU`
         : '';
     rows.push({
@@ -180,30 +194,30 @@ export function buildAuditLedgerRows(report: HiResAuditReport): AuditLedgerRow[]
     });
   }
 
-  if (report.effectiveBitDepth !== null) {
+  if (report.effectiveBitDepth != null && Number.isFinite(report.effectiveBitDepth)) {
     rows.push({
       label: 'Bit-Plane Occupancy',
       value: `${report.effectiveBitDepth}-bit · ${report.isZeroPaddedBitDepth ? 'Zero-padded' : 'Active LSBs'}${estSuffix}`,
       accent: report.isZeroPaddedBitDepth ? '#e8c27a' : undefined,
     });
   }
-  if (report.nyquist > 24500) {
+  if (Number.isFinite(report.nyquist) && report.nyquist > 24500) {
     rows.push({
-      label: 'Ultrasonic (22–30k)',
+      label: 'Ultrasonic (22.5–30k)',
       value:
-        report.ultrasonicDb > -115
+        Number.isFinite(report.ultrasonicDb) && report.ultrasonicDb > -115
           ? `${estPrefix}${report.ultrasonicDb.toFixed(1)} dB${estSuffix}`
           : `Noise floor${estSuffix}`,
     });
   }
-  if (report.brickwallCutoffHz !== null) {
+  if (report.brickwallCutoffHz != null && Number.isFinite(report.brickwallCutoffHz)) {
     rows.push({
       label: 'Brickwall Cutoff',
       value: `~${(report.brickwallCutoffHz / 1000).toFixed(1)} kHz${estSuffix}`,
       accent: '#e8c27a',
     });
   }
-  if (report.spuriousToneHz !== null) {
+  if (report.spuriousToneHz != null && Number.isFinite(report.spuriousToneHz)) {
     rows.push({
       label: 'Narrowband Tone',
       value: `~${(report.spuriousToneHz / 1000).toFixed(1)} kHz · Excluded`,
@@ -215,7 +229,9 @@ export function buildAuditLedgerRows(report: HiResAuditReport): AuditLedgerRow[]
 
 /** Computes the exact pixel-aligned 0 dB reference Y coordinate at the 50% mark of the Octave Distribution bar track. */
 export function computeOctaveZeroLineY(barAreaTop: number, barMaxH: number): number {
-  return barAreaTop + Math.round(barMaxH * (1 - OCTAVE_REF_NORM)) + 0.5;
+  const safeTop = Number.isFinite(barAreaTop) ? barAreaTop : 0;
+  const safeH = Number.isFinite(barMaxH) ? Math.max(0, barMaxH) : 0;
+  return safeTop + Math.round(safeH * (1 - OCTAVE_REF_NORM)) + 0.5;
 }
 
 /**
@@ -506,17 +522,24 @@ export async function exportAuditReportPng(params: AuditExportParams): Promise<v
     }
 
     const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = buildAuditExportFilename(artist, title, vizMode);
-    document.body.appendChild(link);
+    let link: HTMLAnchorElement | null = null;
+    let clicked = false;
     try {
+      link = document.createElement('a');
+      link.href = url;
+      link.download = buildAuditExportFilename(artist, title, vizMode);
+      document.body.appendChild(link);
       link.click();
+      clicked = true;
     } finally {
-      if (link.parentNode) {
+      if (link && link.parentNode) {
         link.parentNode.removeChild(link);
       }
-      window.setTimeout(() => URL.revokeObjectURL(url), BLOB_REVOKE_DELAY_MS);
+      if (clicked) {
+        window.setTimeout(() => URL.revokeObjectURL(url), BLOB_REVOKE_DELAY_MS);
+      } else {
+        URL.revokeObjectURL(url);
+      }
     }
   } finally {
     if (chartCanvas) {

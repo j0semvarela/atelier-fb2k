@@ -22,6 +22,7 @@ param(
     [switch]$Gui,
     [switch]$InstallWebView2,
     [string]$ComponentPath = '',
+    [switch]$Uninstall,
     [switch]$LoadFunctionsOnly
 )
 
@@ -57,12 +58,12 @@ function Get-AtelierVersion {
     foreach ($metaPath in $candidates) {
         if (Test-Path -LiteralPath $metaPath -PathType Leaf) {
             try {
-                $json = Get-Content -LiteralPath $metaPath -Raw | ConvertFrom-Json
+                $json = Get-Content -LiteralPath $metaPath -Raw -Encoding UTF8 | ConvertFrom-Json
                 if ($json -and -not [string]::IsNullOrWhiteSpace([string]$json.version)) {
                     return [string]$json.version
                 }
             } catch {
-                # Ignore malformed metadata and fall through
+                Write-Verbose ("Failed to read version metadata from '{0}': {1}" -f $metaPath, $_.Exception.Message)
             }
         }
     }
@@ -400,10 +401,8 @@ function Get-RunningFoobarProcessForTarget {
                 }
             }
         } else {
-            # Process path unreadable (e.g. elevated); conservatively treat as active when standard install
-            if ($isStandard) {
-                return ("foobar2000.exe (PID {0})" -f $proc.Id)
-            }
+            # Process path unreadable (e.g. elevated); conservatively treat as potentially blocking
+            return ("foobar2000.exe (PID {0}, path unreadable)" -f $proc.Id)
         }
     }
 
@@ -428,13 +427,171 @@ function Test-WebView2Installed {
     return $false
 }
 
+function Remove-SafeDirectoryTree {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [string]$WarningLabel = '',
+        [switch]$ThrowOnError
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Path) -or (-not (Test-Path -LiteralPath $Path))) {
+        return
+    }
+
+    $label = if ([string]::IsNullOrWhiteSpace($WarningLabel)) { $Path } else { $WarningLabel }
+    $itemsToDelete = New-Object 'System.Collections.Generic.List[PSObject]'
+    $stack = New-Object 'System.Collections.Generic.Stack[string]'
+
+    try {
+        $rootAttrs = [System.IO.File]::GetAttributes($Path)
+        $rootIsDir = (($rootAttrs -band [System.IO.FileAttributes]::Directory) -ne 0)
+        $rootIsReparse = (($rootAttrs -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+
+        if (-not $rootIsDir) {
+            if (-not $rootIsReparse -and (($rootAttrs -band [System.IO.FileAttributes]::ReadOnly) -ne 0)) {
+                [System.IO.File]::SetAttributes($Path, ($rootAttrs -band (-bnot [System.IO.FileAttributes]::ReadOnly)))
+            }
+            [System.IO.File]::Delete($Path)
+            return
+        }
+        if ($rootIsReparse) {
+            # Unlink directory reparse point itself without traversing into its target
+            [System.IO.Directory]::Delete($Path, $false)
+            return
+        }
+
+        $stack.Push($Path)
+        while ($stack.Count -gt 0) {
+            $currentDir = $stack.Pop()
+            $dirInfo = New-Object System.IO.DirectoryInfo($currentDir)
+            if (($dirInfo.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+                $itemsToDelete.Add([PSCustomObject]@{ Path = $currentDir; IsDir = $true; IsReparse = $true })
+                continue
+            }
+
+            $itemsToDelete.Add([PSCustomObject]@{ Path = $currentDir; IsDir = $true; IsReparse = $false })
+            $children = $dirInfo.GetFileSystemInfos()
+            foreach ($child in $children) {
+                $isChildDir = (($child.Attributes -band [System.IO.FileAttributes]::Directory) -ne 0)
+                $isChildReparse = (($child.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+                if ($isChildDir) {
+                    if ($isChildReparse) {
+                        # Never traverse into junctions or directory symlinks
+                        $itemsToDelete.Add([PSCustomObject]@{ Path = $child.FullName; IsDir = $true; IsReparse = $true })
+                    } else {
+                        $stack.Push($child.FullName)
+                    }
+                } else {
+                    $itemsToDelete.Add([PSCustomObject]@{ Path = $child.FullName; IsDir = $false; IsReparse = $isChildReparse })
+                }
+            }
+        }
+
+        for ($i = $itemsToDelete.Count - 1; $i -ge 0; $i--) {
+            $entry = $itemsToDelete[$i]
+            if ($entry.IsDir) {
+                if (-not $entry.IsReparse) {
+                    $dirAttrs = [System.IO.File]::GetAttributes($entry.Path)
+                    if ((($dirAttrs -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) -and (($dirAttrs -band [System.IO.FileAttributes]::ReadOnly) -ne 0)) {
+                        [System.IO.File]::SetAttributes($entry.Path, ($dirAttrs -band (-bnot [System.IO.FileAttributes]::ReadOnly)))
+                    }
+                }
+                [System.IO.Directory]::Delete($entry.Path, $false)
+            } else {
+                if (-not $entry.IsReparse) {
+                    $fileAttrs = [System.IO.File]::GetAttributes($entry.Path)
+                    if ((($fileAttrs -band [System.IO.FileAttributes]::ReparsePoint) -eq 0) -and (($fileAttrs -band [System.IO.FileAttributes]::ReadOnly) -ne 0)) {
+                        [System.IO.File]::SetAttributes($entry.Path, ($fileAttrs -band (-bnot [System.IO.FileAttributes]::ReadOnly)))
+                    }
+                }
+                [System.IO.File]::Delete($entry.Path)
+            }
+        }
+    } catch {
+        $msg = "Failed to safely remove '$label': $($_.Exception.Message)"
+        if ($ThrowOnError.IsPresent) {
+            throw $msg
+        }
+        Write-Warning $msg
+    }
+}
+
+function Assert-AllowedWebView2DownloadUrl {
+    param([Parameter(Mandatory = $true)][string]$Url)
+
+    $uri = $null
+    if (-not [System.Uri]::TryCreate($Url, [System.UriKind]::Absolute, [ref]$uri)) {
+        throw "Invalid download URL: '$Url'"
+    }
+    if ($uri.Scheme -ine 'https') {
+        throw "Refusing insecure download URL scheme '$($uri.Scheme)': '$Url'. Only https:// URLs are allowed."
+    }
+    $allowedHosts = @(
+        'github.com',
+        'objects.githubusercontent.com',
+        'release-assets.githubusercontent.com'
+    )
+    $hostLower = $uri.Host.ToLowerInvariant()
+    if ($allowedHosts -notcontains $hostLower) {
+        throw "Refusing untrusted download host '$hostLower': '$Url'. Allowed hosts: $($allowedHosts -join ', ')."
+    }
+}
+
+function Select-WebView2Asset {
+    param([Parameter(Mandatory = $false)]$Release)
+
+    if (-not $Release -or -not $Release.assets) {
+        return $null
+    }
+
+    $candidates = @($Release.assets | Where-Object { $_.name -like '*.fb2k-component' })
+    if ($candidates.Count -eq 0) {
+        return $null
+    }
+
+    if ($candidates.Count -gt 1) {
+        $x64Asset = $candidates | Where-Object {
+            [string]$_.name -match '(?i)(^|[^a-z0-9])(x64|amd64|win64)([^a-z0-9]|$)'
+        } | Select-Object -First 1
+        if ($x64Asset) {
+            return $x64Asset
+        }
+    }
+
+    return ($candidates | Select-Object -First 1)
+}
+
+function Assert-AssetSha256Digest {
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [Parameter(Mandatory = $true)]$Asset
+    )
+
+    if ($null -eq $Asset) { return }
+    $digestProp = $Asset.PSObject.Properties['digest']
+    if ($null -eq $digestProp -or [string]::IsNullOrWhiteSpace([string]$digestProp.Value)) {
+        return
+    }
+
+    $digestRaw = ([string]$digestProp.Value).Trim()
+    if ($digestRaw -notmatch '^sha256:([0-9a-fA-F]{64})$') {
+        throw "Unsupported or invalid digest format for '$($Asset.name)': '$digestRaw'."
+    }
+    $expectedHash = $Matches[1].ToLowerInvariant()
+    $actualHash = (Get-FileHash -LiteralPath $FilePath -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actualHash -ne $expectedHash) {
+        throw "SHA-256 verification failed for '$($Asset.name)': expected $expectedHash, got $actualHash."
+    }
+}
+
 function Install-WebView2Component {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][string]$ProfileRoot,
         [string]$ComponentPath = '',
         [string]$FoobarDir = '',
-        [scriptblock]$OnLog = $null
+        [scriptblock]$OnLog = $null,
+        [switch]$DeferBackupCleanup
     )
 
     $log = {
@@ -487,47 +644,54 @@ function Install-WebView2Component {
             & $log ("Using local component: {0}" -f $sourceLabel)
         } else {
             & $log 'Fetching latest foo_ui_webview2 release from GitHub...'
-            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-
-            $apiUrl = 'https://api.github.com/repos/NereaFantasia/foo_ui_webview2/releases/latest'
-            $headers = @{
-                'User-Agent' = 'Atelier-foobar2000-Installer'
-                'Accept'     = 'application/vnd.github+json'
-            }
-
+            $prevProtocol = [Net.ServicePointManager]::SecurityProtocol
             try {
-                $release = Invoke-RestMethod -Uri $apiUrl -Headers $headers -TimeoutSec 20
-            } catch {
-                throw ("Could not reach GitHub Releases to download foo_ui_webview2 ({0}). Download the latest .fb2k-component manually from https://github.com/NereaFantasia/foo_ui_webview2/releases and use -ComponentPath (or 'Use local .fb2k-component...' in the installer)." -f $_.Exception.Message)
-            }
+                [Net.ServicePointManager]::SecurityProtocol = $prevProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-            $asset = $null
-            if ($release -and $release.assets) {
-                $asset = @($release.assets | Where-Object { $_.name -like '*.fb2k-component' }) | Select-Object -First 1
-            }
-            if (-not $asset -or [string]::IsNullOrWhiteSpace([string]$asset.browser_download_url)) {
-                throw 'No .fb2k-component asset was found in the latest foo_ui_webview2 GitHub release. Please download it manually from https://github.com/NereaFantasia/foo_ui_webview2/releases.'
-            }
+                $apiUrl = 'https://api.github.com/repos/NereaFantasia/foo_ui_webview2/releases/latest'
+                $headers = @{
+                    'User-Agent' = 'Atelier-foobar2000-Installer'
+                    'Accept'     = 'application/vnd.github+json'
+                }
 
-            $dlId = [System.Guid]::NewGuid().ToString('N').Substring(0, 8)
-            $tempDownloadPath = Join-Path ([System.IO.Path]::GetTempPath()) ("atelier-webview2-$dlId.fb2k-component")
-            $sourceLabel = [string]$asset.name
-            & $log ("Downloading {0}..." -f $sourceLabel)
+                try {
+                    $release = Invoke-RestMethod -Uri $apiUrl -Headers $headers -TimeoutSec 20
+                } catch {
+                    throw ("Could not reach GitHub Releases to download foo_ui_webview2 ({0}). Download the latest .fb2k-component manually from https://github.com/NereaFantasia/foo_ui_webview2/releases and use -ComponentPath (or 'Use local .fb2k-component...' in the installer)." -f $_.Exception.Message)
+                }
 
-            $prevProgress = $ProgressPreference
-            $ProgressPreference = 'SilentlyContinue'
-            try {
-                Invoke-WebRequest -Uri ([string]$asset.browser_download_url) -OutFile $tempDownloadPath -UseBasicParsing -Headers @{ 'User-Agent' = 'Atelier-foobar2000-Installer' } -TimeoutSec 60
-            } catch {
-                throw ("Failed to download {0} from GitHub ({1}). Download it manually from https://github.com/NereaFantasia/foo_ui_webview2/releases and use a local .fb2k-component file." -f $sourceLabel, $_.Exception.Message)
+                $asset = Select-WebView2Asset -Release $release
+                if (-not $asset -or [string]::IsNullOrWhiteSpace([string]$asset.browser_download_url)) {
+                    throw 'No .fb2k-component asset was found in the latest foo_ui_webview2 GitHub release. Please download it manually from https://github.com/NereaFantasia/foo_ui_webview2/releases.'
+                }
+
+                $downloadUrl = [string]$asset.browser_download_url
+                Assert-AllowedWebView2DownloadUrl -Url $downloadUrl
+
+                $dlId = [System.Guid]::NewGuid().ToString('N').Substring(0, 8)
+                $tempDownloadPath = Join-Path ([System.IO.Path]::GetTempPath()) ("atelier-webview2-$dlId.fb2k-component")
+                $sourceLabel = [string]$asset.name
+                & $log ("Downloading {0}..." -f $sourceLabel)
+
+                $prevProgress = $ProgressPreference
+                $ProgressPreference = 'SilentlyContinue'
+                try {
+                    Invoke-WebRequest -Uri $downloadUrl -OutFile $tempDownloadPath -UseBasicParsing -Headers @{ 'User-Agent' = 'Atelier-foobar2000-Installer' } -TimeoutSec 60
+                } catch {
+                    throw ("Failed to download {0} from GitHub ({1}). Download it manually from https://github.com/NereaFantasia/foo_ui_webview2/releases and use a local .fb2k-component file." -f $sourceLabel, $_.Exception.Message)
+                } finally {
+                    $ProgressPreference = $prevProgress
+                }
+
+                if (-not (Test-Path -LiteralPath $tempDownloadPath -PathType Leaf)) {
+                    throw "Download completed but component file was not saved to '$tempDownloadPath'."
+                }
+
+                Assert-AssetSha256Digest -FilePath $tempDownloadPath -Asset $asset
+                $archivePath = $tempDownloadPath
             } finally {
-                $ProgressPreference = $prevProgress
+                [Net.ServicePointManager]::SecurityProtocol = $prevProtocol
             }
-
-            if (-not (Test-Path -LiteralPath $tempDownloadPath -PathType Leaf)) {
-                throw "Download completed but component file was not saved to '$tempDownloadPath'."
-            }
-            $archivePath = $tempDownloadPath
         }
 
         # 4. Extract .fb2k-component as ZIP into staging dir, validate foo_ui_webview2.dll, atomic swap
@@ -548,13 +712,23 @@ function Install-WebView2Component {
         $layout = $null
         try {
             & $log 'Extracting foo_ui_webview2 component...'
+            $maxEntries = 200
+            $maxTotalBytes = [int64]104857600
             $zip = [System.IO.Compression.ZipFile]::OpenRead($archivePath)
             try {
                 $fileEntries = @()
+                [int64]$declaredTotalBytes = 0
                 foreach ($entry in $zip.Entries) {
                     $norm = ($entry.FullName -replace '\\', '/').TrimStart('/')
                     if ([string]::IsNullOrWhiteSpace($norm) -or $norm.EndsWith('/') -or [string]::IsNullOrEmpty($entry.Name)) {
                         continue
+                    }
+                    if ($fileEntries.Count -ge $maxEntries) {
+                        throw "Component archive '$sourceLabel' exceeds maximum allowed entry count ($maxEntries)."
+                    }
+                    $declaredTotalBytes += [int64]$entry.Length
+                    if ($declaredTotalBytes -gt $maxTotalBytes) {
+                        throw "Component archive '$sourceLabel' exceeds maximum allowed uncompressed size ($maxTotalBytes bytes)."
                     }
                     $fileEntries += [PSCustomObject]@{
                         Entry = $entry
@@ -581,6 +755,8 @@ function Install-WebView2Component {
                 }
 
                 $selectedCount = 0
+                [int64]$extractedTotalBytes = 0
+                $copyBuffer = New-Object byte[] 65536
                 foreach ($item in $fileEntries) {
                     $relPath = $null
                     if ($layout -eq 'x64') {
@@ -617,7 +793,23 @@ function Install-WebView2Component {
                         New-Item -ItemType Directory -Force -Path $destParent | Out-Null
                     }
 
-                    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($item.Entry, $destFile, $true)
+                    $inStream = $item.Entry.Open()
+                    try {
+                        $outStream = [System.IO.File]::Create($destFile)
+                        try {
+                            while (($bytesRead = $inStream.Read($copyBuffer, 0, $copyBuffer.Length)) -gt 0) {
+                                $extractedTotalBytes += [int64]$bytesRead
+                                if ($extractedTotalBytes -gt $maxTotalBytes) {
+                                    throw "Component archive '$sourceLabel' exceeded maximum allowed uncompressed size ($maxTotalBytes bytes) during extraction."
+                                }
+                                $outStream.Write($copyBuffer, 0, $bytesRead)
+                            }
+                        } finally {
+                            $outStream.Dispose()
+                        }
+                    } finally {
+                        $inStream.Dispose()
+                    }
                     $selectedCount++
                 }
 
@@ -631,6 +823,10 @@ function Install-WebView2Component {
             $stagedDll = Join-Path $resolvedStagingDir 'foo_ui_webview2.dll'
             if (-not (Test-Path -LiteralPath $stagedDll -PathType Leaf)) {
                 throw "Component extraction validation failed: 'foo_ui_webview2.dll' missing in staging directory."
+            }
+            $stagedDllArch = Get-PeBinaryArchitecture -ExePath $stagedDll
+            if ($stagedDllArch -ne 'x64') {
+                throw "Component binary validation failed: '$stagedDll' is not a valid 64-bit (x64) PE DLL (detected: $stagedDllArch)."
             }
 
             # Atomic swap into user-components-x64\foo_ui_webview2
@@ -660,25 +856,28 @@ function Install-WebView2Component {
                 throw
             }
 
-            if ($movedToBackup -and (Test-Path -LiteralPath $backupDir)) {
-                Remove-Item -LiteralPath $backupDir -Recurse -Force -ErrorAction SilentlyContinue
+            if (-not $DeferBackupCleanup.IsPresent -and $movedToBackup -and (Test-Path -LiteralPath $backupDir)) {
+                Remove-SafeDirectoryTree -Path $backupDir -WarningLabel 'foo_ui_webview2 backup directory'
             }
 
             & $log 'Installed foo_ui_webview2 into user-components-x64\foo_ui_webview2.'
             return [PSCustomObject]@{
-                ComponentDir = $resolvedCompDest
-                DllPath      = (Join-Path $resolvedCompDest 'foo_ui_webview2.dll')
-                Layout       = $layout
-                Source       = $sourceLabel
+                ComponentDir  = $resolvedCompDest
+                DllPath       = (Join-Path $resolvedCompDest 'foo_ui_webview2.dll')
+                Layout        = $layout
+                Source        = $sourceLabel
+                HadExisting   = $hadExisting
+                MovedToBackup = $movedToBackup
+                BackupDir     = $(if ($movedToBackup) { $backupDir } else { $null })
             }
         } finally {
             if (Test-Path -LiteralPath $resolvedStagingDir) {
-                Remove-Item -LiteralPath $resolvedStagingDir -Recurse -Force -ErrorAction SilentlyContinue
+                Remove-SafeDirectoryTree -Path $resolvedStagingDir -WarningLabel 'foo_ui_webview2 staging directory'
             }
         }
     } finally {
         if ($tempDownloadPath -and (Test-Path -LiteralPath $tempDownloadPath)) {
-            Remove-Item -LiteralPath $tempDownloadPath -Force -ErrorAction SilentlyContinue
+            Remove-SafeDirectoryTree -Path $tempDownloadPath -WarningLabel 'temporary component download'
         }
     }
 }
@@ -793,7 +992,7 @@ function Invoke-AtelierInstallation {
         }
     }
 
-    $explicitTheme = -not [string]::IsNullOrWhiteSpace($ThemeName)
+    $explicitTheme = $PSBoundParameters.ContainsKey('ThemeName')
     if ($explicitTheme) {
         Assert-ValidThemeName -Name $ThemeName
     }
@@ -838,9 +1037,9 @@ function Invoke-AtelierInstallation {
     $uiSrcDir = Join-Path $script:RootDir 'ui-src'
     $buildScriptPath = Join-Path $script:RootDir 'Build_UI.ps1'
     $prebuiltCandidates = @(
-        (Join-Path $script:RootDir 'dist'),
+        $script:RootDir,
         (Join-Path $uiSrcDir 'dist'),
-        $script:RootDir
+        (Join-Path $script:RootDir 'dist')
     )
 
     $shouldBuildFromSource = (-not $UsePrebuilt.IsPresent) -and (Test-Path -LiteralPath (Join-Path $uiSrcDir 'package.json') -PathType Leaf)
@@ -885,15 +1084,16 @@ function Invoke-AtelierInstallation {
         }
     }
 
-    # Optional real foo_ui_webview2 component installation (runs before theme swap so locked/32-bit targets fail fast)
+    # Optional real foo_ui_webview2 component installation (defer backup cleanup until theme swap commits)
     $webView2JustInstalled = $false
+    $webView2Tx = $null
     if ($InstallWebView2.IsPresent -or (-not [string]::IsNullOrWhiteSpace($ComponentPath))) {
         & $report 25 'Preparing foo_ui_webview2 component installation...'
         $compLog = {
             param([string]$Msg)
             & $report 40 $Msg
         }
-        $null = Install-WebView2Component -ProfileRoot $profileRoot -ComponentPath $ComponentPath -FoobarDir $FoobarDir -OnLog $compLog
+        $webView2Tx = Install-WebView2Component -ProfileRoot $profileRoot -ComponentPath $ComponentPath -FoobarDir $FoobarDir -OnLog $compLog -DeferBackupCleanup
         $webView2JustInstalled = $true
     }
 
@@ -902,6 +1102,8 @@ function Invoke-AtelierInstallation {
     $runId = [System.Guid]::NewGuid().ToString('N').Substring(0, 8)
     $stagingDir = Join-Path $resolvedWebViewRoot (".$resolvedThemeName.staging-$runId")
     $backupDir = Join-Path $resolvedWebViewRoot (".$resolvedThemeName.backup-$runId")
+    $themeCommitted = $false
+    $themeMovedToBackup = $false
 
     try {
         if ($shouldBuildFromSource) {
@@ -921,22 +1123,27 @@ function Invoke-AtelierInstallation {
         & $report 82 'Validating staged Atelier bundle...'
         Assert-ValidBuiltBundle -BundleDir $stagingDir
 
+        $runningForTheme = Get-RunningFoobarProcessForTarget -ProfileRoot $profileRoot -FoobarDir $FoobarDir
+        if ($runningForTheme) {
+            throw "foobar2000 is currently running ($runningForTheme). Please close foobar2000 cleanly before replacing the Atelier theme."
+        }
+
         & $report 90 ("Activating theme slot '{0}' (atomic swap)..." -f $resolvedThemeName)
         $hadExisting = Test-Path -LiteralPath $resolvedDestDir
-        $movedToBackup = $false
         $movedStagingIn = $false
 
         try {
             if ($hadExisting) {
                 Move-Item -LiteralPath $resolvedDestDir -Destination $backupDir -Force
-                $movedToBackup = $true
+                $themeMovedToBackup = $true
             }
             Move-Item -LiteralPath $stagingDir -Destination $resolvedDestDir -Force
             $movedStagingIn = $true
+            $themeCommitted = $true
         } catch {
             if (
                 -not $movedStagingIn -and
-                $movedToBackup -and
+                $themeMovedToBackup -and
                 (Test-Path -LiteralPath $backupDir) -and
                 -not (Test-Path -LiteralPath $resolvedDestDir)
             ) {
@@ -949,12 +1156,33 @@ function Invoke-AtelierInstallation {
             throw
         }
 
-        if ($movedToBackup -and (Test-Path -LiteralPath $backupDir)) {
-            Remove-Item -LiteralPath $backupDir -Recurse -Force -ErrorAction SilentlyContinue
+        # Both component and theme swaps succeeded; clean up both backups safely
+        if ($themeMovedToBackup -and (Test-Path -LiteralPath $backupDir)) {
+            Remove-SafeDirectoryTree -Path $backupDir -WarningLabel 'Atelier theme backup directory'
         }
+        if ($null -ne $webView2Tx -and $webView2Tx.MovedToBackup -and $webView2Tx.BackupDir -and (Test-Path -LiteralPath $webView2Tx.BackupDir)) {
+            Remove-SafeDirectoryTree -Path $webView2Tx.BackupDir -WarningLabel 'foo_ui_webview2 backup directory'
+        }
+    } catch {
+        # Roll back foo_ui_webview2 if theme staging, validation, or swap failed
+        if ($null -ne $webView2Tx -and (-not $themeCommitted)) {
+            try {
+                if ($webView2Tx.MovedToBackup -and $webView2Tx.BackupDir -and (Test-Path -LiteralPath $webView2Tx.BackupDir)) {
+                    if (Test-Path -LiteralPath $webView2Tx.ComponentDir) {
+                        Remove-SafeDirectoryTree -Path $webView2Tx.ComponentDir -WarningLabel 'foo_ui_webview2 rollback cleanup' -ThrowOnError
+                    }
+                    Move-Item -LiteralPath $webView2Tx.BackupDir -Destination $webView2Tx.ComponentDir -Force
+                } elseif (-not $webView2Tx.HadExisting -and $webView2Tx.ComponentDir -and (Test-Path -LiteralPath $webView2Tx.ComponentDir)) {
+                    Remove-SafeDirectoryTree -Path $webView2Tx.ComponentDir -WarningLabel 'foo_ui_webview2 rollback removal'
+                }
+            } catch {
+                Write-Warning ("foo_ui_webview2 rollback failed; backup preserved at '{0}': {1}" -f $webView2Tx.BackupDir, $_.Exception.Message)
+            }
+        }
+        throw
     } finally {
         if (Test-Path -LiteralPath $stagingDir) {
-            Remove-Item -LiteralPath $stagingDir -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-SafeDirectoryTree -Path $stagingDir -WarningLabel 'Atelier staging directory'
         }
     }
 
@@ -972,6 +1200,67 @@ function Invoke-AtelierInstallation {
         WebViewInstalled      = $webViewInstalled
         WebView2JustInstalled = $webView2JustInstalled
         FoobarExePath         = $foobarExe
+    }
+}
+
+function Invoke-AtelierUninstall {
+    [CmdletBinding()]
+    param(
+        [string]$TargetDir = '',
+        [string]$ThemeName = 'atelier',
+        [string]$FoobarDir = '',
+        [scriptblock]$OnProgress = $null
+    )
+
+    $report = {
+        param([int]$Percent, [string]$Message)
+        if ($null -ne $OnProgress) {
+            & $OnProgress $Percent $Message
+        } else {
+            Write-Host $Message -ForegroundColor Gray
+        }
+    }
+
+    Assert-ValidThemeName -Name $ThemeName
+    & $report 10 'Validating target foobar2000 directory...'
+    $profileDir = Resolve-FoobarProfileDir -InputPath $TargetDir
+    if ((Split-Path -Leaf $profileDir) -ieq 'webview-ui') {
+        $webViewRoot = $profileDir
+        $profileRoot = Split-Path -Parent $profileDir
+    } else {
+        $webViewRoot = Join-Path $profileDir 'webview-ui'
+        $profileRoot = $profileDir
+    }
+
+    $resolvedWebViewRoot = [System.IO.Path]::GetFullPath($webViewRoot)
+    $resolvedDestDir = [System.IO.Path]::GetFullPath((Join-Path $resolvedWebViewRoot $ThemeName))
+    $webViewPrefix = $resolvedWebViewRoot.TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+    if (
+        -not $resolvedDestDir.StartsWith($webViewPrefix, [System.StringComparison]::OrdinalIgnoreCase) -or
+        $resolvedDestDir.Equals($resolvedWebViewRoot, [System.StringComparison]::OrdinalIgnoreCase)
+    ) {
+        throw "Refusing to uninstall outside webview-ui directory: $resolvedDestDir"
+    }
+
+    $runningProc = Get-RunningFoobarProcessForTarget -ProfileRoot $profileRoot -FoobarDir $FoobarDir
+    if ($runningProc) {
+        throw "foobar2000 is currently running ($runningProc). Please close foobar2000 cleanly before uninstalling Atelier."
+    }
+
+    $removed = $false
+    if (Test-Path -LiteralPath $resolvedDestDir) {
+        & $report 60 ("Removing theme folder '{0}'..." -f $resolvedDestDir)
+        Remove-SafeDirectoryTree -Path $resolvedDestDir -WarningLabel "Atelier theme '$ThemeName'" -ThrowOnError
+        $removed = $true
+    }
+
+    & $report 100 'Atelier uninstall completed.'
+    return [PSCustomObject]@{
+        DestDir     = $resolvedDestDir
+        ProfileRoot = $profileRoot
+        WebViewRoot = $resolvedWebViewRoot
+        ThemeName   = $ThemeName
+        Removed     = $removed
     }
 }
 
@@ -1020,6 +1309,7 @@ function Select-FolderInteractive {
             }
         }
     } catch {
+        Write-Warning ("Visual folder picker failed; falling back to console prompt: {0}" -f $_.Exception.Message)
         $usedGui = $false
     }
 
@@ -1061,6 +1351,7 @@ function Select-ComponentFileInteractive {
             }
         }
     } catch {
+        Write-Warning ("Visual file picker failed; falling back to console prompt: {0}" -f $_.Exception.Message)
         $usedGui = $false
     }
 
@@ -1123,15 +1414,60 @@ $IsGuiMode = $Gui.IsPresent -and $CanOpenUi
 $IsInteractiveMode = $Interactive.IsPresent -and (-not $IsGuiMode) -and $CanOpenUi
 
 if ($IsGuiMode) {
-    $guiScript = Join-Path $script:RootDir 'scripts\InstallGui.ps1'
-    if (-not (Test-Path -LiteralPath $guiScript -PathType Leaf)) {
-        throw "GUI module not found at: $guiScript"
+    try {
+        $guiScript = Join-Path $script:RootDir 'scripts\InstallGui.ps1'
+        if (-not (Test-Path -LiteralPath $guiScript -PathType Leaf)) {
+            throw "GUI module not found at: $guiScript"
+        }
+        if ([System.Threading.Thread]::CurrentThread.ApartmentState -ne [System.Threading.ApartmentState]::STA) {
+            throw 'WPF installer requires STA mode. Launch Install.cmd or run: powershell.exe -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File Install.ps1 -Gui'
+        }
+        . $guiScript
+        Show-AtelierInstallerGui -InstallScriptPath $script:InstallScriptPath -RootDir $script:RootDir -UsePrebuilt:$UsePrebuilt
+        return
+    } catch {
+        $errRecord = $_
+        $errMessage = if ($errRecord.Exception) { $errRecord.Exception.Message } else { [string]$errRecord }
+        $errLogPath = Join-Path ([System.IO.Path]::GetTempPath()) 'atelier-installer-error.log'
+        $errDetail = @(
+            ('Timestamp: ' + [DateTime]::UtcNow.ToString('o')),
+            ('Error: ' + $errMessage),
+            ('ScriptStackTrace: ' + $errRecord.ScriptStackTrace),
+            ('Exception: ' + ($errRecord.Exception | Out-String).Trim())
+        ) -join [Environment]::NewLine
+        try {
+            [System.IO.File]::AppendAllText($errLogPath, $errDetail + [Environment]::NewLine + ('-' * 60) + [Environment]::NewLine, [System.Text.Encoding]::UTF8)
+        } catch {
+            Write-Warning ("Could not write installer error log to '{0}': {1}" -f $errLogPath, $_.Exception.Message)
+        }
+        [Console]::Error.WriteLine("Atelier GUI installer error: $errMessage")
+        if ([Environment]::UserInteractive -and ($env:ATELIER_NO_UI -ne '1')) {
+            try {
+                Add-Type -AssemblyName PresentationFramework -ErrorAction Stop
+                $null = [System.Windows.MessageBox]::Show(
+                    ("Atelier installer failed:`n`n{0}`n`nDetails saved to:`n{1}" -f $errMessage, $errLogPath),
+                    'Atelier for foobar2000 - Installer Error',
+                    [System.Windows.MessageBoxButton]::OK,
+                    [System.Windows.MessageBoxImage]::Error
+                )
+            } catch {
+                Write-Warning ("Could not display error MessageBox: {0}" -f $_.Exception.Message)
+            }
+        }
+        exit 1
     }
-    if ([System.Threading.Thread]::CurrentThread.ApartmentState -ne [System.Threading.ApartmentState]::STA) {
-        throw 'WPF installer requires STA mode. Launch Install.cmd or run: powershell.exe -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File Install.ps1 -Gui'
+}
+
+if ($Uninstall.IsPresent) {
+    $effectiveUninstallTheme = if ($PSBoundParameters.ContainsKey('ThemeName')) { $ThemeName } else { 'atelier' }
+    $uninstallResult = Invoke-AtelierUninstall -TargetDir $TargetDir -ThemeName $effectiveUninstallTheme
+    if ($uninstallResult.Removed) {
+        Write-Host "Atelier theme '$($uninstallResult.ThemeName)' uninstalled from:" -ForegroundColor Green
+        Write-Host "  $($uninstallResult.DestDir)"
+    } else {
+        Write-Host "Atelier theme '$($uninstallResult.ThemeName)' was not found at:" -ForegroundColor Yellow
+        Write-Host "  $($uninstallResult.DestDir)"
     }
-    . $guiScript
-    Show-AtelierInstallerGui -InstallScriptPath $script:InstallScriptPath -RootDir $script:RootDir -UsePrebuilt:$UsePrebuilt
     return
 }
 
@@ -1162,12 +1498,16 @@ if ($IsInteractiveMode) {
     }
 }
 
-$installResult = Invoke-AtelierInstallation `
-    -TargetDir $EffectiveTargetDir `
-    -ThemeName $ThemeName `
-    -UsePrebuilt:$UsePrebuilt `
-    -InstallWebView2:$EffectiveInstallWebView2 `
-    -ComponentPath $EffectiveComponentPath
+$installParams = @{
+    TargetDir       = $EffectiveTargetDir
+    UsePrebuilt     = $UsePrebuilt.IsPresent
+    InstallWebView2 = $EffectiveInstallWebView2
+    ComponentPath   = $EffectiveComponentPath
+}
+if ($PSBoundParameters.ContainsKey('ThemeName')) {
+    $installParams['ThemeName'] = $ThemeName
+}
+$installResult = Invoke-AtelierInstallation @installParams
 
 Write-Host ''
 Write-Host 'Atelier installed successfully into:' -ForegroundColor Green

@@ -8,11 +8,32 @@ interface SignalOutputMeterProps {
   isPlaying: boolean;
   sampleRate: number;
   trackPath?: string;
+  trackSubsong?: number;
   onPostDspFormatChange?: (fmt: PostDspFormat | null) => void;
 }
 
 const METER_FLOOR_DB = -60;
 const HOLD_MS = 1100;
+const REF_DT_SEC = 1 / 60;
+const MAX_DT_SEC = 0.1;
+const MAX_DRAIN_CHUNKS = 32;
+
+function canonicalTrackId(trackPath?: string, trackSubsong?: number): string {
+  if (!trackPath) return '';
+  if (/\|subsong:\d+$/i.test(trackPath)) return trackPath;
+  const safeSubsong =
+    typeof trackSubsong === 'number' && Number.isInteger(trackSubsong) && trackSubsong > 0
+      ? trackSubsong
+      : 0;
+  return safeSubsong > 0 ? `${trackPath}|subsong:${safeSubsong}` : trackPath;
+}
+
+function drainStreamBacklog(stream: PcmStream | null): void {
+  if (!stream || stream.ended) return;
+  for (let i = 0; i < MAX_DRAIN_CHUNKS; i++) {
+    if (!stream.read()) break;
+  }
+}
 
 function dbToNorm(db: number): number {
   if (!Number.isFinite(db) || db <= METER_FLOOR_DB) return 0;
@@ -84,8 +105,11 @@ function foldPlanesPeak(planes: readonly Float32Array[]): { lPk: number; rPk: nu
       } else if (chPk > rPk) {
         rPk = chPk;
       }
-    } else if (c === 2 || c === 3) {
-      // Center / LFE in 3.0, 5.1, 7.1 fold equally into L and R
+    } else if (chCount >= 6 && c === 3) {
+      // Exclude LFE (.1) from L/R peak bars so sub-bass bursts never trigger false L/R clip warnings
+      continue;
+    } else if (c === 2 || (c === 3 && chCount < 6)) {
+      // Center in 3.0, 5.0, 5.1, 7.1 folds 1:1 into L and R
       if (chPk > lPk) lPk = chPk;
       if (chPk > rPk) rPk = chPk;
     } else if (c % 2 === 0) {
@@ -99,7 +123,9 @@ function foldPlanesPeak(planes: readonly Float32Array[]): { lPk: number; rPk: nu
 }
 
 export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
-  ({ isPlaying, sampleRate, trackPath, onPostDspFormatChange }) => {
+  ({ isPlaying, sampleRate, trackPath, trackSubsong, onPostDspFormatChange }) => {
+    const trackId = canonicalTrackId(trackPath, trackSubsong);
+    const prevTrackIdRef = useRef<string>(trackId);
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const readoutRef = useRef<HTMLSpanElement>(null);
     const isPlayingRef = useRef(isPlaying);
@@ -131,21 +157,29 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
       rHoldDb: METER_FLOOR_DB,
       lHoldUntil: 0,
       rHoldUntil: 0,
-      clipped: false,
       lastTextAt: 0,
+      lastTickAt: null as number | null,
     });
 
-    // Reset peaks cleanly on track change
+    // Reset peaks and drain any stale ring backlog cleanly on track/subsong change
     useEffect(() => {
+      if (prevTrackIdRef.current !== trackId) {
+        prevTrackIdRef.current = trackId;
+        drainStreamBacklog(pcmStreamRef.current);
+      }
       const s = stateRef.current;
+      s.lDb = METER_FLOOR_DB;
+      s.rDb = METER_FLOOR_DB;
       s.lHoldDb = METER_FLOOR_DB;
       s.rHoldDb = METER_FLOOR_DB;
-      s.clipped = false;
+      s.lHoldUntil = 0;
+      s.rHoldUntil = 0;
+      s.lastTickAt = null;
       if (readoutRef.current) {
         readoutRef.current.textContent = '−∞ dB';
         readoutRef.current.classList.remove('is-hot', 'is-clip');
       }
-    }, [trackPath]);
+    }, [trackId]);
 
     useEffect(() => {
       const canvas = canvasRef.current;
@@ -186,7 +220,8 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
         const rect = canvas.getBoundingClientRect();
         widthCss = Math.max(40, Math.round(rect.width));
         heightCss = Math.max(18, Math.round(rect.height || 22));
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const rawDpr = window.devicePixelRatio;
+        const dpr = Number.isFinite(rawDpr) && rawDpr > 0 ? Math.min(rawDpr, 2) : 1;
         const pw = Math.round(widthCss * dpr);
         const ph = Math.round(heightCss * dpr);
         if (canvas.width !== pw || canvas.height !== ph) {
@@ -310,10 +345,16 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
 
       const tick = (now: number) => {
         if (!alive || document.hidden) {
+          stateRef.current.lastTickAt = null;
           rafId = null;
           return;
         }
         const s = stateRef.current;
+        const rawDtSec = s.lastTickAt === null ? REF_DT_SEC : (now - s.lastTickAt) / 1000;
+        const dtSec =
+          Number.isFinite(rawDtSec) && rawDtSec > 0 ? Math.min(rawDtSec, MAX_DT_SEC) : REF_DT_SEC;
+        s.lastTickAt = now;
+        const dtFrames = dtSec * 60;
 
         let gotAudio = false;
         if (pcmReady && !pcmStream.ended && isPlayingRef.current) {
@@ -325,8 +366,16 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
             const instL = linearToDb(lPk, METER_FLOOR_DB);
             const instR = linearToDb(rPk, METER_FLOOR_DB);
 
-            s.lDb = instL > s.lDb ? s.lDb * 0.25 + instL * 0.75 : s.lDb * 0.84 + instL * 0.16;
-            s.rDb = instR > s.rDb ? s.rDb * 0.25 + instR * 0.75 : s.rDb * 0.84 + instR * 0.16;
+            const attackKeep = Math.pow(0.25, dtFrames);
+            const releaseKeep = Math.pow(0.84, dtFrames);
+            s.lDb =
+              instL > s.lDb
+                ? s.lDb * attackKeep + instL * (1 - attackKeep)
+                : s.lDb * releaseKeep + instL * (1 - releaseKeep);
+            s.rDb =
+              instR > s.rDb
+                ? s.rDb * attackKeep + instR * (1 - attackKeep)
+                : s.rDb * releaseKeep + instR * (1 - releaseKeep);
 
             if (instL >= s.lHoldDb) {
               s.lHoldDb = instL;
@@ -336,23 +385,21 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
               s.rHoldDb = instR;
               s.rHoldUntil = now + HOLD_MS;
             }
-            if (instL >= -0.1 || instR >= -0.1) {
-              s.clipped = true;
-            }
           }
         }
 
         if (!gotAudio) {
-          const decay = isPlayingRef.current ? 1.15 : 2.2;
+          const decay = (isPlayingRef.current ? 1.15 : 2.2) * dtFrames;
           s.lDb = Math.max(METER_FLOOR_DB, s.lDb - decay);
           s.rDb = Math.max(METER_FLOOR_DB, s.rDb - decay);
         }
 
+        const holdFall = 0.45 * dtFrames;
         if (now > s.lHoldUntil && s.lHoldDb > METER_FLOOR_DB) {
-          s.lHoldDb = Math.max(METER_FLOOR_DB, s.lHoldDb - 0.45);
+          s.lHoldDb = Math.max(METER_FLOOR_DB, s.lHoldDb - holdFall);
         }
         if (now > s.rHoldUntil && s.rHoldDb > METER_FLOOR_DB) {
-          s.rHoldDb = Math.max(METER_FLOOR_DB, s.rHoldDb - 0.45);
+          s.rHoldDb = Math.max(METER_FLOOR_DB, s.rHoldDb - holdFall);
         }
 
         paint();
@@ -374,6 +421,7 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
         if (!isCurrentlySettledIdle()) {
           rafId = requestAnimationFrame(tick);
         } else {
+          s.lastTickAt = null;
           rafId = null;
           if (readoutRef.current) {
             readoutRef.current.textContent = '−∞ dB';

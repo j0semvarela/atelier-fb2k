@@ -3,6 +3,7 @@ import type { ConfigOutputDevice } from 'foo-webview-sdk';
 import type { HostOutputDevice, HostOutputEntry } from '@/types/models';
 import {
   classifyOutputDeviceIcon,
+  formatCleanModeTag,
   formatOutputTelemetry,
   groupOutputDevices,
   parseOutputDevice,
@@ -321,5 +322,127 @@ describe('outputDevices utils', () => {
 
     expect(parseOutputDevice(makeDev('Speakers (Exclusive Audio DAC)')).isExclusive).toBe(false);
     expect(parseOutputDevice(makeDev('KS : USB Audio Interface')).backend).toBe('ks');
+  });
+
+  // --- Ola 4A: EM-008, EM-041, TM-051 ---
+  it('[EM-008] enforces isNull precedence before KS/ASIO and rejects negated Exclusive labels', () => {
+    const nullKs = parseOutputDevice(
+      makeDev('Null Output', false, 0, { id: 'ks-null', outputId: 'ks-null' }),
+      {
+        outputEntries: [
+          {
+            guid: 'ks-null',
+            name: 'KS',
+            needsBitdepthConfig: false,
+            needsDitherConfig: false,
+            supportsMultipleStreams: false,
+            isHighLatency: false,
+            isLowLatency: true,
+          },
+        ],
+      },
+    );
+    expect(nullKs.isNull).toBe(true);
+    expect(nullKs.isExclusive).toBe(false);
+    expect(nullKs.backend).toBe('null');
+    expect(nullKs.iconKind).toBe('null');
+
+    const nonExcl = parseOutputDevice(makeDev('Non-Exclusive Output'));
+    expect(nonExcl.isExclusive).toBe(false);
+    expect(nonExcl.backend).toBe('shared');
+  });
+
+  it('[EM-041] handles LHP-12 Default dual entries, Null Output empty name, UPnP, WASAPI event/push, and shared prefix stripping', () => {
+    const lhp12Entries: HostOutputEntry[] = [
+      {
+        guid: '{EEEB07DE-C2C8-44C2-985C-C85856D96DA1}',
+        name: '',
+        needsBitdepthConfig: false,
+        needsDitherConfig: false,
+        supportsMultipleStreams: true,
+        isHighLatency: false,
+        isLowLatency: true,
+      },
+      {
+        guid: '{9900B4F6-8431-4B0A-9556-A7FCB95B7403}',
+        name: 'UPnP',
+        needsBitdepthConfig: true,
+        needsDitherConfig: true,
+        supportsMultipleStreams: false,
+        isHighLatency: true,
+        isLowLatency: false,
+      },
+      {
+        guid: '{0DD9B977-765B-4804-BF2D-B28EBF0C510D}',
+        name: 'Default',
+        needsBitdepthConfig: true,
+        needsDitherConfig: true,
+        supportsMultipleStreams: false,
+        isHighLatency: false,
+        isLowLatency: true,
+      },
+      {
+        guid: '{D41D2423-FBB0-4635-B233-7054F79814AB}',
+        name: 'Default',
+        needsBitdepthConfig: false,
+        needsDitherConfig: false,
+        supportsMultipleStreams: true,
+        isHighLatency: false,
+        isLowLatency: true,
+      },
+    ];
+
+    const nullEmptyName = parseOutputDevice(
+      makeDev('Silent Sink', false, 0, {
+        outputId: '{eeeb07de-c2c8-44c2-985c-c85856d96da1}',
+        deviceId: '{null-dev}',
+      }),
+      { outputEntries: lhp12Entries },
+    );
+    expect(nullEmptyName.isNull).toBe(true);
+    expect(nullEmptyName.isExclusive).toBe(false);
+    expect(nullEmptyName.backend).toBe('null');
+    expect(nullEmptyName.iconKind).toBe('null');
+
+    const realtekExcl = parseOutputDevice(
+      makeDev('Speakers (Realtek(R) Audio) [exclusive]', true, 1, {
+        outputId: '{0dd9b977-765b-4804-bf2d-b28ebf0c510d}',
+        deviceId: '{6cd21323-34e1-4343-8941-a3d6c4fb37f5}',
+      }),
+      { outputEntries: lhp12Entries },
+    );
+    expect(realtekExcl.isExclusive).toBe(true);
+    expect(realtekExcl.backend).toBe('wasapi-exclusive');
+
+    const realtekShared = parseOutputDevice(
+      makeDev('Speakers (Realtek(R) Audio)', false, 2, {
+        outputId: '{d41d2423-fbb0-4635-b233-7054f79814ab}',
+        deviceId: '{6cd21323-34e1-4343-8941-a3d6c4fb37f5}',
+      }),
+      { outputEntries: lhp12Entries },
+    );
+    expect(realtekShared.isExclusive).toBe(false);
+    expect(realtekShared.backend).toBe('shared');
+
+    const upnp = parseOutputDevice(
+      makeDev('UPnP : Living Room Renderer', false, 3, {
+        outputId: '{9900b4f6-8431-4b0a-9556-a7fcb95b7403}',
+      }),
+      { outputEntries: lhp12Entries },
+    );
+    expect(upnp.isExclusive).toBe(false);
+    expect(upnp.backend).toBe('shared');
+    expect(upnp.primaryLabel).toBe('Living Room Renderer');
+
+    expect(parseOutputDevice(makeDev('Default : Speakers (USB)')).primaryLabel).toBe('Speakers');
+    expect(parseOutputDevice(makeDev('WASAPI (event) : DAC')).backend).toBe('wasapi-exclusive');
+    expect(parseOutputDevice(makeDev('WASAPI (push) : DAC')).backend).toBe('wasapi-exclusive');
+  });
+
+  it('[TM-051] formats clean mode tags for all OutputBackendKind variants', () => {
+    expect(formatCleanModeTag('asio')).toBe('ASIO');
+    expect(formatCleanModeTag('ks')).toBe('KS');
+    expect(formatCleanModeTag('wasapi-exclusive')).toBe('Exclusive');
+    expect(formatCleanModeTag('shared')).toBe('');
   });
 });

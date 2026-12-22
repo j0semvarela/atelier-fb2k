@@ -35,13 +35,14 @@ describe('diagLog — bounded diagnostic ring buffer & React store', () => {
 
     const circular: Record<string, unknown> = {};
     circular.self = circular;
-    expect(normalizeDiagDetail(circular)).toBe('[object Object]');
+    expect(normalizeDiagDetail(circular)).toContain('[Circular]');
+    expect(normalizeDiagDetail(circular)).not.toBe('[object Object]');
 
     const longText = 'x'.repeat(300);
     const truncated = normalizeDiagDetail(longText);
-    expect(truncated).toBeDefined();
-    expect(truncated!.length).toBeLessThanOrEqual(240);
-    expect(truncated!.endsWith('…')).toBe(true);
+    expect(typeof truncated).toBe('string');
+    expect(truncated).toHaveLength(240);
+    expect(truncated).toBe(`${'x'.repeat(239)}…`);
   });
 
   it('records entries with monotonic IDs, caps at MAX_DIAG_ENTRIES, and preserves snapshot stability', () => {
@@ -122,5 +123,134 @@ describe('diagLog — bounded diagnostic ring buffer & React store', () => {
     expect(populated).toContain('Events: 2');
     expect(populated).toContain('[ERROR] [audio-console] DSP chain refresh failed — timeout');
     expect(populated).toContain('[WARN ] [spectral-audit] PNG export fallback');
+  });
+
+  // --- Ola 1B: EM-022 ---
+  it('[EM-022] isolates throwing subscribers in notify() and never throws in normalizeDiagDetail on null-prototype, Symbol, or broken toString()', () => {
+    const healthyBefore = vi.fn();
+    const throwingSub = vi.fn(() => {
+      throw new Error('subscriber crash');
+    });
+    const healthyAfter = vi.fn();
+
+    const u1 = subscribeDiagLog(healthyBefore);
+    const u2 = subscribeDiagLog(throwingSub);
+    const u3 = subscribeDiagLog(healthyAfter);
+
+    try {
+      const entry = logDiag('settings', 'Survives broken subscriber');
+      expect(entry).toMatchObject({
+        scope: 'settings',
+        level: 'warn',
+        message: 'Survives broken subscriber',
+      });
+      expect(healthyBefore).toHaveBeenCalledTimes(1);
+      expect(throwingSub).toHaveBeenCalledTimes(1);
+      expect(healthyAfter).toHaveBeenCalledTimes(1);
+    } finally {
+      u1();
+      u2();
+      u3();
+    }
+
+    const nullProto = Object.create(null) as Record<string, unknown>;
+    expect(normalizeDiagDetail(nullProto)).toBe('[Unserializable error]');
+
+    const brokenToString = {
+      toString() {
+        throw new TypeError('cannot stringify');
+      },
+    };
+    expect(normalizeDiagDetail(brokenToString)).toBe('[Unserializable error]');
+
+    const sym = Symbol('diag-sym');
+    expect(normalizeDiagDetail(sym)).toBe('Symbol(diag-sym)');
+  });
+
+  // --- Ola 1B: EM-077 ---
+  it('[EM-077] preserves ApiCallError .code/.details and serializes circular objects without collapsing to [object Object]', () => {
+    const apiErr = Object.assign(new Error('Height must be between 24 and 100'), {
+      name: 'ApiCallError',
+      code: 'INVALID_PARAMS',
+      details: { method: 'window.setTitlebarHeight', height: 0 },
+    });
+    const detail = normalizeDiagDetail(apiErr);
+    expect(detail).toBe(
+      'ApiCallError: Height must be between 24 and 100 [INVALID_PARAMS] ({"method":"window.setTitlebarHeight","height":0})',
+    );
+
+    const circPayload: Record<string, unknown> = { code: 'E_LOOP', phase: 'sync' };
+    circPayload.self = circPayload;
+    const circDetail = normalizeDiagDetail(circPayload);
+    expect(circDetail).toContain('E_LOOP');
+    expect(circDetail).toContain('[Circular]');
+    expect(circDetail).not.toBe('[object Object]');
+  });
+
+  // --- Ola 7B: uncovered branches in diagLog.ts (lines 60, 86, 100, 118) ---
+  it('[Ola 7B] handles throwing toJSON, numeric Error.code, string/unserializable details, throwing Error getters, bigint, and function values', () => {
+    const throwingJsonObj = {
+      toJSON() {
+        throw new Error('toJSON boom');
+      },
+      toString() {
+        return 'custom-fallback';
+      },
+    };
+    expect(normalizeDiagDetail(throwingJsonObj)).toBe('custom-fallback');
+
+    const undefinedJsonObj = {
+      toJSON() {
+        return undefined;
+      },
+      toString() {
+        return 'undefined-json-fallback';
+      },
+    };
+    expect(normalizeDiagDetail(undefinedJsonObj)).toBe('undefined-json-fallback');
+
+    const richPayload = { count: 9007199254740993n, tag: Symbol('meta') };
+    expect(normalizeDiagDetail(richPayload)).toBe(
+      '{"count":"9007199254740993","tag":"Symbol(meta)"}',
+    );
+    expect(normalizeDiagDetail(42n)).toBe('42');
+
+    const numericCodeErr = Object.assign(new Error('Request failed'), {
+      code: -32602,
+      details: '  invalid param  ',
+    });
+    expect(normalizeDiagDetail(numericCodeErr)).toBe('Request failed [-32602] (invalid param)');
+
+    const unserializableDetailsErr = Object.assign(new Error('Host fault'), {
+      code: 500,
+      details: throwingJsonObj,
+    });
+    expect(normalizeDiagDetail(unserializableDetailsErr)).toBe(
+      'Host fault [500] (custom-fallback)',
+    );
+
+    const throwingGetterErr = new Error('hidden');
+    Object.defineProperty(throwingGetterErr, 'code', {
+      enumerable: true,
+      get() {
+        throw new Error('getter crash');
+      },
+    });
+    expect(normalizeDiagDetail(throwingGetterErr)).toBe('[Unserializable error]');
+
+    const handler = function diagCallback() {
+      return 'ok';
+    };
+    expect(normalizeDiagDetail(handler)).toBe(handler.toString());
+
+    const entry = logDiag('settings', 'Callback rejected', handler, 'error');
+    expect(entry.detail).toBe(handler.toString());
+    const stored = getDiagEntries();
+    expect(stored).toHaveLength(1);
+    expect(stored[0].detail).toBe(handler.toString());
+
+    const report = formatDiagReport({ hostConnected: false });
+    expect(report).toContain('Events: 1');
+    expect(report).toContain(`[ERROR] [settings] Callback rejected — ${handler.toString()}`);
   });
 });

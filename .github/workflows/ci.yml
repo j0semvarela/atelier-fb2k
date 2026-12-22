@@ -25,7 +25,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
-          $pkg = Get-Content -Raw ui-src/package.json | ConvertFrom-Json
+          $pkg = Get-Content -Raw -Encoding UTF8 ui-src/package.json | ConvertFrom-Json
           $expectedTag = "v$($pkg.version)"
           $actualTag = $env:GITHUB_REF_NAME
           if ($actualTag -ne $expectedTag) {
@@ -61,21 +61,67 @@ jobs:
       - name: Package prebuilt release archive
         shell: pwsh
         run: |
-          if (Test-Path release-pkg) { Remove-Item -Recurse -Force release-pkg }
-          if (Test-Path atelier-ui.zip) { Remove-Item -Force atelier-ui.zip }
-          New-Item -ItemType Directory -Force -Path release-pkg | Out-Null
-          New-Item -ItemType Directory -Force -Path release-pkg/scripts | Out-Null
-          Copy-Item -Force ui-src/dist/index.html release-pkg/index.html
-          Copy-Item -Recurse -Force ui-src/dist/assets release-pkg/assets
-          Copy-Item -Force Install.cmd release-pkg/Install.cmd
-          Copy-Item -Force Install.ps1 release-pkg/Install.ps1
-          Copy-Item -Force scripts/InstallGui.ps1 release-pkg/scripts/InstallGui.ps1
-          Copy-Item -Force LICENSE release-pkg/LICENSE
-          Copy-Item -Force THIRD_PARTY_LICENSES.txt release-pkg/THIRD_PARTY_LICENSES.txt
-          Copy-Item -Force docs/RELEASE_INSTALL.md release-pkg/INSTALL.md
-          $pkgMeta = Get-Content -Raw ui-src/package.json | ConvertFrom-Json
-          @{ name = [string]$pkgMeta.name; version = [string]$pkgMeta.version } | ConvertTo-Json | Set-Content -LiteralPath release-pkg/atelier-meta.json -Encoding UTF8
-          Compress-Archive -Path release-pkg/* -DestinationPath atelier-ui.zip -Force
+          $ErrorActionPreference = 'Stop'
+          & './Build_UI.ps1' -PackageZip -SkipBuild
+          $pkgMeta = Get-Content -Raw -Encoding UTF8 'ui-src/package.json' | ConvertFrom-Json
+          $pkgVersion = [string]$pkgMeta.version
+          $themeZip = "dist-release/atelier-v$pkgVersion-theme.zip"
+          $uiZip = 'atelier-ui.zip'
+          $sumsFile = 'SHA256SUMS.txt'
+          foreach ($artifact in @($uiZip, $themeZip, $sumsFile)) {
+            if (-not (Test-Path -LiteralPath $artifact -PathType Leaf)) {
+              throw "Missing packaged artifact: $artifact"
+            }
+          }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          function Assert-ZipManifest {
+            param([string]$ZipPath, [string[]]$ExpectedFiles, [string]$Label)
+            $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $ZipPath).Path)
+            try {
+              $rawEntries = @($archive.Entries | ForEach-Object { $_.FullName })
+            } finally {
+              $archive.Dispose()
+            }
+            if ($rawEntries.Count -eq 0) { throw "$Label is empty" }
+            $backslash = @($rawEntries | Where-Object { $_.Contains('\') })
+            if ($backslash.Count -gt 0) {
+              throw ("$Label contains backslash ZIP entries: " + ($backslash -join ', '))
+            }
+            foreach ($req in $ExpectedFiles) {
+              if ($rawEntries -notcontains $req) {
+                throw "$Label missing expected entry: $req"
+              }
+            }
+            $assets = @($rawEntries | Where-Object { $_ -like 'assets/*' -and (-not $_.EndsWith('/')) })
+            if ($assets.Count -eq 0) { throw "$Label missing files under assets/" }
+            $unexpected = @($rawEntries | Where-Object { $_ -notin $ExpectedFiles -and $_ -notlike 'assets/*' })
+            if ($unexpected.Count -gt 0) {
+              throw ("$Label contains unexpected entries: " + ($unexpected -join ', '))
+            }
+          }
+          Assert-ZipManifest -ZipPath $themeZip -ExpectedFiles @('index.html', 'LICENSE', 'THIRD_PARTY_LICENSES.txt') -Label 'Pure theme zip'
+          Assert-ZipManifest -ZipPath $uiZip -ExpectedFiles @('index.html', 'Install.cmd', 'Install.ps1', 'scripts/InstallGui.ps1', 'LICENSE', 'THIRD_PARTY_LICENSES.txt', 'INSTALL.md', 'atelier-meta.json') -Label 'Release installer zip'
+          $sumLines = @(Get-Content -LiteralPath $sumsFile -Encoding UTF8 | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+          if ($sumLines.Count -ne 2) { throw "Expected 2 lines in $sumsFile, got $($sumLines.Count)" }
+          $seenTargets = @()
+          foreach ($line in $sumLines) {
+            if ($line -notmatch '^([0-9a-f]{64})  (.+)$') {
+              throw "Malformed line in SHA256SUMS.txt: $line"
+            }
+            $expectedHash = $Matches[1]
+            $relPath = $Matches[2]
+            $actualHash = (Get-FileHash -LiteralPath $relPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($actualHash -ne $expectedHash) {
+              throw "SHA-256 mismatch for ${relPath}: expected $expectedHash, got $actualHash"
+            }
+            $seenTargets += $relPath
+          }
+          foreach ($reqTarget in @($uiZip, $themeZip)) {
+            if ($seenTargets -notcontains $reqTarget) {
+              throw "SHA256SUMS.txt missing entry for $reqTarget"
+            }
+          }
+          Write-Host "Verified both ZIPs (100% '/', 0 '\', manifest) and SHA256SUMS.txt"
 
       - name: Verify zero broken relative links in release-pkg
         shell: pwsh
@@ -236,34 +282,54 @@ jobs:
               throw 'Case 10c failed: index.html missing after Install.cmd run'
             }
 
-            # 11. Build_UI.ps1 -PackageZip generates dist-release/atelier-v<version>-theme.zip with index.html, assets/, LICENSE, and THIRD_PARTY_LICENSES.txt at root
-            $pkgVersion = (Get-Content -Raw 'ui-src/package.json' | ConvertFrom-Json).version
+            # 11. Build_UI.ps1 -PackageZip -SkipBuild generates both normalized ZIPs and SHA256SUMS.txt under Windows PowerShell 5.1
+            $pkgVersion = (Get-Content -Raw -Encoding UTF8 'ui-src/package.json' | ConvertFrom-Json).version
             $expectedZip = Join-Path (Resolve-Path '.').Path ("dist-release\atelier-v$pkgVersion-theme.zip")
-            powershell -NoProfile -ExecutionPolicy Bypass -File $buildScript -PackageZip
-            if ($LASTEXITCODE -ne 0) { throw "Case 11 failed: Build_UI.ps1 -PackageZip exited $LASTEXITCODE" }
-            if (-not (Test-Path -LiteralPath $expectedZip -PathType Leaf)) {
-              throw "Case 11 failed: expected pure theme zip not found at $expectedZip"
-            }
-            Add-Type -AssemblyName System.IO.Compression.FileSystem
-            $zipArchive = [System.IO.Compression.ZipFile]::OpenRead($expectedZip)
-            try {
-              $entryNames = @($zipArchive.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
-            } finally {
-              $zipArchive.Dispose()
-            }
-            $expectedRootFiles = @('index.html', 'LICENSE', 'THIRD_PARTY_LICENSES.txt')
-            foreach ($rootFile in $expectedRootFiles) {
-              if ($entryNames -notcontains $rootFile) {
-                throw "Case 11 failed: $rootFile missing at root of pure theme zip"
+            $expectedUiZip = Join-Path (Resolve-Path '.').Path 'atelier-ui.zip'
+            $expectedSums = Join-Path (Resolve-Path '.').Path 'SHA256SUMS.txt'
+            powershell -NoProfile -ExecutionPolicy Bypass -File $buildScript -PackageZip -SkipBuild
+            if ($LASTEXITCODE -ne 0) { throw "Case 11 failed: Build_UI.ps1 -PackageZip -SkipBuild exited $LASTEXITCODE" }
+            foreach ($outFile in @($expectedZip, $expectedUiZip, $expectedSums)) {
+              if (-not (Test-Path -LiteralPath $outFile -PathType Leaf)) {
+                throw "Case 11 failed: expected output not found at $outFile"
               }
             }
-            $assetEntries = @($entryNames | Where-Object { $_ -like 'assets/*' -and (-not $_.EndsWith('/')) })
-            if ($assetEntries.Count -eq 0) {
-              throw 'Case 11 failed: no files found under assets/ in pure theme zip'
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            function Assert-PsZipNormalized {
+              param([string]$ZipPath, [string[]]$ExpectedRootFiles, [string]$Label)
+              $zipArchive = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
+              try {
+                $rawNames = @($zipArchive.Entries | ForEach-Object { $_.FullName })
+              } finally {
+                $zipArchive.Dispose()
+              }
+              $badEntries = @($rawNames | Where-Object { $_.Contains('\') })
+              if ($badEntries.Count -gt 0) {
+                throw ("Case 11 failed: $Label has backslash entries: " + ($badEntries -join ', '))
+              }
+              foreach ($rootFile in $ExpectedRootFiles) {
+                if ($rawNames -notcontains $rootFile) {
+                  throw "Case 11 failed: $rootFile missing in $Label"
+                }
+              }
+              $assetEntries = @($rawNames | Where-Object { $_ -like 'assets/*' -and (-not $_.EndsWith('/')) })
+              if ($assetEntries.Count -eq 0) {
+                throw "Case 11 failed: no files found under assets/ in $Label"
+              }
+              $unexpectedEntries = @($rawNames | Where-Object { $_ -notin $ExpectedRootFiles -and $_ -notlike 'assets/*' })
+              if ($unexpectedEntries.Count -gt 0) {
+                throw ("Case 11 failed: unexpected entries in $Label : " + ($unexpectedEntries -join ', '))
+              }
             }
-            $unexpectedEntries = @($entryNames | Where-Object { $_ -notin $expectedRootFiles -and $_ -notlike 'assets/*' })
-            if ($unexpectedEntries.Count -gt 0) {
-              throw ("Case 11 failed: unexpected root entries in pure theme zip: " + ($unexpectedEntries -join ', '))
+            Assert-PsZipNormalized -ZipPath $expectedZip -ExpectedRootFiles @('index.html', 'LICENSE', 'THIRD_PARTY_LICENSES.txt') -Label 'pure theme zip'
+            Assert-PsZipNormalized -ZipPath $expectedUiZip -ExpectedRootFiles @('index.html', 'Install.cmd', 'Install.ps1', 'scripts/InstallGui.ps1', 'LICENSE', 'THIRD_PARTY_LICENSES.txt', 'INSTALL.md', 'atelier-meta.json') -Label 'release installer zip'
+            $psSumLines = @(Get-Content -LiteralPath $expectedSums -Encoding UTF8 | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            if ($psSumLines.Count -ne 2) { throw "Case 11 failed: expected 2 SHA256SUMS lines, got $($psSumLines.Count)" }
+            foreach ($sLine in $psSumLines) {
+              if ($sLine -notmatch '^([0-9a-f]{64})  (.+)$') { throw "Case 11 failed: invalid SHA256SUMS line: $sLine" }
+              $expH = $Matches[1]; $relF = $Matches[2]
+              $actH = (Get-FileHash -LiteralPath $relF -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($actH -ne $expH) { throw "Case 11 failed: hash mismatch for $relF" }
             }
 
             # 12. PowerShell 5.1 AST parse check + release-pkg GUI files + Install-WebView2Component smoke tests (x64/, root, x86 rejection, atomic rollback)
@@ -288,22 +354,24 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Case 12 failed: Windows PowerShell 5.1 AST parse check failed' }
 
             function New-MinimalPeStub {
-              param([string]$OutPath, [uint16]$Machine)
+              param([string]$OutPath, [uint16]$Machine, [byte]$Tag = 0x00)
               $bytes = New-Object byte[] 128
               $bytes[0] = 0x4D; $bytes[1] = 0x5A # MZ
               $bytes[0x3C] = 0x40                # e_lfanew = 0x40
               $bytes[0x40] = 0x50; $bytes[0x41] = 0x45; $bytes[0x42] = 0x00; $bytes[0x43] = 0x00 # PE\0\0
               $mBytes = [System.BitConverter]::GetBytes($Machine)
               $bytes[0x44] = $mBytes[0]; $bytes[0x45] = $mBytes[1]
+              $bytes[0x7F] = $Tag
               [System.IO.File]::WriteAllBytes($OutPath, $bytes)
             }
 
-            # 12a. Synthetic .fb2k-component with x64/foo_ui_webview2.dll (plus decoy root DLL)
+            # 12a. Synthetic .fb2k-component with valid PE x64 x64/foo_ui_webview2.dll (plus decoy root DLL)
             $compSrcX64 = Join-Path $smokeRoot 'comp-src-x64'
             New-Item -ItemType Directory -Force -Path (Join-Path $compSrcX64 'x64') | Out-Null
-            Set-Content -LiteralPath (Join-Path $compSrcX64 'foo_ui_webview2.dll') -Value 'decoy-x86-root' -NoNewline
-            Set-Content -LiteralPath (Join-Path $compSrcX64 'x64\foo_ui_webview2.dll') -Value 'payload-x64-dll' -NoNewline
+            New-MinimalPeStub -OutPath (Join-Path $compSrcX64 'foo_ui_webview2.dll') -Machine 0x014C -Tag 0xBB
+            New-MinimalPeStub -OutPath (Join-Path $compSrcX64 'x64\foo_ui_webview2.dll') -Machine 0x8664 -Tag 0xAA
             Set-Content -LiteralPath (Join-Path $compSrcX64 'x64\WebView2Loader.dll') -Value 'loader-x64' -NoNewline
+            $expectedX64DllHash = (Get-FileHash -LiteralPath (Join-Path $compSrcX64 'x64\foo_ui_webview2.dll') -Algorithm SHA256).Hash
             $compZipX64 = Join-Path $smokeRoot 'foo_ui_webview2-x64.fb2k-component'
             [System.IO.Compression.ZipFile]::CreateFromDirectory($compSrcX64, $compZipX64)
 
@@ -318,7 +386,7 @@ jobs:
             if (-not (Test-Path -LiteralPath $installedDllX64 -PathType Leaf)) {
               throw 'Case 12a failed: foo_ui_webview2.dll missing in profile\user-components-x64\foo_ui_webview2'
             }
-            if ((Get-Content -LiteralPath $installedDllX64 -Raw) -ne 'payload-x64-dll') {
+            if ((Get-FileHash -LiteralPath $installedDllX64 -Algorithm SHA256).Hash -ne $expectedX64DllHash) {
               throw 'Case 12a failed: extracted DLL did not come from x64/ subdirectory'
             }
             if (-not (Test-Path -LiteralPath (Join-Path $portableX64 'profile\user-components-x64\foo_ui_webview2\WebView2Loader.dll') -PathType Leaf)) {
@@ -327,10 +395,11 @@ jobs:
             $leakedComp = Get-ChildItem -LiteralPath (Join-Path $portableX64 'profile\user-components-x64') -Force | Where-Object { $_.Name -like '.foo_ui_webview2.*' }
             if ($leakedComp) { throw 'Case 12a failed: staging/backup dirs leaked in user-components-x64' }
 
-            # 12b. Synthetic .fb2k-component with root foo_ui_webview2.dll
+            # 12b. Synthetic .fb2k-component with valid PE x64 root foo_ui_webview2.dll
             $compSrcRoot = Join-Path $smokeRoot 'comp-src-root'
             New-Item -ItemType Directory -Force -Path $compSrcRoot | Out-Null
-            Set-Content -LiteralPath (Join-Path $compSrcRoot 'foo_ui_webview2.dll') -Value 'payload-root-dll' -NoNewline
+            New-MinimalPeStub -OutPath (Join-Path $compSrcRoot 'foo_ui_webview2.dll') -Machine 0x8664 -Tag 0xCC
+            $expectedRootDllHash = (Get-FileHash -LiteralPath (Join-Path $compSrcRoot 'foo_ui_webview2.dll') -Algorithm SHA256).Hash
             $compZipRoot = Join-Path $smokeRoot 'foo_ui_webview2-root.fb2k-component'
             [System.IO.Compression.ZipFile]::CreateFromDirectory($compSrcRoot, $compZipRoot)
 
@@ -342,7 +411,7 @@ jobs:
             powershell -NoProfile -ExecutionPolicy Bypass -File $pkgInstall -TargetDir $portableRootComp -ComponentPath $compZipRoot -UsePrebuilt
             if ($LASTEXITCODE -ne 0) { throw "Case 12b failed: root .fb2k-component install exited $LASTEXITCODE" }
             $installedDllRoot = Join-Path $portableRootComp 'profile\user-components-x64\foo_ui_webview2\foo_ui_webview2.dll'
-            if ((Get-Content -LiteralPath $installedDllRoot -Raw) -ne 'payload-root-dll') {
+            if ((Get-FileHash -LiteralPath $installedDllRoot -Algorithm SHA256).Hash -ne $expectedRootDllHash) {
               throw 'Case 12b failed: root foo_ui_webview2.dll was not extracted properly'
             }
 
@@ -367,11 +436,177 @@ jobs:
 
             powershell -NoProfile -ExecutionPolicy Bypass -File $pkgInstall -TargetDir $portableX64 -ComponentPath $compZipInvalid -UsePrebuilt
             if ($LASTEXITCODE -eq 0) { throw 'Case 12d failed: invalid .fb2k-component unexpectedly succeeded' }
-            if ((Get-Content -LiteralPath $installedDllX64 -Raw) -ne 'payload-x64-dll') {
+            if ((Get-FileHash -LiteralPath $installedDllX64 -Algorithm SHA256).Hash -ne $expectedX64DllHash) {
               throw 'Case 12d failed: existing foo_ui_webview2.dll was not preserved after invalid archive'
             }
             $leakedAfterInvalid = Get-ChildItem -LiteralPath (Join-Path $portableX64 'profile\user-components-x64') -Force | Where-Object { $_.Name -like '.foo_ui_webview2.*' }
             if ($leakedAfterInvalid) { throw 'Case 12d failed: staging/backup dirs leaked after failed component install' }
+
+            # 12e. Validate InstallGui.ps1 embedded XAML parses as [xml] and all FindName targets exist as x:Name
+            $guiSource = Get-Content -LiteralPath 'release-pkg/scripts/InstallGui.ps1' -Raw -Encoding UTF8
+            $xamlMatch = [regex]::Match($guiSource, "(?s)\`$xamlString\s*=\s*@'\r?\n(.*?)\r?\n'@")
+            if (-not $xamlMatch.Success) { throw 'Case 12e failed: could not locate XAML here-string in scripts/InstallGui.ps1' }
+            [xml]$xamlDoc = $xamlMatch.Groups[1].Value
+            $xNames = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::Ordinal)
+            foreach ($m in [regex]::Matches($xamlMatch.Groups[1].Value, 'x:Name="([^"]+)"')) {
+              [void]$xNames.Add($m.Groups[1].Value)
+            }
+            $findTargets = @([regex]::Matches($guiSource, "FindName\(\s*['""]([^'""]+)['""]\s*\)") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+            if ($findTargets.Count -eq 0) { throw 'Case 12e failed: zero FindName calls found in scripts/InstallGui.ps1' }
+            $missingNames = @($findTargets | Where-Object { -not $xNames.Contains($_) })
+            if ($missingNames.Count -gt 0) {
+              throw ("Case 12e failed: FindName targets missing x:Name in XAML: " + ($missingNames -join ', '))
+            }
+
+            # 12f. Zip Slip negative test (../escape.dll inside .fb2k-component)
+            $zipSlipPath = Join-Path $smokeRoot 'zipslip.fb2k-component'
+            $validPeForSlip = Join-Path $smokeRoot 'valid-slip-pe.dll'
+            New-MinimalPeStub -OutPath $validPeForSlip -Machine 0x8664 -Tag 0xDD
+            $slipArchive = [System.IO.Compression.ZipFile]::Open($zipSlipPath, [System.IO.Compression.ZipArchiveMode]::Create)
+            try {
+              [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($slipArchive, $validPeForSlip, 'foo_ui_webview2.dll')
+              $evilEntry = $slipArchive.CreateEntry('../escape.dll')
+              $ew = New-Object System.IO.StreamWriter($evilEntry.Open())
+              try { $ew.Write('evil') } finally { $ew.Dispose() }
+            } finally {
+              $slipArchive.Dispose()
+            }
+            powershell -NoProfile -ExecutionPolicy Bypass -File $pkgInstall -TargetDir $portableX64 -ComponentPath $zipSlipPath -UsePrebuilt
+            if ($LASTEXITCODE -eq 0) { throw 'Case 12f failed: Zip Slip archive unexpectedly succeeded' }
+            if (Test-Path -LiteralPath (Join-Path $portableX64 'profile\user-components-x64\escape.dll')) {
+              throw 'Case 12f failed: Zip Slip entry escaped into user-components-x64'
+            }
+            if ((Get-FileHash -LiteralPath $installedDllX64 -Algorithm SHA256).Hash -ne $expectedX64DllHash) {
+              throw 'Case 12f failed: existing component was damaged after Zip Slip rejection'
+            }
+
+            # 12g. Install.cmd must use strict CRLF line endings
+            $cmdBytes = [System.IO.File]::ReadAllBytes((Resolve-Path 'release-pkg/Install.cmd').Path)
+            $crlfCount = 0; $bareLfCount = 0; $bareCrCount = 0
+            for ($ci = 0; $ci -lt $cmdBytes.Length; $ci++) {
+              if ($cmdBytes[$ci] -eq 0x0A) {
+                if ($ci -gt 0 -and $cmdBytes[$ci - 1] -eq 0x0D) { $crlfCount++ } else { $bareLfCount++ }
+              } elseif ($cmdBytes[$ci] -eq 0x0D) {
+                if ($ci + 1 -ge $cmdBytes.Length -or $cmdBytes[$ci + 1] -ne 0x0A) { $bareCrCount++ }
+              }
+            }
+            if ($crlfCount -eq 0 -or $bareLfCount -gt 0 -or $bareCrCount -gt 0) {
+              throw "Case 12g failed: Install.cmd CRLF check failed (CRLF=$crlfCount, bareLF=$bareLfCount, bareCR=$bareCrCount)"
+            }
+
+            # 12h. Install.cmd without arguments with ATELIER_NO_UI=1 on isolated copy WITHOUT scripts\InstallGui.ps1
+            $noGuiDir = Join-Path $smokeRoot 'no-gui-copy'
+            New-Item -ItemType Directory -Force -Path $noGuiDir | Out-Null
+            Copy-Item -LiteralPath (Resolve-Path 'release-pkg/Install.cmd').Path -Destination (Join-Path $noGuiDir 'Install.cmd') -Force
+            Copy-Item -LiteralPath $pkgInstall -Destination (Join-Path $noGuiDir 'Install.ps1') -Force
+            $errLogPath = Join-Path ([System.IO.Path]::GetTempPath()) 'atelier-installer-error.log'
+            $hadPriorErrLog = Test-Path -LiteralPath $errLogPath -PathType Leaf
+            $priorErrLogBytes = if ($hadPriorErrLog) { [System.IO.File]::ReadAllBytes($errLogPath) } else { $null }
+            if ($hadPriorErrLog) { [System.IO.File]::Delete($errLogPath) }
+            $prevNoUi = $env:ATELIER_NO_UI
+            $prevCi = $env:CI
+            try {
+              $env:ATELIER_NO_UI = '1'
+              $env:CI = 'false'
+              Push-Location $noGuiDir
+              try {
+                & (Join-Path $noGuiDir 'Install.cmd')
+                $cmdNoArgExit = $LASTEXITCODE
+              } finally {
+                Pop-Location
+              }
+              if ($cmdNoArgExit -eq 0) { throw 'Case 12h failed: Install.cmd without scripts\InstallGui.ps1 unexpectedly exited 0' }
+              if (-not (Test-Path -LiteralPath $errLogPath -PathType Leaf)) {
+                throw 'Case 12h failed: expected atelier-installer-error.log in %TEMP% was not created'
+              }
+              $errLogText = Get-Content -LiteralPath $errLogPath -Raw -Encoding UTF8
+              if ($errLogText -notmatch 'InstallGui\.ps1') {
+                throw "Case 12h failed: error log did not mention missing InstallGui.ps1: $errLogText"
+              }
+            } finally {
+              if ($null -eq $prevNoUi) { Remove-Item Env:ATELIER_NO_UI -ErrorAction SilentlyContinue } else { $env:ATELIER_NO_UI = $prevNoUi }
+              if ($null -eq $prevCi) { Remove-Item Env:CI -ErrorAction SilentlyContinue } else { $env:CI = $prevCi }
+              if ($hadPriorErrLog -and $null -ne $priorErrLogBytes) {
+                [System.IO.File]::WriteAllBytes($errLogPath, $priorErrLogBytes)
+              } elseif ([System.IO.File]::Exists($errLogPath)) {
+                [System.IO.File]::Delete($errLogPath)
+              }
+            }
+
+            # 12i. EM-129 component rollback when theme staging fails after component swap
+            $compSrcV2 = Join-Path $smokeRoot 'comp-src-v2'
+            New-Item -ItemType Directory -Force -Path $compSrcV2 | Out-Null
+            New-MinimalPeStub -OutPath (Join-Path $compSrcV2 'foo_ui_webview2.dll') -Machine 0x8664 -Tag 0xEE
+            $compZipV2 = Join-Path $smokeRoot 'foo_ui_webview2-v2.fb2k-component'
+            [System.IO.Compression.ZipFile]::CreateFromDirectory($compSrcV2, $compZipV2)
+            powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $brokenPkg 'Install.ps1') -TargetDir $portableX64 -ComponentPath $compZipV2 -UsePrebuilt
+            if ($LASTEXITCODE -eq 0) { throw 'Case 12i failed: broken bundle + v2 component unexpectedly succeeded' }
+            if ((Get-FileHash -LiteralPath $installedDllX64 -Algorithm SHA256).Hash -ne $expectedX64DllHash) {
+              throw 'Case 12i failed: foo_ui_webview2.dll was not rolled back to v1 after theme failure'
+            }
+            $leakedRollback = Get-ChildItem -LiteralPath (Join-Path $portableX64 'profile\user-components-x64') -Force | Where-Object { $_.Name -like '.foo_ui_webview2.*' }
+            if ($leakedRollback) { throw 'Case 12i failed: staging/backup dirs leaked after component rollback' }
+
+            # 12j. EM-143 -Uninstall removes only the specified theme slot
+            powershell -NoProfile -ExecutionPolicy Bypass -File $pkgInstall -TargetDir $virginPortable -ThemeName 'atelier' -Uninstall
+            if ($LASTEXITCODE -ne 0) { throw "Case 12j failed: -Uninstall exited $LASTEXITCODE" }
+            if (Test-Path -LiteralPath (Join-Path $virginPortable 'profile\webview-ui\atelier')) {
+              throw 'Case 12j failed: profile\webview-ui\atelier was not removed by -Uninstall'
+            }
+            if (-not (Test-Path -LiteralPath (Join-Path $virginPortable 'profile\webview-ui\default\index.html') -PathType Leaf)) {
+              throw 'Case 12j failed: -Uninstall removed sibling default theme'
+            }
+
+            # 12k. EM-122 Build_UI.ps1 portable webview-ui staging allowlist + ReadOnly hygiene in Remove-SafeDirectoryTree (both scripts)
+            $simRepo12k = Join-Path $smokeRoot 'sim-repo-12k'
+            New-Item -ItemType Directory -Force -Path (Join-Path $simRepo12k 'ui-src\src') | Out-Null
+            New-Item -ItemType Directory -Force -Path (Join-Path $simRepo12k 'scripts') | Out-Null
+            $simBuild12k = Join-Path $simRepo12k 'Build_UI.ps1'
+            $simInstall12k = Join-Path $simRepo12k 'Install.ps1'
+            Copy-Item -LiteralPath $buildScript -Destination $simBuild12k -Force
+            Copy-Item -LiteralPath (Resolve-Path 'Install.ps1').Path -Destination $simInstall12k -Force
+            $simPortable12k = Join-Path $simRepo12k 'foobar2000-portable'
+            $simProfile12k = Join-Path $simPortable12k 'profile'
+            $simWebViewRoot12k = Join-Path $simProfile12k 'webview-ui'
+            $simStage12k = Join-Path $simWebViewRoot12k '.atelier.staging-smoke'
+            New-Item -ItemType Directory -Force -Path (Join-Path $simStage12k 'assets') | Out-Null
+            Set-Content -LiteralPath (Join-Path $simStage12k 'index.html') -Value '<html>smoke</html>'
+            Set-Content -LiteralPath (Join-Path $simStage12k 'assets\smoke.js') -Value '/* smoke */'
+            $simSqlite12k = Join-Path $simProfile12k 'config.sqlite'
+            Set-Content -LiteralPath $simSqlite12k -Value 'sqlite-sentinel' -NoNewline
+            powershell -NoProfile -ExecutionPolicy Bypass -File $simBuild12k -SkipBuild -OutDir $simStage12k
+            if ($LASTEXITCODE -ne 0) { throw "Case 12k failed: Build_UI.ps1 rejected valid staging dir under portable webview-ui (exit $LASTEXITCODE)" }
+            foreach ($badOutDir in @($simPortable12k, $simProfile12k, $simWebViewRoot12k, (Join-Path $simRepo12k 'ui-src\src'))) {
+              powershell -NoProfile -ExecutionPolicy Bypass -File $simBuild12k -SkipBuild -OutDir $badOutDir
+              if ($LASTEXITCODE -eq 0) { throw "Case 12k failed: Build_UI.ps1 unexpectedly accepted forbidden -OutDir '$badOutDir'" }
+            }
+            if (-not (Test-Path -LiteralPath $simSqlite12k -PathType Leaf) -or (Get-Content -LiteralPath $simSqlite12k -Raw) -ne 'sqlite-sentinel') {
+              throw 'Case 12k failed: config.sqlite sentinel inside simulated profile was damaged'
+            }
+            $roTreeInst12k = Join-Path $smokeRoot 'ro-inst-12k'
+            $roTreeBuild12k = Join-Path $smokeRoot 'ro-build-12k'
+            New-Item -ItemType Directory -Force -Path $roTreeInst12k | Out-Null
+            New-Item -ItemType Directory -Force -Path $roTreeBuild12k | Out-Null
+            $roFileInst12k = Join-Path $roTreeInst12k 'locked.txt'
+            $roFileBuild12k = Join-Path $roTreeBuild12k 'locked.txt'
+            Set-Content -LiteralPath $roFileInst12k -Value 'ro'
+            Set-Content -LiteralPath $roFileBuild12k -Value 'ro'
+            [System.IO.File]::SetAttributes($roFileInst12k, [System.IO.FileAttributes]::ReadOnly)
+            [System.IO.File]::SetAttributes($roFileBuild12k, [System.IO.FileAttributes]::ReadOnly)
+            try {
+              powershell -NoProfile -ExecutionPolicy Bypass -Command ". '$($simInstall12k.Replace("'","''"))' -LoadFunctionsOnly; Remove-SafeDirectoryTree -Path '$($roTreeInst12k.Replace("'","''"))' -WarningLabel 'ro-inst-12k' -ThrowOnError"
+              if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $roTreeInst12k)) {
+                throw 'Case 12k failed: Install.ps1 Remove-SafeDirectoryTree did not remove ReadOnly tree'
+              }
+              powershell -NoProfile -ExecutionPolicy Bypass -Command "`$t=`$null; `$e=`$null; `$a=[System.Management.Automation.Language.Parser]::ParseFile('$($simBuild12k.Replace("'","''"))',[ref]`$t,[ref]`$e); `$f=`$a.Find({param(`$n) `$n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and `$n.Name -eq 'Remove-SafeDirectoryTree'},`$false); Invoke-Expression `$f.Extent.Text; Remove-SafeDirectoryTree -Path '$($roTreeBuild12k.Replace("'","''"))' -WarningLabel 'ro-build-12k' -ThrowOnError"
+              if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $roTreeBuild12k)) {
+                throw 'Case 12k failed: Build_UI.ps1 Remove-SafeDirectoryTree did not remove ReadOnly tree'
+              }
+            } finally {
+              foreach ($rf in @($roFileInst12k, $roFileBuild12k)) {
+                if ([System.IO.File]::Exists($rf)) { [System.IO.File]::SetAttributes($rf, [System.IO.FileAttributes]::Normal) }
+              }
+            }
 
             Write-Host 'All PowerShell smoke tests passed!'
           } finally {
@@ -389,6 +624,7 @@ jobs:
           path: |
             atelier-ui.zip
             dist-release/atelier-v*-theme.zip
+            SHA256SUMS.txt
 
   release:
     needs: build-and-test
@@ -409,4 +645,5 @@ jobs:
           files: |
             atelier-ui.zip
             dist-release/atelier-v*-theme.zip
+            SHA256SUMS.txt
           generate_release_notes: true

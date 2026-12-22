@@ -3,6 +3,48 @@ export interface CurvePoint {
   y: number;
 }
 
+function smoothWeighted2(a: number, wa: number, b: number, wb: number): number {
+  let sum = 0;
+  let wSum = 0;
+  if (Number.isFinite(a)) {
+    sum += a * wa;
+    wSum += wa;
+  }
+  if (Number.isFinite(b)) {
+    sum += b * wb;
+    wSum += wb;
+  }
+  return wSum > 0 ? sum / wSum : 0;
+}
+
+function smoothWeighted3(
+  a: number,
+  wa: number,
+  b: number,
+  wb: number,
+  c: number,
+  wc: number,
+): number {
+  if (Number.isFinite(a) && Number.isFinite(b) && Number.isFinite(c)) {
+    return a * wa + b * wb + c * wc;
+  }
+  let sum = 0;
+  let wSum = 0;
+  if (Number.isFinite(a)) {
+    sum += a * wa;
+    wSum += wa;
+  }
+  if (Number.isFinite(b)) {
+    sum += b * wb;
+    wSum += wb;
+  }
+  if (Number.isFinite(c)) {
+    sum += c * wc;
+    wSum += wc;
+  }
+  return wSum > 0 ? sum / wSum : 0;
+}
+
 /**
  * Zero-allocation 3-tap binomial smoothing that writes into caller-owned `out` and `scratch`
  * buffers (`length >= values.length`). The final smoothed envelope is always written into `out`.
@@ -16,7 +58,10 @@ export function smoothEnvelopeInto(
   const n = values.length;
   if (n === 0) return out;
   if (passes <= 0 || n <= 2) {
-    for (let i = 0; i < n; i++) out[i] = values[i];
+    for (let i = 0; i < n; i++) {
+      const v = values[i];
+      out[i] = Number.isFinite(v) ? v : 0;
+    }
     return out;
   }
 
@@ -24,10 +69,10 @@ export function smoothEnvelopeInto(
   let dst: Float32Array = passes % 2 === 1 ? out : scratch;
 
   for (let p = 0; p < passes; p++) {
-    dst[0] = src[0] * 0.72 + src[1] * 0.28;
-    dst[n - 1] = src[n - 1] * 0.72 + src[n - 2] * 0.28;
+    dst[0] = smoothWeighted2(src[0], 0.72, src[1], 0.28);
+    dst[n - 1] = smoothWeighted2(src[n - 1], 0.72, src[n - 2], 0.28);
     for (let i = 1; i < n - 1; i++) {
-      dst[i] = src[i - 1] * 0.24 + src[i] * 0.52 + src[i + 1] * 0.24;
+      dst[i] = smoothWeighted3(src[i - 1], 0.24, src[i], 0.52, src[i + 1], 0.24);
     }
     src = dst;
     dst = dst === out ? scratch : out;
@@ -44,7 +89,10 @@ export function smoothEnvelope(values: ArrayLike<number>, passes = 1): Float32Ar
   const n = values.length;
   const out = new Float32Array(n);
   if (n <= 2 || passes <= 0) {
-    for (let i = 0; i < n; i++) out[i] = values[i];
+    for (let i = 0; i < n; i++) {
+      const v = values[i];
+      out[i] = Number.isFinite(v) ? v : 0;
+    }
     return out;
   }
   const scratch = new Float32Array(n);
@@ -85,9 +133,12 @@ export function computePchipSlopesInto(
 
   const segCount = count - 1;
   for (let i = 0; i < segCount; i++) {
-    const h = points[i + 1].x - points[i].x;
+    const rawH = points[i + 1].x - points[i].x;
+    const h = Number.isFinite(rawH) ? rawH : 0;
     scratchH[i] = h;
-    scratchDelta[i] = Math.abs(h) > 1e-12 ? (points[i + 1].y - points[i].y) / h : 0;
+    const rawDy = points[i + 1].y - points[i].y;
+    const rawDelta = Math.abs(h) > 1e-12 && Number.isFinite(rawDy) ? rawDy / h : 0;
+    scratchDelta[i] = Number.isFinite(rawDelta) ? rawDelta : 0;
   }
 
   if (count === 2) {
@@ -100,14 +151,21 @@ export function computePchipSlopesInto(
   for (let i = 1; i < segCount; i++) {
     const dPrev = scratchDelta[i - 1];
     const dCurr = scratchDelta[i];
-    if (dPrev === 0 || dCurr === 0 || dPrev * dCurr <= 0) {
+    if (
+      !Number.isFinite(dPrev) ||
+      !Number.isFinite(dCurr) ||
+      dPrev === 0 ||
+      dCurr === 0 ||
+      dPrev * dCurr <= 0
+    ) {
       outSlopes[i] = 0;
     } else {
       const ahPrev = Math.abs(scratchH[i - 1]);
       const ahCurr = Math.abs(scratchH[i]);
       const w1 = 2 * ahCurr + ahPrev;
       const w2 = ahCurr + 2 * ahPrev;
-      outSlopes[i] = (w1 + w2) / (w1 / dPrev + w2 / dCurr);
+      const slope = (w1 + w2) / (w1 / dPrev + w2 / dCurr);
+      outSlopes[i] = Number.isFinite(slope) ? slope : 0;
     }
   }
 
@@ -115,45 +173,48 @@ export function computePchipSlopesInto(
   const ah0 = Math.abs(scratchH[0]);
   const ah1 = Math.abs(scratchH[1]);
   let m0 = ((2 * ah0 + ah1) * scratchDelta[0] - ah0 * scratchDelta[1]) / Math.max(1e-12, ah0 + ah1);
-  if (m0 * scratchDelta[0] <= 0) {
+  if (!Number.isFinite(m0) || m0 * scratchDelta[0] <= 0) {
     m0 = 0;
   } else if (Math.abs(m0) > 3 * Math.abs(scratchDelta[0])) {
     m0 = 3 * scratchDelta[0];
   }
-  outSlopes[0] = m0;
+  outSlopes[0] = Number.isFinite(m0) ? m0 : 0;
 
   const ahLast = Math.abs(scratchH[segCount - 1]);
   const ahPenult = Math.abs(scratchH[segCount - 2]);
   let mLast =
     ((2 * ahLast + ahPenult) * scratchDelta[segCount - 1] - ahLast * scratchDelta[segCount - 2]) /
     Math.max(1e-12, ahLast + ahPenult);
-  if (mLast * scratchDelta[segCount - 1] <= 0) {
+  if (!Number.isFinite(mLast) || mLast * scratchDelta[segCount - 1] <= 0) {
     mLast = 0;
   } else if (Math.abs(mLast) > 3 * Math.abs(scratchDelta[segCount - 1])) {
     mLast = 3 * scratchDelta[segCount - 1];
   }
-  outSlopes[segCount] = mLast;
+  outSlopes[segCount] = Number.isFinite(mLast) ? mLast : 0;
 
   // Fritsch-Carlson alpha^2 + beta^2 <= 9 sufficient monotonicity condition on every segment
   for (let i = 0; i < segCount; i++) {
     const d = scratchDelta[i];
-    if (d === 0) {
+    if (!Number.isFinite(d) || d === 0) {
       outSlopes[i] = 0;
       outSlopes[i + 1] = 0;
       continue;
     }
     let alpha = outSlopes[i] / d;
     let beta = outSlopes[i + 1] / d;
-    if (alpha < 0) {
+    if (!Number.isFinite(alpha) || alpha < 0) {
       alpha = 0;
       outSlopes[i] = 0;
     }
-    if (beta < 0) {
+    if (!Number.isFinite(beta) || beta < 0) {
       beta = 0;
       outSlopes[i + 1] = 0;
     }
     const r2 = alpha * alpha + beta * beta;
-    if (r2 > 9) {
+    if (!Number.isFinite(r2)) {
+      outSlopes[i] = 0;
+      outSlopes[i + 1] = 0;
+    } else if (r2 > 9) {
       const tau = 3 / Math.sqrt(r2);
       outSlopes[i] = tau * alpha * d;
       outSlopes[i + 1] = tau * beta * d;
@@ -186,10 +247,21 @@ export function evaluatePchipSegment(
   h: number,
   t: number,
 ): number {
-  const u = 1 - t;
-  const cp1y = y0 + (h * m0) / 3;
-  const cp2y = y1 - (h * m1) / 3;
-  return u * u * u * y0 + 3 * u * u * t * cp1y + 3 * u * t * t * cp2y + t * t * t * y1;
+  const safeY0 = Number.isFinite(y0) ? y0 : 0;
+  const safeY1 = Number.isFinite(y1) ? y1 : safeY0;
+  const safeT = Number.isFinite(t) ? Math.max(0, Math.min(1, t)) : 0;
+  const safeH = Number.isFinite(h) ? h : 0;
+  const safeM0 = Number.isFinite(m0) ? m0 : 0;
+  const safeM1 = Number.isFinite(m1) ? m1 : 0;
+  const u = 1 - safeT;
+  const cp1y = safeY0 + (safeH * safeM0) / 3;
+  const cp2y = safeY1 - (safeH * safeM1) / 3;
+  const res =
+    u * u * u * safeY0 +
+    3 * u * u * safeT * cp1y +
+    3 * u * safeT * safeT * cp2y +
+    safeT * safeT * safeT * safeY1;
+  return Number.isFinite(res) ? res : safeY0 + (safeY1 - safeY0) * safeT;
 }
 
 /**
@@ -250,18 +322,26 @@ export function prepareHiDpiCanvas(
   cssWidth?: number,
   cssHeight?: number,
 ): HiDpiCanvasFrame | null {
-  let w = cssWidth ?? 0;
-  let h = cssHeight ?? 0;
+  let w = cssWidth !== undefined ? cssWidth : 0;
+  let h = cssHeight !== undefined ? cssHeight : 0;
+  if (
+    (cssWidth !== undefined && !Number.isFinite(cssWidth)) ||
+    (cssHeight !== undefined && !Number.isFinite(cssHeight))
+  ) {
+    return null;
+  }
   if (w <= 0 || h <= 0) {
     const rect = canvas.getBoundingClientRect();
-    w = Math.floor(rect.width);
-    h = Math.floor(rect.height);
+    w = Number.isFinite(rect.width) ? Math.floor(rect.width) : 0;
+    h = Number.isFinite(rect.height) ? Math.floor(rect.height) : 0;
   }
-  if (w <= 0 || h <= 0) return null;
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return null;
 
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio : 1;
+  const dpr = Number.isFinite(rawDpr) && rawDpr > 0 ? Math.min(rawDpr, 2) : 1;
   const tw = Math.round(w * dpr);
   const th = Math.round(h * dpr);
+  if (tw <= 0 || th <= 0) return null;
   if (canvas.width !== tw || canvas.height !== th) {
     canvas.width = tw;
     canvas.height = th;

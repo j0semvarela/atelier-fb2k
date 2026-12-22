@@ -1,4 +1,6 @@
 import fb from 'foo-webview-sdk';
+import { logDiag } from '@/services/diagLog';
+import { clamp } from '@/utils/math';
 import { readStorage, writeStorage } from '@/utils/storage';
 
 export type MiniMode = 'horizontal' | 'square';
@@ -20,17 +22,39 @@ export function saveMiniMode(mode: MiniMode): void {
   writeStorage(MINI_MODE_KEY, mode);
 }
 
-/** Resolves host DPI scale factor cleanly, falling back to `window.devicePixelRatio`. */
+/** Safe physical Windows DPI scale bounds (100%–400%). */
+export const MIN_HOST_DPI_SCALE = 1;
+export const MAX_HOST_DPI_SCALE = 4;
+
+function sanitizeDpiScale(raw: unknown): number | null {
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) {
+    return null;
+  }
+  return clamp(raw, MIN_HOST_DPI_SCALE, MAX_HOST_DPI_SCALE);
+}
+
+/** Resolves host DPI scale factor cleanly within `[1, 4]`, falling back to `window.devicePixelRatio`. */
 export async function resolveHostDpiScale(): Promise<number> {
-  const fallback = Math.max(1, window.devicePixelRatio || 1);
+  const browserDpr = typeof window !== 'undefined' ? window.devicePixelRatio : MIN_HOST_DPI_SCALE;
+  const fallback = sanitizeDpiScale(browserDpr) ?? MIN_HOST_DPI_SCALE;
   if (!fb.isAvailable()) return fallback;
   try {
     const dpiRes = await fb.ui.getDpiScale();
-    if (dpiRes.success && typeof dpiRes.scale === 'number' && dpiRes.scale > 0) {
-      return dpiRes.scale;
+    if (dpiRes.success) {
+      const scale = sanitizeDpiScale(dpiRes.scale);
+      if (scale !== null) {
+        return scale;
+      }
+      logDiag('settings', 'Host returned invalid DPI scale', String(dpiRes.scale));
+    } else {
+      const code = typeof dpiRes.code === 'string' && dpiRes.code.trim() ? dpiRes.code.trim() : '';
+      const error =
+        typeof dpiRes.error === 'string' && dpiRes.error.trim() ? dpiRes.error.trim() : '';
+      const detail = code && error ? `${code}: ${error}` : error || code || 'success=false';
+      logDiag('settings', 'Host DPI scale query failed', detail);
     }
-  } catch {
-    // Fallback to browser devicePixelRatio
+  } catch (err) {
+    logDiag('settings', 'Failed to query host DPI scale', err);
   }
   return fallback;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import fb from 'foo-webview-sdk';
 import type { WindowRegion } from 'foo-webview-sdk';
 import type { PlaybackSnapshot } from '@/types/models';
@@ -6,24 +6,79 @@ import { logDiag } from '@/services/diagLog';
 import { playbackClock } from '@/services/playbackClock';
 import {
   getStoredMiniMode,
+  MAX_HOST_DPI_SCALE,
   MINI_MIN_SIZE,
   MINI_MODE_DIMS,
+  MIN_HOST_DPI_SCALE,
   resolveHostDpiScale,
 } from '@/services/miniPlayerLayout';
-import { clamp01 } from '@/utils/math';
+import { clamp, clamp01 } from '@/utils/math';
+
+const MIN_NATIVE_TITLEBAR_PX = 24;
+const MAX_NATIVE_TITLEBAR_PX = 100;
+const DEFAULT_TITLEBAR_CSS_PX = 32;
 
 let miniPopupWindowId: string | null = null;
 let miniPopupOpenInFlight: Promise<boolean> | null = null;
+
+function formatHostApiFailure(
+  res: { success?: boolean; code?: string; error?: string } | null | undefined,
+): string {
+  if (!res) return 'Empty host response';
+  const code = typeof res.code === 'string' && res.code.trim() ? res.code.trim() : '';
+  const error = typeof res.error === 'string' && res.error.trim() ? res.error.trim() : '';
+  if (code && error) return `${code}: ${error}`;
+  return error || code || 'success=false';
+}
+
+function getEffectiveTitlebarDpr(): number {
+  const raw = typeof window !== 'undefined' ? window.devicePixelRatio : 1;
+  if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 0) {
+    return 1;
+  }
+  return clamp(raw, MIN_HOST_DPI_SCALE, MAX_HOST_DPI_SCALE);
+}
 
 export async function setReservedKeys(keys: string[]): Promise<boolean> {
   if (!fb.isAvailable()) return false;
   try {
     const res = await fb.keyboard.setReservedKeys(keys);
+    if (!res.success) {
+      logDiag('settings', 'Failed to register reserved host shortcuts', formatHostApiFailure(res));
+    }
     return Boolean(res.success);
   } catch (err) {
     logDiag('settings', 'Failed to register reserved host shortcuts', err);
     return false;
   }
+}
+
+/**
+ * Registers reserved shortcuts immediately when the native bridge is available,
+ * or defers registration via `fb.ready()` on late WebView2 host injection.
+ * Returns a cleanup callback that cancels any pending deferred registration.
+ */
+export function registerReservedKeysWhenReady(keys: string[]): () => void {
+  if (fb.isAvailable()) {
+    void setReservedKeys(keys);
+    return () => {};
+  }
+  if (typeof fb.ready !== 'function') return () => {};
+  let disposed = false;
+  const readyPromise: Promise<unknown> = fb.ready();
+  void readyPromise
+    .then((readyResult) => {
+      if (disposed || readyResult === false || !fb.isAvailable()) return;
+      void setReservedKeys(keys);
+    })
+    .catch((err) => {
+      if (!disposed) {
+        logDiag('settings', 'Deferred reserved shortcut registration failed', err);
+      }
+    });
+  return () => {
+    disposed = true;
+  };
 }
 
 export async function toggleFullscreen(): Promise<boolean> {
@@ -147,6 +202,18 @@ export async function getWindowMaximized(): Promise<boolean | null> {
   }
 }
 
+/**
+ * Synchronizes native titlebar hit-test regions with the foobar2000 WebView2 host.
+ *
+ * Units contract:
+ * - `titlebarHeight` MUST be passed in **CSS pixels**; this function is the single
+ *   CSS -> physical pixel conversion point (using `window.devicePixelRatio`, clamped to
+ *   the host's `[24, 100]` physical pixel bounds without calling `getDpiScale()`).
+ * - `dragRegions`, `noDragRegions`, and `maximizeButtonRegion` are passed in **CSS pixels**
+ *   (scaled by `devicePixelRatio` on the host side per `foo-webview-sdk`).
+ * - When `maximizeButtonRegion` is `null` or `undefined`, the Snap Layouts maximize button
+ *   registration is explicitly cleared.
+ */
 export async function syncNativeTitlebarRegions(opts: {
   titlebarHeight: number;
   dragRegions: WindowRegion[];
@@ -155,15 +222,42 @@ export async function syncNativeTitlebarRegions(opts: {
 }): Promise<void> {
   if (!fb.isAvailable()) return;
   try {
-    const tasks: Array<Promise<unknown>> = [
-      fb.ui.setTitlebarHeight(opts.titlebarHeight),
-      fb.ui.setDragRegions(opts.dragRegions),
-      fb.ui.setNoDragRegions(opts.noDragRegions),
+    const cssHeight =
+      Number.isFinite(opts.titlebarHeight) && opts.titlebarHeight > 0
+        ? opts.titlebarHeight
+        : DEFAULT_TITLEBAR_CSS_PX;
+    const physicalTitlebarHeight = clamp(
+      Math.round(cssHeight * getEffectiveTitlebarDpr()),
+      MIN_NATIVE_TITLEBAR_PX,
+      MAX_NATIVE_TITLEBAR_PX,
+    );
+
+    const ops: Array<{
+      name: string;
+      promise: Promise<{ success: boolean; code?: string; error?: string }>;
+    }> = [
+      { name: 'setTitlebarHeight', promise: fb.ui.setTitlebarHeight(physicalTitlebarHeight) },
+      { name: 'setDragRegions', promise: fb.ui.setDragRegions(opts.dragRegions) },
+      { name: 'setNoDragRegions', promise: fb.ui.setNoDragRegions(opts.noDragRegions) },
+      {
+        name: 'setMaximizeButtonRegion',
+        promise: fb.ui.setMaximizeButtonRegion(opts.maximizeButtonRegion ?? undefined),
+      },
     ];
-    if (opts.maximizeButtonRegion) {
-      tasks.push(fb.ui.setMaximizeButtonRegion(opts.maximizeButtonRegion));
+
+    const settled = await Promise.allSettled(ops.map((op) => op.promise));
+    for (let i = 0; i < settled.length; i++) {
+      const result = settled[i];
+      if (result.status === 'rejected') {
+        logDiag('settings', `Native titlebar sync failed (${ops[i].name})`, result.reason);
+      } else if (!result.value?.success) {
+        logDiag(
+          'settings',
+          `Native titlebar sync failed (${ops[i].name})`,
+          formatHostApiFailure(result.value),
+        );
+      }
     }
-    await Promise.all(tasks);
   } catch (err) {
     logDiag('settings', 'Failed to sync native titlebar regions', err);
   }
@@ -172,11 +266,28 @@ export async function syncNativeTitlebarRegions(opts: {
 export async function clearNativeTitlebarRegions(): Promise<void> {
   if (!fb.isAvailable()) return;
   try {
-    await Promise.all([
-      fb.ui.clearDragRegions(),
-      fb.ui.clearNoDragRegions(),
-      fb.ui.setTitlebarHeight(0),
-    ]);
+    const ops: Array<{
+      name: string;
+      promise: Promise<{ success: boolean; code?: string; error?: string }>;
+    }> = [
+      { name: 'clearDragRegions', promise: fb.ui.clearDragRegions() },
+      { name: 'clearNoDragRegions', promise: fb.ui.clearNoDragRegions() },
+      { name: 'setMaximizeButtonRegion', promise: fb.ui.setMaximizeButtonRegion(undefined) },
+    ];
+
+    const settled = await Promise.allSettled(ops.map((op) => op.promise));
+    for (let i = 0; i < settled.length; i++) {
+      const result = settled[i];
+      if (result.status === 'rejected') {
+        logDiag('settings', `Native titlebar clear failed (${ops[i].name})`, result.reason);
+      } else if (!result.value?.success) {
+        logDiag(
+          'settings',
+          `Native titlebar clear failed (${ops[i].name})`,
+          formatHostApiFailure(result.value),
+        );
+      }
+    }
   } catch (err) {
     logDiag('settings', 'Failed to clear native titlebar regions', err);
   }
@@ -186,23 +297,50 @@ export function subscribeWindowChromeEvents(handlers: {
   onStateChanged?: (isMaximized: boolean) => void;
   onDpiChanged?: () => void;
 }): () => void {
-  if (!fb.isAvailable()) return () => {};
-  const unsubs: Array<() => void> = [];
-  if (handlers.onStateChanged) {
-    const cb = handlers.onStateChanged;
-    unsubs.push(
-      fb.on('window:stateChanged', (data) => {
-        if (typeof data?.isMaximized === 'boolean') {
-          cb(data.isMaximized);
-        }
-      }),
-    );
+  const attach = (): Array<() => void> => {
+    const attached: Array<() => void> = [];
+    if (handlers.onStateChanged) {
+      const cb = handlers.onStateChanged;
+      attached.push(
+        fb.on('window:stateChanged', (data) => {
+          if (typeof data?.isMaximized === 'boolean') {
+            cb(data.isMaximized);
+          }
+        }),
+      );
+    }
+    if (handlers.onDpiChanged) {
+      attached.push(fb.on('window:dpiChanged', handlers.onDpiChanged));
+    }
+    return attached;
+  };
+
+  if (fb.isAvailable()) {
+    const unsubs = attach();
+    return () => {
+      for (const u of unsubs) u();
+    };
   }
-  if (handlers.onDpiChanged) {
-    unsubs.push(fb.on('window:dpiChanged', handlers.onDpiChanged));
-  }
+
+  if (typeof fb.ready !== 'function') return () => {};
+  let disposed = false;
+  let unsubs: Array<() => void> = [];
+  const readyPromise: Promise<unknown> = fb.ready();
+  void readyPromise
+    .then((readyResult) => {
+      if (disposed || readyResult === false || !fb.isAvailable()) return;
+      unsubs = attach();
+    })
+    .catch((err) => {
+      if (!disposed) {
+        logDiag('settings', 'Deferred window chrome subscription failed', err);
+      }
+    });
+
   return () => {
+    disposed = true;
     for (const u of unsubs) u();
+    unsubs = [];
   };
 }
 
@@ -225,11 +363,25 @@ export async function openMiniPlayerPopup(): Promise<boolean> {
           (miniPopupWindowId && list.items.find((w) => w.windowId === miniPopupWindowId)) ||
           list.items.find((w) => !w.isMain && w.profile === 'miniPlayer');
         if (existing) {
-          miniPopupWindowId = existing.windowId;
-          await fb.ui.focus(existing.windowId);
-          return true;
+          const focusRes = await fb.ui.focus(existing.windowId).catch((err) => {
+            logDiag('settings', 'Failed to focus existing Mini-Player popup', err);
+            return null;
+          });
+          if (focusRes?.success) {
+            miniPopupWindowId = existing.windowId;
+            return true;
+          }
+          if (focusRes) {
+            logDiag(
+              'settings',
+              'Failed to focus existing Mini-Player popup',
+              formatHostApiFailure(focusRes),
+            );
+          }
+          miniPopupWindowId = null;
+        } else {
+          miniPopupWindowId = null;
         }
-        miniPopupWindowId = null;
       }
 
       const scale = await resolveHostDpiScale();
@@ -250,6 +402,9 @@ export async function openMiniPlayerPopup(): Promise<boolean> {
       if (res.success && res.windowId) {
         miniPopupWindowId = res.windowId;
         return true;
+      }
+      if (!res.success) {
+        logDiag('settings', 'Failed to create Mini-Player popup', formatHostApiFailure(res));
       }
       return false;
     } catch (err) {
@@ -275,10 +430,36 @@ export function useWindowsIntegration(
 ): void {
   const lastTitleRef = useRef<string>('');
   const lastTaskbarPushRef = useRef<number>(0);
+  const [hostReady, setHostReady] = useState<boolean>(() => fb.isAvailable());
+
+  // 0) Support late WebView2 host injection via fb.ready() when bridge isn't ready on first render
+  useEffect(() => {
+    if (hostReady) return;
+    if (fb.isAvailable()) {
+      setHostReady(true);
+      return;
+    }
+    if (typeof fb.ready !== 'function') return;
+    let disposed = false;
+    const readyPromise: Promise<unknown> = fb.ready();
+    void readyPromise
+      .then((readyResult) => {
+        if (disposed || readyResult === false || !fb.isAvailable()) return;
+        setHostReady(true);
+      })
+      .catch((err) => {
+        if (!disposed) {
+          logDiag('settings', 'Host bridge readiness wait failed', err);
+        }
+      });
+    return () => {
+      disposed = true;
+    };
+  }, [hostReady]);
 
   // 1) One-time rich WebView2 Tray Menu setup + track popup lifecycle
   useEffect(() => {
-    if (!fb.isAvailable()) return;
+    if (!hostReady || !fb.isAvailable()) return;
 
     void fb.tray
       .setContextMenu(
@@ -305,6 +486,11 @@ export function useWindowsIntegration(
           closeAnimationMs: 120,
         },
       )
+      .then((res) => {
+        if (!res.success) {
+          logDiag('settings', 'Tray context menu setup rejected', formatHostApiFailure(res));
+        }
+      })
       .catch((err) => {
         logDiag('settings', 'Tray context menu setup skipped or failed', err);
       });
@@ -325,7 +511,7 @@ export function useWindowsIntegration(
       unsubTray();
       unsubPopupClosed();
     };
-  }, []);
+  }, [hostReady]);
 
   const hasTrack = Boolean(playback.track);
   const trackTitle = playback.track?.title;
@@ -335,26 +521,48 @@ export function useWindowsIntegration(
 
   // 2) Dynamic native window title
   useEffect(() => {
-    if (!fb.isAvailable()) return;
+    if (!hostReady || !fb.isAvailable()) return;
     const nextTitle =
       hasTrack && playback.state !== 'stopped'
         ? `${trackTitle || 'Untitled'} — ${trackArtist || 'Unknown Artist'} · foobar2000`
         : 'Atelier — foobar2000';
     if (nextTitle === lastTitleRef.current) return;
-    lastTitleRef.current = nextTitle;
-    void fb.ui.setTitle(nextTitle).catch((err) => {
-      logDiag('settings', 'Failed to update native window title', err);
-    });
-  }, [hasTrack, trackTitle, trackArtist, playback.state]);
+    let cancelled = false;
+    void fb.ui
+      .setTitle(nextTitle)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.success) {
+          lastTitleRef.current = nextTitle;
+        } else {
+          logDiag('settings', 'Failed to update native window title', formatHostApiFailure(res));
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          logDiag('settings', 'Failed to update native window title', err);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hostReady, hasTrack, trackTitle, trackArtist, playback.state]);
 
   // 3) Throttled Windows Taskbar progress indicator (works even while window is minimized/hidden)
   useEffect(() => {
-    if (!fb.isAvailable()) return;
+    if (!hostReady || !fb.isAvailable()) return;
 
     if (!taskbarProgressEnabled || playback.state === 'stopped' || !trackPath) {
-      void fb.taskbar.setProgress({ state: 'none', value: 0 }).catch((err) => {
-        logDiag('settings', 'Failed to clear taskbar progress', err);
-      });
+      void fb.taskbar
+        .setProgress({ state: 'none', value: 0 })
+        .then((res) => {
+          if (!res.success) {
+            logDiag('settings', 'Failed to clear taskbar progress', formatHostApiFailure(res));
+          }
+        })
+        .catch((err) => {
+          logDiag('settings', 'Failed to clear taskbar progress', err);
+        });
       return;
     }
 
@@ -386,6 +594,11 @@ export function useWindowsIntegration(
           state: taskState,
           value: frac,
         })
+        .then((res) => {
+          if (!res.success) {
+            logDiag('settings', 'Failed to push taskbar progress', formatHostApiFailure(res));
+          }
+        })
         .catch((err) => {
           logDiag('settings', 'Failed to push taskbar progress', err);
         });
@@ -401,9 +614,34 @@ export function useWindowsIntegration(
       unsubSeeked();
       if (bgTimer !== null) window.clearInterval(bgTimer);
       if (trailingTimer !== null) window.clearTimeout(trailingTimer);
-      void fb.taskbar.setProgress({ state: 'none', value: 0 }).catch((err) => {
-        logDiag('settings', 'Failed to reset taskbar progress on cleanup', err);
-      });
     };
-  }, [playback.state, trackPath, playback.duration, trackDuration, taskbarProgressEnabled]);
+  }, [
+    hostReady,
+    playback.state,
+    trackPath,
+    playback.duration,
+    trackDuration,
+    taskbarProgressEnabled,
+  ]);
+
+  // 4) Clear taskbar progress strictly on unmount (never between active track/pause transitions)
+  useEffect(() => {
+    return () => {
+      if (!fb.isAvailable()) return;
+      void fb.taskbar
+        .setProgress({ state: 'none', value: 0 })
+        .then((res) => {
+          if (!res.success) {
+            logDiag(
+              'settings',
+              'Failed to reset taskbar progress on unmount',
+              formatHostApiFailure(res),
+            );
+          }
+        })
+        .catch((err) => {
+          logDiag('settings', 'Failed to reset taskbar progress on unmount', err);
+        });
+    };
+  }, []);
 }

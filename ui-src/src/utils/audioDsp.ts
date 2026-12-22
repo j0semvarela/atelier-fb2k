@@ -109,7 +109,25 @@ export function chooseAuditFftSize(sampleRate: number): AuditFftSize {
   return 4096;
 }
 
-const fftPlanCache = new Map<AuditFftSize, AuditFftPlan>();
+const MIN_FFT_SIZE = 2;
+const MAX_FFT_SIZE = 65536;
+const MAX_FFT_PLAN_CACHE_SIZE = 16;
+
+const internalFftPlanCache = new Map<number, AuditFftPlan>();
+const publicFftPlanCache = new Map<number, AuditFftPlan>();
+
+function validateFftSize(size: number): void {
+  if (
+    !Number.isInteger(size) ||
+    size < MIN_FFT_SIZE ||
+    size > MAX_FFT_SIZE ||
+    (size & (size - 1)) !== 0
+  ) {
+    throw new RangeError(
+      `FFT size must be a power-of-2 integer in [${MIN_FFT_SIZE}, ${MAX_FFT_SIZE}], received ${String(size)}`,
+    );
+  }
+}
 
 function buildAuditFftPlan(size: AuditFftSize): AuditFftPlan {
   const halfSize = size >> 1;
@@ -154,7 +172,7 @@ function buildAuditFftPlan(size: AuditFftSize): AuditFftPlan {
     sinTable[i] = Math.sin(angle);
   }
 
-  return {
+  return Object.freeze({
     size,
     halfSize,
     window,
@@ -164,34 +182,65 @@ function buildAuditFftPlan(size: AuditFftSize): AuditFftPlan {
     bitRev,
     cosTable,
     sinTable,
-  };
+  });
 }
 
-/** Returns a lazily cached FFT plan (window, twiddle factors, bit-reversal table) for `size`. */
-export function getAuditFftPlan(size: AuditFftSize): AuditFftPlan {
-  let plan = fftPlanCache.get(size);
+function getInternalFftPlan(size: number): AuditFftPlan {
+  validateFftSize(size);
+  let plan = internalFftPlanCache.get(size);
   if (!plan) {
-    plan = buildAuditFftPlan(size);
-    fftPlanCache.set(size, plan);
+    if (internalFftPlanCache.size >= MAX_FFT_PLAN_CACHE_SIZE) {
+      const oldestKey = internalFftPlanCache.keys().next().value;
+      if (oldestKey !== undefined) internalFftPlanCache.delete(oldestKey);
+    }
+    plan = buildAuditFftPlan(size as AuditFftSize);
+    internalFftPlanCache.set(size, plan);
   }
   return plan;
 }
 
-const DEFAULT_FFT_PLAN = getAuditFftPlan(AUDIT_FFT_SIZE);
+const DEFAULT_INTERNAL_FFT_PLAN = getInternalFftPlan(AUDIT_FFT_SIZE);
 
-export const blackmanHarrisWindow = DEFAULT_FFT_PLAN.window;
+/** Returns a lazily cached FFT plan (window, twiddle factors, bit-reversal table) for `size`. */
+export function getAuditFftPlan(size: AuditFftSize): AuditFftPlan {
+  validateFftSize(size);
+  let plan = publicFftPlanCache.get(size);
+  if (!plan) {
+    const internal = getInternalFftPlan(size);
+    if (publicFftPlanCache.size >= MAX_FFT_PLAN_CACHE_SIZE) {
+      const oldestKey = publicFftPlanCache.keys().next().value;
+      if (oldestKey !== undefined) publicFftPlanCache.delete(oldestKey);
+    }
+    // Clone typed-array tables so external mutations on a returned plan can never poison internal FFT state
+    plan = Object.freeze({
+      size: internal.size,
+      halfSize: internal.halfSize,
+      window: new Float64Array(internal.window),
+      magScale: internal.magScale,
+      magScaleSq: internal.magScaleSq,
+      enbw: internal.enbw,
+      bitRev: new Uint16Array(internal.bitRev),
+      cosTable: new Float64Array(internal.cosTable),
+      sinTable: new Float64Array(internal.sinTable),
+    });
+    publicFftPlanCache.set(size, plan);
+  }
+  return plan;
+}
+
+export const blackmanHarrisWindow = new Float64Array(DEFAULT_INTERNAL_FFT_PLAN.window);
 
 /**
  * Coherent magnitude normalization factor: multiplies one-sided FFT bin magnitude
  * so a 0 dBFS full-scale sine wave maps to exactly 1.0 (0.0 dBFS).
  */
-export const AUDIT_FFT_MAG_SCALE = DEFAULT_FFT_PLAN.magScale;
+export const AUDIT_FFT_MAG_SCALE = DEFAULT_INTERNAL_FFT_PLAN.magScale;
 
 /**
  * Equivalent Noise Bandwidth (ENBW) in FFT bins for the 4-term Blackman-Harris window (~2.0044).
  * Exact Parseval band RMS power: sum(meanMagSq[b]) / (2 * AUDIT_WINDOW_ENBW).
  */
-export const AUDIT_WINDOW_ENBW = DEFAULT_FFT_PLAN.enbw;
+export const AUDIT_WINDOW_ENBW = DEFAULT_INTERNAL_FFT_PLAN.enbw;
 
 /** In-place radix-2 Cooley-Tukey FFT on pre-allocated `Float64Array`/`Float32Array` buffers. */
 export function fftInPlace(
@@ -199,10 +248,16 @@ export function fftInPlace(
   im: Float64Array | Float32Array,
   plan?: AuditFftPlan,
 ): void {
+  if (re.length !== im.length) {
+    throw new RangeError(`FFT buffer length mismatch: re=${re.length}, im=${im.length}`);
+  }
+  const targetSize = plan ? plan.size : re.length;
   const activePlan =
-    plan ??
-    (re.length === AUDIT_FFT_SIZE ? DEFAULT_FFT_PLAN : getAuditFftPlan(re.length as AuditFftSize));
+    targetSize === AUDIT_FFT_SIZE ? DEFAULT_INTERNAL_FFT_PLAN : getInternalFftPlan(targetSize);
   const { size: n, bitRev, cosTable, sinTable } = activePlan;
+  if (re.length < n || im.length < n) {
+    throw new RangeError(`FFT buffers too small for plan size ${n}: got ${re.length}`);
+  }
 
   for (let i = 0; i < n; i++) {
     const j = bitRev[i];
@@ -252,19 +307,24 @@ export function computeStereoRealFftPower(
   outMeanPwr: Float64Array,
   outPeakPwr: Float64Array,
 ): void {
-  const { size, halfSize, window, magScaleSq } = plan;
+  const internalPlan =
+    plan.size === AUDIT_FFT_SIZE ? DEFAULT_INTERNAL_FFT_PLAN : getInternalFftPlan(plan.size);
+  const { size, halfSize, window, magScaleSq } = internalPlan;
+  const dcNyqScaleSq = 0.25 * magScaleSq;
 
   for (let i = 0; i < size; i++) {
     const w = window[i];
-    re[i] = left[offset + i] * w;
-    im[i] = right[offset + i] * w;
+    const l = left[offset + i];
+    const r = right[offset + i];
+    re[i] = (Number.isFinite(l) ? l : 0) * w;
+    im[i] = (Number.isFinite(r) ? r : 0) * w;
   }
 
-  fftInPlace(re, im, plan);
+  fftInPlace(re, im, internalPlan);
 
-  // DC bin (b = 0): purely real parts X_L[0] = Re(Z[0]), X_R[0] = Im(Z[0])
-  const pL0 = re[0] * re[0] * magScaleSq;
-  const pR0 = im[0] * im[0] * magScaleSq;
+  // DC bin (b = 0): purely real X_L[0] = Re(Z[0]), X_R[0] = Im(Z[0]), non-doubled (1 / windowSum)^2
+  const pL0 = re[0] * re[0] * dcNyqScaleSq;
+  const pR0 = im[0] * im[0] * dcNyqScaleSq;
   outMeanPwr[0] = 0.5 * (pL0 + pR0);
   outPeakPwr[0] = pL0 > pR0 ? pL0 : pR0;
 
@@ -285,6 +345,14 @@ export function computeStereoRealFftPower(
     const pR = (reR * reR + imR * imR) * magScaleSq;
     outMeanPwr[b] = 0.5 * (pL + pR);
     outPeakPwr[b] = pL > pR ? pL : pR;
+  }
+
+  // Nyquist bin (b = N/2): purely real X_L[N/2] = Re(Z[N/2]), X_R[N/2] = Im(Z[N/2]), non-doubled
+  if (outMeanPwr.length > halfSize && outPeakPwr.length > halfSize) {
+    const pLN = re[halfSize] * re[halfSize] * dcNyqScaleSq;
+    const pRN = im[halfSize] * im[halfSize] * dcNyqScaleSq;
+    outMeanPwr[halfSize] = 0.5 * (pLN + pRN);
+    outPeakPwr[halfSize] = pLN > pRN ? pLN : pRN;
   }
 }
 
@@ -343,13 +411,24 @@ const TP_PHASE_3 = buildSincPhaseKernel(0.75); // +3/4 sample
  * polyphase Kaiser-sinc oversampling filter (or 2× midpoint branch for >= 176.4 kHz where
  * 2× already exceeds BS.1770-4's 192 kHz effective oversampled rate).
  */
-export function measureChannelTruePeak(samples: Float32Array, oversample: 2 | 4 = 4): number {
-  const len = samples.length;
+export function measureChannelTruePeak(
+  samples: Float32Array,
+  oversample: 2 | 4 = 4,
+  offset = 0,
+  length?: number,
+): number {
+  const start = offset > 0 ? offset : 0;
+  const avail = samples.length - start;
+  if (avail <= 0) return 0;
+  const len = length !== undefined ? Math.max(0, Math.min(length, avail)) : avail;
   if (len === 0) return 0;
 
   let peak = 0;
-  for (let i = 0; i < len; i++) {
-    const a = Math.abs(samples[i]);
+  const end = start + len;
+  for (let i = start; i < end; i++) {
+    const s = samples[i];
+    if (!Number.isFinite(s)) continue;
+    const a = Math.abs(s);
     if (a > peak) peak = a;
   }
 
@@ -358,10 +437,10 @@ export function measureChannelTruePeak(samples: Float32Array, oversample: 2 | 4 
   const p1 = TP_PHASE_1;
   const p2 = TP_PHASE_2;
   const p3 = TP_PHASE_3;
-  const limit = len - TP_TAPS;
+  const limit = end - TP_TAPS;
 
   if (oversample === 2) {
-    for (let i = 0; i <= limit; i++) {
+    for (let i = start; i <= limit; i++) {
       const y2 =
         samples[i] * p2[0] +
         samples[i + 1] * p2[1] +
@@ -375,13 +454,15 @@ export function measureChannelTruePeak(samples: Float32Array, oversample: 2 | 4 
         samples[i + 9] * p2[9] +
         samples[i + 10] * p2[10] +
         samples[i + 11] * p2[11];
-      const a2 = Math.abs(y2);
-      if (a2 > peak) peak = a2;
+      if (Number.isFinite(y2)) {
+        const a2 = Math.abs(y2);
+        if (a2 > peak) peak = a2;
+      }
     }
     return peak;
   }
 
-  for (let i = 0; i <= limit; i++) {
+  for (let i = start; i <= limit; i++) {
     const s0 = samples[i];
     const s1 = samples[i + 1];
     const s2 = samples[i + 2];
@@ -395,53 +476,59 @@ export function measureChannelTruePeak(samples: Float32Array, oversample: 2 | 4 
     const s10 = samples[i + 10];
     const s11 = samples[i + 11];
 
-    const a1 = Math.abs(
+    const y1 =
       s0 * p1[0] +
-        s1 * p1[1] +
-        s2 * p1[2] +
-        s3 * p1[3] +
-        s4 * p1[4] +
-        s5 * p1[5] +
-        s6 * p1[6] +
-        s7 * p1[7] +
-        s8 * p1[8] +
-        s9 * p1[9] +
-        s10 * p1[10] +
-        s11 * p1[11],
-    );
-    if (a1 > peak) peak = a1;
+      s1 * p1[1] +
+      s2 * p1[2] +
+      s3 * p1[3] +
+      s4 * p1[4] +
+      s5 * p1[5] +
+      s6 * p1[6] +
+      s7 * p1[7] +
+      s8 * p1[8] +
+      s9 * p1[9] +
+      s10 * p1[10] +
+      s11 * p1[11];
+    if (Number.isFinite(y1)) {
+      const a1 = Math.abs(y1);
+      if (a1 > peak) peak = a1;
+    }
 
-    const a2 = Math.abs(
+    const y2 =
       s0 * p2[0] +
-        s1 * p2[1] +
-        s2 * p2[2] +
-        s3 * p2[3] +
-        s4 * p2[4] +
-        s5 * p2[5] +
-        s6 * p2[6] +
-        s7 * p2[7] +
-        s8 * p2[8] +
-        s9 * p2[9] +
-        s10 * p2[10] +
-        s11 * p2[11],
-    );
-    if (a2 > peak) peak = a2;
+      s1 * p2[1] +
+      s2 * p2[2] +
+      s3 * p2[3] +
+      s4 * p2[4] +
+      s5 * p2[5] +
+      s6 * p2[6] +
+      s7 * p2[7] +
+      s8 * p2[8] +
+      s9 * p2[9] +
+      s10 * p2[10] +
+      s11 * p2[11];
+    if (Number.isFinite(y2)) {
+      const a2 = Math.abs(y2);
+      if (a2 > peak) peak = a2;
+    }
 
-    const a3 = Math.abs(
+    const y3 =
       s0 * p3[0] +
-        s1 * p3[1] +
-        s2 * p3[2] +
-        s3 * p3[3] +
-        s4 * p3[4] +
-        s5 * p3[5] +
-        s6 * p3[6] +
-        s7 * p3[7] +
-        s8 * p3[8] +
-        s9 * p3[9] +
-        s10 * p3[10] +
-        s11 * p3[11],
-    );
-    if (a3 > peak) peak = a3;
+      s1 * p3[1] +
+      s2 * p3[2] +
+      s3 * p3[3] +
+      s4 * p3[4] +
+      s5 * p3[5] +
+      s6 * p3[6] +
+      s7 * p3[7] +
+      s8 * p3[8] +
+      s9 * p3[9] +
+      s10 * p3[10] +
+      s11 * p3[11];
+    if (Number.isFinite(y3)) {
+      const a3 = Math.abs(y3);
+      if (a3 > peak) peak = a3;
+    }
   }
 
   return peak;
@@ -471,45 +558,68 @@ export function measureChannelTruePeakStreaming(
   samples: Float32Array,
   oversample: 2 | 4 = 4,
   state?: TruePeakChannelState,
+  offset = 0,
+  length?: number,
 ): number {
-  const len = samples.length;
+  const start = offset > 0 ? offset : 0;
+  const avail = samples.length - start;
+  if (avail <= 0) return 0;
+  const len = length !== undefined ? Math.max(0, Math.min(length, avail)) : avail;
   if (len === 0) return 0;
-  if (!state) return measureChannelTruePeak(samples, oversample);
+  if (!state) return measureChannelTruePeak(samples, oversample, start, len);
 
   let peak = 0;
+  const tail = state.tail;
+  const seamBuf = state.seamBuf;
+
   if (state.tailLen > 0) {
-    const headCount = Math.min(len, TRUE_PEAK_TAIL_LEN);
+    const headCount = len < TRUE_PEAK_TAIL_LEN ? len : TRUE_PEAK_TAIL_LEN;
     const seamLen = state.tailLen + headCount;
-    const seam = state.seamBuf.subarray(0, seamLen);
-    seam.set(state.tail.subarray(0, state.tailLen), 0);
-    seam.set(samples.subarray(0, headCount), state.tailLen);
-    peak = measureChannelTruePeak(seam, oversample);
+    for (let i = 0; i < state.tailLen; i++) {
+      seamBuf[i] = tail[i];
+    }
+    for (let i = 0; i < headCount; i++) {
+      const s = samples[start + i];
+      seamBuf[state.tailLen + i] = Number.isFinite(s) ? s : 0;
+    }
+    peak = measureChannelTruePeak(seamBuf, oversample, 0, seamLen);
 
     if (len < TRUE_PEAK_TAIL_LEN) {
-      const nextTailLen = Math.min(TRUE_PEAK_TAIL_LEN, seamLen);
-      state.tail.set(seam.subarray(seamLen - nextTailLen, seamLen), 0);
+      const nextTailLen = seamLen < TRUE_PEAK_TAIL_LEN ? seamLen : TRUE_PEAK_TAIL_LEN;
+      const tailSrc = seamLen - nextTailLen;
+      for (let i = 0; i < nextTailLen; i++) {
+        tail[i] = seamBuf[tailSrc + i];
+      }
       state.tailLen = nextTailLen;
       return peak;
     }
   }
 
-  const bodyPeak = measureChannelTruePeak(samples, oversample);
+  const bodyPeak = measureChannelTruePeak(samples, oversample, start, len);
   if (bodyPeak > peak) peak = bodyPeak;
 
   if (len >= TRUE_PEAK_TAIL_LEN) {
-    state.tail.set(samples.subarray(len - TRUE_PEAK_TAIL_LEN), 0);
+    const tailSrc = start + len - TRUE_PEAK_TAIL_LEN;
+    for (let i = 0; i < TRUE_PEAK_TAIL_LEN; i++) {
+      const s = samples[tailSrc + i];
+      tail[i] = Number.isFinite(s) ? s : 0;
+    }
     state.tailLen = TRUE_PEAK_TAIL_LEN;
   } else {
-    state.tail.set(samples, 0);
+    for (let i = 0; i < len; i++) {
+      const s = samples[start + i];
+      tail[i] = Number.isFinite(s) ? s : 0;
+    }
     state.tailLen = len;
   }
 
   return peak;
 }
 
-/** Converts a linear amplitude to dBTP (clamped at -100 dBTP for silence). */
+/** Converts a linear amplitude to dBTP (clamped at -100 dBTP for silence or non-finite values). */
 export function linearToDbTp(linearPeak: number): number {
-  return linearPeak > 1e-5 ? 20 * Math.log10(linearPeak) : -100;
+  if (!Number.isFinite(linearPeak) || linearPeak <= 1e-5) return -100;
+  return 20 * Math.log10(linearPeak);
 }
 
 // ============================================================================
@@ -541,16 +651,28 @@ export function extractDrBlocks(
 
     let sqSum = 0;
     let peak = 0;
+    let validCount = 0;
     for (let i = start; i < end; i++) {
       const s = samples[i];
-      sqSum += s * s;
+      if (!Number.isFinite(s)) continue;
+      const sq = s * s;
+      if (!Number.isFinite(sq)) continue;
+      sqSum += sq;
       const a = Math.abs(s);
       if (a > peak) peak = a;
+      validCount++;
     }
 
-    const rmsSq = sqSum / count;
-    if (rmsSq > SILENCE_RMS_SQ_FLOOR && peak > 1e-5) {
-      blocks.push({ rmsSq, peak });
+    if (validCount > 0) {
+      const rmsSq = sqSum / validCount;
+      if (
+        Number.isFinite(rmsSq) &&
+        Number.isFinite(peak) &&
+        rmsSq > SILENCE_RMS_SQ_FLOOR &&
+        peak > 1e-5
+      ) {
+        blocks.push({ rmsSq, peak });
+      }
     }
   }
 
@@ -567,30 +689,45 @@ export class DrBlockStream {
   private sqSum = 0;
   private peak = 0;
   private count = 0;
+  private validCount = 0;
   private finished = false;
 
   constructor(sampleRate: number, blockSec = 3) {
-    this.blockSamples = Math.max(1, Math.round(Math.max(1, sampleRate) * blockSec));
+    const safeSr = Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : 48000;
+    this.blockSamples = Math.max(1, Math.round(Math.max(1, safeSr) * blockSec));
   }
 
   private commitCurrent(): void {
-    if (this.count <= 0) return;
-    const rmsSq = this.sqSum / this.count;
-    if (rmsSq > SILENCE_RMS_SQ_FLOOR && this.peak > 1e-5) {
-      this.blocks.push({ rmsSq, peak: this.peak });
+    if (this.validCount > 0) {
+      const rmsSq = this.sqSum / this.validCount;
+      if (
+        Number.isFinite(rmsSq) &&
+        Number.isFinite(this.peak) &&
+        rmsSq > SILENCE_RMS_SQ_FLOOR &&
+        this.peak > 1e-5
+      ) {
+        this.blocks.push({ rmsSq, peak: this.peak });
+      }
     }
     this.sqSum = 0;
     this.peak = 0;
     this.count = 0;
+    this.validCount = 0;
   }
 
   push(samples: Float32Array): void {
     const len = samples.length;
     for (let i = 0; i < len; i++) {
       const s = samples[i];
-      this.sqSum += s * s;
-      const a = Math.abs(s);
-      if (a > this.peak) this.peak = a;
+      if (Number.isFinite(s)) {
+        const sq = s * s;
+        if (Number.isFinite(sq)) {
+          this.sqSum += sq;
+          const a = Math.abs(s);
+          if (a > this.peak) this.peak = a;
+          this.validCount++;
+        }
+      }
       this.count++;
       if (this.count >= this.blockSamples) {
         this.commitCurrent();
@@ -607,6 +744,7 @@ export class DrBlockStream {
         this.sqSum = 0;
         this.peak = 0;
         this.count = 0;
+        this.validCount = 0;
       }
     }
     return this.blocks;
@@ -623,7 +761,10 @@ export function computeDynamicRange(channelBlocks: DrBlock[][]): DynamicRangeRes
   const channelDrs: number[] = [];
   let totalBlocks = 0;
 
-  for (const blocks of channelBlocks) {
+  for (const rawBlocks of channelBlocks) {
+    const blocks = rawBlocks.filter(
+      (b) => Number.isFinite(b.rmsSq) && Number.isFinite(b.peak) && b.rmsSq > 0 && b.peak > 0,
+    );
     const n = blocks.length;
     if (n === 0) continue;
     totalBlocks += n;
@@ -642,9 +783,16 @@ export function computeDynamicRange(channelBlocks: DrBlock[][]): DynamicRangeRes
     // Reject single-block peak outlier when multiple blocks exist (per TT-DR spec)
     const refPeak = n >= 2 ? peakSorted[1] : peakSorted[0];
 
-    if (topRmsAes17 > 1e-6 && refPeak > 1e-6) {
+    if (
+      Number.isFinite(topRmsAes17) &&
+      Number.isFinite(refPeak) &&
+      topRmsAes17 > 1e-6 &&
+      refPeak > 1e-6
+    ) {
       const drCh = Math.max(0, 20 * Math.log10(refPeak / topRmsAes17));
-      channelDrs.push(drCh);
+      if (Number.isFinite(drCh)) {
+        channelDrs.push(drCh);
+      }
     }
   }
 
@@ -887,22 +1035,42 @@ export class BiquadFilter {
   }
 
   process(x: number): number {
-    const y = this.b0 * x + this.z1;
-    this.z1 = this.b1 * x - this.a1 * y + this.z2;
-    this.z2 = this.b2 * x - this.a2 * y;
+    const s = Number.isFinite(x) ? x : 0;
+    const y = this.b0 * s + this.z1;
+    const nextZ1 = this.b1 * s - this.a1 * y + this.z2;
+    const nextZ2 = this.b2 * s - this.a2 * y;
+    if (!Number.isFinite(y) || !Number.isFinite(nextZ1) || !Number.isFinite(nextZ2)) {
+      this.z1 = 0;
+      this.z2 = 0;
+      return 0;
+    }
+    this.z1 = nextZ1;
+    this.z2 = nextZ2;
     return y;
   }
 }
 
+const BS1770_STAGE2_F0 = 38.13547087602444;
+const BS1770_STAGE2_Q = 0.5003270373238773;
+const BS1770_STAGE2_K_48K = Math.tan((Math.PI * BS1770_STAGE2_F0) / 48000);
+const BS1770_STAGE2_A0_48K =
+  1 + BS1770_STAGE2_K_48K / BS1770_STAGE2_Q + BS1770_STAGE2_K_48K * BS1770_STAGE2_K_48K;
+
 /**
  * Exact analytical ITU-R BS.1770-4 K-weighting stage 1 (acoustic high-shelf)
  * and stage 2 (RLB high-pass) coefficients for any sample rate (8 kHz .. 768 kHz).
+ *
+ * At 48 kHz, matches ITU-R BS.1770-4 Table 1 and Table 2 to machine precision (<1e-15),
+ * including Table 2's unnormalized numerator `(b0=1, b1=-2, b2=1)` whose +0.0433 dB
+ * offset is absorbed into BS.1770-4's `-0.691` calibration constant. At other sample
+ * rates, preserves that exact +0.0433 dB reference gain (`A0_48k / a02(fs)`) so
+ * 44.1–384 kHz remain calibrated within ±0.006 LUFS without low-rate passband blowup.
  */
 export function computeKWeightingCoeffs(fs: number): {
   shelf: BiquadCoeffs;
   highpass: BiquadCoeffs;
 } {
-  const safeFs = Math.max(8000, fs || 48000);
+  const safeFs = Number.isFinite(fs) && fs > 0 ? Math.max(8000, fs) : 48000;
 
   // Stage 1: +4 dB high-shelf above ~1682 Hz
   const f0Shelf = 1681.974450955533;
@@ -921,16 +1089,15 @@ export function computeKWeightingCoeffs(fs: number): {
   };
 
   // Stage 2: RLB high-pass (~38.14 Hz)
-  const f0Hp = 38.13547087602444;
-  const qHp = 0.5003270373238773;
-  const k2 = Math.tan((Math.PI * f0Hp) / safeFs);
-  const a02 = 1 + k2 / qHp + k2 * k2;
+  const k2 = Math.tan((Math.PI * BS1770_STAGE2_F0) / safeFs);
+  const a02 = 1 + k2 / BS1770_STAGE2_Q + k2 * k2;
+  const hpGain = safeFs === 48000 ? 1.0 : BS1770_STAGE2_A0_48K / a02;
   const highpass: BiquadCoeffs = {
-    b0: 1 / a02,
-    b1: -2 / a02,
-    b2: 1 / a02,
+    b0: hpGain,
+    b1: -2 * hpGain,
+    b2: hpGain,
     a1: (2 * (k2 * k2 - 1)) / a02,
-    a2: (1 - k2 / qHp + k2 * k2) / a02,
+    a2: (1 - k2 / BS1770_STAGE2_Q + k2 * k2) / a02,
   };
 
   return { shelf, highpass };
@@ -1006,8 +1173,12 @@ export class EbuR128LoudnessStream {
   private curHopSamples = 0;
 
   constructor(sampleRate: number, channelCount: number) {
-    const safeSr = Math.max(8000, Math.round(sampleRate || 48000));
-    const safeCh = Math.max(1, channelCount || 1);
+    const safeSr =
+      Number.isFinite(sampleRate) && sampleRate > 0
+        ? Math.max(8000, Math.round(sampleRate))
+        : 48000;
+    const safeCh =
+      Number.isFinite(channelCount) && channelCount > 0 ? Math.max(1, Math.round(channelCount)) : 1;
     this.hopSamples = Math.max(1, Math.round(safeSr * EBU_HOP_SEC));
     const { shelf, highpass } = computeKWeightingCoeffs(safeSr);
 
@@ -1040,8 +1211,11 @@ export class EbuR128LoudnessStream {
   }
 
   private commitHop(): void {
-    const hopZ = this.curHopEnergy / this.curHopSamples;
-    this.hopRing[this.hopCursor] = hopZ;
+    const hopZ =
+      Number.isFinite(this.curHopEnergy) && this.curHopSamples > 0
+        ? this.curHopEnergy / this.curHopSamples
+        : 0;
+    this.hopRing[this.hopCursor] = Number.isFinite(hopZ) ? hopZ : 0;
     this.hopCursor = (this.hopCursor + 1) % EBU_SHORT_TERM_HOPS;
     this.segmentHops++;
     this.curHopEnergy = 0;
@@ -1054,7 +1228,7 @@ export class EbuR128LoudnessStream {
         sum400 += this.hopRing[idx];
       }
       const z400 = sum400 / EBU_MOMENTARY_HOPS;
-      if (z400 > EBU_ABS_GATE_Z) {
+      if (Number.isFinite(z400) && z400 > EBU_ABS_GATE_Z) {
         this.momentaryBlocks.push(z400);
       }
     }
@@ -1065,7 +1239,7 @@ export class EbuR128LoudnessStream {
         sum3000 += this.hopRing[k];
       }
       const z3000 = sum3000 / EBU_SHORT_TERM_HOPS;
-      if (z3000 > EBU_ABS_GATE_Z) {
+      if (Number.isFinite(z3000) && z3000 > EBU_ABS_GATE_Z) {
         this.shortTermBlocks.push(z3000);
       }
     }
@@ -1083,9 +1257,14 @@ export class EbuR128LoudnessStream {
         const w = this.weights[c];
         if (w <= 0) continue;
         const y = this.highpasses[c].process(this.shelves[c].process(channels[c][i]));
-        sampleEnergy += w * y * y;
+        const e = w * y * y;
+        if (Number.isFinite(e)) {
+          sampleEnergy += e;
+        }
       }
-      this.curHopEnergy += sampleEnergy;
+      if (Number.isFinite(sampleEnergy)) {
+        this.curHopEnergy += sampleEnergy;
+      }
       this.curHopSamples++;
       if (this.curHopSamples >= this.hopSamples) {
         this.commitHop();

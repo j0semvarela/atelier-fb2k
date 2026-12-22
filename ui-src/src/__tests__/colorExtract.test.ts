@@ -1,23 +1,30 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
 import type { DynamicPalette } from '@/types/models';
+
+vi.mock('foo-webview-sdk', async () => {
+  const { mockFbSdk } = await import('@/__tests__/helpers/mockFbSdk');
+  return { default: mockFbSdk };
+});
 
 const { idbPaletteMock } = vi.hoisted(() => ({
   idbPaletteMock: {
     idbGetAllPalettes: vi.fn(async () => new Map<string, DynamicPalette>()),
-    idbPutPalette: vi.fn(async () => {}),
+    idbPutPalette: vi.fn(async () => true),
     idbClearAll: vi.fn(async () => {}),
     idbDeleteKeys: vi.fn(async () => {}),
     idbGetArtworkBlob: vi.fn(async () => null),
     idbGetArtworkKeys: vi.fn(async () => new Set<string>()),
     idbPruneOldEntries: vi.fn(async () => ({ evictedArtworks: [] as string[] })),
-    idbPutArtworkBlob: vi.fn(async () => {}),
+    idbPutArtworkBlob: vi.fn(async () => true),
   },
 }));
 
 vi.mock('@/services/artworkDb', () => idbPaletteMock);
 
 import { artworkCache } from '@/services/artworkCache';
+import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
 import {
   clearPaletteCache,
   DEFAULT_PALETTE,
@@ -25,6 +32,35 @@ import {
   getCachedPaletteForPath,
   invalidatePalettePaths,
 } from '@/utils/colorExtract';
+
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
+}
+
+function wcagContrast(hexA: string, hexB: string): number {
+  const lum = (hex: string) => {
+    const [r, g, b] = hexToRgb(hex).map((v) => {
+      const c = v / 255;
+      return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const l1 = lum(hexA);
+  const l2 = lum(hexB);
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+}
+
+function rgbSaturation(hex: string): number {
+  const [r, g, b] = hexToRgb(hex).map((v) => v / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  return max === 0 ? 0 : (max - min) / max;
+}
 
 function mockSolidCanvas(r: number, g: number, b: number) {
   const pixels = new Uint8ClampedArray(64 * 64 * 4);
@@ -52,13 +88,16 @@ function mockSolidCanvas(r: number, g: number, b: number) {
 
 describe('colorExtract — error non-poisoning, generation safety & alias invalidation', () => {
   beforeEach(() => {
+    resetMockFbSdk(fbMock);
     clearPaletteCache();
+    clearDiagLog();
     artworkCache.registerAlbumAliases([]);
-    idbPaletteMock.idbPutPalette.mockReset().mockResolvedValue(undefined);
+    idbPaletteMock.idbPutPalette.mockReset().mockResolvedValue(true);
   });
 
   afterEach(() => {
     clearPaletteCache();
+    clearDiagLog();
     artworkCache.registerAlbumAliases([]);
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -168,5 +207,232 @@ describe('colorExtract — error non-poisoning, generation safety & alias invali
     // Next extraction for the same URL must re-decode the image instead of hitting stale paletteByUrl
     await extractPaletteFromUrl(sharedUrl, track1);
     expect(loads).toBe(2);
+  });
+
+  it('[TM-026, kill 11.7C:M09] discards invalidated pathA in flight without touching sibling pathB', async () => {
+    mockSolidCanvas(60, 170, 220);
+
+    const pending = new Map<string, { onload: (() => void) | null }>();
+    class DeferredImage {
+      crossOrigin = '';
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(val: string) {
+        pending.set(val, this);
+      }
+    }
+    vi.stubGlobal('Image', DeferredImage);
+
+    const pathA = 'C:\\Music\\Targeted\\A.flac';
+    const pathB = 'C:\\Music\\Targeted\\B.flac';
+    const pA = extractPaletteFromUrl('blob:a', pathA);
+    const pB = extractPaletteFromUrl('blob:b', pathB);
+
+    await Promise.resolve();
+    invalidatePalettePaths([pathA]);
+
+    pending.get('blob:a')?.onload?.();
+    pending.get('blob:b')?.onload?.();
+    await Promise.all([pA, pB]);
+
+    expect(getCachedPaletteForPath(pathA)).toBeNull();
+    expect(idbPaletteMock.idbPutPalette).not.toHaveBeenCalledWith(
+      expect.stringContaining('targeted\\a.flac'),
+      expect.anything(),
+    );
+    expect(getCachedPaletteForPath(pathB)).not.toBeNull();
+  });
+
+  it('[EM-039] enforces LRU cap on paletteByPath and cleans evicted URLs from urlsByPathKey', async () => {
+    mockSolidCanvas(80, 140, 200);
+    class OkImage {
+      crossOrigin = '';
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_val: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    vi.stubGlobal('Image', OkImage);
+
+    for (let i = 0; i < 605; i++) {
+      await extractPaletteFromUrl(`blob:lru-pal-${i}`, `C:\\Music\\LruPal\\${i}.flac`);
+    }
+    expect(getCachedPaletteForPath('C:\\Music\\LruPal\\0.flac')).toBeNull();
+    expect(getCachedPaletteForPath('C:\\Music\\LruPal\\604.flac')).not.toBeNull();
+  });
+
+  it('[EM-040] ensures WCAG 2.1 contrast >= 4.5:1 for accent & accentBright on saturated red and blue covers', async () => {
+    class OkImage {
+      crossOrigin = '';
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_val: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    vi.stubGlobal('Image', OkImage);
+
+    const cases: Array<{ name: string; rgb: [number, number, number]; url: string }> = [
+      { name: 'saturated red #dc2828', rgb: [0xdc, 0x28, 0x28], url: 'blob:wcag-red' },
+      { name: 'saturated blue #0018a8', rgb: [0x00, 0x18, 0xa8], url: 'blob:wcag-blue' },
+    ];
+
+    for (const c of cases) {
+      mockSolidCanvas(c.rgb[0], c.rgb[1], c.rgb[2]);
+      const pal = await extractPaletteFromUrl(c.url);
+      for (const bg of [pal.canvasTop, pal.canvasMid, pal.canvasBottom]) {
+        expect(wcagContrast(pal.accent, bg), `${c.name} accent vs ${bg}`).toBeGreaterThanOrEqual(
+          4.5,
+        );
+        expect(
+          wcagContrast(pal.accentBright, bg),
+          `${c.name} accentBright vs ${bg}`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+      // Must preserve chroma instead of collapsing to pure white/gray
+      expect(rgbSaturation(pal.accent), `${c.name} saturation`).toBeGreaterThan(0.2);
+    }
+  });
+
+  it('[EM-086, EM-087] does not persist 0x0 or fully transparent covers and never emits #NaNNaNNaN', async () => {
+    // 1) 0x0 image
+    class ZeroImage {
+      crossOrigin = '';
+      naturalWidth = 0;
+      naturalHeight = 0;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_val: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    vi.stubGlobal('Image', ZeroImage);
+    const zeroPath = 'C:\\Music\\Empty\\zero.flac';
+    const zeroPal = await extractPaletteFromUrl('blob:zero', zeroPath);
+    expect(zeroPal).toEqual(DEFAULT_PALETTE);
+    expect(getCachedPaletteForPath(zeroPath)).toBeNull();
+    expect(idbPaletteMock.idbPutPalette).not.toHaveBeenCalled();
+
+    // 2) 100% transparent image (alpha = 0)
+    class OkImage {
+      crossOrigin = '';
+      naturalWidth = 64;
+      naturalHeight = 64;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_val: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    vi.stubGlobal('Image', OkImage);
+    const origCreateElement = document.createElement.bind(document);
+    const transparent = new Uint8ClampedArray(64 * 64 * 4);
+    vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+      if (tagName === 'canvas') {
+        return {
+          width: 0,
+          height: 0,
+          getContext: () => ({ drawImage: vi.fn(), getImageData: () => ({ data: transparent }) }),
+        } as unknown as HTMLCanvasElement;
+      }
+      return origCreateElement(tagName);
+    });
+    const transPath = 'C:\\Music\\Empty\\trans.flac';
+    expect(await extractPaletteFromUrl('blob:trans', transPath)).toEqual(DEFAULT_PALETTE);
+    expect(getCachedPaletteForPath(transPath)).toBeNull();
+    expect(idbPaletteMock.idbPutPalette).not.toHaveBeenCalled();
+
+    // 3) Flat array containing NaN must NOT emit #NaNNaNNaN (EM-087)
+    const nanPixels = new Array<number>(64 * 64 * 4).fill(NaN);
+    for (let i = 3; i < nanPixels.length; i += 4) {
+      nanPixels[i] = 255;
+    }
+    vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+      if (tagName === 'canvas') {
+        return {
+          width: 0,
+          height: 0,
+          getContext: () => ({ drawImage: vi.fn(), getImageData: () => ({ data: nanPixels }) }),
+        } as unknown as HTMLCanvasElement;
+      }
+      return origCreateElement(tagName);
+    });
+    const nanPal = await extractPaletteFromUrl('blob:nan-pixels');
+    for (const val of [
+      nanPal.accent,
+      nanPal.accentBright,
+      nanPal.canvasTop,
+      nanPal.canvasMid,
+      nanPal.canvasBottom,
+    ]) {
+      expect(val).not.toMatch(/NaN/i);
+      expect(val).toMatch(/^#[0-9a-f]{6}$/i);
+    }
+  });
+
+  it('[EM-088, EM-092] normalizes Windows path variants, deduplicates concurrent imageUrl decodes across invalidated pathA/valid pathB, and logs errors', async () => {
+    mockSolidCanvas(60, 170, 220);
+
+    let imageCreates = 0;
+    const pending: Array<{ onload: (() => void) | null }> = [];
+    class DeferredImage {
+      crossOrigin = '';
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_val: string) {
+        imageCreates++;
+        pending.push(this);
+      }
+    }
+    vi.stubGlobal('Image', DeferredImage);
+
+    // 1) Deduplicate concurrent decodes for the same imageUrl with different pathKeys
+    const pathA = 'C:/Music/Dedup/A.flac';
+    const pathB = 'file:///C:/Music/Dedup/B.flac';
+    const sharedUrl = 'blob:dedup-shared';
+    const pA = extractPaletteFromUrl(sharedUrl, pathA);
+    const pB = extractPaletteFromUrl(sharedUrl, pathB);
+    await Promise.resolve();
+    expect(imageCreates).toBe(1);
+
+    invalidatePalettePaths([pathA]);
+    pending[0]?.onload?.();
+    await Promise.all([pA, pB]);
+
+    expect(getCachedPaletteForPath(pathA)).toBeNull();
+    expect(getCachedPaletteForPath('c:\\music\\dedup\\b.flac')).not.toBeNull();
+    expect(getCachedPaletteForPath('file://C:\\Music\\Dedup\\B.flac')).not.toBeNull();
+
+    // 2) Exception in onload logs to diagLog('artwork')
+    const origCreateElement = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+      if (tagName === 'canvas') {
+        return {
+          width: 0,
+          height: 0,
+          getContext: () => ({
+            drawImage: vi.fn(),
+            getImageData: () => {
+              throw new Error('color read failed');
+            },
+          }),
+        } as unknown as HTMLCanvasElement;
+      }
+      return origCreateElement(tagName);
+    });
+    const pErr = extractPaletteFromUrl('blob:throw-pal');
+    await Promise.resolve();
+    pending[1]?.onload?.();
+    expect(await pErr).toEqual(DEFAULT_PALETTE);
+    expect(getDiagEntries()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          scope: 'artwork',
+          level: 'warn',
+          detail: 'color read failed',
+        }),
+      ]),
+    );
   });
 });

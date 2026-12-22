@@ -34,7 +34,7 @@ public static class AtelierInstallerDwm
             }
         }
     } catch {
-        # Safe fallback to default window chrome on unsupported OS builds
+        Write-Verbose ("Dark title bar unavailable: {0}" -f $_.Exception.Message)
     }
 }
 
@@ -605,6 +605,8 @@ function Show-AtelierInstallerGui {
         WorkerAsyncResult      = $null
         LogQueue               = $null
         PollTimer              = $null
+        PathDebounceTimer      = $null
+        SuppressPathChanged    = $false
     })
 
     $brushPrimary = New-Object System.Windows.Media.SolidColorBrush ([System.Windows.Media.ColorConverter]::ConvertFromString('#F4F4F5'))
@@ -758,9 +760,19 @@ function Show-AtelierInstallerGui {
         $targetPathBox.Text = $detectedStandard
     }
 
-    $targetPathBox.Add_TextChanged({
-        $state.SelectedFoobarDir = ''
+    $pathDebounceTimer = New-Object System.Windows.Threading.DispatcherTimer
+    $pathDebounceTimer.Interval = [TimeSpan]::FromMilliseconds(200)
+    $pathDebounceTimer.Add_Tick({
+        $pathDebounceTimer.Stop()
         & $refreshStatus
+    })
+    $state.PathDebounceTimer = $pathDebounceTimer
+
+    $targetPathBox.Add_TextChanged({
+        if ($state.SuppressPathChanged) { return }
+        $state.SelectedFoobarDir = ''
+        $pathDebounceTimer.Stop()
+        $pathDebounceTimer.Start()
     })
 
     $downloadWebView2Check.Add_Checked({ & $refreshStatus })
@@ -784,20 +796,26 @@ function Show-AtelierInstallerGui {
             $parentDir = Split-Path -Parent $dlg.FileName
             $isPortable = (Test-Path -LiteralPath (Join-Path $parentDir 'portable_mode_enabled')) -or
                           (Test-Path -LiteralPath (Join-Path $parentDir 'profile') -PathType Container)
-            if ($isPortable) {
-                $targetPathBox.Text = $parentDir
-                $state.SelectedFoobarDir = $parentDir
-            } else {
-                # Standard foobar2000.exe selected: map to standard %APPDATA% profile while retaining exe path
-                $stdProf = Get-DetectedStandardProfile
-                if ($stdProf) {
-                    $targetPathBox.Text = $stdProf
-                    $state.SelectedFoobarDir = $parentDir
-                } else {
+            $state.SuppressPathChanged = $true
+            try {
+                if ($isPortable) {
                     $targetPathBox.Text = $parentDir
                     $state.SelectedFoobarDir = $parentDir
+                } else {
+                    # Standard foobar2000.exe selected: map to standard %APPDATA% profile while retaining exe path
+                    $stdProf = Get-DetectedStandardProfile
+                    if ($stdProf) {
+                        $targetPathBox.Text = $stdProf
+                        $state.SelectedFoobarDir = $parentDir
+                    } else {
+                        $targetPathBox.Text = $parentDir
+                        $state.SelectedFoobarDir = $parentDir
+                    }
                 }
+            } finally {
+                $state.SuppressPathChanged = $false
             }
+            $pathDebounceTimer.Stop()
             & $refreshStatus
         }
     })
@@ -814,9 +832,30 @@ function Show-AtelierInstallerGui {
                 if (-not [string]::IsNullOrWhiteSpace($cur) -and (Test-Path -LiteralPath $cur -PathType Container)) {
                     $folderDlg.SelectedPath = $cur
                 }
-                if ($folderDlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
-                    $state.SelectedFoobarDir = ''
-                    $targetPathBox.Text = $folderDlg.SelectedPath
+                if (-not ('AtelierWin32Window' -as [type])) {
+                    Add-Type -ReferencedAssemblies 'System.Windows.Forms' -TypeDefinition @"
+using System;
+using System.Windows.Forms;
+
+public sealed class AtelierWin32Window : IWin32Window
+{
+    private readonly IntPtr _handle;
+    public AtelierWin32Window(IntPtr handle) { _handle = handle; }
+    public IntPtr Handle { get { return _handle; } }
+}
+"@ -ErrorAction Stop
+                }
+                $hwnd = (New-Object System.Windows.Interop.WindowInteropHelper($window)).Handle
+                $winOwner = New-Object AtelierWin32Window($hwnd)
+                if ($folderDlg.ShowDialog($winOwner) -eq [System.Windows.Forms.DialogResult]::OK) {
+                    $state.SuppressPathChanged = $true
+                    try {
+                        $state.SelectedFoobarDir = ''
+                        $targetPathBox.Text = $folderDlg.SelectedPath
+                    } finally {
+                        $state.SuppressPathChanged = $false
+                    }
+                    $pathDebounceTimer.Stop()
                     & $refreshStatus
                 }
             } finally {
@@ -856,17 +895,20 @@ function Show-AtelierInstallerGui {
     }
 
     $cleanupWorker = {
+        if ($null -ne $state.PathDebounceTimer) {
+            $state.PathDebounceTimer.Stop()
+        }
         if ($null -ne $state.PollTimer) {
             $state.PollTimer.Stop()
             $state.PollTimer = $null
         }
         if ($null -ne $state.WorkerPowerShell) {
-            try { $state.WorkerPowerShell.Dispose() } catch {}
+            try { $state.WorkerPowerShell.Dispose() } catch { Write-Verbose ("WorkerPowerShell dispose warning: {0}" -f $_.Exception.Message) }
             $state.WorkerPowerShell = $null
         }
         if ($null -ne $state.WorkerRunspace) {
-            try { $state.WorkerRunspace.Close() } catch {}
-            try { $state.WorkerRunspace.Dispose() } catch {}
+            try { $state.WorkerRunspace.Close() } catch { Write-Verbose ("WorkerRunspace close warning: {0}" -f $_.Exception.Message) }
+            try { $state.WorkerRunspace.Dispose() } catch { Write-Verbose ("WorkerRunspace dispose warning: {0}" -f $_.Exception.Message) }
             $state.WorkerRunspace = $null
         }
         $state.WorkerAsyncResult = $null
@@ -896,11 +938,6 @@ function Show-AtelierInstallerGui {
         $queue = New-Object 'System.Collections.Concurrent.ConcurrentQueue[psobject]'
         $state.LogQueue = $queue
 
-        $rs = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace()
-        $rs.Open()
-        $ps = [System.Management.Automation.PowerShell]::Create()
-        $ps.Runspace = $rs
-
         $workerBlock = {
             param(
                 [string]$ScriptPath,
@@ -920,47 +957,43 @@ function Show-AtelierInstallerGui {
                 $ProgressQueue.Enqueue([PSCustomObject]@{ Percent = $Pct; Message = $Msg })
             }
 
-            return Invoke-AtelierInstallation `
-                -TargetDir $TargetDirArg `
-                -UsePrebuilt:$UsePrebuiltArg `
-                -InstallWebView2:$InstallWebView2Arg `
-                -ComponentPath $ComponentPathArg `
-                -FoobarDir $FoobarDirArg `
-                -OnProgress $cb
+            $prevNativeEap = $ErrorActionPreference
+            try {
+                return Invoke-AtelierInstallation `
+                    -TargetDir $TargetDirArg `
+                    -UsePrebuilt:$UsePrebuiltArg `
+                    -InstallWebView2:$InstallWebView2Arg `
+                    -ComponentPath $ComponentPathArg `
+                    -FoobarDir $FoobarDirArg `
+                    -OnProgress $cb
+            } finally {
+                $ErrorActionPreference = $prevNativeEap
+            }
         }
 
-        $null = $ps.AddScript($workerBlock).
-            AddArgument($InstallScriptPath).
-            AddArgument($targetInput).
-            AddArgument($UsePrebuilt.IsPresent).
-            AddArgument($doWebView2).
-            AddArgument($localComp).
-            AddArgument($state.SelectedFoobarDir).
-            AddArgument($queue)
+        try {
+            $rs = [System.Management.Automation.Runspaces.RunspaceFactory]::CreateRunspace()
+            $state.WorkerRunspace = $rs
+            $rs.Open()
+            $ps = [System.Management.Automation.PowerShell]::Create()
+            $ps.Runspace = $rs
+            $state.WorkerPowerShell = $ps
 
-        $state.WorkerRunspace = $rs
-        $state.WorkerPowerShell = $ps
-        $state.WorkerAsyncResult = $ps.BeginInvoke()
+            $null = $ps.AddScript($workerBlock).
+                AddArgument($InstallScriptPath).
+                AddArgument($targetInput).
+                AddArgument($UsePrebuilt.IsPresent).
+                AddArgument($doWebView2).
+                AddArgument($localComp).
+                AddArgument($state.SelectedFoobarDir).
+                AddArgument($queue)
 
-        $timer = New-Object System.Windows.Threading.DispatcherTimer
-        $timer.Interval = [TimeSpan]::FromMilliseconds(80)
-        $timer.Add_Tick({
-            $item = $null
-            while ($state.LogQueue.TryDequeue([ref]$item)) {
-                if ($item.Percent -ge 0 -and $item.Percent -le 100) {
-                    $installProgressBar.Value = $item.Percent
-                }
-                if (-not [string]::IsNullOrWhiteSpace($item.Message)) {
-                    & $appendLog $item.Message
-                }
-            }
+            $state.WorkerAsyncResult = $ps.BeginInvoke()
 
-            if ($null -ne $state.WorkerAsyncResult -and $state.WorkerAsyncResult.IsCompleted) {
-                $psLocal = $state.WorkerPowerShell
-                $arLocal = $state.WorkerAsyncResult
-                $state.PollTimer.Stop()
-
-                # Drain any remaining log items
+            $timer = New-Object System.Windows.Threading.DispatcherTimer
+            $timer.Interval = [TimeSpan]::FromMilliseconds(80)
+            $timer.Add_Tick({
+                $item = $null
                 while ($state.LogQueue.TryDequeue([ref]$item)) {
                     if ($item.Percent -ge 0 -and $item.Percent -le 100) {
                         $installProgressBar.Value = $item.Percent
@@ -970,69 +1003,100 @@ function Show-AtelierInstallerGui {
                     }
                 }
 
-                $installSucceeded = $false
-                $installOutput = $null
-                $errorMessage = $null
+                if ($null -ne $state.WorkerAsyncResult -and $state.WorkerAsyncResult.IsCompleted) {
+                    $psLocal = $state.WorkerPowerShell
+                    $arLocal = $state.WorkerAsyncResult
+                    $state.PollTimer.Stop()
 
-                try {
-                    $outputCollection = $psLocal.EndInvoke($arLocal)
-                    if ($psLocal.HadErrors -and $psLocal.Streams.Error.Count -gt 0) {
-                        $errorMessage = $psLocal.Streams.Error[0].Exception.Message
+                    # Drain any remaining log items
+                    while ($state.LogQueue.TryDequeue([ref]$item)) {
+                        if ($item.Percent -ge 0 -and $item.Percent -le 100) {
+                            $installProgressBar.Value = $item.Percent
+                        }
+                        if (-not [string]::IsNullOrWhiteSpace($item.Message)) {
+                            & $appendLog $item.Message
+                        }
+                    }
+
+                    $installSucceeded = $false
+                    $installOutput = $null
+                    $errorMessage = $null
+
+                    try {
+                        $outputCollection = $psLocal.EndInvoke($arLocal)
+                        $nonNativeErrors = @($psLocal.Streams.Error | Where-Object {
+                            $_.FullyQualifiedErrorId -notmatch '^NativeCommandError'
+                        })
+                        if ($nonNativeErrors.Count -gt 0) {
+                            $errorMessage = $nonNativeErrors[0].Exception.Message
+                        } elseif ($psLocal.Streams.Error.Count -gt 0 -and ($outputCollection.Count -eq 0)) {
+                            $errorMessage = $psLocal.Streams.Error[0].Exception.Message
+                        } else {
+                            $installOutput = $outputCollection | Select-Object -Last 1
+                            $installSucceeded = $true
+                        }
+                    } catch {
+                        if ($_.Exception.InnerException) {
+                            $errorMessage = $_.Exception.InnerException.Message
+                        } else {
+                            $errorMessage = $_.Exception.Message
+                        }
+                    } finally {
+                        & $cleanupWorker
+                        & $setBusyState $false
+                    }
+
+                    if ($installSucceeded -and $null -ne $installOutput) {
+                        $installProgressBar.Value = 100
+                        $state.SelectedLocalComponent = ''
+                        & $updateLocalComponentUi
+                        & $refreshStatus
+
+                        $completionTitle.Text = 'Atelier installed successfully'
+                        $dotSep = [string][char]0x00B7
+                        $summaryLine = "Installed to: $($installOutput.DestDir)"
+                        if ($installOutput.WebView2JustInstalled) {
+                            $summaryLine = $summaryLine + "  $dotSep  foo_ui_webview2 installed"
+                        }
+                        $completionPathText.Text = $summaryLine
+
+                        $arrow = [string][char]0x2192
+                        $instruction = "Choose WebView2 UI when foobar2000 prompts (or Preferences $arrow Display $arrow User Interface Module $arrow WebView2 UI)."
+                        if ($installOutput.ThemeSelectionMode -eq 'auto-atelier' -or $installOutput.ThemeName -eq 'atelier') {
+                            $instruction = $instruction + [Environment]::NewLine + "Press Ctrl + P $arrow Display $arrow WebView2 UI $arrow select atelier."
+                        }
+                        $completionStepText.Text = $instruction
+                        $completionCard.Visibility = [System.Windows.Visibility]::Visible
+
+                        if (-not [string]::IsNullOrWhiteSpace($installOutput.FoobarExePath) -and (Test-Path -LiteralPath $installOutput.FoobarExePath -PathType Leaf)) {
+                            $state.LaunchExePath = $installOutput.FoobarExePath
+                            $installButton.Visibility = [System.Windows.Visibility]::Collapsed
+                            $launchButton.Visibility = [System.Windows.Visibility]::Visible
+                        }
                     } else {
-                        $installOutput = $outputCollection | Select-Object -Last 1
-                        $installSucceeded = $true
+                        if ([string]::IsNullOrWhiteSpace($errorMessage)) {
+                            $errorMessage = 'Installation failed due to an unexpected error.'
+                        }
+                        & $appendLog ("ERROR: " + $errorMessage)
+                        $errorCardText.Text = $errorMessage
+                        $errorCard.Visibility = [System.Windows.Visibility]::Visible
                     }
-                } catch {
-                    if ($_.Exception.InnerException) {
-                        $errorMessage = $_.Exception.InnerException.Message
-                    } else {
-                        $errorMessage = $_.Exception.Message
-                    }
-                } finally {
-                    & $cleanupWorker
-                    & $setBusyState $false
                 }
+            })
 
-                if ($installSucceeded -and $null -ne $installOutput) {
-                    $installProgressBar.Value = 100
-                    $state.SelectedLocalComponent = ''
-                    & $updateLocalComponentUi
-                    & $refreshStatus
-
-                    $completionTitle.Text = 'Atelier installed successfully'
-                    $dotSep = [string][char]0x00B7
-                    $summaryLine = "Installed to: $($installOutput.DestDir)"
-                    if ($installOutput.WebView2JustInstalled) {
-                        $summaryLine = $summaryLine + "  $dotSep  foo_ui_webview2 installed"
-                    }
-                    $completionPathText.Text = $summaryLine
-
-                    $arrow = [string][char]0x2192
-                    $instruction = "Choose WebView2 UI when foobar2000 prompts (or Preferences $arrow Display $arrow User Interface Module $arrow WebView2 UI)."
-                    if ($installOutput.ThemeSelectionMode -eq 'auto-atelier' -or $installOutput.ThemeName -eq 'atelier') {
-                        $instruction = $instruction + [Environment]::NewLine + "Press Ctrl + P $arrow Display $arrow WebView2 UI $arrow select atelier."
-                    }
-                    $completionStepText.Text = $instruction
-                    $completionCard.Visibility = [System.Windows.Visibility]::Visible
-
-                    if (-not [string]::IsNullOrWhiteSpace($installOutput.FoobarExePath) -and (Test-Path -LiteralPath $installOutput.FoobarExePath -PathType Leaf)) {
-                        $state.LaunchExePath = $installOutput.FoobarExePath
-                        $installButton.Visibility = [System.Windows.Visibility]::Collapsed
-                        $launchButton.Visibility = [System.Windows.Visibility]::Visible
-                    }
-                } else {
-                    if ([string]::IsNullOrWhiteSpace($errorMessage)) {
-                        $errorMessage = 'Installation failed due to an unexpected error.'
-                    }
-                    & $appendLog ("ERROR: " + $errorMessage)
-                    $errorCardText.Text = $errorMessage
-                    $errorCard.Visibility = [System.Windows.Visibility]::Visible
-                }
+            $state.PollTimer = $timer
+            $timer.Start()
+        } catch {
+            & $cleanupWorker
+            & $setBusyState $false
+            $initErr = if ($_.Exception.InnerException) { $_.Exception.InnerException.Message } else { $_.Exception.Message }
+            if ([string]::IsNullOrWhiteSpace($initErr)) {
+                $initErr = 'Failed to initialize installation worker.'
             }
-        })
-
-        $state.PollTimer = $timer
-        $timer.Start()
+            & $appendLog ("ERROR: " + $initErr)
+            $errorCardText.Text = $initErr
+            $errorCard.Visibility = [System.Windows.Visibility]::Visible
+        }
     })
 
     $launchButton.Add_Click({

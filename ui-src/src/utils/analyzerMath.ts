@@ -83,11 +83,20 @@ const THERMAL_STOPS: ReadonlyArray<readonly [number, number, number, number]> = 
 ];
 
 export function dbToNorm(db: number, minDb: number, maxDb: number): number {
-  if (!Number.isFinite(db)) return 0;
+  if (db === Number.POSITIVE_INFINITY) return 1;
+  if (
+    !Number.isFinite(db) ||
+    !Number.isFinite(minDb) ||
+    !Number.isFinite(maxDb) ||
+    maxDb === minDb
+  ) {
+    return 0;
+  }
   return clamp01((db - minDb) / (maxDb - minDb));
 }
 
 export function formatFreq(hz: number): string {
+  if (!Number.isFinite(hz) || hz < 0) return '—';
   if (hz >= 1000) {
     const k = hz / 1000;
     return k >= 10 ? `${k.toFixed(1)} kHz` : `${k.toFixed(2)} kHz`;
@@ -96,6 +105,7 @@ export function formatFreq(hz: number): string {
 }
 
 export function formatDbfs(db: number): string {
+  if (db === Number.POSITIVE_INFINITY) return '+∞ dB';
   if (!Number.isFinite(db) || db <= -90) return '−∞ dB';
   return `${db.toFixed(1)} dB`;
 }
@@ -157,12 +167,11 @@ export function sampleSpecColor(
 
 /** Maps a frequency in Hz to normalized horizontal/vertical plot coordinates [0..1]. */
 export function auditFreqToNorm(hz: number, nyquist: number, scale: AuditFreqScale): number {
-  if (nyquist <= 0) return 0;
-  if (scale === 'log') {
-    const safeNyq = Math.max(AUDIT_LOG_MIN_HZ * 2, nyquist);
+  if (!Number.isFinite(nyquist) || nyquist <= 0) return 0;
+  if (scale === 'log' && nyquist > AUDIT_LOG_MIN_HZ * 2) {
     const logMin = Math.log10(AUDIT_LOG_MIN_HZ);
-    const logMax = Math.log10(safeNyq);
-    const clampedHz = Math.max(AUDIT_LOG_MIN_HZ, Math.min(safeNyq, hz));
+    const logMax = Math.log10(nyquist);
+    const clampedHz = Math.max(AUDIT_LOG_MIN_HZ, Math.min(nyquist, hz));
     return clamp01((Math.log10(clampedHz) - logMin) / (logMax - logMin));
   }
   return clamp01(hz / nyquist);
@@ -171,12 +180,11 @@ export function auditFreqToNorm(hz: number, nyquist: number, scale: AuditFreqSca
 /** Inverse of `auditFreqToNorm`: maps normalized coordinate [0..1] back to Hz. */
 export function auditNormToFreq(norm: number, nyquist: number, scale: AuditFreqScale): number {
   const t = clamp01(norm);
-  if (nyquist <= 0) return 0;
-  if (scale === 'log') {
-    const safeNyq = Math.max(AUDIT_LOG_MIN_HZ * 2, nyquist);
+  if (!Number.isFinite(nyquist) || nyquist <= 0) return 0;
+  if (scale === 'log' && nyquist > AUDIT_LOG_MIN_HZ * 2) {
     const logMin = Math.log10(AUDIT_LOG_MIN_HZ);
-    const logMax = Math.log10(safeNyq);
-    return Math.pow(10, logMin + t * (logMax - logMin));
+    const logMax = Math.log10(nyquist);
+    return Math.min(nyquist, Math.pow(10, logMin + t * (logMax - logMin)));
   }
   return t * nyquist;
 }
@@ -242,7 +250,15 @@ export function layoutNonOverlappingAnnotations(
       const left = side === 'right' ? textX : textX - item.width;
       const right = side === 'right' ? textX + item.width : textX;
       const align: 'left' | 'right' = side === 'right' ? 'left' : 'right';
-      chosen = { align, textX, left, right, row: 2 };
+      let overflowRow = 0;
+      while (
+        placedBoxes.some(
+          (box) => box.row === overflowRow && left < box.right + padPx && right > box.left - padPx,
+        )
+      ) {
+        overflowRow++;
+      }
+      chosen = { align, textX, left, right, row: overflowRow };
     }
 
     placedBoxes.push({ row: chosen.row, left: chosen.left, right: chosen.right });

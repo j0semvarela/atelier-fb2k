@@ -25,7 +25,14 @@ import {
   type AuditHoverPoint,
   type AuditSpecPalette,
 } from '@/utils/analyzerMath';
-import { clearSpectrogramCache, drawSpectrogram } from '@/utils/analyzerSpectrogram';
+import {
+  clearSpectrogramCache,
+  computeAuditPlotRect,
+  drawSpectrogram,
+  type AuditPlotRect,
+} from '@/utils/analyzerSpectrogram';
+
+export { computeAuditPlotRect, type AuditPlotRect };
 
 export {
   AUDIT_RESPONSE_PAD,
@@ -96,13 +103,16 @@ const LIVE_COMPACT_TICKS_HIRES: ReadonlyArray<{ hz: number; label: string; ref?:
 ];
 
 const LIVE_DB_TICKS = [-20, -40, -60, -80, -100] as const;
+const LIVE_REF_LINE_DASH: number[] = [2, 3];
+const LIVE_HOVER_LINE_DASH: number[] = [2, 2];
 
-let cachedLiveFillGrad: {
-  ctx: CanvasRenderingContext2D;
+interface LiveFillGradEntry {
   padTop: number;
   plotH: number;
   grad: CanvasGradient;
-} | null = null;
+}
+
+let liveFillGradCache = new WeakMap<CanvasRenderingContext2D, LiveFillGradEntry>();
 
 export function drawLiveSpectrumCanvas({
   canvas,
@@ -118,214 +128,221 @@ export function drawLiveSpectrumCanvas({
   if (!frame) return;
   const { ctx, width: w, height: h } = frame;
 
-  const { left: padLeft, right: padRight, top: padTop, bottom: padBottom } = LIVE_SPECTRUM_PAD;
-  const plotW = w - padLeft - padRight;
-  const plotH = h - padTop - padBottom;
-  if (plotW <= 10 || plotH <= 10) {
-    ctx.restore();
-    return;
-  }
+  try {
+    const { left: padLeft, right: padRight, top: padTop, bottom: padBottom } = LIVE_SPECTRUM_PAD;
+    const plotW = w - padLeft - padRight;
+    const plotH = h - padTop - padBottom;
+    if (plotW <= 10 || plotH <= 10) return;
 
-  const dbToY = (db: number) =>
-    padTop + (1 - dbToNorm(db, SPECTRUM_MIN_DB, SPECTRUM_MAX_DB)) * plotH;
+    const dbToY = (db: number) =>
+      padTop + (1 - dbToNorm(db, SPECTRUM_MIN_DB, SPECTRUM_MAX_DB)) * plotH;
 
-  // Calibrated dBFS Y-axis grid & tick labels
-  ctx.font = '500 9px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
-  ctx.textAlign = 'right';
-  ctx.textBaseline = 'middle';
-  let lastDbLabelY = -Infinity;
-  for (const db of LIVE_DB_TICKS) {
-    const y = Math.round(dbToY(db)) + 0.5;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(padLeft, y);
-    ctx.lineTo(padLeft + plotW, y);
-    ctx.stroke();
-
-    if (y - lastDbLabelY >= 16) {
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
-      ctx.fillText(`${db}`, padLeft - 6, y);
-      lastDbLabelY = y;
-    }
-  }
-
-  const baseY = Math.round(padTop + plotH) + 0.5;
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(padLeft, baseY);
-  ctx.lineTo(padLeft + plotW, baseY);
-  ctx.stroke();
-
-  if (!Number.isFinite(nyquist) || nyquist <= SPECTRUM_MIN_FREQ) {
-    ctx.restore();
-    return;
-  }
-
-  const logMin = Math.log10(SPECTRUM_MIN_FREQ);
-  const logSpan = Math.log10(nyquist) - logMin;
-  if (!Number.isFinite(logSpan) || logSpan <= 0) {
-    ctx.restore();
-    return;
-  }
-
-  const freqToX = (hz: number) => padLeft + ((Math.log10(hz) - logMin) / logSpan) * plotW;
-
-  ctx.font = '500 9.5px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'top';
-  const compactTicks =
-    nyquist >= 42000
-      ? LIVE_COMPACT_TICKS_HIRES
-      : nyquist < 20000
-        ? LIVE_COMPACT_TICKS_LOW_SR
-        : LIVE_COMPACT_TICKS_STANDARD;
-
-  let lastFreqLabelRight = -Infinity;
-  for (const tick of compactTicks) {
-    if (tick.hz > nyquist * 0.99) continue;
-    const x = Math.round(freqToX(tick.hz)) + 0.5;
-    if (tick.ref && nyquist > 24500) {
-      ctx.save();
-      ctx.setLineDash([2, 3]);
-      ctx.strokeStyle = 'rgba(246, 224, 174, 0.3)';
+    // Calibrated dBFS Y-axis grid & tick labels
+    ctx.font = '500 9px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    let lastDbLabelY = -Infinity;
+    for (const db of LIVE_DB_TICKS) {
+      const y = Math.round(dbToY(db)) + 0.5;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(x, padTop + 4);
-      ctx.lineTo(x, padTop + plotH);
+      ctx.moveTo(padLeft, y);
+      ctx.lineTo(padLeft + plotW, y);
       ctx.stroke();
+
+      if (y - lastDbLabelY >= 16) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
+        ctx.fillText(`${db}`, padLeft - 6, y);
+        lastDbLabelY = y;
+      }
+    }
+
+    const baseY = Math.round(padTop + plotH) + 0.5;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padLeft, baseY);
+    ctx.lineTo(padLeft + plotW, baseY);
+    ctx.stroke();
+
+    if (!Number.isFinite(nyquist) || nyquist <= SPECTRUM_MIN_FREQ) return;
+
+    const logMin = Math.log10(SPECTRUM_MIN_FREQ);
+    const logSpan = Math.log10(nyquist) - logMin;
+    if (!Number.isFinite(logSpan) || logSpan <= 0) return;
+
+    const freqToX = (hz: number) => padLeft + ((Math.log10(hz) - logMin) / logSpan) * plotW;
+
+    ctx.font = '500 9.5px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    const compactTicks =
+      nyquist >= 42000
+        ? LIVE_COMPACT_TICKS_HIRES
+        : nyquist < 20000
+          ? LIVE_COMPACT_TICKS_LOW_SR
+          : LIVE_COMPACT_TICKS_STANDARD;
+
+    let lastFreqLabelRight = -Infinity;
+    for (const tick of compactTicks) {
+      if (tick.hz > nyquist * 0.99) continue;
+      const x = Math.round(freqToX(tick.hz)) + 0.5;
+      if (tick.ref && nyquist > 24500) {
+        ctx.save();
+        try {
+          ctx.setLineDash(LIVE_REF_LINE_DASH);
+          ctx.strokeStyle = 'rgba(246, 224, 174, 0.3)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(x, padTop + 4);
+          ctx.lineTo(x, padTop + plotH);
+          ctx.stroke();
+        } finally {
+          ctx.restore();
+        }
+      }
+      const tw = ctx.measureText(tick.label).width;
+      if (x - tw / 2 >= lastFreqLabelRight + 8) {
+        ctx.fillStyle =
+          tick.ref && nyquist > 24500 ? 'rgba(246, 224, 174, 0.78)' : 'rgba(255, 255, 255, 0.28)';
+        ctx.fillText(tick.label, x, padTop + plotH + 7);
+        lastFreqLabelRight = x + tw / 2;
+      }
+    }
+
+    const colCount = Math.min(smooth.length, peak.length);
+    if (colCount <= 0) return;
+
+    ensureLivePointCapacity(colCount);
+    const denom = Math.max(1, colCount - 1);
+    for (let i = 0; i < colCount; i++) {
+      const x = padLeft + (i / denom) * plotW;
+      livePts[i].x = x;
+      livePts[i].y = dbToY(smooth[i]);
+      peakPts[i].x = x;
+      peakPts[i].y = dbToY(peak[i]);
+    }
+
+    // Strictly clip spectrum traces and fill to the calibrated plot area
+    ctx.save();
+    try {
+      ctx.beginPath();
+      ctx.rect(padLeft, padTop, plotW, plotH);
+      ctx.clip();
+
+      ctx.beginPath();
+      traceMonotonicSpline(ctx, peakPts, true, colCount);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(padLeft, padTop + plotH);
+      traceMonotonicSpline(ctx, livePts, false, colCount);
+      ctx.lineTo(padLeft + plotW, padTop + plotH);
+      ctx.closePath();
+
+      const cachedGrad = liveFillGradCache.get(ctx);
+      let fillGrad: CanvasGradient;
+      if (cachedGrad && cachedGrad.padTop === padTop && cachedGrad.plotH === plotH) {
+        fillGrad = cachedGrad.grad;
+      } else {
+        fillGrad = ctx.createLinearGradient(0, padTop, 0, padTop + plotH);
+        fillGrad.addColorStop(0, 'rgba(255, 255, 255, 0.2)');
+        fillGrad.addColorStop(0.55, 'rgba(255, 255, 255, 0.05)');
+        fillGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        liveFillGradCache.set(ctx, { padTop, plotH, grad: fillGrad });
+      }
+      ctx.fillStyle = fillGrad;
+      ctx.fill();
+
+      // Double-stroke halo + primary contour (avoids expensive per-frame Gaussian shadowBlur)
+      ctx.save();
+      try {
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        traceMonotonicSpline(ctx, livePts, true, colCount);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+        ctx.lineWidth = 4.5;
+        ctx.stroke();
+
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      } finally {
+        ctx.restore();
+      }
+    } finally {
       ctx.restore();
     }
-    const tw = ctx.measureText(tick.label).width;
-    if (x - tw / 2 >= lastFreqLabelRight + 8) {
-      ctx.fillStyle =
-        tick.ref && nyquist > 24500 ? 'rgba(246, 224, 174, 0.78)' : 'rgba(255, 255, 255, 0.28)';
-      ctx.fillText(tick.label, x, padTop + plotH + 7);
-      lastFreqLabelRight = x + tw / 2;
+
+    if (hoverNormX !== null && Number.isFinite(hoverNormX)) {
+      const clamped = Math.max(0, Math.min(1, hoverNormX));
+      const colIdx =
+        colCount === 1 ? 0 : Math.max(0, Math.min(colCount - 1, Math.round(clamped * denom)));
+      const hx = Math.round(padLeft + clamped * plotW) + 0.5;
+      const hFreq = Math.pow(10, logMin + clamped * logSpan);
+      const hPeakDb = peak[colIdx];
+      const hRawDb = raw && colIdx < raw.length ? raw[colIdx] : null;
+      const hasLiveRaw =
+        hRawDb !== null && Number.isFinite(hRawDb) && hRawDb > SPECTRUM_MIN_DB + 0.5;
+      const hy = dbToY(hPeakDb);
+
+      ctx.save();
+      try {
+        ctx.setLineDash(LIVE_HOVER_LINE_DASH);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(hx, padTop);
+        ctx.lineTo(hx, padTop + plotH);
+        ctx.stroke();
+      } finally {
+        ctx.restore();
+      }
+
+      if (Number.isFinite(hx) && Number.isFinite(hy)) {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(hx, hy, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      const pkText = !Number.isFinite(hPeakDb)
+        ? hPeakDb === Number.POSITIVE_INFINITY
+          ? '+∞ dB'
+          : '−∞'
+        : hPeakDb <= SPECTRUM_MIN_DB + 0.5
+          ? '−∞'
+          : `${hPeakDb.toFixed(1)} dB`;
+      const label = hasLiveRaw
+        ? `${formatFreq(hFreq)} · ${hRawDb.toFixed(1)} dB · Pk ${pkText}`
+        : `${formatFreq(hFreq)} · ${pkText}`;
+      ctx.font = '600 9.5px "Segoe UI", system-ui, sans-serif';
+      const textW = ctx.measureText(label).width;
+      const boxW = textW + 12;
+      const boxH = 17;
+      const boxX = clamped > 0.62 ? padLeft + 6 : w - padRight - boxW - 4;
+      const boxY = padTop + 2;
+
+      ctx.fillStyle = 'rgba(14, 15, 19, 0.88)';
+      ctx.beginPath();
+      ctx.roundRect(boxX, boxY, boxW, boxH, 5);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, boxX + boxW / 2, boxY + boxH / 2 + 0.5);
     }
-  }
-
-  const colCount = Math.min(smooth.length, peak.length);
-  if (colCount === 0) {
+  } finally {
     ctx.restore();
-    return;
   }
-
-  ensureLivePointCapacity(colCount);
-  const denom = Math.max(1, colCount - 1);
-  for (let i = 0; i < colCount; i++) {
-    const x = padLeft + (i / denom) * plotW;
-    livePts[i].x = x;
-    livePts[i].y = dbToY(smooth[i]);
-    peakPts[i].x = x;
-    peakPts[i].y = dbToY(peak[i]);
-  }
-
-  // Strictly clip spectrum traces and fill to the calibrated plot area
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(padLeft, padTop, plotW, plotH);
-  ctx.clip();
-
-  ctx.beginPath();
-  traceMonotonicSpline(ctx, peakPts, true, colCount);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-
-  ctx.beginPath();
-  ctx.moveTo(padLeft, padTop + plotH);
-  traceMonotonicSpline(ctx, livePts, false, colCount);
-  ctx.lineTo(padLeft + plotW, padTop + plotH);
-  ctx.closePath();
-
-  let fillGrad: CanvasGradient;
-  if (
-    cachedLiveFillGrad &&
-    cachedLiveFillGrad.ctx === ctx &&
-    cachedLiveFillGrad.padTop === padTop &&
-    cachedLiveFillGrad.plotH === plotH
-  ) {
-    fillGrad = cachedLiveFillGrad.grad;
-  } else {
-    fillGrad = ctx.createLinearGradient(0, padTop, 0, padTop + plotH);
-    fillGrad.addColorStop(0, 'rgba(255, 255, 255, 0.2)');
-    fillGrad.addColorStop(0.55, 'rgba(255, 255, 255, 0.05)');
-    fillGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-    cachedLiveFillGrad = { ctx, padTop, plotH, grad: fillGrad };
-  }
-  ctx.fillStyle = fillGrad;
-  ctx.fill();
-
-  // Double-stroke halo + primary contour (avoids expensive per-frame Gaussian shadowBlur)
-  ctx.save();
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  traceMonotonicSpline(ctx, livePts, true, colCount);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-  ctx.lineWidth = 4.5;
-  ctx.stroke();
-
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  ctx.restore();
-
-  ctx.restore();
-
-  if (hoverNormX !== null) {
-    const clamped = Math.max(0, Math.min(1, hoverNormX));
-    const colIdx = Math.round(clamped * denom);
-    const hx = Math.round(padLeft + clamped * plotW) + 0.5;
-    const hFreq = Math.pow(10, logMin + clamped * logSpan);
-    const hPeakDb = peak[colIdx];
-    const hRawDb = raw && colIdx < raw.length ? raw[colIdx] : null;
-    const hasLiveRaw = hRawDb !== null && Number.isFinite(hRawDb) && hRawDb > SPECTRUM_MIN_DB + 0.5;
-    const hy = dbToY(hPeakDb);
-
-    ctx.save();
-    ctx.setLineDash([2, 2]);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(hx, padTop);
-    ctx.lineTo(hx, padTop + plotH);
-    ctx.stroke();
-    ctx.restore();
-
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(hx, hy, 2.5, 0, Math.PI * 2);
-    ctx.fill();
-
-    const pkText = hPeakDb <= SPECTRUM_MIN_DB + 0.5 ? '−∞' : `${hPeakDb.toFixed(1)} dB`;
-    const label = hasLiveRaw
-      ? `${formatFreq(hFreq)} · ${hRawDb.toFixed(1)} dB · Pk ${pkText}`
-      : `${formatFreq(hFreq)} · ${pkText}`;
-    ctx.font = '600 9.5px "Segoe UI", system-ui, sans-serif';
-    const textW = ctx.measureText(label).width;
-    const boxW = textW + 12;
-    const boxH = 17;
-    const boxX = clamped > 0.62 ? padLeft + 6 : w - padRight - boxW - 4;
-    const boxY = padTop + 2;
-
-    ctx.fillStyle = 'rgba(14, 15, 19, 0.88)';
-    ctx.beginPath();
-    ctx.roundRect(boxX, boxY, boxW, boxH, 5);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, boxX + boxW / 2, boxY + boxH / 2 + 0.5);
-  }
-
-  ctx.restore();
 }
 
 interface CachedResponseLayer {
@@ -345,8 +362,12 @@ let cachedResponseLayer: CachedResponseLayer | null = null;
 
 /** Clears cached offscreen Response, Spectrogram, and Live gradient layers. */
 export function clearAuditDrawCaches(): void {
-  cachedResponseLayer = null;
-  cachedLiveFillGrad = null;
+  if (cachedResponseLayer) {
+    cachedResponseLayer.canvas.width = 0;
+    cachedResponseLayer.canvas.height = 0;
+    cachedResponseLayer = null;
+  }
+  liveFillGradCache = new WeakMap<CanvasRenderingContext2D, LiveFillGradEntry>();
   clearSpectrogramCache();
 }
 
@@ -364,9 +385,7 @@ function renderFrequencyResponseBase(
 } {
   const { nyquist, ceilingHz, spuriousToneHz } = report;
 
-  const { left: padLeft, right: padRight, top: padTop, bottom: padBottom } = AUDIT_RESPONSE_PAD;
-  const plotW = Math.max(60, w - padLeft - padRight);
-  const plotH = Math.max(60, h - padTop - padBottom);
+  const { padLeft, padTop, plotW, plotH } = computeAuditPlotRect(w, h, AUDIT_RESPONSE_PAD);
   const minDb = -116;
   const maxDb = 0;
 
@@ -673,6 +692,10 @@ function getFrequencyResponseLayer(
   const meta = renderFrequencyResponseBase(octx, w, h, report, freqScale);
   octx.restore();
 
+  if (cachedResponseLayer) {
+    cachedResponseLayer.canvas.width = 0;
+    cachedResponseLayer.canvas.height = 0;
+  }
   cachedResponseLayer = {
     report,
     freqScale,
@@ -695,9 +718,7 @@ function drawFrequencyResponse(
   hover: AuditHoverPoint | null,
 ): void {
   const { nyquist } = report;
-  const { left: padLeft, right: padRight, top: padTop, bottom: padBottom } = AUDIT_RESPONSE_PAD;
-  const plotW = Math.max(60, w - padLeft - padRight);
-  const plotH = Math.max(60, h - padTop - padBottom);
+  const { padLeft, padTop, plotW, plotH } = computeAuditPlotRect(w, h, AUDIT_RESPONSE_PAD);
   const minDb = -116;
   const maxDb = 0;
   const dbToY = (db: number) => padTop + (1 - (db - minDb) / (maxDb - minDb)) * plotH;
@@ -759,8 +780,20 @@ function drawFrequencyResponse(
     }
 
     const freqStr = formatFreq(hz);
-    const avgText = avgDb <= minDb + 0.5 ? '−∞' : `${avgDb.toFixed(1)} dB`;
-    const pkText = pkDb <= minDb + 0.5 ? '−∞' : `${pkDb.toFixed(1)} dB`;
+    const avgText = !Number.isFinite(avgDb)
+      ? avgDb === Number.POSITIVE_INFINITY
+        ? '+∞ dB'
+        : '−∞'
+      : avgDb <= minDb + 0.5
+        ? '−∞'
+        : `${avgDb.toFixed(1)} dB`;
+    const pkText = !Number.isFinite(pkDb)
+      ? pkDb === Number.POSITIVE_INFINITY
+        ? '+∞ dB'
+        : '−∞'
+      : pkDb <= minDb + 0.5
+        ? '−∞'
+        : `${pkDb.toFixed(1)} dB`;
     const label = `${freqStr}  ·  ${describeFrequencyBand(hz)}  ·  Mean ${avgText}  ·  Peak ${pkText}`;
 
     ctx.font = '600 10.5px "Segoe UI Variable", "Segoe UI", system-ui, sans-serif';
@@ -810,11 +843,13 @@ export function drawAuditCanvas(
   const specPalette: AuditSpecPalette = options.specPalette ?? 'silver-gold';
   const hover = options.hover ?? null;
 
-  if (vizMode === 'response') {
-    drawFrequencyResponse(ctx, w, h, dpr, report, freqScale, hover);
-  } else {
-    drawSpectrogram(ctx, w, h, report, freqScale, specPalette, hover);
+  try {
+    if (vizMode === 'response') {
+      drawFrequencyResponse(ctx, w, h, dpr, report, freqScale, hover);
+    } else {
+      drawSpectrogram(ctx, w, h, report, freqScale, specPalette, hover);
+    }
+  } finally {
+    ctx.restore();
   }
-
-  ctx.restore();
 }

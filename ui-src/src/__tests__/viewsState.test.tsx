@@ -21,29 +21,24 @@ vi.mock('foo-webview-sdk', async () => {
   return { default: mockFbSdk };
 });
 
-vi.mock('@/components/now-playing/NowPlayingBackdrop', () => ({
-  useAmbientBackdrop: () => ({ current: null, previous: null, epoch: 0 }),
-  computeBackdropStageStyle: () => ({}),
-  NowPlayingBackdrop: () => <div data-testid="mock-backdrop" />,
-}));
-
-vi.mock('@/components/PlaybackScrubber', () => ({
-  PlaybackScrubber: ({ centerSlot }: { centerSlot?: React.ReactNode }) => (
-    <div data-testid="mock-scrubber">{centerSlot}</div>
-  ),
+const { showRatingsOverride } = vi.hoisted(() => ({
+  showRatingsOverride: vi.fn<() => boolean>(() => true),
 }));
 
 vi.mock('@/services/uiPrefs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/uiPrefs')>();
   return {
     ...actual,
-    useShowRatings: () => true,
+    useShowRatings: () => showRatingsOverride(),
   };
 });
 
 import type { PlaybackHookResult, OutputDeviceState } from '@/hooks/usePlayback';
 import type { AlbumGroup, PlaybackSnapshot, Track, ViewTab } from '@/types/models';
 import { DEFAULT_PALETTE } from '@/utils/colorExtract';
+import { artworkCache } from '@/services/artworkCache';
+import { clearDiagLog } from '@/services/diagLog';
+import { clearAlbumExtraMetaCache } from '@/services/fbActions';
 import { LibraryView } from '@/components/LibraryView';
 import { NowPlayingView } from '@/components/NowPlayingView';
 import { PlayerBar } from '@/components/PlayerBar';
@@ -161,15 +156,20 @@ function makeAlbum(): AlbumGroup {
   };
 }
 
+afterEach(async () => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  window.localStorage.clear();
+  clearDiagLog();
+  clearAlbumExtraMetaCache();
+  await artworkCache.clear(false, false);
+});
+
 describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)', () => {
   beforeEach(() => {
     resetMockFbSdk(fbMock);
     fbMock.isAvailable.mockReturnValue(true);
-  });
-
-  afterEach(() => {
-    vi.useRealTimers();
-    vi.restoreAllMocks();
   });
 
   it('consumes outputPopoverRequest once and never replays it when switching between PlayerBar and NowPlayingView', async () => {
@@ -252,75 +252,79 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
 
   it('suspends Zen Idle in NowPlayingView whenever Audio Console or Output Device popover is open', async () => {
     vi.useFakeTimers();
-    const player = makePlayer({ state: 'playing' });
-    const consume = vi.fn();
+    try {
+      const player = makePlayer({ state: 'playing' });
+      const consume = vi.fn();
 
-    const { container, rerender } = render(
-      <NowPlayingView
-        player={player}
-        cacheVersion={0}
-        audioConsoleOpen={false}
-        onToggleAudioConsole={vi.fn()}
-        outputPopoverRequest={null}
-        onConsumeOutputPopoverRequest={consume}
-      />,
-    );
-    await act(async () => {
-      await advanceTimersAndFlush(0);
-    });
+      const { container, rerender } = render(
+        <NowPlayingView
+          player={player}
+          cacheVersion={0}
+          audioConsoleOpen={false}
+          onToggleAudioConsole={vi.fn()}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={consume}
+        />,
+      );
+      await act(async () => {
+        await advanceTimersAndFlush(0);
+      });
 
-    const stage = () => container.querySelector('.now-playing-stage')!;
-    expect(stage()).not.toHaveClass('is-zen-idle');
+      const stage = () => container.querySelector('.now-playing-stage')!;
+      expect(stage()).not.toHaveClass('is-zen-idle');
 
-    act(() => {
-      vi.advanceTimersByTime(5600);
-    });
-    expect(stage()).toHaveClass('is-zen-idle');
+      act(() => {
+        vi.advanceTimersByTime(5600);
+      });
+      expect(stage()).toHaveClass('is-zen-idle');
 
-    rerender(
-      <NowPlayingView
-        player={player}
-        cacheVersion={0}
-        audioConsoleOpen
-        onToggleAudioConsole={vi.fn()}
-        outputPopoverRequest={null}
-        onConsumeOutputPopoverRequest={consume}
-      />,
-    );
-    expect(stage()).not.toHaveClass('is-zen-idle');
+      rerender(
+        <NowPlayingView
+          player={player}
+          cacheVersion={0}
+          audioConsoleOpen
+          onToggleAudioConsole={vi.fn()}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={consume}
+        />,
+      );
+      expect(stage()).not.toHaveClass('is-zen-idle');
 
-    act(() => {
-      vi.advanceTimersByTime(10_000);
-    });
-    expect(stage()).not.toHaveClass('is-zen-idle');
+      act(() => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(stage()).not.toHaveClass('is-zen-idle');
 
-    rerender(
-      <NowPlayingView
-        player={player}
-        cacheVersion={0}
-        audioConsoleOpen={false}
-        onToggleAudioConsole={vi.fn()}
-        outputPopoverRequest={null}
-        onConsumeOutputPopoverRequest={consume}
-      />,
-    );
+      rerender(
+        <NowPlayingView
+          player={player}
+          cacheVersion={0}
+          audioConsoleOpen={false}
+          onToggleAudioConsole={vi.fn()}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={consume}
+        />,
+      );
 
-    const outputBtn = screen.getByRole('button', { name: 'Audio Output Device' });
-    fireEvent.click(outputBtn);
-    expect(container.querySelector('.output-popover')).not.toBeNull();
+      const outputBtn = screen.getByRole('button', { name: 'Audio Output Device' });
+      fireEvent.click(outputBtn);
+      expect(container.querySelector('.output-popover')).not.toBeNull();
 
-    act(() => {
-      vi.advanceTimersByTime(10_000);
-    });
-    expect(stage()).not.toHaveClass('is-zen-idle');
+      act(() => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(stage()).not.toHaveClass('is-zen-idle');
 
-    fireEvent.click(outputBtn);
-    expect(container.querySelector('.output-popover')).toBeNull();
+      fireEvent.click(outputBtn);
+      expect(container.querySelector('.output-popover')).toBeNull();
 
-    act(() => {
-      vi.advanceTimersByTime(5600);
-    });
-    expect(stage()).toHaveClass('is-zen-idle');
+      act(() => {
+        vi.advanceTimersByTime(5600);
+      });
+      expect(stage()).toHaveClass('is-zen-idle');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('applies optimistic track rating, supports toggle-clear, and rolls back cleanly on IPC failure', async () => {
@@ -855,10 +859,26 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       });
       act(() => {
         flushFrame(120);
+        flushFrame(136.67);
+        flushFrame(153.33);
+        flushFrame(170);
+        flushFrame(186.67);
+        flushFrame(220);
       });
       const readout = container.querySelector('.signal-meter-readout');
-      expect(readout?.textContent).not.toBe('−∞ dB');
+      const dbMatch = readout?.textContent?.match(/^(-?\d+(?:\.\d+)?)\s*dB$/);
+      expect(dbMatch, `Expected numeric dB readout, got "${readout?.textContent}"`).not.toBeNull();
+      const dbVal = Number(dbMatch![1]);
+      expect(dbVal).toBeGreaterThanOrEqual(-7.0);
+      expect(dbVal).toBeLessThanOrEqual(-5.0);
+
+      // TM-014 (kills 11.7E:M06): unmount with pending rAF cancels it and unsubscribes PCM stream
+      expect(rafQueue.size).toBeGreaterThan(0);
+      cancelRafSpy.mockClear();
       unmountMulti();
+      expect(cancelRafSpy).toHaveBeenCalledTimes(1);
+      expect(rafQueue.size).toBe(0);
+      expect(multiStream.unsubscribe).toHaveBeenCalledTimes(1);
     } finally {
       Object.defineProperty(document, 'hidden', { configurable: true, value: false });
     }
@@ -942,5 +962,529 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
     unmount();
     expect(observed[observed.length - 1]).toBeNull();
     expect(mockStream.unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  // --- Ola 3B: EM-070 (SignalOutputMeter drains backlog on trackPath change) ---
+  it('[EM-070] drains residual pcmStream backlog on trackPath change in SignalOutputMeter', () => {
+    const stale = new Float32Array(128).fill(0.9);
+    let queued: {
+      frames: number;
+      planes: Float32Array[];
+      dropped: number;
+      hostTimeMs: number;
+      segments: never[];
+    } | null = {
+      frames: 128,
+      planes: [stale, stale],
+      dropped: 0,
+      hostTimeMs: 10,
+      segments: [],
+    };
+    const drainStream: MockPcmStream = {
+      subscriptionId: 'stream-drain',
+      ready: Promise.resolve({ ok: true as const, subscriptionId: 'stream-drain' }),
+      format: { sampleRate: 48000, channels: 2, capacityFrames: 16384, epoch: 1 },
+      ended: false,
+      onFormat: vi.fn(() => () => {}),
+      onEnded: vi.fn(() => () => {}),
+      read: vi.fn(() => {
+        const out = queued;
+        queued = null;
+        return out;
+      }),
+      unsubscribe: vi.fn(),
+    };
+    fbMock.audio.subscribeStream.mockReturnValueOnce(drainStream);
+
+    const { rerender, unmount } = render(
+      <SignalOutputMeter trackPath="C:\\Music\\A.flac" sampleRate={48000} isPlaying={false} />,
+    );
+    expect(drainStream.read).not.toHaveBeenCalled();
+
+    rerender(
+      <SignalOutputMeter trackPath="C:\\Music\\B.flac" sampleRate={48000} isPlaying={false} />,
+    );
+    expect(drainStream.read).toHaveBeenCalled();
+
+    // Changing only trackSubsong on a .cue track also drains backlog and resets meter state
+    queued = { frames: 128, planes: [stale, stale], dropped: 0, hostTimeMs: 20, segments: [] };
+    rerender(
+      <SignalOutputMeter
+        trackPath="C:\\Music\\Album.cue"
+        trackSubsong={1}
+        sampleRate={48000}
+        isPlaying={false}
+      />,
+    );
+    vi.mocked(drainStream.read).mockClear();
+    queued = { frames: 128, planes: [stale, stale], dropped: 0, hostTimeMs: 30, segments: [] };
+    rerender(
+      <SignalOutputMeter
+        trackPath="C:\\Music\\Album.cue"
+        trackSubsong={2}
+        sampleRate={48000}
+        isPlaying={false}
+      />,
+    );
+    expect(drainStream.read).toHaveBeenCalled();
+
+    // Idempotency: path already ending with |subsong:2 ignores redundant trackSubsong={2}
+    rerender(
+      <SignalOutputMeter
+        trackPath="C:\\Music\\Album.cue|subsong:2"
+        trackSubsong={2}
+        sampleRate={48000}
+        isPlaying={false}
+      />,
+    );
+    vi.mocked(drainStream.read).mockClear();
+    rerender(
+      <SignalOutputMeter
+        trackPath="C:\\Music\\Album.cue|subsong:2"
+        trackSubsong={2}
+        sampleRate={48000}
+        isPlaying={false}
+      />,
+    );
+    expect(drainStream.read).not.toHaveBeenCalled();
+    unmount();
+  });
+
+  // --- Ola 3B: EM-121(a) ---
+  it('[EM-121] normalizes negative or non-finite devicePixelRatio in SignalOutputMeter', () => {
+    const origDpr = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
+    Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: -1 });
+    try {
+      const { container, unmount } = render(
+        <SignalOutputMeter
+          trackPath="C:\\Music\\NegDpr.flac"
+          sampleRate={48000}
+          isPlaying={false}
+        />,
+      );
+      const canvas = container.querySelector('canvas')!;
+      expect(canvas.width).toBeGreaterThan(0);
+      expect(canvas.height).toBeGreaterThan(0);
+      unmount();
+    } finally {
+      if (origDpr) Object.defineProperty(window, 'devicePixelRatio', origDpr);
+    }
+  });
+
+  // --- Ola 3B: EM-074 (LFE exclusion + dt-normalized ballistics) ---
+  it('[EM-074] excludes LFE from L/R peak bars and normalizes ballistics by dt (clamped <= 0.1s)', async () => {
+    let nextRafId = 1;
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      const id = nextRafId++;
+      rafQueue.set(id, cb);
+      return id;
+    });
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+      rafQueue.delete(id);
+    });
+    const flushAt = (nowMs: number) => {
+      const pending = Array.from(rafQueue.entries());
+      rafQueue.clear();
+      for (const [, cb] of pending) cb(nowMs);
+    };
+
+    // 1) EM-074(a): 6ch LFE-only = 1.0 stays silent without .is-clip
+    const zeros = new Float32Array(128);
+    const lfeHot = new Float32Array(128).fill(1.0);
+    const lfeStream: MockPcmStream = {
+      subscriptionId: 'stream-lfe',
+      ready: Promise.resolve({ ok: true as const, subscriptionId: 'stream-lfe' }),
+      format: { sampleRate: 48000, channels: 6, capacityFrames: 16384, epoch: 1 },
+      ended: false,
+      onFormat: vi.fn(() => () => {}),
+      onEnded: vi.fn(() => () => {}),
+      read: vi.fn(() => ({
+        frames: 128,
+        planes: [zeros, zeros, zeros, lfeHot, zeros, zeros],
+        dropped: 0,
+        hostTimeMs: 100,
+        segments: [],
+      })),
+      unsubscribe: vi.fn(),
+    };
+    fbMock.audio.subscribeStream.mockReturnValueOnce(lfeStream);
+    const { container: lfeContainer, unmount: unmountLfe } = render(
+      <SignalOutputMeter trackPath="C:\\Music\\LfeOnly.flac" sampleRate={48000} isPlaying={true} />,
+    );
+    await act(async () => {
+      await lfeStream.ready;
+    });
+    act(() => {
+      flushAt(100);
+      flushAt(200);
+    });
+    const lfeReadout = lfeContainer.querySelector('.signal-meter-readout')!;
+    expect(lfeReadout.textContent).toBe('−∞ dB');
+    expect(lfeReadout.classList.contains('is-clip')).toBe(false);
+    unmountLfe();
+
+    // 2) EM-074(b): dt-normalized ballistics (60 Hz vs 120 Hz divergence <= 0.5 dB) + dt clamp <= 0.1 s
+    const runDecay = async (stepsMs: number[]) => {
+      let sendTone = true;
+      const tone = new Float32Array(128).fill(1.0);
+      const s: MockPcmStream = {
+        subscriptionId: `stream-dt-${stepsMs.length}`,
+        ready: Promise.resolve({
+          ok: true as const,
+          subscriptionId: `stream-dt-${stepsMs.length}`,
+        }),
+        format: { sampleRate: 48000, channels: 2, capacityFrames: 16384, epoch: 1 },
+        ended: false,
+        onFormat: vi.fn(() => () => {}),
+        onEnded: vi.fn(() => () => {}),
+        read: vi.fn(() =>
+          sendTone
+            ? {
+                frames: 128,
+                planes: [tone, tone],
+                dropped: 0,
+                hostTimeMs: 10,
+                segments: [],
+              }
+            : null,
+        ),
+        unsubscribe: vi.fn(),
+      };
+      fbMock.audio.subscribeStream.mockReturnValueOnce(s);
+      const { container, unmount } = render(
+        <SignalOutputMeter trackPath="C:\\Music\\Dt.flac" sampleRate={48000} isPlaying={true} />,
+      );
+      await act(async () => {
+        await s.ready;
+      });
+      act(() => {
+        for (let i = 1; i <= 10; i++) flushAt(i * 16.6667);
+      });
+      sendTone = false;
+      act(() => {
+        for (const t of stepsMs) flushAt(t);
+      });
+      const text = container.querySelector('.signal-meter-readout')?.textContent ?? '';
+      unmount();
+      const m = text.match(/^(-?\d+(?:\.\d+)?)\s*dB$/);
+      return m ? Number(m[1]) : -60;
+    };
+
+    const baseT = 10 * 16.6667;
+    const steps60 = Array.from({ length: 6 }, (_, i) => baseT + (i + 1) * (100 / 6));
+    const steps120 = Array.from({ length: 12 }, (_, i) => baseT + (i + 1) * (100 / 12));
+    const db60 = await runDecay(steps60);
+    const db120 = await runDecay(steps120);
+    expect(Math.abs(db60 - db120)).toBeLessThanOrEqual(0.5);
+
+    const dbClamped = await runDecay([baseT + 5000]);
+    expect(dbClamped).toBeGreaterThan(-10);
+  });
+
+  // --- Ola 3B: EM-071, EM-072, EM-073, EM-121(b) in StudioAuditDossier ---
+  const makeDossierReport = (overrides: Partial<HiResAuditReport> = {}): HiResAuditReport =>
+    ({
+      mode: 'full',
+      sampleRate: 192000,
+      channels: 2,
+      durationSec: 180,
+      nyquist: 96000,
+      fftSize: 16384,
+      codec: 'FLAC',
+      ceilingHz: 48000,
+      ultrasonicDb: -80,
+      farUltrasonicDb: -95,
+      midBandDb: -40,
+      noiseFloorDb: -108,
+      truePeakDb: -0.5,
+      truePeakOversample: 2,
+      integratedLufs: -14.0,
+      loudnessRangeLu: 7.5,
+      loudnessIsEstimated: false,
+      loudnessLayoutAssumption: null,
+      estimatedDr: 12,
+      drExact: 12.1,
+      drIsEstimated: false,
+      analyzedSec: 180,
+      isSampled: false,
+      decodeTruncated: false,
+      decodeResampled: false,
+      specHasTimeGaps: false,
+      effectiveBitDepth: 24,
+      isZeroPaddedBitDepth: false,
+      bitDepthNote: null,
+      brickwallCutoffHz: null,
+      spuriousToneHz: null,
+      isDsdNoiseShaped: false,
+      isAnalogRollOff: false,
+      verdict: 'authentic-hires',
+      verdictTitle: 'Ultrasonic Content Observed',
+      verdictDetail: 'Clean',
+      specCols: 10,
+      specRows: 16,
+      passageCount: 1,
+      passages: [],
+      specData: new Float32Array(160),
+      peakEnvelopeDb: new Float32Array(16),
+      avgEnvelopeDb: new Float32Array(16),
+      fullPeakBinsDb: new Float32Array(4096),
+      fullAvgBinsDb: new Float32Array(4096),
+      tonalBands: [{ label: 'Mid', range: '250–2 kHz', db: -40, tiltDb: 0, norm: 0.5 }],
+      ...overrides,
+    }) as HiResAuditReport;
+
+  const dossierBaseProps = () => ({
+    track: makeTrack(),
+    specSummary: 'FLAC · 24-bit/192 kHz',
+    auditMode: 'full' as const,
+    auditing: false,
+    auditProgress: null,
+    exportState: 'idle' as const,
+    onRetryAudit: vi.fn(),
+    onSwitchAuditMode: vi.fn(),
+    onCancelAudit: vi.fn(),
+    onReaudit: vi.fn(),
+    onExportPng: vi.fn(),
+  });
+
+  it('[EM-071] sanitizes NaN and Infinity across all numeric fields in StudioAuditDossier', () => {
+    const corruptReport = makeDossierReport({
+      ceilingHz: Number.NaN,
+      nyquist: 48000,
+      estimatedDr: Number.NaN,
+      drExact: Number.NaN,
+      truePeakDb: Number.NaN,
+      integratedLufs: Number.NaN,
+      loudnessRangeLu: Number.NaN,
+      ultrasonicDb: Number.POSITIVE_INFINITY,
+      brickwallCutoffHz: Number.NaN,
+      spuriousToneHz: Number.POSITIVE_INFINITY,
+      tonalBands: [
+        { label: 'Mid', range: '250–2 kHz', db: Number.NaN, tiltDb: Number.NaN, norm: 0.5 },
+      ],
+    });
+    const { container } = render(
+      <StudioAuditDossier {...dossierBaseProps()} auditError={null} auditReport={corruptReport} />,
+    );
+    expect(container.textContent).not.toContain('NaN');
+    expect(container.textContent).not.toContain('Infinity');
+    const allTitles = Array.from(container.querySelectorAll('[title]'))
+      .map((el) => el.getAttribute('title') ?? '')
+      .join('\n');
+    expect(allTitles).not.toContain('NaN');
+    expect(allTitles).not.toContain('Infinity');
+  });
+
+  it('[EM-072] aligns Ultrasonic band label with [22500, min(nyquist * 0.94, 30000)] in StudioAuditDossier', () => {
+    const { rerender } = render(
+      <StudioAuditDossier
+        {...dossierBaseProps()}
+        auditError={null}
+        auditReport={makeDossierReport({ nyquist: 48000 })}
+      />,
+    );
+    expect(screen.getByText('Ultrasonic (22.5–30k)')).toBeInTheDocument();
+    rerender(
+      <StudioAuditDossier
+        {...dossierBaseProps()}
+        auditError={null}
+        auditReport={makeDossierReport({ nyquist: 30000, ceilingHz: 28000 })}
+      />,
+    );
+    expect(screen.getByText('Ultrasonic (22.5–28.2k)')).toBeInTheDocument();
+  });
+
+  it('[EM-073] renders non-destructive auditError alert while preserving previous auditReport in StudioAuditDossier', () => {
+    render(
+      <StudioAuditDossier
+        {...dossierBaseProps()}
+        auditError="Re-audit failed: timeout"
+        auditReport={makeDossierReport()}
+      />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('Re-audit failed: timeout');
+    expect(screen.getByText('Ultrasonic Content Observed')).toBeInTheDocument();
+  });
+
+  it('[EM-121] discloses 48 kHz display cap in StudioAuditDossier spectral gauge when nyquist > 48000', () => {
+    const { container } = render(
+      <StudioAuditDossier
+        {...dossierBaseProps()}
+        auditError={null}
+        auditReport={makeDossierReport({ nyquist: 96000, ceilingHz: 48000 })}
+      />,
+    );
+    expect(container.textContent).toContain('48 kHz');
+  });
+
+  it('[TM-043] renders real PlaybackScrubber in PlayerBar and real NowPlayingBackdrop in NowPlayingView', () => {
+    const player = makePlayer();
+    const bar = render(
+      <PlayerBar
+        player={player}
+        cacheVersion={0}
+        audioConsoleOpen={false}
+        onToggleAudioConsole={vi.fn()}
+        outputPopoverRequest={null}
+        onConsumeOutputPopoverRequest={vi.fn()}
+        onOpenNowPlaying={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onToast={vi.fn()}
+      />,
+    );
+    expect(bar.container.querySelector('[data-testid="mock-scrubber"]')).toBeNull();
+    expect(bar.container.querySelector('[role="slider"]')).not.toBeNull();
+
+    const np = render(
+      <NowPlayingView
+        player={player}
+        cacheVersion={0}
+        audioConsoleOpen={false}
+        onToggleAudioConsole={vi.fn()}
+        outputPopoverRequest={null}
+        onConsumeOutputPopoverRequest={vi.fn()}
+      />,
+    );
+    expect(np.container.querySelector('[data-testid="mock-backdrop"]')).toBeNull();
+    expect(np.container.querySelector('.np-ambient-mesh')).not.toBeNull();
+  });
+
+  // --- Ola 8: TM-041 (kill 11.7E:M08, 11.7E:M09, 11.7E:M10) ---
+  it('[TM-041 / kill 11.7E:M08] forwards PlaybackScrubber seeks inside PlayerBar to player.seekTo', () => {
+    const player = makePlayer({ duration: 255, position: 15 });
+    const { container } = render(
+      <PlayerBar
+        player={player}
+        cacheVersion={0}
+        audioConsoleOpen={false}
+        onToggleAudioConsole={vi.fn()}
+        outputPopoverRequest={null}
+        onConsumeOutputPopoverRequest={vi.fn()}
+        onOpenNowPlaying={vi.fn()}
+        onOpenSettings={vi.fn()}
+        onToast={vi.fn()}
+      />,
+    );
+
+    const slider = container.querySelector<HTMLDivElement>(
+      '[role="slider"][aria-label="Playback position"]',
+    );
+    expect(slider).not.toBeNull();
+
+    vi.spyOn(slider!, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 200,
+      height: 20,
+      right: 200,
+      bottom: 20,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    fireEvent.pointerDown(slider!, { button: 0, clientX: 100, pointerId: 1 });
+    fireEvent.pointerUp(slider!, { button: 0, clientX: 100, pointerId: 1 });
+    expect(player.seekTo).toHaveBeenCalledWith(127.5);
+  });
+
+  it('[TM-041 / kill 11.7E:M09] mounts NowPlayingSidePanel on Toggle Lyrics and Toggle Playing Next clicks', async () => {
+    const user = userEvent.setup();
+    const player = makePlayer();
+    const { container } = render(
+      <NowPlayingView
+        player={player}
+        cacheVersion={0}
+        audioConsoleOpen={false}
+        onToggleAudioConsole={vi.fn()}
+        outputPopoverRequest={null}
+        onConsumeOutputPopoverRequest={vi.fn()}
+      />,
+    );
+
+    const lyricsBtn = screen.getByRole('button', { name: 'Toggle Lyrics' });
+    const queueBtn = screen.getByRole('button', { name: 'Toggle Playing Next' });
+
+    await user.click(lyricsBtn);
+    expect(lyricsBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(container.querySelector('.np-side-panel')).not.toBeNull();
+
+    await user.click(queueBtn);
+    expect(queueBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText(/Current Playlist \(/i)).toBeInTheDocument();
+  });
+
+  it('[TM-041 / kill 11.7E:M10] invokes onSelectAlbum when clicking an album card in LibraryView', async () => {
+    const user = userEvent.setup();
+    const album = makeAlbum();
+    const onSelectAlbum = vi.fn();
+
+    const origClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+    const origOffsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+      configurable: true,
+      get: () => 800,
+    });
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get: () => 800,
+    });
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 1000,
+      height: 800,
+      right: 1000,
+      bottom: 800,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    try {
+      const { container } = render(
+        <LibraryView
+          albums={[album]}
+          recentAlbums={[]}
+          totalTracks={1}
+          matchingTracks={[]}
+          searchQuery=""
+          activeFilter={null}
+          onClearFilter={vi.fn()}
+          sortMode="album-asc"
+          onSortModeChange={vi.fn()}
+          coverSize={216}
+          onCoverSizeChange={vi.fn()}
+          selectedAlbumId={null}
+          playingAlbumKey={null}
+          currentTrack={null}
+          isPlaying={false}
+          isLoading={false}
+          isReloading={false}
+          libraryEnabled
+          cacheVersion={0}
+          onSelectAlbum={onSelectAlbum}
+          onReloadLibrary={vi.fn()}
+        />,
+      );
+
+      const card = container.querySelector<HTMLElement>('.album-card');
+      expect(card).not.toBeNull();
+      await user.click(card!);
+      expect(onSelectAlbum).toHaveBeenCalledTimes(1);
+      expect(onSelectAlbum).toHaveBeenCalledWith(album);
+    } finally {
+      if (origClientHeight) {
+        Object.defineProperty(HTMLElement.prototype, 'clientHeight', origClientHeight);
+      } else {
+        delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+      }
+      if (origOffsetHeight) {
+        Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
+      } else {
+        delete (HTMLElement.prototype as { offsetHeight?: number }).offsetHeight;
+      }
+    }
   });
 });

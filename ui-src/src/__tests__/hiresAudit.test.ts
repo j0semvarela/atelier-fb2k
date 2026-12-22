@@ -331,7 +331,7 @@ describe('hiresAudit — forensic spectral classifier', () => {
     expect(fullRep.fftSize).toBe(4096);
     expect(fullRep.loudnessIsEstimated).toBe(false);
     expect(fullRep.integratedLufs).not.toBeNull();
-    expect(fullRep.integratedLufs!).toBeCloseTo(-12.0, 1);
+    expect(fullRep.integratedLufs!).toBeCloseTo(-11.9933, 2);
     expect(fullRep.loudnessRangeLu).not.toBeNull();
     expect(fullRep.loudnessRangeLu!).toBeLessThan(0.2);
   }, 15_000);
@@ -373,16 +373,25 @@ describe('hiresAudit — forensic spectral classifier', () => {
     expect(repSilent.ceilingHz).toBe(0);
     expect(repSilent.truePeakDb).toBe(-100);
 
-    // 3) Ultra-short track (< 4096 samples) falls back safely without crashing
+    // 3) Ultra-short tracks: 1024 samples uses 1024-pt FFT; < 1024 samples falls back safely without crashing
     const tiny = new Float32Array(1024);
     for (let i = 0; i < tiny.length; i++) tiny[i] = 0.5 * Math.sin((2 * Math.PI * 440 * i) / sr);
     const repTiny = auditPcmWindows(
       [{ label: 'Short', startSec: 0, endSec: 0.02, sampleRate: sr, channels: [tiny, tiny] }],
       { codec: 'FLAC', mode: 'quick', durationSec: 0.02 },
     );
-    expect(repTiny.fftSize).toBe(4096);
+    expect(repTiny.fftSize).toBe(1024);
     expect(Number.isFinite(repTiny.truePeakDb)).toBe(true);
     expect(repTiny.integratedLufs).toBeNull();
+
+    const micro = new Float32Array(512);
+    for (let i = 0; i < micro.length; i++) micro[i] = 0.5 * Math.sin((2 * Math.PI * 440 * i) / sr);
+    const repMicro = auditPcmWindows(
+      [{ label: 'Micro', startSec: 0, endSec: 0.01, sampleRate: sr, channels: [micro, micro] }],
+      { codec: 'FLAC', mode: 'quick', durationSec: 0.01 },
+    );
+    expect(repMicro.fftSize).toBe(4096);
+    expect(Number.isFinite(repMicro.truePeakDb)).toBe(true);
   });
 
   it('analyzes all 5.1 channels for FFT & bit-depth: ultrasonic + 24-bit only in Center detects authentic-hires & 24-bit', () => {
@@ -496,5 +505,288 @@ describe('hiresAudit — forensic spectral classifier', () => {
       if (v > maxRowDb) maxRowDb = v;
     }
     expect(maxRowDb).toBeGreaterThan(-10);
+  });
+
+  // --- Ola 3A: EM-012 & TM-015 ---
+  it('[EM-012] sanitizes NaN and ±Infinity in mono/stereo PCM, preserves calibrated -3 dBFS True Peak & verdict, counts nonFiniteSamples, and scales mono DC to 0 dBFS', () => {
+    const sr = 44100;
+
+    // 1) Calibrated -3 dBFS stereo sine with 1x NaN, 1x +Infinity, 1x -Infinity
+    const amp = Math.pow(10, -3 / 20);
+    const stereoClean = new Float32Array(sr * 1);
+    for (let i = 0; i < stereoClean.length; i++) {
+      stereoClean[i] = amp * Math.sin((2 * Math.PI * 1000 * i) / sr);
+    }
+    const stereoCorruptL = new Float32Array(stereoClean);
+    const stereoCorruptR = new Float32Array(stereoClean);
+    stereoCorruptL[500] = Number.NaN;
+    stereoCorruptL[1500] = Number.POSITIVE_INFINITY;
+    stereoCorruptR[2500] = Number.NEGATIVE_INFINITY;
+
+    const stereoCleanRep = auditPcmWindows(
+      [
+        {
+          label: 'Full',
+          startSec: 0,
+          endSec: 1,
+          sampleRate: sr,
+          channels: [stereoClean, stereoClean],
+        },
+      ],
+      { codec: 'FLAC', mode: 'full', durationSec: 1 },
+    );
+    const stereoCorruptRep = auditPcmWindows(
+      [
+        {
+          label: 'Full',
+          startSec: 0,
+          endSec: 1,
+          sampleRate: sr,
+          channels: [stereoCorruptL, stereoCorruptR],
+        },
+      ],
+      { codec: 'FLAC', mode: 'full', durationSec: 1 },
+    );
+
+    expect(stereoCorruptRep.truePeakDb).toBeGreaterThan(-3.15);
+    expect(stereoCorruptRep.truePeakDb).toBeLessThan(-2.85);
+    expect(Number.isFinite(stereoCorruptRep.estimatedDr)).toBe(true);
+    expect(Number.isFinite(stereoCorruptRep.drExact)).toBe(true);
+    expect(stereoCorruptRep.nonFiniteSamples).toBe(3);
+    const bin1k = Math.round((1000 * stereoCorruptRep.fftSize) / sr);
+    expect(stereoCorruptRep.fullAvgBinsDb[bin1k]).toBeCloseTo(
+      stereoCleanRep.fullAvgBinsDb[bin1k],
+      0,
+    );
+
+    // 2) Mono 16 kHz brickwall transcode with 1x NaN + 1x +Infinity must NOT flip to clean-lossless
+    const monoBrick = synthesizeSpectrum(sr, 6, (hz) => {
+      if (hz < 30) return -120;
+      if (hz >= 16000) return -118;
+      return -34 - 7 * Math.log2(Math.max(1, hz / 100));
+    });
+    const monoCorrupt = new Float32Array(monoBrick);
+    monoCorrupt[123] = Number.NaN;
+    monoCorrupt[456] = Number.POSITIVE_INFINITY;
+
+    const monoRep = auditPcmWindows(
+      [
+        { label: 'Intro', startSec: 10, endSec: 13.2, sampleRate: sr, channels: [monoCorrupt] },
+        { label: 'Mid', startSec: 60, endSec: 63.2, sampleRate: sr, channels: [monoCorrupt] },
+      ],
+      { codec: 'FLAC', durationSec: 180 },
+    );
+
+    expect(monoRep.verdict).toBe('suspected-transcode');
+    expect(monoRep.brickwallCutoffHz).not.toBeNull();
+    expect(monoRep.midBandDb).toBeGreaterThan(-90);
+    expect(monoRep.nonFiniteSamples).toBe(4);
+    for (let b = 0; b < monoRep.fullAvgBinsDb.length; b++) {
+      expect(Number.isFinite(monoRep.fullAvgBinsDb[b])).toBe(true);
+    }
+
+    // 3) Mono DC = 1.0 must measure 0.00 dBFS (not +6.02 dBFS from doubled DC bin scaling)
+    const dcMono = new Float32Array(8192).fill(1.0);
+    const dcRep = auditPcmWindows(
+      [{ label: 'DC', startSec: 0, endSec: 8192 / sr, sampleRate: sr, channels: [dcMono] }],
+      { codec: 'FLAC', mode: 'full', durationSec: 8192 / sr },
+    );
+    expect(dcRep.fullAvgBinsDb[0]).toBeCloseTo(0.0, 2);
+    expect(dcRep.fullPeakBinsDb[0]).toBeCloseTo(0.0, 2);
+  });
+
+  // --- Ola 3A: EM-014 & TM-003 ---
+  it('[EM-014][TM-003] classifies upsampled 44.1/48 kHz with -85/-65 dBFS floors or noise shaping as upsampled, detects 19.5 kHz lossy at 96/192 kHz, and preserves realistic authentic-hires', () => {
+    // 1) Lossy 19.5 kHz transcode inside 96 kHz & 192 kHz Hi-Res containers (kills 11.7A:M10b)
+    for (const sr of [96000, 192000]) {
+      const lossyHiRes = synthesizeSpectrum(sr, 10, (hz) => {
+        if (hz < 30) return -120;
+        if (hz >= 19500) return -116;
+        return -34 - 5 * Math.log2(Math.max(1, hz / 100));
+      });
+      const rep = auditPcmWindows(makeStereoWindows(sr, lossyHiRes), {
+        codec: 'FLAC',
+        durationSec: 240,
+        containerBitDepth: 24,
+      });
+      expect(rep.verdict).toBe('suspected-transcode');
+      expect(rep.brickwallCutoffHz).not.toBeNull();
+      expect(rep.brickwallCutoffHz!).toBeLessThan(20300);
+    }
+
+    // 2) Upsampled 44.1 -> 96 kHz & 48 -> 96 kHz with elevated flat dither floors (-85 dBFS and -65 dBFS)
+    for (const cutoff of [22050, 24000]) {
+      for (const floorDb of [-85, -65]) {
+        const up = synthesizeSpectrum(96000, 10, (hz) => {
+          if (hz < 30) return -120;
+          if (hz >= cutoff) return floorDb;
+          return -30 - 2.5 * Math.log2(Math.max(1, hz / 100));
+        });
+        const rep = auditPcmWindows(makeStereoWindows(96000, up), {
+          codec: 'FLAC',
+          durationSec: 240,
+          containerBitDepth: 24,
+        });
+        expect(rep.verdict).toBe('upsampled');
+      }
+    }
+
+    // 3) Upsampled 44.1 -> 96 kHz FLAC with rising noise-shaping above 22.05 kHz
+    const shapedUp = synthesizeSpectrum(96000, 10, (hz) => {
+      if (hz < 30) return -120;
+      if (hz < 22050) return -32 - 3.5 * Math.log2(Math.max(1, hz / 100));
+      const frac = Math.min(1, (hz - 22050) / 25000);
+      return -86 + frac * 18;
+    });
+    const shapedRep = auditPcmWindows(makeStereoWindows(96000, shapedUp), {
+      codec: 'FLAC',
+      durationSec: 240,
+      containerBitDepth: 24,
+    });
+    expect(shapedRep.verdict).toBe('upsampled');
+
+    // 4) Realistic authentic-hires positive control: smooth broadband decay -45..-75 dBFS over 22..40 kHz
+    const authentic = synthesizeSpectrum(96000, 10, (hz) => {
+      if (hz < 30) return -120;
+      if (hz <= 22000) return -30 - 2.0 * Math.log2(Math.max(1, hz / 100));
+      const frac = Math.min(1, (hz - 22000) / 18000);
+      return Math.max(-105, -45 - frac * 30 - Math.max(0, (hz - 40000) / 1000) * 3);
+    });
+    const authRep = auditPcmWindows(makeStereoWindows(96000, authentic), {
+      codec: 'FLAC',
+      durationSec: 240,
+      containerBitDepth: 24,
+    });
+    expect(authRep.verdict).toBe('authentic-hires');
+    expect(authRep.brickwallCutoffHz).toBeNull();
+  }, 20_000);
+
+  // --- Ola 3A: EM-015 ---
+  it('[EM-015] refuses to certify authentic-hires when decodeResampled or decodeTruncated is true and documents both in title and detail', () => {
+    const sr = 96000;
+    const authentic = synthesizeSpectrum(sr, 10, (hz) => {
+      if (hz < 30) return -120;
+      if (hz <= 22000) return -32 - 4 * Math.log2(Math.max(1, hz / 100));
+      return Math.max(-108, -62 - ((hz - 22000) / 1000) * 1.2);
+    });
+
+    const resampledRep = auditPcmWindows(
+      makeStereoWindows(sr, authentic).map((w) => ({ ...w, resampled: true })),
+      { codec: 'FLAC', durationSec: 240, containerBitDepth: 24 },
+    );
+    expect(resampledRep.decodeResampled).toBe(true);
+    expect(resampledRep.verdict).not.toBe('authentic-hires');
+    expect(resampledRep.verdictTitle).toMatch(/resampl/i);
+    expect(resampledRep.verdictDetail).toMatch(/resampl/i);
+
+    const truncatedRep = auditPcmWindows(
+      makeStereoWindows(sr, authentic).map((w) => ({ ...w, truncated: true })),
+      { codec: 'FLAC', durationSec: 240, containerBitDepth: 24 },
+    );
+    expect(truncatedRep.decodeTruncated).toBe(true);
+    expect(truncatedRep.verdict).not.toBe('authentic-hires');
+    expect(truncatedRep.verdictTitle).toMatch(/truncat/i);
+    expect(truncatedRep.verdictDetail).toMatch(/truncat/i);
+  });
+
+  // --- Ola 3A: EM-060 ---
+  it('[EM-060] classifies 20.5-21.0 kHz CD anti-aliasing cutoffs inside Hi-Res containers as upsampled rather than suspected-transcode', () => {
+    const sr = 96000;
+    for (const cutoff of [20600, 20900]) {
+      const cdAa = synthesizeSpectrum(sr, 10, (hz) => {
+        if (hz < 30) return -120;
+        if (hz >= cutoff) return -116;
+        return -34 - 5 * Math.log2(Math.max(1, hz / 100));
+      });
+      const rep = auditPcmWindows(makeStereoWindows(sr, cdAa), {
+        codec: 'FLAC',
+        durationSec: 240,
+        containerBitDepth: 24,
+      });
+      expect(rep.verdict).toBe('upsampled');
+      expect(rep.verdict).not.toBe('suspected-transcode');
+    }
+  });
+
+  // --- Ola 3A: EM-061 ---
+  it('[EM-061] avoids accusing dark acoustic 24/96 recordings or pure digital silence of being upsampled when no brickwall exists', () => {
+    const sr = 96000;
+    // 1) Dark acoustic 24/96 recording rolling off smoothly to floor around 17 kHz (no sharp cliff)
+    const darkAcoustic = synthesizeSpectrum(sr, 10, (hz) => {
+      if (hz < 30) return -120;
+      const smooth = -34 - 11.5 * Math.log2(Math.max(1, hz / 100));
+      return Math.max(-116, smooth);
+    });
+    const darkRep = auditPcmWindows(makeStereoWindows(sr, darkAcoustic), {
+      codec: 'FLAC',
+      durationSec: 240,
+      containerBitDepth: 24,
+    });
+    expect(darkRep.brickwallCutoffHz).toBeNull();
+    expect(darkRep.verdict).not.toBe('upsampled');
+    expect(darkRep.verdict).toBe('clean-lossless');
+    expect(darkRep.verdictDetail).toMatch(/roll-off|no.*brickwall/i);
+
+    // 2) Pure digital silence in a 24/96 Hi-Res container must NOT be flagged as upsampled
+    const silent = new Float32Array(sr * 1);
+    const silentRep = auditPcmWindows(
+      [{ label: 'Full', startSec: 0, endSec: 1, sampleRate: sr, channels: [silent, silent] }],
+      { codec: 'FLAC', mode: 'full', durationSec: 1, containerBitDepth: 24 },
+    );
+    expect(silentRep.verdict).not.toBe('upsampled');
+    expect(silentRep.verdict).toBe('clean-lossless');
+    expect(silentRep.verdictTitle).toMatch(/silence|no signal/i);
+  });
+
+  // --- Ola 3A: EM-064 ---
+  it('[EM-064] preserves full 96/192 kHz FFT resolution after a short first window and analyzes short 8 kHz tracks with smaller FFT plans', () => {
+    // 1) Short first window (2048 frames) + full second window (32768 frames) at 192 kHz must NOT lock fftSize=4096
+    const sr192 = 192000;
+    const shortWin = new Float32Array(2048);
+    const fullWin = new Float32Array(32768);
+    for (let i = 0; i < shortWin.length; i++) {
+      shortWin[i] = 0.25 * Math.sin((2 * Math.PI * 1000 * i) / sr192);
+    }
+    for (let i = 0; i < fullWin.length; i++) {
+      fullWin[i] = 0.25 * Math.sin((2 * Math.PI * 1000 * i) / sr192);
+    }
+    const rep192 = auditPcmWindows(
+      [
+        {
+          label: 'Seg 1',
+          startSec: 0,
+          endSec: 2048 / sr192,
+          sampleRate: sr192,
+          channels: [shortWin, shortWin],
+        },
+        {
+          label: 'Seg 2',
+          startSec: 1,
+          endSec: 1 + 32768 / sr192,
+          sampleRate: sr192,
+          channels: [fullWin, fullWin],
+        },
+      ],
+      { codec: 'FLAC', mode: 'quick', durationSec: 10 },
+    );
+    expect(rep192.fftSize).toBe(16384);
+
+    // 2) Short 0.5 s @ 8 kHz track (4000 frames) must produce FFT frames and non-zero ceilingHz
+    const sr8 = 8000;
+    const pcm8k = new Float32Array(4000);
+    for (let i = 0; i < pcm8k.length; i++) {
+      // Broadband energy from 500 Hz to 3000 Hz so 400 Hz broadband ceiling detector catches it
+      let s = 0;
+      for (let f = 600; f <= 2600; f += 80) {
+        s += 0.02 * Math.sin((2 * Math.PI * f * i) / sr8);
+      }
+      pcm8k[i] = s;
+    }
+    const rep8k = auditPcmWindows(
+      [{ label: 'Full', startSec: 0, endSec: 0.5, sampleRate: sr8, channels: [pcm8k, pcm8k] }],
+      { codec: 'FLAC', mode: 'full', durationSec: 0.5 },
+    );
+    expect(rep8k.fftSize).toBe(2048);
+    expect(rep8k.ceilingHz).toBeGreaterThan(2000);
   });
 });

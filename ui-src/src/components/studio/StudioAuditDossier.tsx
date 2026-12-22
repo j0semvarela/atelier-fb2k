@@ -8,10 +8,47 @@ import type { AuditMode, AuditProgress, HiResAuditReport, TonalBand } from '@/ut
 import { clamp, clamp01 } from '@/utils/math';
 
 function formatSampledBadge(analyzedSec: number): string {
-  return `Sampled (~${Math.max(1, Math.round(analyzedSec))} s)`;
+  const safe = Number.isFinite(analyzedSec) ? Math.max(1, Math.round(analyzedSec)) : 1;
+  return `Sampled (~${safe} s)`;
+}
+
+function safeKhz(hz: number): string {
+  return Number.isFinite(hz) && hz >= 0 ? `${(hz / 1000).toFixed(1)} kHz` : '—';
+}
+
+function safeFixed(val: number, decimals: number): string {
+  return Number.isFinite(val) ? val.toFixed(decimals) : '—';
+}
+
+function safeTruePeak(db: number): string {
+  if (db === Number.NEGATIVE_INFINITY) return '−∞ dBTP';
+  if (!Number.isFinite(db)) return '—';
+  return `${db >= 0.005 ? '+' : ''}${db.toFixed(2)} dBTP`;
+}
+
+function safeLufs(val: number): string {
+  if (val === Number.NEGATIVE_INFINITY) return '−∞ LUFS';
+  if (!Number.isFinite(val)) return '—';
+  return `${val.toFixed(1)} LUFS`;
+}
+
+function safeLra(val: number): string {
+  if (!Number.isFinite(val)) return '—';
+  return `${val.toFixed(1)} LU`;
+}
+
+function safeDb(val: number, unit = 'dB'): string {
+  if (val === Number.NEGATIVE_INFINITY) return `−∞ ${unit}`;
+  if (!Number.isFinite(val)) return '—';
+  return `${val.toFixed(1)} ${unit}`;
+}
+
+function safeDr(dr: number): string {
+  return Number.isFinite(dr) ? `DR${dr}` : 'DR—';
 }
 
 function describeDynamicCharacter(dr: number): string {
+  if (!Number.isFinite(dr)) return '—';
   if (dr >= 12) return 'Wide';
   if (dr >= 8) return 'Balanced';
   if (dr >= 6) return 'Punchy';
@@ -23,6 +60,7 @@ interface SpectralGaugeModel {
   valueText: string;
   fillPct: number;
   cdTickPct: number | null;
+  tooltip?: string;
 }
 
 /**
@@ -32,12 +70,18 @@ interface SpectralGaugeModel {
  *   and genuine ultrasonic extension (22.05..min(nyquist, 48 kHz)) occupies 60..100%.
  */
 function buildSpectralGauge(report: HiResAuditReport): SpectralGaugeModel {
-  const isHiRes = report.nyquist > 24500;
+  const safeNyq = Number.isFinite(report.nyquist) && report.nyquist > 0 ? report.nyquist : 0;
+  const safeCeil =
+    Number.isFinite(report.ceilingHz) && report.ceilingHz >= 0 ? report.ceilingHz : 0;
+  const isHiRes = safeNyq > 24500;
   if (!isHiRes) {
-    const pct = clamp(Math.round((report.ceilingHz / Math.max(1, report.nyquist)) * 100), 0, 100);
+    const pct =
+      safeNyq > 0 && Number.isFinite(report.ceilingHz)
+        ? clamp(Math.round((safeCeil / safeNyq) * 100), 0, 100)
+        : 0;
     return {
       label: 'Audible Bandwidth',
-      valueText: `${pct}%`,
+      valueText: Number.isFinite(report.ceilingHz) ? `${pct}%` : '—',
       fillPct: pct,
       cdTickPct: null,
     };
@@ -45,24 +89,29 @@ function buildSpectralGauge(report: HiResAuditReport): SpectralGaugeModel {
 
   const cdHz = 22050;
   const cdSplitPct = 60;
-  const ultraCapHz = Math.min(report.nyquist, 48000);
+  const ultraCapHz = Math.min(safeNyq, 48000);
   const fillPct =
-    report.ceilingHz <= cdHz
-      ? clamp01(report.ceilingHz / cdHz) * cdSplitPct
+    safeCeil <= cdHz
+      ? clamp01(safeCeil / cdHz) * cdSplitPct
       : cdSplitPct +
-        clamp01((report.ceilingHz - cdHz) / Math.max(1000, ultraCapHz - cdHz)) * (100 - cdSplitPct);
+        clamp01((safeCeil - cdHz) / Math.max(1000, ultraCapHz - cdHz)) * (100 - cdSplitPct);
 
-  const overCdKhz = (report.ceilingHz - cdHz) / 1000;
-  const valueText =
-    overCdKhz >= 0.5
+  const overCdKhz = (safeCeil - cdHz) / 1000;
+  const valueText = !Number.isFinite(report.ceilingHz)
+    ? '—'
+    : overCdKhz >= 0.5
       ? `+${overCdKhz.toFixed(1)} kHz > CD`
-      : `${(report.ceilingHz / 1000).toFixed(1)} kHz`;
+      : safeKhz(safeCeil);
 
+  const isCapped = safeNyq > 48000;
   return {
-    label: 'Spectral Extension',
+    label: isCapped ? 'Spectral Extension (48 kHz cap)' : 'Spectral Extension',
     valueText,
     fillPct: clamp(Math.round(fillPct), 0, 100),
     cdTickPct: cdSplitPct,
+    tooltip: isCapped
+      ? 'Dual-zone scale: 0–22.05 kHz (60%) · 22.05–48 kHz display cap (40%)'
+      : undefined,
   };
 }
 
@@ -159,6 +208,12 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
           </div>
         ) : auditReport && gauge ? (
           <>
+            {auditError && (
+              <div className="dossier-status-msg is-error" role="alert">
+                <AlertTriangle size={14} strokeWidth={1.7} />
+                <span>{auditError}</span>
+              </div>
+            )}
             <div className={`dossier-verdict is-${auditReport.verdict}`}>
               <div className="dossier-verdict-kicker">
                 {isPositiveVerdict ? (
@@ -176,10 +231,14 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
               </p>
             </div>
 
-            <div className="dossier-gauge">
+            <div className="dossier-gauge" title={gauge.tooltip}>
               <div className="dossier-gauge-head">
                 <span>{gauge.label}</span>
-                <strong>{auditReport.isSampled ? `~${gauge.valueText}` : gauge.valueText}</strong>
+                <strong>
+                  {auditReport.isSampled && Number.isFinite(auditReport.ceilingHz)
+                    ? `~${gauge.valueText}`
+                    : gauge.valueText}
+                </strong>
               </div>
               <div className="dossier-gauge-track">
                 <div
@@ -225,26 +284,27 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
               >
                 <dt>Effective Ceiling</dt>
                 <dd>
-                  {auditReport.isSampled ? '~' : ''}
-                  {(auditReport.ceilingHz / 1000).toFixed(1)} kHz
+                  {auditReport.isSampled && Number.isFinite(auditReport.ceilingHz) ? '~' : ''}
+                  {safeKhz(auditReport.ceilingHz)}
                   {auditReport.isSampled && <span className="dossier-dd-tag">Est.</span>}
                 </dd>
               </div>
               <div className="dossier-ledger-row">
                 <dt>Nyquist Limit</dt>
-                <dd>{(auditReport.nyquist / 1000).toFixed(1)} kHz</dd>
+                <dd>{safeKhz(auditReport.nyquist)}</dd>
               </div>
               <div
                 className="dossier-ledger-row"
                 title={
                   auditReport.drIsEstimated
-                    ? `Estimated TT-DR (${auditReport.drExact.toFixed(1)} dB across ${auditReport.passageCount} passages) — run Full Track for exact AES17 TT-DR`
-                    : `Exact AES17 TT-DR: ${auditReport.drExact.toFixed(1)} dB`
+                    ? `Estimated TT-DR (${safeFixed(auditReport.drExact, 1)} dB across ${auditReport.passageCount} passages) — run Full Track for exact AES17 TT-DR`
+                    : `Exact AES17 TT-DR: ${safeFixed(auditReport.drExact, 1)} dB`
                 }
               >
                 <dt>Dynamic Range</dt>
                 <dd>
-                  {auditReport.drIsEstimated ? '~' : ''}DR{auditReport.estimatedDr}
+                  {auditReport.drIsEstimated && Number.isFinite(auditReport.estimatedDr) ? '~' : ''}
+                  {safeDr(auditReport.estimatedDr)}
                   <span className="dossier-dd-tag">
                     {auditReport.drIsEstimated
                       ? 'Est.'
@@ -253,7 +313,7 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
                 </dd>
               </div>
               <div
-                className={`dossier-ledger-row ${auditReport.truePeakDb > 0.05 ? 'is-warn' : ''}`}
+                className={`dossier-ledger-row ${Number.isFinite(auditReport.truePeakDb) && auditReport.truePeakDb > 0.05 ? 'is-warn' : ''}`}
                 title={
                   auditReport.isSampled
                     ? `Estimated ${auditReport.truePeakOversample}× oversampled BS.1770 True Peak across ${auditReport.passageCount} sampled passages — run Full Track for exact True Peak`
@@ -262,9 +322,8 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
               >
                 <dt>{auditReport.truePeakOversample}× True Peak</dt>
                 <dd>
-                  {auditReport.isSampled ? '~' : ''}
-                  {auditReport.truePeakDb >= 0.005 ? '+' : ''}
-                  {auditReport.truePeakDb.toFixed(2)} dBTP
+                  {auditReport.isSampled && Number.isFinite(auditReport.truePeakDb) ? '~' : ''}
+                  {safeTruePeak(auditReport.truePeakDb)}
                   {auditReport.isSampled && <span className="dossier-dd-tag">Est.</span>}
                 </dd>
               </div>
@@ -275,8 +334,8 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
                     (auditReport.loudnessIsEstimated
                       ? `Estimated ITU-R BS.1770-4 / EBU R128 Integrated Loudness across ${auditReport.passageCount} passages — run Full Track for exact LUFS & LRA`
                       : auditReport.loudnessRangeLu !== null
-                        ? `Exact EBU R128 Integrated Loudness (${auditReport.integratedLufs.toFixed(1)} LUFS) · Loudness Range (EBU Tech 3342): ${auditReport.loudnessRangeLu.toFixed(1)} LU`
-                        : `Exact EBU R128 Integrated Loudness: ${auditReport.integratedLufs.toFixed(1)} LUFS`) +
+                        ? `Exact EBU R128 Integrated Loudness (${safeLufs(auditReport.integratedLufs)}) · Loudness Range (EBU Tech 3342): ${safeLra(auditReport.loudnessRangeLu)}`
+                        : `Exact EBU R128 Integrated Loudness: ${safeLufs(auditReport.integratedLufs)}`) +
                     (auditReport.loudnessLayoutAssumption
                       ? ` · ${auditReport.loudnessLayoutAssumption}`
                       : '')
@@ -284,13 +343,15 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
                 >
                   <dt>Loudness</dt>
                   <dd>
-                    {auditReport.loudnessIsEstimated ? '~' : ''}
-                    {auditReport.integratedLufs.toFixed(1)} LUFS
+                    {auditReport.loudnessIsEstimated && Number.isFinite(auditReport.integratedLufs)
+                      ? '~'
+                      : ''}
+                    {safeLufs(auditReport.integratedLufs)}
                     {auditReport.loudnessIsEstimated ? (
                       <span className="dossier-dd-tag">Est.</span>
                     ) : auditReport.loudnessRangeLu !== null ? (
                       <span className="dossier-dd-tag">
-                        LRA {auditReport.loudnessRangeLu.toFixed(1)} LU
+                        LRA {safeLra(auditReport.loudnessRangeLu)}
                       </span>
                     ) : null}
                   </dd>
@@ -320,29 +381,39 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
                   </dd>
                 </div>
               )}
-              {auditReport.nyquist > 24500 && (
-                <div
-                  className="dossier-ledger-row"
-                  title={
-                    auditReport.isSampled
-                      ? `Estimated 22.5–30 kHz broadband energy across ${auditReport.passageCount} sampled passages`
-                      : 'Observed 22.5–30 kHz broadband energy across full track'
-                  }
-                >
-                  <dt>Ultrasonic (22–30k)</dt>
-                  <dd>
-                    {auditReport.ultrasonicDb > -115
-                      ? `${auditReport.isSampled ? '~' : ''}${auditReport.ultrasonicDb.toFixed(1)} dB`
-                      : 'Noise floor'}
-                    {auditReport.isSampled && <span className="dossier-dd-tag">Est.</span>}
-                  </dd>
-                </div>
-              )}
+              {auditReport.nyquist > 24500 &&
+                (() => {
+                  const ultraHiKhz = Math.min(30, (auditReport.nyquist * 0.94) / 1000);
+                  const ultraRange =
+                    ultraHiKhz < 29.95 ? `22.5–${ultraHiKhz.toFixed(1)}k` : '22.5–30k';
+                  const ultraDbValid = Number.isFinite(auditReport.ultrasonicDb);
+                  return (
+                    <div
+                      className="dossier-ledger-row"
+                      title={
+                        auditReport.isSampled
+                          ? `Estimated ${ultraRange} Hz broadband energy across ${auditReport.passageCount} sampled passages`
+                          : `Observed ${ultraRange} Hz broadband energy across full track`
+                      }
+                    >
+                      <dt>Ultrasonic ({ultraRange})</dt>
+                      <dd>
+                        {!ultraDbValid
+                          ? '—'
+                          : auditReport.ultrasonicDb > -115
+                            ? `${auditReport.isSampled ? '~' : ''}${safeDb(auditReport.ultrasonicDb)}`
+                            : 'Noise floor'}
+                        {auditReport.isSampled && <span className="dossier-dd-tag">Est.</span>}
+                      </dd>
+                    </div>
+                  );
+                })()}
               {auditReport.brickwallCutoffHz !== null && (
                 <div className="dossier-ledger-row is-amber">
                   <dt>Brickwall Cutoff</dt>
                   <dd>
-                    ~{(auditReport.brickwallCutoffHz / 1000).toFixed(1)} kHz
+                    {Number.isFinite(auditReport.brickwallCutoffHz) ? '~' : ''}
+                    {safeKhz(auditReport.brickwallCutoffHz)}
                     {auditReport.isSampled && <span className="dossier-dd-tag">Est.</span>}
                   </dd>
                 </div>
@@ -351,7 +422,8 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
                 <div className="dossier-ledger-row">
                   <dt>Narrowband Tone</dt>
                   <dd>
-                    ~{(auditReport.spuriousToneHz / 1000).toFixed(1)} kHz
+                    {Number.isFinite(auditReport.spuriousToneHz) ? '~' : ''}
+                    {safeKhz(auditReport.spuriousToneHz)}
                     <span className="dossier-dd-tag">Excluded</span>
                   </dd>
                 </div>
@@ -386,7 +458,7 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
                     <div
                       key={b.label}
                       className={`dossier-tonal-track ${hoveredBand?.label === b.label ? 'is-hovered' : ''}`}
-                      title={`${b.label} (${b.range}): ${formatSignedDb(b.tiltDb, 1)} vs. Midband (${b.db.toFixed(1)} dBFS)`}
+                      title={`${b.label} (${b.range}): ${formatSignedDb(b.tiltDb, 1)} vs. Midband (${safeDb(b.db, 'dBFS')})`}
                       onMouseEnter={() => setHoveredBand(b)}
                       onMouseLeave={() => setHoveredBand(null)}
                     >
@@ -402,7 +474,7 @@ export const StudioAuditDossier: React.FC<StudioAuditDossierProps> = React.memo(
                     <span
                       key={b.label}
                       className={`dossier-tonal-label ${hoveredBand?.label === b.label ? 'is-hovered' : ''}`}
-                      title={`${b.label} (${b.range}): ${formatSignedDb(b.tiltDb, 1)} vs. Midband (${b.db.toFixed(1)} dBFS)`}
+                      title={`${b.label} (${b.range}): ${formatSignedDb(b.tiltDb, 1)} vs. Midband (${safeDb(b.db, 'dBFS')})`}
                       onMouseEnter={() => setHoveredBand(b)}
                       onMouseLeave={() => setHoveredBand(null)}
                     >

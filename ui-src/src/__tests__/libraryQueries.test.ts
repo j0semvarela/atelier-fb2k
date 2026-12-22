@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { AlbumGroup, Track } from '@/types/models';
+import type { AlbumGroup } from '@/types/models';
+import { makeAlbum, makeTrack } from '@/__tests__/helpers/testFixtures';
 import {
   ALPHABET,
   albumMatchesQuality,
@@ -10,64 +11,8 @@ import {
   orderRecentAlbums,
   searchAlbums,
   searchTracks,
+  tokenizeQuery,
 } from '@/utils/libraryQueries';
-
-function makeTrack(overrides: Partial<Track>): Track {
-  const path = overrides.path || 'C:\\Music\\Artist\\Album\\01 Song.flac';
-  return {
-    handle: path,
-    path,
-    absolutePath: path,
-    subsong: 0,
-    title: 'Song',
-    artist: 'Artist',
-    artists: ['Artist'],
-    album: 'Album',
-    albumArtist: 'Artist',
-    albumArtists: ['Artist'],
-    genre: 'Jazz',
-    date: '2020',
-    trackNumber: 1,
-    discNumber: 1,
-    duration: 200,
-    fileSize: 25_000_000,
-    bitrate: 1000,
-    sampleRate: 44100,
-    channels: 2,
-    codec: 'FLAC',
-    rating: 0,
-    ...overrides,
-  };
-}
-
-function makeAlbum(overrides: Partial<AlbumGroup>): AlbumGroup {
-  const track = makeTrack({
-    path: overrides.coverTrackPath || 'C:\\Music\\A\\1.flac',
-    rating: overrides.tracks?.[0]?.rating ?? 0,
-  });
-  return {
-    id: 'alb-1',
-    title: 'Album One',
-    artist: 'Artist A',
-    year: '2020',
-    yearNum: 2020,
-    genre: 'Jazz',
-    coverTrackPath: track.path,
-    coverTrackSubsong: 0,
-    tracks: [track],
-    trackCount: 1,
-    discCount: 1,
-    totalDuration: 200,
-    codecSummary: 'FLAC',
-    maxSampleRate: 44100,
-    bitDepth: 16,
-    isLossless: true,
-    isHiRes: false,
-    isDsd: false,
-    searchBlob: 'artist a album one jazz 2020 flac',
-    ...overrides,
-  };
-}
 
 describe('libraryQueries quality tiers & filtering', () => {
   const cdAlb = makeAlbum({ id: 'cd', bitDepth: 16, isLossless: true, isHiRes: false });
@@ -94,15 +39,28 @@ describe('libraryQueries quality tiers & filtering', () => {
     isHiRes: false,
   });
 
+  // --- Ola 4A: TM-021 (co-remediation with EM-043) ---
   it('classifies mutually-exclusive quality tiers accurately', () => {
+    const mixedAlb = makeAlbum({
+      id: 'mix',
+      codecSummary: 'FLAC / MP3',
+      bitDepth: null,
+      isLossless: false,
+      isMixedQuality: true,
+      isHiRes: false,
+    });
     expect(getAlbumQualityTier(cdAlb)).toBe('16bit');
     expect(getAlbumQualityTier(bit24Alb)).toBe('24bit');
     expect(getAlbumQualityTier(hiresAlb)).toBe('hires');
-    expect(getAlbumQualityTier(dsdAlb)).toBe('hires');
+    expect(getAlbumQualityTier(dsdAlb)).toBe('dsd');
+    expect(getAlbumQualityTier(mixedAlb)).toBe('mixed');
     expect(getAlbumQualityTier(lossyAlb)).toBe('lossy');
 
     expect(albumMatchesQuality(dsdAlb, 'dsd')).toBe(true);
     expect(albumMatchesQuality(hiresAlb, 'dsd')).toBe(false);
+    expect(albumMatchesQuality(dsdAlb, 'hires')).toBe(false);
+    expect(albumMatchesQuality(mixedAlb, 'lossy')).toBe(false);
+    expect(albumMatchesQuality(mixedAlb, 'mixed')).toBe(true);
     expect(albumMatchesQuality(bit24Alb, '24bit')).toBe(true);
     expect(albumMatchesQuality(cdAlb, '24bit')).toBe(false);
   });
@@ -240,12 +198,66 @@ describe('libraryQueries quality tiers & filtering', () => {
       applySidebarFilter(all, { type: 'quality', value: 'hires', label: 'Hi-Res' }, []).map(
         (a) => a.id,
       ),
-    ).toEqual(['hi', 'dsd']);
+    ).toEqual(['hi']);
     expect(albumMatchesQuality(cdAlb, '16bit')).toBe(true);
     expect(albumMatchesQuality(lossyAlb, '16bit')).toBe(false);
     expect(albumMatchesQuality(lossyAlb, 'lossy')).toBe(true);
     expect(albumMatchesQuality(cdAlb, 'all')).toBe(true);
     expect(searchAlbums(all, '   ')).toEqual(all);
     expect(searchTracks([], [], '   ')).toEqual([]);
+  });
+
+  // --- Ola 4A: EM-043, EM-094, EM-096, TM-051 ---
+  it('[EM-094][TM-051] tokenizes and searches albums/tracks diacritic-insensitively', () => {
+    expect(tokenizeQuery('  José   Björk  ')).toEqual(['jose', 'bjork']);
+    expect(tokenizeQuery('   ')).toEqual([]);
+
+    const joseAlb = makeAlbum({
+      id: 'jose',
+      artist: 'José González',
+      searchBlob: 'josé gonzález veneer 2003 flac',
+    });
+    const bjorkAlb = makeAlbum({
+      id: 'bjork',
+      artist: 'Björk',
+      searchBlob: 'björk homogenic 1997 flac',
+    });
+    expect(searchAlbums([joseAlb, bjorkAlb], 'Jose').map((a) => a.id)).toEqual(['jose']);
+    expect(searchAlbums([joseAlb, bjorkAlb], 'Bjork').map((a) => a.id)).toEqual(['bjork']);
+
+    const tracks = [
+      makeTrack({ path: '1.flac', title: 'Heartbeats', artist: 'José González', album: 'Veneer' }),
+      makeTrack({ path: '2.flac', title: 'Jóga', artist: 'Björk', album: 'Homogenic' }),
+    ];
+    const index = buildTrackSearchIndex(tracks);
+    expect(searchTracks(tracks, index, 'Jose').map((t) => t.artist)).toEqual(['José González']);
+    expect(searchTracks(tracks, index, 'Bjork Joga').map((t) => t.title)).toEqual(['Jóga']);
+  });
+
+  it('[EM-043][EM-096] matches 3rd codec and secondary sample rate from album tracks', () => {
+    const triMulti = makeAlbum({
+      id: 'tm1',
+      codecSummary: 'FLAC / MP3',
+      maxSampleRate: 96000,
+      minSampleRate: 44100,
+      hasMixedSampleRates: true,
+      tracks: [
+        makeTrack({ path: 'C:\\TM\\1.flac', codec: 'FLAC', sampleRate: 44100 }),
+        makeTrack({ path: 'C:\\TM\\2.mp3', codec: 'MP3', sampleRate: 44100 }),
+        makeTrack({ path: 'C:\\TM\\3.wav', codec: 'WAV', sampleRate: 96000 }),
+      ],
+    });
+    expect(
+      applySidebarFilter([triMulti], { type: 'codec', value: 'wav', label: 'WAV' }, []).map(
+        (a) => a.id,
+      ),
+    ).toEqual(['tm1']);
+    expect(
+      applySidebarFilter(
+        [triMulti],
+        { type: 'samplerate', value: '44100', label: '44.1 kHz' },
+        [],
+      ).map((a) => a.id),
+    ).toEqual(['tm1']);
   });
 });

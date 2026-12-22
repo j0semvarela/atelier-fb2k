@@ -28,7 +28,13 @@ export function useAmbientBackdrop(coverUrl: string | null): AmbientBackdropStat
     }
 
     void buildAmbientThumb(coverUrl).then((thumb) => {
-      if (!active || !thumb) return;
+      if (!active) return;
+      if (!thumb) {
+        setAmbient((prev) =>
+          prev.current === null ? prev : { current: null, previous: null, epoch: prev.epoch + 1 },
+        );
+        return;
+      }
       setAmbient((prev) => {
         if (prev.current?.dataUrl === thumb.dataUrl) return prev;
         return {
@@ -71,28 +77,31 @@ interface NowPlayingBackdropProps {
   ambient: AmbientBackdropState;
 }
 
-export const NowPlayingBackdrop: React.FC<NowPlayingBackdropProps> = React.memo(({ ambient }) => (
-  <div className="np-ambient-mesh" aria-hidden="true">
-    {ambient.previous && (
-      <img src={ambient.previous.dataUrl} alt="" className="np-art-backdrop is-prev" />
-    )}
-    {ambient.current ? (
-      <img
-        key={`bg-${ambient.epoch}`}
-        src={ambient.current.dataUrl}
-        alt=""
-        className="np-art-backdrop is-curr"
-      />
-    ) : (
-      <>
-        <div className="np-orb np-orb-1" />
-        <div className="np-orb np-orb-2" />
-        <div className="np-orb np-orb-3" />
-      </>
-    )}
-    <div className="np-ambient-scrim" />
-    <div className="np-ambient-grain" />
-  </div>
-));
+export const NowPlayingBackdrop: React.FC<NowPlayingBackdropProps> = React.memo(({ ambient }) => {
+  const prevUrl =
+    ambient.previous?.dataUrl && !ambient.previous.dataUrl.startsWith('blob:')
+      ? ambient.previous.dataUrl
+      : null;
+  const currUrl =
+    ambient.current?.dataUrl && !ambient.current.dataUrl.startsWith('blob:')
+      ? ambient.current.dataUrl
+      : null;
+  return (
+    <div className="np-ambient-mesh" aria-hidden="true">
+      {prevUrl && <img src={prevUrl} alt="" className="np-art-backdrop is-prev" />}
+      {currUrl ? (
+        <img key={`bg-${ambient.epoch}`} src={currUrl} alt="" className="np-art-backdrop is-curr" />
+      ) : (
+        <>
+          <div className="np-orb np-orb-1" />
+          <div className="np-orb np-orb-2" />
+          <div className="np-orb np-orb-3" />
+        </>
+      )}
+      <div className="np-ambient-scrim" />
+      <div className="np-ambient-grain" />
+    </div>
+  );
+});
 
 NowPlayingBackdrop.displayName = 'NowPlayingBackdrop';

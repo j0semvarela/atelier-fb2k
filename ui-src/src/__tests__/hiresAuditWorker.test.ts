@@ -134,7 +134,7 @@ describe('hiresAudit.worker — direct worker protocol, Transferable buffers & e
     expect(response.report.decodeResampled).toBe(true);
     expect(response.report.isSampled).toBe(true);
     expect(response.report.specCols).toBe(12);
-    expect(response.report.truePeakDb).toBeCloseTo(-6.02, 1);
+    expect(response.report.truePeakDb).toBeCloseTo(-6.0206, 3);
     expect(transfers).toEqual([
       response.report.specData.buffer,
       response.report.peakEnvelopeDb.buffer,
@@ -187,6 +187,12 @@ describe('hiresAudit.worker — direct worker protocol, Transferable buffers & e
       message: 'FFT scratch overflow',
     });
 
+    // Re-initialize before testing non-Error throw on finalize
+    dispatch({
+      type: 'init',
+      seq: 210,
+      options: makeOptions(),
+    });
     vi.spyOn(CoreMod.AuditAccumulator.prototype, 'finalize').mockImplementationOnce(() => {
       throw 'non-error failure';
     });
@@ -199,6 +205,50 @@ describe('hiresAudit.worker — direct worker protocol, Transferable buffers & e
       type: 'error',
       seq: 22,
       message: 'Spectral audit worker failed',
+    });
+  });
+
+  // --- Ola 3A: EM-108 ---
+  it('[EM-108] resets accumulator to null after an addWindow or finalize failure so subsequent finalize cannot emit a partial report', () => {
+    dispatch({
+      type: 'init',
+      seq: 30,
+      options: makeOptions({ totalSpecCols: 8 }),
+    });
+    dispatch({
+      type: 'addWindow',
+      seq: 31,
+      window: makeSineWindow(44100, 0.2, 1000),
+      numCols: 4,
+    });
+    expect(scope.postMessage).toHaveBeenLastCalledWith({ type: 'ack', seq: 31 });
+
+    // Trigger failure on second addWindow
+    vi.spyOn(CoreMod.AuditAccumulator.prototype, 'addWindow').mockImplementationOnce(() => {
+      throw new Error('Window decode corrupted');
+    });
+    dispatch({
+      type: 'addWindow',
+      seq: 32,
+      window: makeSineWindow(44100, 0.2, 1000),
+      numCols: 4,
+    });
+    expect(scope.postMessage).toHaveBeenLastCalledWith({
+      type: 'error',
+      seq: 32,
+      message: 'Window decode corrupted',
+    });
+
+    // A subsequent finalize MUST fail with "Audit worker not initialized", NOT return a partial report!
+    dispatch({
+      type: 'finalize',
+      seq: 33,
+      durationSec: 60,
+    });
+    expect(scope.postMessage).toHaveBeenLastCalledWith({
+      type: 'error',
+      seq: 33,
+      message: 'Audit worker not initialized',
     });
   });
 });

@@ -27,7 +27,10 @@ import { LibraryView } from '@/components/LibraryView';
 import { AlbumDetailPanel } from '@/components/AlbumDetailPanel';
 import { PlayerBar } from '@/components/PlayerBar';
 import { getInitialStartupView, useUiPrefs } from '@/services/uiPrefs';
-import { setReservedKeys, useWindowsIntegration } from '@/services/windowsIntegration';
+import {
+  registerReservedKeysWhenReady,
+  useWindowsIntegration,
+} from '@/services/windowsIntegration';
 
 const loadNowPlayingView = () =>
   import('@/components/NowPlayingView').then((m) => ({ default: m.NowPlayingView }));
@@ -117,11 +120,14 @@ export const App: React.FC = () => {
 
   // Reserve Ctrl+F & F11 ONCE on mount + pre-warm NowPlaying chunk during idle so switching is 0ms
   useEffect(() => {
-    void setReservedKeys(['Ctrl+F', 'F11', 'Ctrl+Shift+M']);
+    const cancelReservedKeys = registerReservedKeysWhenReady(['Ctrl+F', 'F11', 'Ctrl+Shift+M']);
     const id = window.setTimeout(() => {
       void loadNowPlayingView();
     }, 1500);
-    return () => window.clearTimeout(id);
+    return () => {
+      cancelReservedKeys();
+      window.clearTimeout(id);
+    };
   }, []);
 
   const triggerSidebarSearch = useCallback(() => setSidebarSearchRequest(true), []);
@@ -463,7 +469,10 @@ export const App: React.FC = () => {
 
         {activeTab === 'now-playing' && (
           <div className="now-playing-overlay">
-            <ErrorBoundary label="Now Playing" resetKey={player.playback.track?.path}>
+            <ErrorBoundary
+              label="Now Playing"
+              resetKey={player.playback.track ? trackKey(player.playback.track) : undefined}
+            >
               <Suspense fallback={null}>
                 <NowPlayingView
                   player={player}
@@ -499,7 +508,7 @@ export const App: React.FC = () => {
         {studioOpen && (
           <ErrorBoundary
             label="Spectral Audit"
-            resetKey={player.playback.track?.path}
+            resetKey={player.playback.track ? trackKey(player.playback.track) : undefined}
             onDismiss={handleCloseStudioAnalyzer}
           >
             <Suspense fallback={null}>
@@ -531,7 +540,7 @@ export const App: React.FC = () => {
         {metadataOpen && (
           <ErrorBoundary
             label="Metadata Editor"
-            resetKey={player.playback.track?.path}
+            resetKey={player.playback.track ? trackKey(player.playback.track) : undefined}
             onDismiss={handleCloseMetadata}
           >
             <Suspense fallback={null}>

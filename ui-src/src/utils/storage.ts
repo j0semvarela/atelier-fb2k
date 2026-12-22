@@ -1,4 +1,5 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import { logDiag } from '@/services/diagLog';
 
 /**
  * Single, failure-tolerant gateway to `localStorage`.
@@ -9,16 +10,19 @@ import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
 export function readStorage(key: string): string | null {
   try {
     return window.localStorage.getItem(key);
-  } catch {
+  } catch (err) {
+    logDiag('settings', 'Failed to read localStorage preference', err);
     return null;
   }
 }
 
-export function writeStorage(key: string, value: string): void {
+export function writeStorage(key: string, value: string): boolean {
   try {
     window.localStorage.setItem(key, value);
-  } catch {
-    // Ignore quota / disabled-storage errors: preferences are best-effort.
+    return true;
+  } catch (err) {
+    logDiag('settings', 'Failed to persist localStorage preference', err);
+    return false;
   }
 }
 
@@ -32,8 +36,13 @@ export function readJson<T>(key: string, fallback: T): T {
   }
 }
 
-export function writeJson(key: string, value: unknown): void {
-  writeStorage(key, JSON.stringify(value));
+export function writeJson(key: string, value: unknown): boolean {
+  try {
+    return writeStorage(key, JSON.stringify(value));
+  } catch (err) {
+    logDiag('settings', 'Failed to serialize localStorage preference', err);
+    return false;
+  }
 }
 
 /**

@@ -58,6 +58,7 @@ workerScope.onmessage = (event: MessageEvent<AuditWorkerRequest>) => {
       workerScope.postMessage({ type: 'result', seq: msg.seq, report }, transfers);
     }
   } catch (err) {
+    accumulator = null;
     workerScope.postMessage({
       type: 'error',
       seq: msg.seq,

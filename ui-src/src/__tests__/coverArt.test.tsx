@@ -10,14 +10,17 @@ vi.mock('foo-webview-sdk', async () => {
 
 import { CoverArt } from '@/components/CoverArt';
 import { artworkCache } from '@/services/artworkCache';
+import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
 
 describe('CoverArt — double-buffered rendering & deterministic error recovery', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     resetMockFbSdk(fbMock);
-    artworkCache.clear(false, false);
+    await artworkCache.clear(false, false);
+    clearDiagLog();
   });
 
   afterEach(() => {
+    clearDiagLog();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
@@ -141,7 +144,7 @@ describe('CoverArt — double-buffered rendering & deterministic error recovery'
 
     // 2) Clear caches & bump cacheVersion (exact flow of useLibrary.clearCaches / reloadLibrary)
     act(() => {
-      artworkCache.clear(false, false);
+      void artworkCache.clear(false, false);
     });
     rerender(<CoverArt path={trackPath} cacheVersion={1} alt="Refresh Album" />);
 
@@ -251,7 +254,7 @@ describe('CoverArt — double-buffered rendering & deterministic error recovery'
 
     // Clear cache while blobA is committed, then switch to pathB (keep same cacheVersion so crossfade mounts .cover-art-prev)
     act(() => {
-      artworkCache.clear(false, false);
+      void artworkCache.clear(false, false);
     });
     rerender(<CoverArt path={pathB} alt="Album B" />);
 
@@ -318,7 +321,7 @@ describe('CoverArt — double-buffered rendering & deterministic error recovery'
 
     // Clear cache while CoverArt displays blobA -> retainUrl keeps blobA alive
     act(() => {
-      artworkCache.clear(false, false);
+      void artworkCache.clear(false, false);
     });
     await Promise.resolve();
     expect(revokedUrls).not.toContain('blob:grace-src-1');
@@ -337,5 +340,43 @@ describe('CoverArt — double-buffered rendering & deterministic error recovery'
     await waitFor(() => {
       expect(revokedUrls).toContain('blob:grace-src-1');
     });
+  });
+
+  it('[EM-037, TM-064] does not poison memCache with raw fb2k:// on failed fetch and handles A->B->A out-of-order resolution', async () => {
+    const pathFail = 'C:\\Music\\FetchFail\\01.flac';
+    const rawFb2kUrl = 'fb2k://artwork/?path=fail&type=front&maxSize=720';
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.artwork.getFb2kUrlByPathBatch.mockResolvedValueOnce({
+      success: true,
+      artworks: [{ path: pathFail, available: true, dataUrl: rawFb2kUrl }],
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: false, status: 500, blob: async () => new Blob() })),
+    );
+
+    const { container, unmount } = render(<CoverArt path={pathFail} alt="Broken Fetch" />);
+    await waitFor(() => {
+      expect(getDiagEntries().length).toBeGreaterThan(0);
+    });
+    expect(artworkCache.getCached(pathFail)).toBeUndefined();
+    expect(container.querySelector('img')?.getAttribute('src') ?? '').not.toMatch(/^fb2k:\/\//);
+    expect(container.querySelector('.cover-art-fallback')).not.toBeNull();
+    unmount();
+
+    // A -> B -> A out-of-order src resolution: final committed image must match A
+    const urlA = 'http://fb2k/art/race-a.jpg';
+    const urlB = 'http://fb2k/art/race-b.jpg';
+    const view = render(<CoverArt src={urlA} alt="Race Cover" />);
+    const imgA1 = view.container.querySelector<HTMLImageElement>('img[alt="Race Cover"]')!;
+    fireEvent.load(imgA1);
+    view.rerender(<CoverArt src={urlB} alt="Race Cover" />);
+    view.rerender(<CoverArt src={urlA} alt="Race Cover" />);
+    await waitFor(() => {
+      const curr = view.container.querySelector<HTMLImageElement>('img[alt="Race Cover"]');
+      expect(curr?.getAttribute('src')).toBe(urlA);
+      expect(curr).toHaveClass('is-loaded');
+    });
+    expect(view.container.querySelector('.cover-art-prev')).toBeNull();
   });
 });

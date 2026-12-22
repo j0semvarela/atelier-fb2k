@@ -27,6 +27,7 @@ export function useQueueData({ includePlaylist, playlistScope, trackSignature }:
   includeRef.current = includePlaylist;
   const seqRef = useRef(0);
   const timerRef = useRef<number | null>(null);
+  const queueVersionRef = useRef<string | undefined>(undefined);
 
   const bumpSeq = useCallback(() => {
     seqRef.current += 1;
@@ -53,6 +54,10 @@ export function useQueueData({ includePlaylist, playlistScope, trackSignature }:
         const qRes = await fb.queue.get();
         if (isStale()) return;
         if (qRes.success) {
+          queueVersionRef.current =
+            typeof qRes.contentVersion === 'string' && qRes.contentVersion.length > 0
+              ? qRes.contentVersion
+              : undefined;
           setQueueItems(qRes.items);
           if (qRes.items.length === 0) {
             void pruneInternalQueuePlaylistIfIdle();
@@ -67,10 +72,15 @@ export function useQueueData({ includePlaylist, playlistScope, trackSignature }:
         ]);
         if (isStale()) return;
 
+        if (!plRes.success || !plRes.found || !plRes.playlistGuid) {
+          setPlayingPlaylistIndex(-1);
+          setPlaylistTracks([]);
+          return;
+        }
+
+        const plGuid = plRes.playlistGuid;
         const plIdx =
-          plRes.success && plRes.found && typeof plRes.playlist === 'number' && plRes.playlist >= 0
-            ? plRes.playlist
-            : 0;
+          typeof plRes.playlist === 'number' && plRes.playlist >= 0 ? plRes.playlist : 0;
         setPlayingPlaylistIndex(plIdx);
 
         const curIdx =
@@ -80,7 +90,7 @@ export function useQueueData({ includePlaylist, playlistScope, trackSignature }:
 
         if (playlistScope === 'upcoming') {
           const startFrom = curIdx >= 0 ? curIdx + 1 : 0;
-          const tracksRes = await fb.playlist.getTracks(plIdx, startFrom, 20);
+          const tracksRes = await fb.playlist.getTracks(plGuid, startFrom, 20);
           if (isStale()) return;
           setPlaylistTracks(
             tracksRes.success && Array.isArray(tracksRes.tracks) ? tracksRes.tracks : [],
@@ -88,7 +98,7 @@ export function useQueueData({ includePlaylist, playlistScope, trackSignature }:
           return;
         }
 
-        const countRes = await fb.playlist.getCount(plIdx);
+        const countRes = await fb.playlist.getCount(plGuid);
         if (isStale()) return;
         const total = countRes.success ? countRes.count : 0;
         if (total <= 0) {
@@ -102,7 +112,7 @@ export function useQueueData({ includePlaylist, playlistScope, trackSignature }:
           start = curIdx >= 0 ? Math.max(0, curIdx - WINDOW_BEFORE_CURRENT) : 0;
           count = Math.min(WINDOW_TOTAL_COUNT, total - start);
         }
-        const tracksRes = await fb.playlist.getTracks(plIdx, start, count);
+        const tracksRes = await fb.playlist.getTracks(plGuid, start, count);
         if (isStale()) return;
         setPlaylistTracks(
           tracksRes.success && Array.isArray(tracksRes.tracks) ? tracksRes.tracks : [],
@@ -157,7 +167,11 @@ export function useQueueData({ includePlaylist, playlistScope, trackSignature }:
       }
       let res;
       try {
-        res = await fb.queue.remove(queueIndex);
+        const expectedVersion = queueVersionRef.current;
+        res =
+          expectedVersion !== undefined
+            ? await fb.queue.remove(queueIndex, expectedVersion)
+            : await fb.queue.remove(queueIndex);
       } catch (err) {
         logDiag('playback', 'Remove queue item IPC failed', err);
         throw err instanceof Error ? err : new Error('Failed to remove item from queue');
@@ -168,6 +182,7 @@ export function useQueueData({ includePlaylist, playlistScope, trackSignature }:
             'Failed to remove item from queue',
         );
         logDiag('playback', 'Remove queue item IPC returned unsuccessful response', err);
+        await refresh(includeRef.current);
         throw err;
       }
       await refresh(includeRef.current);

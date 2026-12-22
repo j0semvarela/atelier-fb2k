@@ -15,7 +15,7 @@ import type { OutputDeviceState } from '@/hooks/usePlayback';
 import { useDismissable } from '@/hooks/useDismissable';
 import { logDiag } from '@/services/diagLog';
 import { fetchHostRuntimeCapabilities } from '@/services/audioEngine';
-import { openPreferences } from '@/services/fbActions';
+import { isHostAvailable, openPreferences } from '@/services/fbActions';
 import {
   classifyOutputBackend,
   findMatchingOutputEntry,
@@ -70,8 +70,14 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
       undefined,
     );
     const popoverRef = useRef<HTMLDivElement>(null);
+    const triggerRef = useRef<HTMLButtonElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
     const mountedRef = useRef(true);
+    const lookupSeqRef = useRef(0);
+    const switchingRef = useRef(false);
+    const refreshingRef = useRef(false);
+    const wasOpenRef = useRef(false);
+    const restoreFocusOnCloseRef = useRef(false);
     const onOpenChangeRef = useRef(onOpenChange);
     onOpenChangeRef.current = onOpenChange;
 
@@ -117,20 +123,24 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
     );
 
     const loadOutputLookup = useCallback(async (forceRefresh = false) => {
+      const seq = ++lookupSeqRef.current;
       try {
         const caps = await fetchHostRuntimeCapabilities(forceRefresh);
-        if (!mountedRef.current || !caps.available) return;
-        setOutputLookup({
-          outputEntries: caps.outputEntries,
-          outputDevices: caps.outputDevices,
-        });
+        if (!mountedRef.current || seq !== lookupSeqRef.current || !caps.available) return;
+        const entriesFailed = caps.failedDomains.includes('output-entries');
+        const devicesFailed = caps.failedDomains.includes('output-devices');
+        setOutputLookup((prev) => ({
+          outputEntries: entriesFailed ? (prev?.outputEntries ?? []) : caps.outputEntries,
+          outputDevices: devicesFailed ? (prev?.outputDevices ?? []) : caps.outputDevices,
+        }));
       } catch (err) {
         logDiag('audio-console', 'Failed to read output module lookup capabilities', err);
       }
     }, []);
 
     const triggerRefresh = useCallback(async () => {
-      if (refreshing) return;
+      if (refreshingRef.current) return;
+      refreshingRef.current = true;
       setRefreshing(true);
       try {
         await Promise.all([refreshOutputDevices(), loadOutputLookup(true)]);
@@ -138,24 +148,74 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
         logDiag('audio-console', 'Failed to refresh audio output devices', err);
         onToast?.('Failed to refresh audio output devices');
       } finally {
+        refreshingRef.current = false;
         if (mountedRef.current) setRefreshing(false);
       }
-    }, [loadOutputLookup, onToast, refreshing, refreshOutputDevices]);
+    }, [loadOutputLookup, onToast, refreshOutputDevices]);
 
-    // Fetch devices and host output module entries once when opened; close on outside click or Escape
+    // Load host output module entries proactively on mount; refresh devices whenever opened
     useEffect(() => {
+      void loadOutputLookup(false);
       if (open) {
-        void loadOutputLookup(false);
         void refreshOutputDevices().catch((err) => {
           logDiag('audio-console', 'Failed to refresh audio output devices', err);
         });
       }
     }, [loadOutputLookup, open, refreshOutputDevices]);
 
+    // Track Escape dismissal so focus returns to the trigger button cleanly
+    useEffect(() => {
+      if (!open) return;
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          restoreFocusOnCloseRef.current = true;
+        }
+      };
+      window.addEventListener('keydown', onKeyDown, true);
+      return () => {
+        window.removeEventListener('keydown', onKeyDown, true);
+      };
+    }, [open]);
+
+    // Focus active option on open; restore focus to trigger on Escape close
+    useEffect(() => {
+      if (open && !wasOpenRef.current) {
+        const container = listRef.current;
+        if (container) {
+          const activeOpt =
+            container.querySelector<HTMLButtonElement>(
+              'button.output-device-row[aria-selected="true"]:not(:disabled)',
+            ) ??
+            container.querySelector<HTMLButtonElement>('button.output-device-row:not(:disabled)');
+          if (activeOpt) {
+            activeOpt.focus();
+          } else {
+            container.focus();
+          }
+        }
+      } else if (!open && wasOpenRef.current && restoreFocusOnCloseRef.current) {
+        restoreFocusOnCloseRef.current = false;
+        triggerRef.current?.focus();
+      } else if (!open) {
+        restoreFocusOnCloseRef.current = false;
+      }
+      wasOpenRef.current = open;
+    }, [open]);
+
     useDismissable(open, popoverRef, () => setOpen(false));
 
-    const handleDevicePick = async (outputId: string, deviceId: string, displayName: string) => {
-      if (switchingOutput) return;
+    const handleDevicePick = async (
+      outputId: string,
+      deviceId: string,
+      displayName: string,
+      isCurrent: boolean,
+    ) => {
+      if (isCurrent) {
+        setOpen(false);
+        return;
+      }
+      if (switchingRef.current) return;
+      switchingRef.current = true;
       setSwitchingOutput(true);
       setOpen(false);
       try {
@@ -170,6 +230,7 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
         logDiag('audio-console', `Failed to switch output to ${displayName}`, err);
         onToast?.(`Failed to switch output to ${displayName}`);
       } finally {
+        switchingRef.current = false;
         if (mountedRef.current) setSwitchingOutput(false);
       }
     };
@@ -205,6 +266,7 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
       <div className="pb-popover-wrap" ref={popoverRef}>
         {variant === 'now-playing' ? (
           <button
+            ref={triggerRef}
             type="button"
             className={`np-util-btn ${open ? 'is-active' : ''} ${isExclusiveOut ? 'is-exclusive' : ''}`}
             onMouseDown={(e) => e.preventDefault()}
@@ -216,6 +278,7 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
           </button>
         ) : (
           <button
+            ref={triggerRef}
             type="button"
             className={`pb-output-btn ${isExclusiveOut ? 'is-exclusive' : ''} ${open ? 'is-open' : ''}`}
             onClick={() => setOpen(!open)}
@@ -244,6 +307,7 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
               <button
                 type="button"
                 className="output-refresh-btn"
+                disabled={refreshing}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => void triggerRefresh()}
                 title="Refresh audio devices"
@@ -257,11 +321,16 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
               ref={listRef}
               className="output-device-list"
               role="listbox"
+              tabIndex={-1}
               aria-label="Available output devices"
               onKeyDown={handleListKeyDown}
             >
               {groups.length === 0 ? (
-                <div className="output-empty">Open in foobar2000 to switch audio devices</div>
+                <div className="output-empty">
+                  {!isHostAvailable()
+                    ? 'Open in foobar2000 to switch audio devices'
+                    : 'No audio output devices reported by foobar2000'}
+                </div>
               ) : (
                 groups.map((group) => (
                   <div
@@ -284,7 +353,12 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
                           className={`output-device-row ${device.isCurrent ? 'is-current' : ''} ${item.isExclusive ? 'is-exclusive' : ''}`}
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={() =>
-                            void handleDevicePick(device.outputId, device.deviceId, toastLabel)
+                            void handleDevicePick(
+                              device.outputId,
+                              device.deviceId,
+                              toastLabel,
+                              device.isCurrent,
+                            )
                           }
                         >
                           <span className="output-device-icon" aria-hidden="true">

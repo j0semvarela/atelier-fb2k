@@ -31,6 +31,7 @@ vi.mock('@/utils/colorExtract', async (importOriginal) => {
 import { AudioConsole, type AudioConsoleTab } from '@/components/AudioConsole';
 import { usePlayback } from '@/hooks/usePlayback';
 import { artworkCache } from '@/services/artworkCache';
+import { clearHostRuntimeCapabilitiesCache } from '@/services/audioEngine';
 import { clearDiagLog } from '@/services/diagLog';
 import { resetVolumeState, useVolumeState } from '@/services/volumeStore';
 
@@ -76,12 +77,11 @@ function PlaybackConsoleHarness({
 }
 
 describe('usePlayback <-> AudioConsole real integration', () => {
-  const originalImage = globalThis.Image;
-
-  beforeEach(() => {
+  beforeEach(async () => {
     resetMockFbSdk(fbMock);
     resetVolumeState();
-    artworkCache.clear(false, false);
+    clearHostRuntimeCapabilitiesCache();
+    await artworkCache.clear(false, false);
     clearDiagLog();
 
     class FakeImage {
@@ -138,7 +138,9 @@ describe('usePlayback <-> AudioConsole real integration', () => {
   });
 
   afterEach(() => {
-    vi.stubGlobal('Image', originalImage);
+    clearHostRuntimeCapabilitiesCache();
+    clearDiagLog();
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
@@ -303,9 +305,12 @@ describe('usePlayback <-> AudioConsole real integration', () => {
     const libraryBefore = libraryRenders;
     const sidebarBefore = sidebarRenders;
 
-    act(() => {
+    await act(async () => {
+      const volPromises: Promise<void>[] = [];
       for (let i = 0; i < 10; i++) {
-        void latestSetVolume?.(40 + i * 3);
+        if (latestSetVolume) {
+          volPromises.push(latestSetVolume(40 + i * 3));
+        }
       }
       for (let i = 0; i < 10; i++) {
         const vol = 50 + i * 5;
@@ -315,6 +320,7 @@ describe('usePlayback <-> AudioConsole real integration', () => {
           muted: false,
         });
       }
+      await Promise.all(volPromises);
     });
 
     expect(appRenders).toBe(appBefore);

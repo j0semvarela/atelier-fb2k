@@ -1,6 +1,11 @@
 import type { AlbumGroup, SidebarFilter } from '@/types/models';
 import { formatSampleRate } from '@/utils/format';
-import { getAlbumQualityTier } from '@/utils/libraryQueries';
+import {
+  getAlbumCodecs,
+  getAlbumQualityTier,
+  getAlbumSampleRates,
+  splitTaxonomyValues,
+} from '@/utils/libraryQueries';
 
 export interface ArtistEntry {
   key: string;
@@ -38,22 +43,25 @@ export function buildArtistEntries(rawAlbums: readonly AlbumGroup[]): ArtistEntr
   const map = new Map<string, ArtistEntry>();
   for (let i = 0; i < rawAlbums.length; i++) {
     const alb = rawAlbums[i];
-    const name = alb.artist || 'Unknown Artist';
-    const key = name.toLowerCase();
-    const existing = map.get(key);
-    if (existing) {
-      existing.albumCount += 1;
-      existing.trackCount += alb.trackCount;
-      existing.albumGroups.push(alb);
-    } else {
-      map.set(key, {
-        key,
-        name,
-        albumCount: 1,
-        trackCount: alb.trackCount,
-        coverPath: alb.coverTrackPath,
-        albumGroups: [alb],
-      });
+    const names = splitTaxonomyValues(alb.artist, /\s*;\s*/, 'Unknown Artist');
+    for (let n = 0; n < names.length; n++) {
+      const name = names[n];
+      const key = name.toLowerCase();
+      const existing = map.get(key);
+      if (existing) {
+        existing.albumCount += 1;
+        existing.trackCount += alb.trackCount;
+        existing.albumGroups.push(alb);
+      } else {
+        map.set(key, {
+          key,
+          name,
+          albumCount: 1,
+          trackCount: alb.trackCount,
+          coverPath: alb.coverTrackPath,
+          albumGroups: [alb],
+        });
+      }
     }
   }
   return Array.from(map.values()).sort((a, b) => collator.compare(a.name, b.name));
@@ -63,21 +71,24 @@ export function buildGenreEntries(rawAlbums: readonly AlbumGroup[]): GenreEntry[
   const map = new Map<string, GenreEntry>();
   for (let i = 0; i < rawAlbums.length; i++) {
     const alb = rawAlbums[i];
-    const name = (alb.genre || '').trim() || 'Uncategorized';
-    const key = name.toLowerCase();
-    const existing = map.get(key);
-    if (existing) {
-      existing.albumCount += 1;
-      existing.trackCount += alb.trackCount;
-      existing.albumGroups.push(alb);
-    } else {
-      map.set(key, {
-        key,
-        name,
-        albumCount: 1,
-        trackCount: alb.trackCount,
-        albumGroups: [alb],
-      });
+    const names = splitTaxonomyValues(alb.genre, /\s*[;,]\s*/, 'Uncategorized');
+    for (let n = 0; n < names.length; n++) {
+      const name = names[n];
+      const key = name.toLowerCase();
+      const existing = map.get(key);
+      if (existing) {
+        existing.albumCount += 1;
+        existing.trackCount += alb.trackCount;
+        existing.albumGroups.push(alb);
+      } else {
+        map.set(key, {
+          key,
+          name,
+          albumCount: 1,
+          trackCount: alb.trackCount,
+          albumGroups: [alb],
+        });
+      }
     }
   }
   return Array.from(map.values()).sort(
@@ -91,6 +102,7 @@ export function buildAudioFacetSections(rawAlbums: readonly AlbumGroup[]): Audio
   const bit24Std: AlbumGroup[] = [];
   const cd16: AlbumGroup[] = [];
   const dsd: AlbumGroup[] = [];
+  const mixed: AlbumGroup[] = [];
   const lossy: AlbumGroup[] = [];
   const multiEditions: AlbumGroup[] = [];
   const byRate = new Map<number, AlbumGroup[]>();
@@ -98,7 +110,6 @@ export function buildAudioFacetSections(rawAlbums: readonly AlbumGroup[]): Audio
 
   for (let i = 0; i < rawAlbums.length; i++) {
     const a = rawAlbums[i];
-    if (a.isDsd) dsd.push(a);
     switch (getAlbumQualityTier(a)) {
       case 'hires':
         hiRes.push(a);
@@ -109,27 +120,32 @@ export function buildAudioFacetSections(rawAlbums: readonly AlbumGroup[]): Audio
       case '16bit':
         cd16.push(a);
         break;
+      case 'dsd':
+        dsd.push(a);
+        break;
+      case 'mixed':
+        mixed.push(a);
+        break;
       default:
         lossy.push(a);
     }
 
     if (a.editionLabel) multiEditions.push(a);
 
-    if (a.maxSampleRate > 0) {
-      let arr = byRate.get(a.maxSampleRate);
+    const rates = getAlbumSampleRates(a);
+    for (let r = 0; r < rates.length; r++) {
+      const rate = rates[r];
+      let arr = byRate.get(rate);
       if (!arr) {
         arr = [];
-        byRate.set(a.maxSampleRate, arr);
+        byRate.set(rate, arr);
       }
       arr.push(a);
     }
 
-    const codecs = a.codecSummary
-      .split(/\s*\/\s*/)
-      .map((c) => c.trim())
-      .filter(Boolean);
+    const codecs = getAlbumCodecs(a);
     for (let c = 0; c < codecs.length; c++) {
-      const label = codecs[c].toUpperCase();
+      const label = codecs[c];
       let arr = byCodec.get(label);
       if (!arr) {
         arr = [];
@@ -176,6 +192,15 @@ export function buildAudioFacetSections(rawAlbums: readonly AlbumGroup[]): Audio
       subtitle: '1-bit Direct Stream',
       albumCount: dsd.length,
       albumGroups: dsd,
+    });
+  }
+  if (mixed.length > 0) {
+    tierItems.push({
+      id: 'tier-mixed',
+      filter: { type: 'quality', value: 'mixed', label: 'Mixed Quality' },
+      subtitle: 'Lossless + lossy tracks',
+      albumCount: mixed.length,
+      albumGroups: mixed,
     });
   }
   if (lossy.length > 0) {

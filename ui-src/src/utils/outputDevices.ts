@@ -5,6 +5,8 @@ import {
   classifyOutputBackend,
   formatBackendLabel,
   isExclusiveBackend,
+  isNullOutputDevice,
+  stripOutputDeviceAffixes,
   type OutputBackendKind,
   type OutputEntryCapabilityFlags,
 } from '@/services/signalPath';
@@ -57,19 +59,10 @@ const TV_DISPLAY_RE =
 const DAC_PRO_RE =
   /\b(?:dac|asio|ks|kernel\s*streaming|usb\s+audio|usb\s+dac|s\/pdif|spdif|optical|toslink|coax(?:ial)?|line\s+out|digital\s+output|audio\s+interface)\b/i;
 
-const LEADING_BACKEND_PREFIX_RE =
-  /^(?:ASIO|KS|Kernel\s*Streaming|WASAPI(?:\s*\([^)]*\))?|DS|DirectSound)\s*[:-]\s*/i;
-const TRAILING_MODE_TAG_RE =
-  /\s*(?:\[\s*(?:exclusive|shared|event|push)\s*\]|\(\s*exclusive\s*\))\s*$/i;
 const PAREN_SPLIT_RE = /^([^(]+?)\s*\((.+)\)$/;
 
 function cleanDeviceDisplayName(rawName: string): { primaryLabel: string; secondaryLabel: string } {
-  let cleaned = rawName.trim();
-  cleaned = cleaned.replace(LEADING_BACKEND_PREFIX_RE, '').trim();
-  // Strip repeated trailing backend mode tags like "[exclusive]" or "(exclusive)"
-  while (TRAILING_MODE_TAG_RE.test(cleaned)) {
-    cleaned = cleaned.replace(TRAILING_MODE_TAG_RE, '').trim();
-  }
+  let cleaned = stripOutputDeviceAffixes(rawName);
   if (!cleaned) cleaned = rawName.trim() || 'Audio Device';
 
   const split = PAREN_SPLIT_RE.exec(cleaned);
@@ -87,7 +80,7 @@ export function classifyOutputDeviceIcon(
   rawName: string,
   backend: OutputBackendKind,
 ): OutputDeviceIconKind {
-  if (NULL_DEVICE_RE.test(rawName)) return 'null';
+  if (backend === 'null' || NULL_DEVICE_RE.test(rawName)) return 'null';
   if (HEADPHONES_RE.test(rawName)) return 'headphones';
   if (BLUETOOTH_RE.test(rawName)) return 'bluetooth';
   if (TV_DISPLAY_RE.test(rawName)) return 'tv';
@@ -168,11 +161,22 @@ function parseOutputDeviceWithIndex(
     : null;
 
   const displaySource = deviceName || device.name;
+  const backendFlags: OutputEntryCapabilityFlags | null = matchedEntry
+    ? {
+        guid: matchedEntry.guid,
+        needsBitdepthConfig: Boolean(matchedEntry.needsBitdepthConfig),
+        needsDitherConfig: Boolean(matchedEntry.needsDitherConfig),
+        supportsMultipleStreams: Boolean(matchedEntry.supportsMultipleStreams),
+        isHighLatency: Boolean(matchedEntry.isHighLatency),
+        isLowLatency: Boolean(matchedEntry.isLowLatency),
+      }
+    : null;
   const isNull =
-    NULL_DEVICE_RE.test(displaySource) || (moduleName !== null && NULL_DEVICE_RE.test(moduleName));
+    isNullOutputDevice(moduleName, displaySource, backendFlags) ||
+    isNullOutputDevice(undefined, device.name, backendFlags);
   const backend = isNull
-    ? 'shared'
-    : classifyOutputBackend(moduleName ?? undefined, device.name, entryCapabilities);
+    ? 'null'
+    : classifyOutputBackend(moduleName ?? undefined, device.name, backendFlags);
   const isExclusive = !isNull && isExclusiveBackend(backend);
   const { primaryLabel, secondaryLabel } = cleanDeviceDisplayName(displaySource);
 

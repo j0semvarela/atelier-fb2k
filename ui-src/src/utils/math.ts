@@ -1,7 +1,13 @@
-/** Clamp `value` into `[min, max]`. Non-finite input collapses to `min`. */
+/**
+ * Clamp `value` into `[min, max]` (normalizing inverted bounds if `min > max`).
+ * `+Infinity` saturates to the upper bound; `-Infinity` and `NaN` collapse to the lower bound.
+ */
 export function clamp(value: number, min: number, max: number): number {
-  if (!Number.isFinite(value)) return min;
-  return Math.max(min, Math.min(max, value));
+  const lo = min <= max ? min : max;
+  const hi = min <= max ? max : min;
+  if (Number.isNaN(value) || value <= lo) return lo;
+  if (value >= hi) return hi;
+  return value;
 }
 
 /** Clamp into the unit interval `[0, 1]`. */

@@ -19,6 +19,7 @@ class PlaybackClockStore {
   private anchorTs = performance.now();
   private playing = false;
   private duration = 0;
+  private cachedSnapshot: PlaybackTimeSnapshot = { position: 0, duration: 0 };
   private listeners = new Set<TimeListener>();
   private timerId: number | null = null;
 
@@ -34,22 +35,26 @@ class PlaybackClockStore {
   }
 
   getSnapshot(): PlaybackTimeSnapshot {
-    if (!this.playing) {
-      return { position: this.anchorPos, duration: this.duration };
+    let pos = this.anchorPos;
+    if (this.playing) {
+      const elapsed = Math.max(0, (performance.now() - this.anchorTs) / 1000);
+      const nextPos = this.anchorPos + elapsed;
+      pos = this.duration > 0 ? Math.min(this.duration, nextPos) : nextPos;
+    } else if (this.duration > 0 && pos > this.duration) {
+      pos = this.duration;
     }
-    const elapsed = (performance.now() - this.anchorTs) / 1000;
-    const pos =
-      this.duration > 0
-        ? Math.min(this.duration, this.anchorPos + elapsed)
-        : this.anchorPos + elapsed;
-    return { position: pos, duration: this.duration };
+    pos = Math.max(0, pos);
+    if (this.cachedSnapshot.position !== pos || this.cachedSnapshot.duration !== this.duration) {
+      this.cachedSnapshot = { position: pos, duration: this.duration };
+    }
+    return this.cachedSnapshot;
   }
 
   sync(opts: { position?: number; duration?: number; playing?: boolean }): void {
     const now = performance.now();
     // Always preserve elapsed time whenever `position` is omitted while playing
     if (opts.position === undefined && this.playing) {
-      const elapsed = (now - this.anchorTs) / 1000;
+      const elapsed = Math.max(0, (now - this.anchorTs) / 1000);
       this.anchorPos =
         this.duration > 0
           ? Math.min(this.duration, this.anchorPos + elapsed)
@@ -61,6 +66,10 @@ class PlaybackClockStore {
     if (typeof opts.duration === 'number' && Number.isFinite(opts.duration) && opts.duration >= 0) {
       this.duration = opts.duration;
     }
+    if (this.duration > 0 && this.anchorPos > this.duration) {
+      this.anchorPos = this.duration;
+    }
+    this.anchorPos = Math.max(0, this.anchorPos);
     if (typeof opts.playing === 'boolean') {
       this.playing = opts.playing;
     }
@@ -94,8 +103,12 @@ class PlaybackClockStore {
   private emit(): void {
     if (this.listeners.size === 0) return;
     const snap = this.getSnapshot();
-    for (const listener of this.listeners) {
-      listener(snap);
+    for (const listener of Array.from(this.listeners)) {
+      try {
+        listener(snap);
+      } catch {
+        // Isolate throwing clock subscribers so all other consumers keep updating
+      }
     }
   }
 }

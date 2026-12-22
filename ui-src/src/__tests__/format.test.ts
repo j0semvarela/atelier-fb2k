@@ -1,47 +1,31 @@
 import { describe, expect, it } from 'vitest';
-import type { Track } from '@/types/models';
+import { makeTrack } from '@/__tests__/helpers/testFixtures';
 import {
+  DSD_CODEC_RE,
+  LOSSLESS_CODEC_RE,
   applyBitDepthsToAlbums,
   buildAlbumGroups,
   checkLosslessCodec,
+  extractYear,
+  formatBitrate,
+  formatChannels,
   formatDuration,
   formatLongDuration,
   formatSampleRate,
   formatSignedDb,
+  formatTotalDuration,
+  getAlbumKey,
   getAlbumQualityInfo,
+  getArtistKey,
+  getParentDir,
   isDsdCodec,
   isHiResQuality,
   isLosslessCodec,
+  normalizeBufferMs,
+  sortAlbums,
   trackKey,
+  trackToContextHandle,
 } from '@/utils/format';
-
-function makeTrack(overrides: Partial<Track>): Track {
-  const path = overrides.path || 'C:\\Music\\Artist\\Album\\01 Song.flac';
-  return {
-    handle: path,
-    path,
-    absolutePath: path,
-    subsong: 0,
-    title: 'Song',
-    artist: 'Artist',
-    artists: ['Artist'],
-    album: 'Album',
-    albumArtist: 'Artist',
-    albumArtists: ['Artist'],
-    genre: 'Rock',
-    date: '2013',
-    trackNumber: 1,
-    discNumber: 1,
-    duration: 210,
-    fileSize: 30_000_000,
-    bitrate: 1000,
-    sampleRate: 44100,
-    channels: 2,
-    codec: 'FLAC',
-    rating: 0,
-    ...overrides,
-  };
-}
 
 describe('formatSampleRate & formatDuration', () => {
   it('formats PCM sample rates cleanly', () => {
@@ -315,8 +299,11 @@ describe('lossless classification, mixed albums & honest Hi-Res rules', () => {
 
     // Before library background bit-depth probe finishes: provisionally Hi-Res so LibraryView badges render
     const initial = buildAlbumGroups([t16_96, t24_96]);
-    const alb16Before = initial.find((a) => a.title === 'Sixteen NinetySix')!;
-    const alb24Before = initial.find((a) => a.title === 'TwentyFour NinetySix')!;
+    const alb16Before = initial.find((a) => a.title === 'Sixteen NinetySix');
+    const alb24Before = initial.find((a) => a.title === 'TwentyFour NinetySix');
+    expect(alb16Before).toBeDefined();
+    expect(alb24Before).toBeDefined();
+    if (!alb16Before || !alb24Before) return;
     expect(alb16Before.bitDepth).toBeNull();
     expect(alb16Before.isHiRes).toBe(true);
     expect(alb24Before.isHiRes).toBe(true);
@@ -335,8 +322,11 @@ describe('lossless classification, mixed albums & honest Hi-Res rules', () => {
       [trackKey(t24_96), 24],
     ]);
     const patched = applyBitDepthsToAlbums(initial, bitDepthMap);
-    const alb16After = patched.find((a) => a.title === 'Sixteen NinetySix')!;
-    const alb24After = patched.find((a) => a.title === 'TwentyFour NinetySix')!;
+    const alb16After = patched.find((a) => a.title === 'Sixteen NinetySix');
+    const alb24After = patched.find((a) => a.title === 'TwentyFour NinetySix');
+    expect(alb16After).toBeDefined();
+    expect(alb24After).toBeDefined();
+    if (!alb16After || !alb24After) return;
 
     expect(alb16After.bitDepth).toBe(16);
     expect(alb16After.isHiRes).toBe(false);
@@ -361,5 +351,242 @@ describe('lossless classification, mixed albums & honest Hi-Res rules', () => {
     expect(isHiResQuality(true, false, 48000, 24)).toBe(false);
     expect(isHiResQuality(true, true, 2_822_400, 1)).toBe(true);
     expect(isHiResQuality(false, false, 96000, 24)).toBe(false);
+  });
+
+  // --- Ola 4A: EM-042, EM-043, EM-046, EM-093, EM-094, EM-096, TM-005 (kills 11.7B:M05), TM-024, TM-051 ---
+  it('[TM-005][EM-046] builds distinct idempotent trackKey values for CUE subsongs and normalizes invalid subsongs', () => {
+    const cue0 = trackKey({ path: 'C:\\Music\\Album.cue', subsong: 0 });
+    const cue1 = trackKey({ path: 'C:\\Music\\Album.cue', subsong: 1 });
+    const cue2 = trackKey({ path: 'C:\\Music\\Album.cue', subsong: 2 });
+    expect(cue0).toBe('C:\\Music\\Album.cue');
+    expect(cue1).toBe('C:\\Music\\Album.cue|subsong:1');
+    expect(cue2).toBe('C:\\Music\\Album.cue|subsong:2');
+    expect(cue1).not.toBe(cue0);
+    expect(cue2).not.toBe(cue1);
+
+    // Idempotent when |subsong:N is already present and never appends negative subsong
+    expect(trackKey({ path: 'C:\\Music\\Album.cue|subsong:2', subsong: 2 })).toBe(
+      'C:\\Music\\Album.cue|subsong:2',
+    );
+    expect(trackKey({ path: 'C:\\Music\\Album.cue', subsong: -1 })).toBe('C:\\Music\\Album.cue');
+    expect(trackKey({ path: 'C:\\Music\\Album.cue', subsong: 1.5 })).toBe('C:\\Music\\Album.cue');
+
+    expect(trackToContextHandle({ path: 'C:\\Music\\Album.cue', subsong: 3 })).toEqual({
+      path: 'C:\\Music\\Album.cue',
+      subsong: 3,
+    });
+    expect(trackToContextHandle({ path: 'C:\\Music\\Album.cue', subsong: -1 })).toEqual({
+      path: 'C:\\Music\\Album.cue',
+      subsong: 0,
+    });
+    expect(trackToContextHandle({ path: 'C:\\Music\\Album.cue', subsong: 2.7 })).toEqual({
+      path: 'C:\\Music\\Album.cue',
+      subsong: 0,
+    });
+  });
+
+  it('[EM-042][TM-024] never contaminates MP3 track without encodingByPath entry with cover track lossless encoding', () => {
+    const flacTrack = makeTrack({
+      path: 'C:\\Music\\Mix2\\01 Intro.flac',
+      album: 'Mixed Unprobed MP3',
+      codec: 'FLAC',
+      sampleRate: 96000,
+      trackNumber: 1,
+    });
+    const mp3Track = makeTrack({
+      path: 'C:\\Music\\Mix2\\02 Outro.mp3',
+      album: 'Mixed Unprobed MP3',
+      codec: 'MP3',
+      sampleRate: 44100,
+      trackNumber: 2,
+    });
+    const initial = buildAlbumGroups([flacTrack, mp3Track]);
+    const encOnlyTrack1 = new Map<string, string>([[trackKey(flacTrack), 'lossless']]);
+    const [patched] = applyBitDepthsToAlbums(initial, new Map(), encOnlyTrack1);
+    expect(patched.isLossless).toBe(false);
+    expect(patched.isMixedQuality).toBe(true);
+    expect(patched.isHiRes).toBe(false);
+  });
+
+  it('[EM-043] preserves all 3 codecs without truncating codecSummary to 2 items', () => {
+    const tracks = [
+      makeTrack({
+        path: 'C:\\Music\\Tri\\01.flac',
+        album: 'Tri Codec',
+        codec: 'FLAC',
+        trackNumber: 1,
+      }),
+      makeTrack({
+        path: 'C:\\Music\\Tri\\02.mp3',
+        album: 'Tri Codec',
+        codec: 'MP3',
+        trackNumber: 2,
+      }),
+      makeTrack({
+        path: 'C:\\Music\\Tri\\03.wav',
+        album: 'Tri Codec',
+        codec: 'WAV',
+        trackNumber: 3,
+      }),
+    ];
+    const [album] = buildAlbumGroups(tracks);
+    expect(album.codecSummary).toBe('FLAC / MP3 / WAV');
+  });
+
+  it('[EM-093][TM-051] guards non-finite/negative values in formatters, years, normalizeBufferMs, and sortAlbums', () => {
+    expect(formatTotalDuration(0)).toBe('0 min');
+    expect(formatTotalDuration(3600)).toBe('1 hr');
+    expect(formatTotalDuration(5400)).toBe('1 hr 30 min');
+    expect(formatTotalDuration(Number.NaN)).toBe('0 min');
+
+    expect(formatSampleRate(Number.POSITIVE_INFINITY)).toBe('');
+    expect(formatSampleRate(Number.NaN)).toBe('');
+    expect(formatSampleRate(-44100)).toBe('');
+
+    expect(formatBitrate(320.4)).toBe('320 kbps');
+    expect(formatBitrate(Number.POSITIVE_INFINITY)).toBe('');
+    expect(formatBitrate(Number.NaN)).toBe('');
+    expect(formatBitrate(-128)).toBe('');
+
+    expect(formatChannels(1)).toBe('Mono');
+    expect(formatChannels(2)).toBe('Stereo');
+    expect(formatChannels(6)).toBe('5.1');
+    expect(formatChannels(8)).toBe('7.1');
+    expect(formatChannels(4)).toBe('4ch');
+    expect(formatChannels(-1)).toBe('');
+    expect(formatChannels(Number.POSITIVE_INFINITY)).toBe('');
+    expect(formatChannels(49.9)).toBe('');
+
+    expect(extractYear('2024-03-15')).toBe('2024');
+    expect(extractYear('1959')).toBe('1959');
+    expect(extractYear('0000')).toBe('');
+    expect(extractYear('99')).toBe('');
+    expect(extractYear('abc')).toBe('');
+    expect(extractYear(undefined)).toBe('');
+
+    // LHP-12 seconds contract + explicit ms compatibility without 1000x jump at 49.9 vs 50
+    expect(normalizeBufferMs(1)).toBe(1000);
+    expect(normalizeBufferMs(0.25)).toBe(250);
+    expect(normalizeBufferMs(1000)).toBe(1000);
+    expect(normalizeBufferMs(Number.NaN)).toBe(0);
+    expect(normalizeBufferMs(Number.POSITIVE_INFINITY)).toBe(0);
+    expect(normalizeBufferMs(-1)).toBe(0);
+    expect(Math.abs(normalizeBufferMs(49.9) - normalizeBufferMs(50))).toBeLessThanOrEqual(1);
+
+    const a2020 = buildAlbumGroups([
+      makeTrack({ path: 'C:\\A\\1.flac', album: 'A2020', date: '2020' }),
+    ])[0];
+    const aNaN = {
+      ...buildAlbumGroups([makeTrack({ path: 'C:\\B\\1.flac', album: 'ANaN', date: '' })])[0],
+      yearNum: Number.NaN,
+    };
+    const a1999 = buildAlbumGroups([
+      makeTrack({ path: 'C:\\C\\1.flac', album: 'A1999', date: '1999' }),
+    ])[0];
+    expect(sortAlbums([aNaN, a1999, a2020], 'year-desc').map((a) => a.title)).toEqual([
+      'A2020',
+      'A1999',
+      'ANaN',
+    ]);
+    expect(sortAlbums([aNaN, a2020, a1999], 'year-asc').map((a) => a.title)).toEqual([
+      'A1999',
+      'A2020',
+      'ANaN',
+    ]);
+  });
+
+  it('[EM-094][TM-051] handles Windows roots, UNC roots, POSIX roots, and HTTP URLs in getParentDir', () => {
+    expect(getParentDir('C:\\file.flac')).toBe('C:\\');
+    expect(getParentDir('C:\\Music\\Album\\01.flac')).toBe('C:\\Music\\Album');
+    expect(getParentDir('file:///C:/Music/01.flac')).toBe('C:/Music');
+    expect(getParentDir('http://stream/live')).toBe('');
+    expect(getParentDir('https://radio.example/stream.mp3')).toBe('');
+    expect(getParentDir('/single.flac')).toBe('/');
+    expect(getParentDir('/music/album/01.flac')).toBe('/music/album');
+    expect(getParentDir('\\\\server\\share\\file.flac')).toBe('\\\\server\\share');
+    expect(getParentDir('\\\\server\\share\\sub\\file.flac')).toBe('\\\\server\\share\\sub');
+    expect(getParentDir(undefined)).toBe('');
+  });
+
+  it('[EM-096][TM-051] recognizes Wave64/W64 in LOSSLESS_CODEC_RE and tests DSD_CODEC_RE, getAlbumKey, getArtistKey', () => {
+    expect(LOSSLESS_CODEC_RE.test('Wave64')).toBe(true);
+    expect(LOSSLESS_CODEC_RE.test('W64')).toBe(true);
+    expect(LOSSLESS_CODEC_RE.test('FLAC')).toBe(true);
+    expect(LOSSLESS_CODEC_RE.test('MP3')).toBe(false);
+
+    expect(DSD_CODEC_RE.test('DSF')).toBe(true);
+    expect(DSD_CODEC_RE.test('DFF')).toBe(true);
+    expect(DSD_CODEC_RE.test('DSD64')).toBe(true);
+    expect(DSD_CODEC_RE.test('FLAC')).toBe(false);
+
+    expect(
+      getAlbumKey({ album: ' Kind of Blue ', albumArtist: ' Miles Davis ', artist: 'Other' }),
+    ).toBe('miles davis|||kind of blue');
+    expect(getArtistKey({ albumArtist: '', artist: '  Björk  ' })).toBe('björk');
+    expect(getArtistKey({ albumArtist: '', artist: '' })).toBe('unknown artist');
+  });
+
+  it('[EM-095] propagates optional Track.albumId onto AlbumGroup', () => {
+    const tWithId = makeTrack({
+      path: 'C:\\Id\\1.flac',
+      album: 'Opaque Album',
+      albumId: 'opaque-42',
+    });
+    const [albWithId] = buildAlbumGroups([tWithId]);
+    expect(albWithId.albumId).toBe('opaque-42');
+
+    const tNoId = makeTrack({ path: 'C:\\NoId\\1.flac', album: 'Plain Album' });
+    const [albNoId] = buildAlbumGroups([tNoId]);
+    expect(albNoId.albumId).toBeUndefined();
+  });
+
+  // --- Ola 8: TM-049 (strictly locale-independent collation invariants; format.ts uses Intl.Collator(undefined)) ---
+  it('[TM-049] enforces locale-independent natural, case-insensitive, diacritic, and idempotent sort invariants in sortAlbums', () => {
+    const albumOf = (title: string, artist: string, date = '2020') =>
+      buildAlbumGroups([
+        makeTrack({
+          path: `C:\\Collate\\${artist}_${title}.flac`,
+          album: title,
+          artist,
+          albumArtist: artist,
+          date,
+        }),
+      ])[0];
+
+    const aAccent = albumOf('Álamo', 'Zed');
+    const bPlain = albumOf('Bravo', 'Alpha');
+    const eAccent = albumOf('Élan', 'Mid');
+    const fPlain = albumOf('Fable', 'Mid');
+    const num2 = albumOf('Album 2', 'Artist');
+    const num10 = albumOf('Album 10', 'Artist');
+    const tieLower = albumOf('echo', 'Beta');
+    const tieUpper = albumOf('ECHO', 'Alpha');
+
+    const once = sortAlbums(
+      [fPlain, num10, bPlain, tieLower, num2, eAccent, tieUpper, aAccent],
+      'album-asc',
+    );
+    const titles = once.map((a) => a.title);
+
+    // Strictly locale-independent diacritic ordering (never asserts divergent Ñ vs Nb order)
+    expect(titles.indexOf('Álamo')).toBeLessThan(titles.indexOf('Bravo'));
+    expect(titles.indexOf('Élan')).toBeLessThan(titles.indexOf('Fable'));
+
+    // Numeric ordering: 2 precedes 10
+    expect(titles.indexOf('Album 2')).toBeLessThan(titles.indexOf('Album 10'));
+
+    // Case-insensitive title tie broken deterministically by artist ('Alpha' before 'Beta')
+    const idxUpper = titles.indexOf('ECHO');
+    const idxLower = titles.indexOf('echo');
+    expect(idxUpper).toBeGreaterThanOrEqual(0);
+    expect(idxLower).toBe(idxUpper + 1);
+    expect(once[idxUpper].artist).toBe('Alpha');
+    expect(once[idxLower].artist).toBe('Beta');
+
+    // Idempotence: sorting an already-sorted list produces the exact same sequence
+    const twice = sortAlbums(once, 'album-asc');
+    expect(twice.map((a) => `${a.title}|${a.artist}`)).toEqual(
+      once.map((a) => `${a.title}|${a.artist}`),
+    );
   });
 });

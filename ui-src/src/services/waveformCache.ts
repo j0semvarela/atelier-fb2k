@@ -21,31 +21,49 @@ const memCache = new Map<string, number[]>();
 const inFlight = new Map<string, InFlightWaveform>();
 let waveformGen = 0;
 
+function normalizeWaveformPath(path: string): string {
+  return path
+    .trim()
+    .replace(/^file:\/\/\/?(?=[a-zA-Z]:)/i, '')
+    .replace(/\//g, '\\')
+    .toLowerCase();
+}
+
 function normalizeWaveKey(path: string, subsong = 0): string {
-  const clean = path.trim().toLowerCase();
-  const base = subsong > 0 ? `${clean}|subsong:${subsong}` : clean;
+  const clean = normalizeWaveformPath(path);
+  const base =
+    subsong > 0 && !/\|subsong:\d+$/i.test(clean) ? `${clean}|subsong:${subsong}` : clean;
   return `${CACHE_PREFIX}${base}`;
 }
 
 function storeInMemory(key: string, peaks: number[]): void {
-  if (memCache.size >= MAX_MEM_WAVEFORMS) {
+  if (memCache.has(key)) {
+    memCache.delete(key);
+  } else if (memCache.size >= MAX_MEM_WAVEFORMS) {
     const oldest = memCache.keys().next().value;
     if (oldest !== undefined) memCache.delete(oldest);
   }
   memCache.set(key, peaks);
 }
 
-export function clearWaveformCache(): void {
+export function clearWaveformCache(clearDisk = true): Promise<void> {
   waveformGen++;
   memCache.clear();
+  const pending = Array.from(inFlight.values());
   inFlight.clear();
-  void idbClearWaveforms();
+  for (let i = 0; i < pending.length; i++) {
+    pending[i].controller.abort();
+  }
+  return clearDisk ? idbClearWaveforms() : Promise.resolve();
 }
 
 export function invalidateWaveformPaths(paths: string[]): void {
   const prefixes: string[] = [];
+  const toAbort: InFlightWaveform[] = [];
   for (let i = 0; i < paths.length; i++) {
-    const clean = paths[i]?.trim().toLowerCase();
+    const raw = paths[i];
+    if (!raw) continue;
+    const clean = normalizeWaveformPath(raw);
     if (!clean) continue;
     const exactPrefix = `${CACHE_PREFIX}${clean}`;
     prefixes.push(exactPrefix);
@@ -54,11 +72,15 @@ export function invalidateWaveformPaths(paths: string[]): void {
         memCache.delete(k);
       }
     }
-    for (const k of inFlight.keys()) {
+    for (const [k, entry] of inFlight.entries()) {
       if (k === exactPrefix || k.startsWith(`${exactPrefix}|subsong:`)) {
         inFlight.delete(k);
+        toAbort.push(entry);
       }
     }
+  }
+  for (let i = 0; i < toAbort.length; i++) {
+    toAbort[i].controller.abort();
   }
   if (prefixes.length > 0) {
     void idbDeleteWaveformPrefixes(prefixes);
@@ -67,7 +89,12 @@ export function invalidateWaveformPaths(paths: string[]): void {
 
 export function getCachedWaveform(path: string | undefined, subsong = 0): number[] | null {
   if (!path) return null;
-  return memCache.get(normalizeWaveKey(path, subsong)) ?? null;
+  const key = normalizeWaveKey(path, subsong);
+  const hit = memCache.get(key);
+  if (!hit) return null;
+  memCache.delete(key);
+  memCache.set(key, hit);
+  return hit;
 }
 
 function awaitWithSignal(
@@ -121,9 +148,13 @@ export async function loadTrackWaveform(
   if (!path || signal?.aborted) return null;
   const key = normalizeWaveKey(path, subsong);
 
-  // 1) Instant RAM hit
+  // 1) Instant RAM hit (refresh LRU recency)
   const ramHit = memCache.get(key);
-  if (ramHit) return ramHit;
+  if (ramHit) {
+    memCache.delete(key);
+    memCache.set(key, ramHit);
+    return ramHit;
+  }
 
   // 2) Deduplicate concurrent IDB / host decodes while preserving per-consumer AbortSignal
   const existing = inFlight.get(key);
@@ -156,7 +187,8 @@ export async function loadTrackWaveform(
       // Decode once on host worker thread at Hi-Res 600-pt RMS (reveals true dynamics even on loud masters)
       // Pass native `path|subsong:N` directly (instead of 0-based `cueIndex`) so CUE sheets and multi-track
       // files always match foobar2000's exact subsong index without off-by-one shifts.
-      const requestPath = subsong > 0 ? `${path}|subsong:${subsong}` : path;
+      const requestPath =
+        subsong > 0 && !/\|subsong:\d+$/i.test(path.trim()) ? `${path}|subsong:${subsong}` : path;
       const res = await fb.audio.generateFullWaveform(requestPath, {
         resolution: WAVEFORM_RESOLUTION,
         method: 'rms',

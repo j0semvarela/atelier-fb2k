@@ -8,6 +8,7 @@ import type {
   DecodePcmOptions,
   FullWaveformResult,
   HttpGetResponse,
+  HttpGetSuccess,
   HttpRequestOptions,
   LibraryEnumerateTracksPage,
   LibraryEnumerateTracksSummary,
@@ -17,6 +18,7 @@ import type {
   PlaybackPlayPathsResponse,
   SpectrumBinsFrame,
   SpectrumSubscription,
+  TrackInfo,
 } from 'foo-webview-sdk';
 
 type FbSdk = typeof fb;
@@ -63,7 +65,15 @@ export type MockEvalFieldsBatchRow = {
 } & Record<string, string | boolean | undefined>;
 
 export type MockEvalFieldsBatchResponse =
-  { success: true; results?: MockEvalFieldsBatchRow[] } | { success: false; error?: string };
+  | { success: true; results?: MockEvalFieldsBatchRow[] }
+  | { success: false; error?: string; code?: string };
+
+export interface MockFbReactiveState {
+  volume: number;
+  isPlaying: boolean;
+  currentTrack: TrackInfo | null;
+  position: number;
+}
 
 type EventHandler = (data?: unknown) => void;
 
@@ -84,6 +94,16 @@ type HttpGetMock = Mock<
   (url: string, opts?: HttpRequestOptions) => Promise<MockResponse<HttpGetResponse>>
 >;
 
+type HttpRequestMock = Mock<
+  (url: string, opts?: HttpRequestOptions) => Promise<MockResponse<HttpGetSuccess>>
+>;
+
+type HttpAbortMock = Mock<
+  (
+    requestId: string,
+  ) => Promise<MockResponse<{ success: true } | { success: false; error: string }>>
+>;
+
 type EvalFieldsBatchMock = Mock<
   (
     paths: Parameters<FbSdk['titleformat']['evalFieldsBatch']>[0],
@@ -102,7 +122,12 @@ type SubscribeSpectrumMock = Mock<
 
 export interface MockFbSdk {
   isAvailable: MockedMethod<FbSdk['isAvailable']>;
+  ready: Mock<() => Promise<boolean>>;
   on: Mock<(event: string, handler: EventHandler) => () => void>;
+  off: Mock<(event: string, handler: EventHandler) => void>;
+  once: Mock<(event: string, handler: EventHandler) => () => void>;
+  invoke: Mock<(method: string, params?: Record<string, unknown>) => Promise<unknown>>;
+  state: MockFbReactiveState;
   emit: (event: string, data?: unknown) => void;
   listenerCount: (event?: string) => number;
   clearListeners: () => void;
@@ -176,9 +201,11 @@ export interface MockFbSdk {
   metadata: MockedNamespace<'metadata', 'read' | 'write'>;
   shell: MockedNamespace<'shell', 'showInExplorer'>;
   file: MockedNamespace<'file', 'read'>;
-  lyrics: MockedNamespace<'lyrics', 'get' | 'save'>;
+  lyrics: MockedNamespace<'lyrics', 'get' | 'exists' | 'save'>;
   http: {
     get: HttpGetMock;
+    request: HttpRequestMock;
+    abort: HttpAbortMock;
   };
   menu: MockedNamespace<'menu', 'showNativePopup'>;
   misc: MockedNamespace<'misc', 'showPreferences'>;
@@ -269,7 +296,18 @@ export interface MockFbSdk {
   >;
 }
 
+const PLAYBACK_ORDERS: readonly PlaybackOrder[] = [
+  'default',
+  'repeat-playlist',
+  'repeat-track',
+  'random',
+  'shuffle-tracks',
+  'shuffle-albums',
+  'shuffle-folders',
+];
+
 const listenersBySdk = new WeakMap<MockFbSdk, Map<string, Set<EventHandler>>>();
+let httpRequestSeq = 0;
 
 function getListenerMap(sdk: MockFbSdk): Map<string, Set<EventHandler>> {
   let map = listenersBySdk.get(sdk);
@@ -280,9 +318,39 @@ function getListenerMap(sdk: MockFbSdk): Map<string, Set<EventHandler>> {
   return map;
 }
 
+function hostUnavailableFailure(method: string) {
+  return {
+    success: false as const,
+    code: 'NOT_SUPPORTED' as const,
+    error: 'No foobar2000 host is available',
+    details: { method },
+  };
+}
+
+function extractSubsong(path: string): number {
+  const m = path.match(/\|subsong:(\d+)$/i);
+  return m ? parseInt(m[1], 10) : 0;
+}
+
+function resolvePlaybackOrder(order: PlaybackOrder | number): {
+  success: true;
+  order: number;
+  orderName: PlaybackOrder;
+} {
+  if (typeof order === 'number') {
+    const idx = Math.max(0, Math.min(Math.trunc(order), PLAYBACK_ORDERS.length - 1));
+    return { success: true, order: idx, orderName: PLAYBACK_ORDERS[idx] };
+  }
+  const idx = PLAYBACK_ORDERS.indexOf(order);
+  return { success: true, order: idx >= 0 ? idx : 0, orderName: order };
+}
+
 function attachEventBus(sdk: MockFbSdk): void {
   const map = getListenerMap(sdk);
   sdk.on.mockImplementation((event: string, handler: EventHandler) => {
+    if (!sdk.isAvailable()) {
+      return () => {};
+    }
     let set = map.get(event);
     if (!set) {
       set = new Set<EventHandler>();
@@ -295,6 +363,24 @@ function attachEventBus(sdk: MockFbSdk): void {
         map.delete(event);
       }
     };
+  });
+
+  sdk.off.mockImplementation((event: string, handler: EventHandler) => {
+    if (!sdk.isAvailable()) return;
+    const set = map.get(event);
+    if (!set) return;
+    set.delete(handler);
+    if (set.size === 0) {
+      map.delete(event);
+    }
+  });
+
+  sdk.once.mockImplementation((event: string, handler: EventHandler) => {
+    const wrapper: EventHandler = (data) => {
+      sdk.off(event, wrapper);
+      handler(data);
+    };
+    return sdk.on(event, wrapper);
   });
 }
 
@@ -332,30 +418,51 @@ function emptyTrackGenerator(): AsyncGenerator<
   return gen;
 }
 
-function createDefaultSpectrumSub(): SpectrumSubscription {
+export function createDefaultSpectrumSub(
+  options: AudioSubscribeSpectrumParams = {},
+): SpectrumSubscription {
   return Object.assign(vi.fn(), {
     ready: Promise.resolve({
       ok: true as const,
-      subscriptionId: 'spec-1',
-      fftSize: 2048,
-      bands: 64,
-      fps: 60,
-      scale: 'db' as const,
-      output: 'bins' as const,
-      channels: 'mix' as const,
-      backgroundThrottle: false,
-      minFrequency: 20,
-      maxFrequency: null,
+      subscriptionId: options.subscriptionId ?? 'spec-1',
+      fftSize: options.fftSize ?? 2048,
+      bands: options.bands ?? 64,
+      fps: options.fps ?? 60,
+      scale: options.scale ?? ('db' as const),
+      output: options.output ?? ('bins' as const),
+      channels: options.channels ?? ('mix' as const),
+      backgroundThrottle: options.backgroundThrottle ?? false,
+      minFrequency: options.minFrequency ?? 20,
+      maxFrequency: options.maxFrequency ?? null,
       streamReady: true,
     }),
   });
 }
 
-function createDefaultPcmStream(): MockPcmStream {
+export function createFailedSpectrumSub(
+  code = 'NOT_SUPPORTED',
+  error = 'Spectrum subscription not supported',
+): SpectrumSubscription {
+  return Object.assign(vi.fn(), {
+    ready: Promise.resolve({
+      ok: false as const,
+      code,
+      error,
+    }),
+  });
+}
+
+export function createDefaultPcmStream(options?: {
+  format?: MockPcmStream['format'];
+}): MockPcmStream {
+  const format =
+    options && 'format' in options
+      ? (options.format ?? null)
+      : { sampleRate: 48000, channels: 2, capacityFrames: 16384, epoch: 1 };
   return {
     subscriptionId: 'stream-1',
     ready: Promise.resolve({ ok: true as const, subscriptionId: 'stream-1' }),
-    format: { sampleRate: 48000, channels: 2, capacityFrames: 16384, epoch: 1 },
+    format,
     ended: false,
     onFormat: vi.fn(() => () => {}),
     onEnded: vi.fn(() => () => {}),
@@ -364,18 +471,666 @@ function createDefaultPcmStream(): MockPcmStream {
   };
 }
 
-const DEFAULT_FULL_WAVEFORM: FullWaveformResult = {
-  success: true,
-  status: 'ready',
-  waveform: [],
-  taskId: 'wf-default',
-  fromCache: false,
-};
+function createDefaultFullWaveform(): FullWaveformResult {
+  return {
+    success: true,
+    status: 'ready',
+    waveform: [],
+    taskId: 'wf-default',
+    cached: false,
+    resolution: 200,
+    method: 'rms',
+    scale: 'linear',
+  };
+}
+
+function createHttpRequestImpl(sdk: MockFbSdk) {
+  return async (url: string, opts?: HttpRequestOptions): Promise<MockResponse<HttpGetSuccess>> => {
+    const init = await sdk.http.get(url, opts);
+    if (!init || init.success === false) {
+      const msg =
+        init && 'error' in init && typeof init.error === 'string' && init.error
+          ? init.error
+          : 'HTTP request failed';
+      throw new Error(msg);
+    }
+    if (!init.async) {
+      return init;
+    }
+    const requestId = init.requestId;
+    if (!requestId) {
+      throw new Error('HTTP async response missing requestId (host contract violation).');
+    }
+    const clientTimeoutMs = typeof opts?.timeout === 'number' ? opts.timeout + 5_000 : 35_000;
+    return new Promise<MockResponse<HttpGetSuccess>>((resolve, reject) => {
+      let timerId: ReturnType<typeof setTimeout> | null = null;
+      let off: (() => void) | null = null;
+      const cleanup = () => {
+        if (timerId !== null) {
+          clearTimeout(timerId);
+          timerId = null;
+        }
+        if (off !== null) {
+          off();
+          off = null;
+        }
+      };
+      timerId = setTimeout(() => {
+        cleanup();
+        void sdk.http.abort(requestId).catch(() => undefined);
+        reject(
+          new Error(
+            `HTTP request timeout (clientTimeout=${clientTimeoutMs}ms, requestId=${requestId})`,
+          ),
+        );
+      }, clientTimeoutMs);
+      off = sdk.on('http:response', (raw) => {
+        const data = raw as
+          | (MockResponse<HttpGetSuccess> & {
+              requestId?: string;
+              error?: string;
+            })
+          | null;
+        if (!data || data.requestId !== requestId) return;
+        cleanup();
+        if (data.success) {
+          resolve(data);
+        } else {
+          const err = new Error(data.error || 'HTTP request failed') as Error & {
+            response?: unknown;
+          };
+          err.response = data;
+          reject(err);
+        }
+      });
+    });
+  };
+}
+
+function createMetadataWriteImpl(sdk: MockFbSdk) {
+  return async (
+    path: string,
+    tags: Parameters<FbSdk['metadata']['write']>[1],
+    opts?: Parameters<FbSdk['metadata']['write']>[2],
+  ) => {
+    if (!sdk.isAvailable()) return hostUnavailableFailure('metadata.write');
+    const subsong =
+      typeof opts?.cueIndex === 'number' && opts.cueIndex >= 0
+        ? opts.cueIndex
+        : extractSubsong(path);
+    const hasTags = Boolean(tags && Object.keys(tags).length > 0);
+    if (!hasTags) {
+      return {
+        success: true as const,
+        path,
+        note: 'No tags to update',
+        dispatched: false,
+      };
+    }
+    queueMicrotask(() => {
+      sdk.emit('metadata:writeComplete', {
+        operation: 'write',
+        path,
+        subsong,
+        code: 0,
+        success: true,
+        status: 'success',
+      });
+    });
+    return {
+      success: true as const,
+      path,
+      handlePath: path,
+      subsong,
+      dispatched: true,
+      note: 'Write queued; await metadata:writeComplete',
+    };
+  };
+}
+
+function wireDefaultImplementations(sdk: MockFbSdk): void {
+  const gated =
+    <Args extends unknown[], R>(method: string, factory: (...args: Args) => R | Promise<R>) =>
+    async (...args: Args): Promise<R> => {
+      if (!sdk.isAvailable()) {
+        return hostUnavailableFailure(method) as unknown as R;
+      }
+      return await factory(...args);
+    };
+
+  sdk.ready.mockImplementation(async () => sdk.isAvailable());
+  sdk.invoke.mockImplementation(async (method: string) =>
+    sdk.isAvailable() ? { success: true } : hostUnavailableFailure(method),
+  );
+
+  sdk.player.getState.mockImplementation(
+    gated('playback.getState', () => ({ success: true as const, state: 'stopped' as const })),
+  );
+  sdk.player.getCurrentTrack.mockImplementation(
+    gated('playback.getCurrentTrack', () => ({
+      success: true as const,
+      found: false,
+      track: undefined,
+    })),
+  );
+  sdk.player.getPosition.mockImplementation(
+    gated('playback.getPosition', () => ({ success: true as const, position: 0, duration: 0 })),
+  );
+  sdk.player.getVolume.mockImplementation(
+    gated('playback.getVolume', () => ({
+      success: true as const,
+      volume: 100,
+      volumeDb: 0,
+      isMuted: false,
+    })),
+  );
+  sdk.player.getOrder.mockImplementation(
+    gated('playback.getPlaybackOrder', () => ({
+      success: true as const,
+      order: 0,
+      orderName: 'default' as const,
+    })),
+  );
+  sdk.player.getStopAfterCurrent.mockImplementation(
+    gated('playback.getStopAfterCurrent', () => ({ success: true as const, enabled: false })),
+  );
+  sdk.player.getPlayingPlaylist.mockImplementation(
+    gated('playback.getPlayingPlaylist', () => ({
+      success: true as const,
+      found: true,
+      playlist: 0,
+    })),
+  );
+  sdk.player.getCurrentTrackIndex.mockImplementation(
+    gated('playback.getCurrentTrackIndex', () => ({
+      success: true as const,
+      found: false,
+      index: -1,
+    })),
+  );
+  sdk.player.toggle.mockImplementation(
+    gated('playback.toggle', () => ({ success: true as const })),
+  );
+  sdk.player.next.mockImplementation(gated('playback.next', () => ({ success: true as const })));
+  sdk.player.prev.mockImplementation(gated('playback.prev', () => ({ success: true as const })));
+  sdk.player.stop.mockImplementation(gated('playback.stop', () => ({ success: true as const })));
+  sdk.player.seek.mockImplementation(gated('playback.seek', () => ({ success: true as const })));
+  sdk.player.setVolume.mockImplementation(
+    gated('playback.setVolume', () => ({ success: true as const })),
+  );
+  sdk.player.mute.mockImplementation(gated('playback.mute', () => ({ success: true as const })));
+  sdk.player.toggleMute.mockImplementation(
+    gated('playback.toggleMute', () => ({ success: true as const })),
+  );
+  sdk.player.setOrder.mockImplementation(
+    gated('playback.setPlaybackOrder', (order: PlaybackOrder | number) =>
+      resolvePlaybackOrder(order),
+    ),
+  );
+  sdk.player.toggleStopAfterCurrent.mockImplementation(
+    gated('playback.toggleStopAfterCurrent', () => ({ success: true as const, enabled: true })),
+  );
+  sdk.player.playPaths.mockImplementation(
+    gated('playback.playPaths', () => ({ success: true as const })),
+  );
+
+  sdk.dnd.getPaths.mockImplementation(() => []);
+  sdk.dnd.getPathsAsync.mockImplementation(
+    gated('dnd.getPathsAsync', () => ({ success: true as const, paths: [] })),
+  );
+
+  sdk.library.getStatus.mockImplementation(
+    gated('library.getStatus', () => ({
+      success: true as const,
+      enabled: true,
+      initialized: true,
+      scanning: false,
+      count: 0,
+      itemCount: 0,
+    })),
+  );
+  sdk.library.getAll.mockImplementation(
+    gated('library.getAll', () => ({ success: true as const, tracks: [], items: [], total: 0 })),
+  );
+  sdk.library.enumerateTracks.mockImplementation(() => emptyTrackGenerator());
+  sdk.library.getChanges.mockImplementation(
+    gated('library.getChanges', () => ({
+      success: true as const,
+      epoch: 'epoch-1',
+      revision: 1,
+      resync: false,
+      changed: [],
+      removed: [],
+    })),
+  );
+  sdk.library.getTracks.mockImplementation(
+    gated('library.getTracks', () => ({ success: true as const, tracks: [] })),
+  );
+  sdk.library.getRecentlyAdded.mockImplementation(
+    gated('library.getRecentlyAdded', () => ({ success: true as const, tracks: [] })),
+  );
+  sdk.library.invalidateCache.mockImplementation(
+    gated('library.invalidateCache', () => ({ success: true as const })),
+  );
+  sdk.library.rescan.mockImplementation(
+    gated('library.rescan', () => ({ success: true as const })),
+  );
+  sdk.library.refresh.mockImplementation(
+    gated('library.refresh', () => ({ success: true as const })),
+  );
+
+  sdk.rating.get.mockImplementation(
+    gated('rating.get', () => ({ success: true as const, rating: 0 })),
+  );
+  sdk.rating.set.mockImplementation(gated('rating.set', () => ({ success: true as const })));
+
+  sdk.queue.get.mockImplementation(
+    gated('queue.get', () => ({ success: true as const, items: [] })),
+  );
+  sdk.queue.getCount.mockImplementation(
+    gated('queue.getCount', () => ({ success: true as const, count: 0 })),
+  );
+  sdk.queue.add.mockImplementation(gated('queue.add', () => ({ success: true as const })));
+  sdk.queue.addPaths.mockImplementation(
+    gated('queue.addPaths', () => ({ success: true as const })),
+  );
+  sdk.queue.insertNext.mockImplementation(
+    gated('queue.insertNext', () => ({ success: true as const })),
+  );
+  sdk.queue.remove.mockImplementation(gated('queue.remove', () => ({ success: true as const })));
+  sdk.queue.clear.mockImplementation(gated('queue.clear', () => ({ success: true as const })));
+  sdk.queue.playNow.mockImplementation(gated('queue.playNow', () => ({ success: true as const })));
+
+  sdk.playlist.getAll.mockImplementation(
+    gated('playlist.getAll', () => ({ success: true as const, playlists: [] })),
+  );
+  sdk.playlist.getActive.mockImplementation(
+    gated('playlist.getActive', () => ({ success: true as const, index: 0, guid: 'pl-0' })),
+  );
+  sdk.playlist.getPlaying.mockImplementation(
+    gated('playlist.getPlaying', () => ({ success: true as const, index: 0, guid: 'pl-0' })),
+  );
+  sdk.playlist.getCount.mockImplementation(
+    gated('playlist.getCount', () => ({ success: true as const, count: 0 })),
+  );
+  sdk.playlist.getTracks.mockImplementation(
+    gated('playlist.getTracks', () => ({ success: true as const, tracks: [] })),
+  );
+  sdk.playlist.getTracksAt.mockImplementation(
+    gated('playlist.getTracksAt', () => ({ success: true as const, tracks: [] })),
+  );
+  sdk.playlist.create.mockImplementation(
+    gated('playlist.create', () => ({ success: true as const, index: 0, guid: 'pl-1' })),
+  );
+  sdk.playlist.createManagedAutoplaylist.mockImplementation(
+    gated('playlist.createManagedAutoplaylist', () => ({
+      success: true as const,
+      playlistGuid: 'pl-auto-1',
+    })),
+  );
+  sdk.playlist.rename.mockImplementation(
+    gated('playlist.rename', () => ({ success: true as const })),
+  );
+  sdk.playlist.duplicate.mockImplementation(
+    gated('playlist.duplicate', () => ({ success: true as const, index: 1, guid: 'pl-copy-1' })),
+  );
+  sdk.playlist.remove.mockImplementation(
+    gated('playlist.remove', () => ({ success: true as const })),
+  );
+  sdk.playlist.moveTracks.mockImplementation(
+    gated('playlist.moveTracks', () => ({ success: true as const })),
+  );
+  sdk.playlist.insertTracks.mockImplementation(
+    gated('playlist.insertTracks', () => ({ success: true as const })),
+  );
+  sdk.playlist.removeTracks.mockImplementation(
+    gated('playlist.removeTracks', () => ({ success: true as const })),
+  );
+  sdk.playlist.reorder.mockImplementation(
+    gated('playlist.reorder', () => ({ success: true as const })),
+  );
+  sdk.playlist.sort.mockImplementation(gated('playlist.sort', () => ({ success: true as const })));
+  sdk.playlist.shuffle.mockImplementation(
+    gated('playlist.shuffle', () => ({ success: true as const })),
+  );
+  sdk.playlist.clear.mockImplementation(
+    gated('playlist.clear', () => ({ success: true as const })),
+  );
+  sdk.playlist.addHandles.mockImplementation(
+    gated(
+      'playlist.addHandles',
+      (playlist: string | number, handles: Parameters<FbSdk['playlist']['addHandles']>[1]) => ({
+        success: true as const,
+        playlist: typeof playlist === 'number' ? playlist : 0,
+        playlistGuid: typeof playlist === 'string' ? playlist : 'pl-0',
+        requestedCount: Array.isArray(handles) ? handles.length : 0,
+        addedCount: 0,
+        invalidCount: 0,
+        countBefore: 0,
+        totalCount: 0,
+      }),
+    ),
+  );
+  sdk.playlist.add.mockImplementation(gated('playlist.add', () => ({ success: true as const })));
+  sdk.playlist.setActive.mockImplementation(
+    gated('playlist.setActive', () => ({ success: true as const })),
+  );
+  sdk.playlist.playTrack.mockImplementation(
+    gated('playlist.playTrack', () => ({ success: true as const })),
+  );
+  sdk.playlist.replaceAllAndPlay.mockImplementation(
+    gated('playlist.replaceAllAndPlay', () => ({ success: true as const })),
+  );
+
+  sdk.metadata.read.mockImplementation(
+    gated('metadata.read', () => ({
+      success: true as const,
+      tags: {},
+      info: { duration: 0, bitrate: 0, sampleRate: 0, channels: 0, codec: '' },
+    })),
+  );
+  sdk.metadata.write.mockImplementation(createMetadataWriteImpl(sdk));
+
+  sdk.shell.showInExplorer.mockImplementation(
+    gated('shell.showInExplorer', () => ({ success: true as const })),
+  );
+  sdk.file.read.mockImplementation(
+    gated('file.read', () => ({ success: false as const, error: 'Not found' })),
+  );
+  sdk.lyrics.get.mockImplementation(
+    gated('lyrics.get', () => ({ success: true as const, available: false, lyrics: '' })),
+  );
+  sdk.lyrics.exists.mockImplementation(
+    gated('lyrics.exists', () => ({ success: true as const, exists: false, sources: [] })),
+  );
+  sdk.lyrics.save.mockImplementation(gated('lyrics.save', () => ({ success: true as const })));
+
+  sdk.http.get.mockImplementation(
+    gated('http.get', (_url: string, opts?: HttpRequestOptions) => {
+      if (opts?.async === false) {
+        return { success: false as const, error: 'Not found' };
+      }
+      return {
+        success: true as const,
+        async: true,
+        requestId: `http_mock_${++httpRequestSeq}`,
+      };
+    }),
+  );
+  sdk.http.request.mockImplementation(createHttpRequestImpl(sdk));
+  sdk.http.abort.mockImplementation(gated('http.abort', () => ({ success: true as const })));
+
+  sdk.menu.showNativePopup.mockImplementation(
+    gated('menu.showNativePopup', () => ({ success: true as const })),
+  );
+  sdk.misc.showPreferences.mockImplementation(
+    gated('misc.showPreferences', () => ({ success: true as const })),
+  );
+
+  sdk.ui.startDrag.mockImplementation(gated('ui.startDrag', () => ({ success: true as const })));
+  sdk.ui.toggleMaximize.mockImplementation(
+    gated('ui.toggleMaximize', () => ({ success: true as const })),
+  );
+  sdk.ui.toggleFullscreen.mockImplementation(
+    gated('ui.toggleFullscreen', () => ({ success: true as const })),
+  );
+  sdk.ui.minimize.mockImplementation(gated('ui.minimize', () => ({ success: true as const })));
+  sdk.ui.close.mockImplementation(gated('ui.close', () => ({ success: true as const })));
+  sdk.ui.focus.mockImplementation(gated('ui.focus', () => ({ success: true as const })));
+  sdk.ui.setMica.mockImplementation(gated('ui.setMica', () => ({ success: true as const })));
+  sdk.ui.setDarkMode.mockImplementation(
+    gated('ui.setDarkMode', () => ({ success: true as const })),
+  );
+  sdk.ui.setCornerPreference.mockImplementation(
+    gated('ui.setCornerPreference', () => ({ success: true as const })),
+  );
+  sdk.ui.setSize.mockImplementation(gated('ui.setSize', () => ({ success: true as const })));
+  sdk.ui.setMinSize.mockImplementation(gated('ui.setMinSize', () => ({ success: true as const })));
+  sdk.ui.setTitle.mockImplementation(gated('ui.setTitle', () => ({ success: true as const })));
+  sdk.ui.isMaximized.mockImplementation(
+    gated('ui.isMaximized', () => ({ success: true as const, isMaximized: false })),
+  );
+  sdk.ui.getDpiScale.mockImplementation(
+    gated('ui.getDpiScale', () => ({ success: true as const, dpi: 96, scale: 1 })),
+  );
+  sdk.ui.getAllWindows.mockImplementation(
+    gated('ui.getAllWindows', () => ({ success: true as const, items: [] })),
+  );
+  sdk.ui.createPopup.mockImplementation(
+    gated('ui.createPopup', () => ({ success: true as const, windowId: 'popup-1' })),
+  );
+  sdk.ui.setTitlebarHeight.mockImplementation(
+    gated('ui.setTitlebarHeight', () => ({ success: true as const })),
+  );
+  sdk.ui.setDragRegions.mockImplementation(
+    gated('ui.setDragRegions', () => ({ success: true as const })),
+  );
+  sdk.ui.clearDragRegions.mockImplementation(
+    gated('ui.clearDragRegions', () => ({ success: true as const })),
+  );
+  sdk.ui.setNoDragRegions.mockImplementation(
+    gated('ui.setNoDragRegions', () => ({ success: true as const })),
+  );
+  sdk.ui.clearNoDragRegions.mockImplementation(
+    gated('ui.clearNoDragRegions', () => ({ success: true as const })),
+  );
+  sdk.ui.setMaximizeButtonRegion.mockImplementation(
+    gated('ui.setMaximizeButtonRegion', () => ({ success: true as const })),
+  );
+
+  sdk.taskbar.setProgress.mockImplementation(
+    gated('taskbar.setProgress', () => ({ success: true as const })),
+  );
+  sdk.tray.create.mockImplementation(gated('tray.create', () => ({ success: true as const })));
+  sdk.tray.destroy.mockImplementation(gated('tray.destroy', () => ({ success: true as const })));
+  sdk.tray.setIcon.mockImplementation(gated('tray.setIcon', () => ({ success: true as const })));
+  sdk.tray.setTooltip.mockImplementation(
+    gated('tray.setTooltip', () => ({ success: true as const })),
+  );
+  sdk.tray.setContextMenu.mockImplementation(
+    gated('tray.setContextMenu', () => ({ success: true as const })),
+  );
+  sdk.tray.setMinimizeToTray.mockImplementation(
+    gated('tray.setMinimizeToTray', () => ({ success: true as const })),
+  );
+  sdk.tray.setCloseToTray.mockImplementation(
+    gated('tray.setCloseToTray', () => ({ success: true as const })),
+  );
+  sdk.tray.setClickAction.mockImplementation(
+    gated('tray.setClickAction', () => ({ success: true as const })),
+  );
+
+  sdk.keyboard.setReservedKeys.mockImplementation(
+    gated('keyboard.setReservedKeys', () => ({ success: true as const })),
+  );
+
+  sdk.config.get.mockImplementation(
+    gated('config.get', () => ({ success: true as const, found: false, value: null })),
+  );
+  sdk.config.set.mockImplementation(gated('config.set', () => ({ success: true as const })));
+  sdk.config.getOutputConfig.mockImplementation(
+    gated('config.getOutputConfig', () => ({
+      success: true as const,
+      outputId: '{00000000-0000-0000-0000-000000000000}',
+      deviceId: '{00000000-0000-0000-0000-000000000000}',
+      bufferLength: 0.25,
+      bitDepth: 24,
+      useDither: false,
+      useFades: false,
+      outputName: 'Default Output',
+      deviceName: 'Default Device',
+    })),
+  );
+  sdk.config.getOutputDevices.mockImplementation(
+    gated('config.getOutputDevices', () => ({ success: true as const, devices: [], count: 0 })),
+  );
+  sdk.config.setOutputDevice.mockImplementation(
+    gated('config.setOutputDevice', () => ({ success: true as const })),
+  );
+  sdk.config.setOutputBuffer.mockImplementation(
+    gated('config.setOutputBuffer', () => ({ success: true as const })),
+  );
+  sdk.config.getComponents.mockImplementation(
+    gated('config.getComponents', () => ({ success: true as const, components: [] })),
+  );
+  sdk.config.getVersionInfo.mockImplementation(
+    gated('config.getVersionInfo', () => ({
+      success: false as const,
+      code: 'NOT_FOUND' as const,
+      error: 'Version info not mocked',
+    })),
+  );
+  sdk.config.showLibraryPreferences.mockImplementation(
+    gated('config.showLibraryPreferences', () => ({ success: true as const })),
+  );
+
+  sdk.output.getEntries.mockImplementation(
+    gated('output.getEntries', () => ({ success: true as const, entries: [], count: 0 })),
+  );
+  sdk.output.getDevices.mockImplementation(
+    gated('output.getDevices', () => ({ success: true as const, devices: [], count: 0 })),
+  );
+  sdk.discovery.getComponents.mockImplementation(
+    gated('discovery.getComponents', () => ({ success: true as const, components: [], count: 0 })),
+  );
+  sdk.discovery.getInputFormats.mockImplementation(
+    gated('discovery.getInputFormats', () => ({
+      success: true as const,
+      fileTypes: [],
+      count: 0,
+    })),
+  );
+
+  sdk.dsp.getChain.mockImplementation(
+    gated('dsp.getChain', () => ({
+      success: true as const,
+      dsps: [],
+      activePreset: '',
+      activePresetIndex: -1,
+    })),
+  );
+  sdk.dsp.getPresets.mockImplementation(
+    gated('dsp.getPresets', () => ({
+      success: true as const,
+      presets: [],
+      count: 0,
+      selectedIndex: -1,
+    })),
+  );
+  sdk.dsp.getAvailable.mockImplementation(
+    gated('dsp.getAvailable', () => ({ success: true as const, dsps: [] })),
+  );
+  sdk.dsp.applyPreset.mockImplementation(
+    gated('dsp.applyPreset', () => ({ success: true as const })),
+  );
+  sdk.dsp.setChain.mockImplementation(gated('dsp.setChain', () => ({ success: true as const })));
+  sdk.dsp.addDsp.mockImplementation(gated('dsp.addDsp', () => ({ success: true as const })));
+  sdk.dsp.removeDsp.mockImplementation(gated('dsp.removeDsp', () => ({ success: true as const })));
+  sdk.dsp.moveDsp.mockImplementation(gated('dsp.moveDsp', () => ({ success: true as const })));
+
+  sdk.replaygain.getSettings.mockImplementation(
+    gated('replaygain.getSettings', () => ({
+      success: true as const,
+      sourceMode: 'none' as const,
+      processingMode: 'none' as const,
+      preampWithRg: 0,
+      preampWithoutRg: 0,
+      active: false,
+    })),
+  );
+  sdk.replaygain.get.mockImplementation(
+    gated('replaygain.get', (...args: unknown[]) => {
+      const first = args[0];
+      const paths =
+        typeof first === 'string'
+          ? [first]
+          : Array.isArray(first)
+            ? first.filter((p): p is string => typeof p === 'string')
+            : first &&
+                typeof first === 'object' &&
+                'paths' in first &&
+                Array.isArray((first as { paths: unknown }).paths)
+              ? (first as { paths: unknown[] }).paths.filter(
+                  (p): p is string => typeof p === 'string',
+                )
+              : [];
+      return {
+        success: true as const,
+        results: paths.map((path) => ({ path, hasReplayGain: false, success: true as const })),
+      };
+    }),
+  );
+  sdk.replaygain.setMode.mockImplementation(
+    gated('replaygain.setMode', () => ({ success: true as const })),
+  );
+  sdk.replaygain.setPreamp.mockImplementation(
+    gated('replaygain.setPreamp', () => ({ success: true as const })),
+  );
+  sdk.replaygain.scan.mockImplementation(
+    gated('replaygain.scan', () => ({ success: true as const })),
+  );
+  sdk.replaygain.clear.mockImplementation(
+    gated('replaygain.clear', () => ({ success: true as const })),
+  );
+
+  sdk.titleformat.eval.mockImplementation(
+    gated('titleformat.eval', () => ({ success: true as const, result: '' })),
+  );
+  sdk.titleformat.evalFieldsBatch.mockImplementation(
+    gated('titleformat.evalFieldsBatch', () => ({ success: true as const, results: [] })),
+  );
+
+  sdk.audio.decodePcm.mockImplementation(async () => {
+    throw new Error('decodePcm mock not configured');
+  });
+  sdk.audio.generateFullWaveform.mockImplementation(
+    gated('audio.generateFullWaveform', () => createDefaultFullWaveform()),
+  );
+  sdk.audio.subscribeSpectrum.mockImplementation((_cb, options) => {
+    if (!sdk.isAvailable()) {
+      return createFailedSpectrumSub('NOT_SUPPORTED', 'No foobar2000 host is available');
+    }
+    return createDefaultSpectrumSub(options);
+  });
+  sdk.audio.subscribeStream.mockImplementation(() => createDefaultPcmStream());
+
+  sdk.artwork.getFb2kUrlByPathBatch.mockImplementation(
+    gated('artwork.getFb2kUrlByPathBatch', () => ({ success: true as const, artworks: [] })),
+  );
+  sdk.artwork.getFb2kUrlByPath.mockImplementation(
+    gated('artwork.getFb2kUrlByPath', () => ({ success: true as const, available: false })),
+  );
+  sdk.artwork.getFb2kUrl.mockImplementation(
+    gated('artwork.getFb2kUrl', () => ({ success: true as const, available: false })),
+  );
+  sdk.artwork.getCurrent.mockImplementation(
+    gated('artwork.getCurrent', () => ({ success: true as const, available: false })),
+  );
+  sdk.artwork.getAvailableArtwork.mockImplementation(
+    gated('artwork.getAvailableArtwork', () => ({ success: true as const, artworks: [] })),
+  );
+  sdk.artwork.getFolderImages.mockImplementation(
+    gated('artwork.getFolderImages', () => ({ success: true as const, images: [] })),
+  );
+  sdk.artwork.getLyrics.mockImplementation(
+    gated('artwork.getLyrics', () => ({ success: true as const, available: false, lyrics: '' })),
+  );
+}
 
 export function createMockFbSdk(): MockFbSdk {
   const sdk: MockFbSdk = {
     isAvailable: vi.fn(() => false),
+    ready: vi.fn(),
     on: vi.fn(() => () => {}),
+    off: vi.fn(),
+    once: vi.fn(() => () => {}),
+    invoke: vi.fn(),
+    state: {
+      volume: 0,
+      isPlaying: false,
+      currentTrack: null,
+      position: 0,
+    },
     emit: (event: string, data?: unknown) => {
       const set = getListenerMap(sdk).get(event);
       if (!set) return;
@@ -398,475 +1153,231 @@ export function createMockFbSdk(): MockFbSdk {
       getListenerMap(sdk).clear();
     },
     player: {
-      getState: vi.fn(async () => ({ success: true as const, state: 'stopped' as const })),
-      getCurrentTrack: vi.fn(async () => ({
-        success: true as const,
-        found: false,
-        track: undefined,
-      })),
-      getPosition: vi.fn(async () => ({ success: true as const, position: 0, duration: 0 })),
-      getVolume: vi.fn(async () => ({
-        success: true as const,
-        volume: 100,
-        volumeDb: 0,
-        isMuted: false,
-      })),
-      getOrder: vi.fn(async () => ({ success: true as const, orderName: 'default' as const })),
-      getStopAfterCurrent: vi.fn(async () => ({ success: true as const, enabled: false })),
-      getPlayingPlaylist: vi.fn(async () => ({
-        success: true as const,
-        found: true,
-        playlist: 0,
-      })),
-      getCurrentTrackIndex: vi.fn(async () => ({
-        success: true as const,
-        found: false,
-        index: -1,
-      })),
-      toggle: vi.fn(async () => ({ success: true as const })),
-      next: vi.fn(async () => ({ success: true as const })),
-      prev: vi.fn(async () => ({ success: true as const })),
-      stop: vi.fn(async () => ({ success: true as const })),
-      seek: vi.fn(async () => ({ success: true as const })),
-      setVolume: vi.fn(async () => ({ success: true as const })),
-      mute: vi.fn(async () => ({ success: true as const })),
-      toggleMute: vi.fn(async () => ({ success: true as const })),
-      setOrder: vi.fn(async (order: PlaybackOrder | number) => ({
-        success: true as const,
-        order: typeof order === 'number' ? order : 0,
-        orderName: typeof order === 'string' ? order : ('default' as const),
-      })),
-      toggleStopAfterCurrent: vi.fn(async () => ({ success: true as const, enabled: true })),
-      playPaths: vi.fn(async () => ({ success: true as const })),
+      getState: vi.fn(),
+      getCurrentTrack: vi.fn(),
+      getPosition: vi.fn(),
+      getVolume: vi.fn(),
+      getOrder: vi.fn(),
+      getStopAfterCurrent: vi.fn(),
+      getPlayingPlaylist: vi.fn(),
+      getCurrentTrackIndex: vi.fn(),
+      toggle: vi.fn(),
+      next: vi.fn(),
+      prev: vi.fn(),
+      stop: vi.fn(),
+      seek: vi.fn(),
+      setVolume: vi.fn(),
+      mute: vi.fn(),
+      toggleMute: vi.fn(),
+      setOrder: vi.fn(),
+      toggleStopAfterCurrent: vi.fn(),
+      playPaths: vi.fn(),
     },
     dnd: {
-      getPaths: vi.fn(() => []),
-      getPathsAsync: vi.fn(async () => ({ success: true as const, paths: [] })),
+      getPaths: vi.fn(),
+      getPathsAsync: vi.fn(),
     },
     library: {
-      getStatus: vi.fn(async () => ({
-        success: true as const,
-        enabled: true,
-        count: 0,
-        itemCount: 0,
-      })),
-      getAll: vi.fn(async () => ({ success: true as const, tracks: [], items: [], total: 0 })),
-      enumerateTracks: vi.fn(() => emptyTrackGenerator()),
-      getChanges: vi.fn(async () => ({
-        success: true as const,
-        epoch: 'epoch-1',
-        revision: 1,
-        resync: false,
-        changed: [],
-        removed: [],
-      })),
-      getTracks: vi.fn(async () => ({ success: true as const, tracks: [] })),
-      getRecentlyAdded: vi.fn(async () => ({ success: true as const, tracks: [] })),
-      invalidateCache: vi.fn(async () => ({ success: true as const })),
-      rescan: vi.fn(async () => ({ success: true as const })),
-      refresh: vi.fn(async () => ({ success: true as const })),
+      getStatus: vi.fn(),
+      getAll: vi.fn(),
+      enumerateTracks: vi.fn(),
+      getChanges: vi.fn(),
+      getTracks: vi.fn(),
+      getRecentlyAdded: vi.fn(),
+      invalidateCache: vi.fn(),
+      rescan: vi.fn(),
+      refresh: vi.fn(),
     },
     rating: {
-      get: vi.fn(async () => ({ success: true as const, rating: 0 })),
-      set: vi.fn(async () => ({ success: true as const })),
+      get: vi.fn(),
+      set: vi.fn(),
     },
     queue: {
-      get: vi.fn(async () => ({ success: true as const, items: [] })),
-      getCount: vi.fn(async () => ({ success: true as const, count: 0 })),
-      add: vi.fn(async () => ({ success: true as const })),
-      addPaths: vi.fn(async () => ({ success: true as const })),
-      insertNext: vi.fn(async () => ({ success: true as const })),
-      remove: vi.fn(async () => ({ success: true as const })),
-      clear: vi.fn(async () => ({ success: true as const })),
-      playNow: vi.fn(async () => ({ success: true as const })),
+      get: vi.fn(),
+      getCount: vi.fn(),
+      add: vi.fn(),
+      addPaths: vi.fn(),
+      insertNext: vi.fn(),
+      remove: vi.fn(),
+      clear: vi.fn(),
+      playNow: vi.fn(),
     },
     playlist: {
-      getAll: vi.fn(async () => ({ success: true as const, playlists: [] })),
-      getActive: vi.fn(async () => ({ success: true as const, index: 0, guid: 'pl-0' })),
-      getPlaying: vi.fn(async () => ({ success: true as const, index: 0, guid: 'pl-0' })),
-      getCount: vi.fn(async () => ({ success: true as const, count: 0 })),
-      getTracks: vi.fn(async () => ({ success: true as const, tracks: [] })),
-      getTracksAt: vi.fn(async () => ({ success: true as const, tracks: [] })),
-      create: vi.fn(async () => ({ success: true as const, index: 0, guid: 'pl-1' })),
-      createManagedAutoplaylist: vi.fn(async () => ({
-        success: true as const,
-        playlistGuid: 'pl-auto-1',
-      })),
-      rename: vi.fn(async () => ({ success: true as const })),
-      duplicate: vi.fn(async () => ({ success: true as const, index: 1, guid: 'pl-copy-1' })),
-      remove: vi.fn(async () => ({ success: true as const })),
-      moveTracks: vi.fn(async () => ({ success: true as const })),
-      insertTracks: vi.fn(async () => ({ success: true as const })),
-      removeTracks: vi.fn(async () => ({ success: true as const })),
-      reorder: vi.fn(async () => ({ success: true as const })),
-      sort: vi.fn(async () => ({ success: true as const })),
-      shuffle: vi.fn(async () => ({ success: true as const })),
-      clear: vi.fn(async () => ({ success: true as const })),
-      addHandles: vi.fn(async () => ({
-        success: true as const,
-        addedCount: 0,
-        countBefore: 0,
-      })),
-      add: vi.fn(async () => ({ success: true as const })),
-      setActive: vi.fn(async () => ({ success: true as const })),
-      playTrack: vi.fn(async () => ({ success: true as const })),
-      replaceAllAndPlay: vi.fn(async () => ({ success: true as const })),
+      getAll: vi.fn(),
+      getActive: vi.fn(),
+      getPlaying: vi.fn(),
+      getCount: vi.fn(),
+      getTracks: vi.fn(),
+      getTracksAt: vi.fn(),
+      create: vi.fn(),
+      createManagedAutoplaylist: vi.fn(),
+      rename: vi.fn(),
+      duplicate: vi.fn(),
+      remove: vi.fn(),
+      moveTracks: vi.fn(),
+      insertTracks: vi.fn(),
+      removeTracks: vi.fn(),
+      reorder: vi.fn(),
+      sort: vi.fn(),
+      shuffle: vi.fn(),
+      clear: vi.fn(),
+      addHandles: vi.fn(),
+      add: vi.fn(),
+      setActive: vi.fn(),
+      playTrack: vi.fn(),
+      replaceAllAndPlay: vi.fn(),
     },
     metadata: {
-      read: vi.fn(async () => ({
-        success: true as const,
-        tags: {},
-        info: { duration: 0, bitrate: 0, sampleRate: 0, channels: 0, codec: '' },
-      })),
-      write: vi.fn(async () => ({ success: true as const })),
+      read: vi.fn(),
+      write: vi.fn(),
     },
     shell: {
-      showInExplorer: vi.fn(async () => ({ success: true as const })),
+      showInExplorer: vi.fn(),
     },
     file: {
-      read: vi.fn(async () => ({ success: false as const, error: 'Not found' })),
+      read: vi.fn(),
     },
     lyrics: {
-      get: vi.fn(async () => ({ success: true as const, available: false, lyrics: '' })),
-      save: vi.fn(async () => ({ success: true as const })),
+      get: vi.fn(),
+      exists: vi.fn(),
+      save: vi.fn(),
     },
     http: {
-      get: vi.fn(async () => ({ success: false as const, error: 'Not found' })),
+      get: vi.fn(),
+      request: vi.fn(),
+      abort: vi.fn(),
     },
     menu: {
-      showNativePopup: vi.fn(async () => ({ success: true as const })),
+      showNativePopup: vi.fn(),
     },
     misc: {
-      showPreferences: vi.fn(async () => ({ success: true as const })),
+      showPreferences: vi.fn(),
     },
     ui: {
-      startDrag: vi.fn(async () => ({ success: true as const })),
-      toggleMaximize: vi.fn(async () => ({ success: true as const })),
-      toggleFullscreen: vi.fn(async () => ({ success: true as const })),
-      minimize: vi.fn(async () => ({ success: true as const })),
-      close: vi.fn(async () => ({ success: true as const })),
-      focus: vi.fn(async () => ({ success: true as const })),
-      setMica: vi.fn(async () => ({ success: true as const })),
-      setDarkMode: vi.fn(async () => ({ success: true as const })),
-      setCornerPreference: vi.fn(async () => ({ success: true as const })),
-      setSize: vi.fn(async () => ({ success: true as const })),
-      setMinSize: vi.fn(async () => ({ success: true as const })),
-      setTitle: vi.fn(async () => ({ success: true as const })),
-      isMaximized: vi.fn(async () => ({ success: true as const, isMaximized: false })),
-      getDpiScale: vi.fn(async () => ({ success: true as const, dpi: 96, scale: 1 })),
-      getAllWindows: vi.fn(async () => ({ success: true as const, items: [] })),
-      createPopup: vi.fn(async () => ({ success: true as const, windowId: 'popup-1' })),
-      setTitlebarHeight: vi.fn(async () => ({ success: true as const })),
-      setDragRegions: vi.fn(async () => ({ success: true as const })),
-      clearDragRegions: vi.fn(async () => ({ success: true as const })),
-      setNoDragRegions: vi.fn(async () => ({ success: true as const })),
-      clearNoDragRegions: vi.fn(async () => ({ success: true as const })),
-      setMaximizeButtonRegion: vi.fn(async () => ({ success: true as const })),
+      startDrag: vi.fn(),
+      toggleMaximize: vi.fn(),
+      toggleFullscreen: vi.fn(),
+      minimize: vi.fn(),
+      close: vi.fn(),
+      focus: vi.fn(),
+      setMica: vi.fn(),
+      setDarkMode: vi.fn(),
+      setCornerPreference: vi.fn(),
+      setSize: vi.fn(),
+      setMinSize: vi.fn(),
+      setTitle: vi.fn(),
+      isMaximized: vi.fn(),
+      getDpiScale: vi.fn(),
+      getAllWindows: vi.fn(),
+      createPopup: vi.fn(),
+      setTitlebarHeight: vi.fn(),
+      setDragRegions: vi.fn(),
+      clearDragRegions: vi.fn(),
+      setNoDragRegions: vi.fn(),
+      clearNoDragRegions: vi.fn(),
+      setMaximizeButtonRegion: vi.fn(),
     },
     taskbar: {
-      setProgress: vi.fn(async () => ({ success: true as const })),
+      setProgress: vi.fn(),
     },
     tray: {
-      create: vi.fn(async () => ({ success: true as const })),
-      destroy: vi.fn(async () => ({ success: true as const })),
-      setIcon: vi.fn(async () => ({ success: true as const })),
-      setTooltip: vi.fn(async () => ({ success: true as const })),
-      setContextMenu: vi.fn(async () => ({ success: true as const })),
-      setMinimizeToTray: vi.fn(async () => ({ success: true as const })),
-      setCloseToTray: vi.fn(async () => ({ success: true as const })),
-      setClickAction: vi.fn(async () => ({ success: true as const })),
+      create: vi.fn(),
+      destroy: vi.fn(),
+      setIcon: vi.fn(),
+      setTooltip: vi.fn(),
+      setContextMenu: vi.fn(),
+      setMinimizeToTray: vi.fn(),
+      setCloseToTray: vi.fn(),
+      setClickAction: vi.fn(),
     },
     keyboard: {
-      setReservedKeys: vi.fn(async () => ({ success: true as const })),
+      setReservedKeys: vi.fn(),
     },
     config: {
-      get: vi.fn(async () => ({ success: true as const, found: false, value: null })),
-      set: vi.fn(async () => ({ success: true as const })),
-      getOutputConfig: vi.fn(async () => ({ success: false as const })),
-      getOutputDevices: vi.fn(async () => ({ success: true as const, devices: [] })),
-      setOutputDevice: vi.fn(async () => ({ success: true as const })),
-      setOutputBuffer: vi.fn(async () => ({ success: true as const })),
-      getComponents: vi.fn(async () => ({ success: true as const, components: [] })),
-      getVersionInfo: vi.fn(async () => ({ success: false as const })),
-      showLibraryPreferences: vi.fn(async () => ({ success: true as const })),
+      get: vi.fn(),
+      set: vi.fn(),
+      getOutputConfig: vi.fn(),
+      getOutputDevices: vi.fn(),
+      setOutputDevice: vi.fn(),
+      setOutputBuffer: vi.fn(),
+      getComponents: vi.fn(),
+      getVersionInfo: vi.fn(),
+      showLibraryPreferences: vi.fn(),
     },
     output: {
-      getEntries: vi.fn(async () => ({ success: true as const, entries: [], count: 0 })),
-      getDevices: vi.fn(async () => ({ success: true as const, devices: [], count: 0 })),
+      getEntries: vi.fn(),
+      getDevices: vi.fn(),
     },
     discovery: {
-      getComponents: vi.fn(async () => ({ success: true as const, components: [], count: 0 })),
-      getInputFormats: vi.fn(async () => ({ success: true as const, fileTypes: [], count: 0 })),
+      getComponents: vi.fn(),
+      getInputFormats: vi.fn(),
     },
     dsp: {
-      getChain: vi.fn(async () => ({
-        success: true as const,
-        dsps: [],
-        activePreset: '',
-        activePresetIndex: -1,
-      })),
-      getPresets: vi.fn(async () => ({ success: true as const, presets: [] })),
-      getAvailable: vi.fn(async () => ({ success: true as const, dsps: [] })),
-      applyPreset: vi.fn(async () => ({ success: true as const })),
-      setChain: vi.fn(async () => ({ success: true as const })),
-      addDsp: vi.fn(async () => ({ success: true as const })),
-      removeDsp: vi.fn(async () => ({ success: true as const })),
-      moveDsp: vi.fn(async () => ({ success: true as const })),
+      getChain: vi.fn(),
+      getPresets: vi.fn(),
+      getAvailable: vi.fn(),
+      applyPreset: vi.fn(),
+      setChain: vi.fn(),
+      addDsp: vi.fn(),
+      removeDsp: vi.fn(),
+      moveDsp: vi.fn(),
     },
     replaygain: {
-      getSettings: vi.fn(async () => ({
-        success: true as const,
-        sourceMode: 'none' as const,
-        processingMode: 'none' as const,
-        preampWithRg: 0,
-        preampWithoutRg: 0,
-      })),
-      get: vi.fn(async () => ({ success: true as const, results: [] })),
-      setMode: vi.fn(async () => ({ success: true as const })),
-      setPreamp: vi.fn(async () => ({ success: true as const })),
-      scan: vi.fn(async () => ({ success: true as const })),
-      clear: vi.fn(async () => ({ success: true as const })),
+      getSettings: vi.fn(),
+      get: vi.fn(),
+      setMode: vi.fn(),
+      setPreamp: vi.fn(),
+      scan: vi.fn(),
+      clear: vi.fn(),
     },
     titleformat: {
-      eval: vi.fn(async () => ({ success: true as const, result: '' })),
-      evalFieldsBatch: vi.fn(async () => ({ success: true as const, results: [] })),
+      eval: vi.fn(),
+      evalFieldsBatch: vi.fn(),
     },
     audio: {
-      decodePcm: vi.fn(async () => {
-        throw new Error('decodePcm mock not configured');
-      }),
-      generateFullWaveform: vi.fn(async () => ({ ...DEFAULT_FULL_WAVEFORM })),
-      subscribeSpectrum: vi.fn(() => createDefaultSpectrumSub()),
-      subscribeStream: vi.fn(() => createDefaultPcmStream()),
+      decodePcm: vi.fn(),
+      generateFullWaveform: vi.fn(),
+      subscribeSpectrum: vi.fn(),
+      subscribeStream: vi.fn(),
     },
     artwork: {
-      getFb2kUrlByPathBatch: vi.fn(async () => ({ success: true as const, artworks: [] })),
-      getFb2kUrlByPath: vi.fn(async () => ({ success: true as const, available: false })),
-      getFb2kUrl: vi.fn(async () => ({ success: true as const, available: false })),
-      getCurrent: vi.fn(async () => ({ success: true as const, available: false })),
-      getAvailableArtwork: vi.fn(async () => ({ success: true as const, artworks: [] })),
-      getFolderImages: vi.fn(async () => ({ success: true as const, images: [] })),
-      getLyrics: vi.fn(async () => ({ success: true as const, available: false, lyrics: '' })),
+      getFb2kUrlByPathBatch: vi.fn(),
+      getFb2kUrlByPath: vi.fn(),
+      getFb2kUrl: vi.fn(),
+      getCurrent: vi.fn(),
+      getAvailableArtwork: vi.fn(),
+      getFolderImages: vi.fn(),
+      getLyrics: vi.fn(),
     },
   };
 
   attachEventBus(sdk);
+  wireDefaultImplementations(sdk);
   return sdk;
 }
 
 export const mockFbSdk = createMockFbSdk();
 
+function resetAllMocks(obj: object): void {
+  for (const val of Object.values(obj)) {
+    if (typeof val === 'function' && 'mockReset' in val && typeof val.mockReset === 'function') {
+      val.mockReset();
+    } else if (val && typeof val === 'object') {
+      resetAllMocks(val);
+    }
+  }
+}
+
 export function resetMockFbSdk(sdk: MockFbSdk = mockFbSdk): void {
   sdk.clearListeners();
-  sdk.isAvailable.mockReset().mockReturnValue(false);
-  sdk.on.mockReset();
+  httpRequestSeq = 0;
+  sdk.state.volume = 0;
+  sdk.state.isPlaying = false;
+  sdk.state.currentTrack = null;
+  sdk.state.position = 0;
+
+  resetAllMocks(sdk);
+  sdk.isAvailable.mockReturnValue(false);
   attachEventBus(sdk);
-
-  sdk.player.getState.mockReset().mockResolvedValue({ success: true, state: 'stopped' });
-  sdk.player.getCurrentTrack
-    .mockReset()
-    .mockResolvedValue({ success: true, found: false, track: undefined });
-  sdk.player.getPosition.mockReset().mockResolvedValue({ success: true, position: 0, duration: 0 });
-  sdk.player.getVolume
-    .mockReset()
-    .mockResolvedValue({ success: true, volume: 100, volumeDb: 0, isMuted: false });
-  sdk.player.getOrder.mockReset().mockResolvedValue({ success: true, orderName: 'default' });
-  sdk.player.getStopAfterCurrent.mockReset().mockResolvedValue({ success: true, enabled: false });
-  sdk.player.getPlayingPlaylist
-    .mockReset()
-    .mockResolvedValue({ success: true, found: true, playlist: 0 });
-  sdk.player.getCurrentTrackIndex
-    .mockReset()
-    .mockResolvedValue({ success: true, found: false, index: -1 });
-  sdk.player.toggle.mockReset().mockResolvedValue({ success: true });
-  sdk.player.next.mockReset().mockResolvedValue({ success: true });
-  sdk.player.prev.mockReset().mockResolvedValue({ success: true });
-  sdk.player.stop.mockReset().mockResolvedValue({ success: true });
-  sdk.player.seek.mockReset().mockResolvedValue({ success: true });
-  sdk.player.setVolume.mockReset().mockResolvedValue({ success: true });
-  sdk.player.mute.mockReset().mockResolvedValue({ success: true });
-  sdk.player.toggleMute.mockReset().mockResolvedValue({ success: true });
-  sdk.player.setOrder.mockReset().mockImplementation(async (order: PlaybackOrder | number) => ({
-    success: true,
-    order: typeof order === 'number' ? order : 0,
-    orderName: typeof order === 'string' ? order : 'default',
-  }));
-  sdk.player.toggleStopAfterCurrent.mockReset().mockResolvedValue({ success: true, enabled: true });
-  sdk.player.playPaths.mockReset().mockResolvedValue({ success: true });
-  sdk.dnd.getPaths.mockReset().mockReturnValue([]);
-  sdk.dnd.getPathsAsync.mockReset().mockResolvedValue({ success: true, paths: [] });
-
-  sdk.library.getStatus
-    .mockReset()
-    .mockResolvedValue({ success: true, enabled: true, count: 0, itemCount: 0 });
-  sdk.library.getAll
-    .mockReset()
-    .mockResolvedValue({ success: true, tracks: [], items: [], total: 0 });
-  sdk.library.enumerateTracks.mockReset().mockImplementation(() => emptyTrackGenerator());
-  sdk.library.getChanges.mockReset().mockResolvedValue({
-    success: true,
-    epoch: 'epoch-1',
-    revision: 1,
-    resync: false,
-    changed: [],
-    removed: [],
-  });
-  sdk.library.getTracks.mockReset().mockResolvedValue({ success: true, tracks: [] });
-  sdk.library.getRecentlyAdded.mockReset().mockResolvedValue({ success: true, tracks: [] });
-  sdk.library.invalidateCache.mockReset().mockResolvedValue({ success: true });
-  sdk.library.rescan.mockReset().mockResolvedValue({ success: true });
-  sdk.library.refresh.mockReset().mockResolvedValue({ success: true });
-
-  sdk.rating.get.mockReset().mockResolvedValue({ success: true, rating: 0 });
-  sdk.rating.set.mockReset().mockResolvedValue({ success: true });
-
-  sdk.queue.get.mockReset().mockResolvedValue({ success: true, items: [] });
-  sdk.queue.getCount.mockReset().mockResolvedValue({ success: true, count: 0 });
-  sdk.queue.add.mockReset().mockResolvedValue({ success: true });
-  sdk.queue.addPaths.mockReset().mockResolvedValue({ success: true });
-  sdk.queue.insertNext.mockReset().mockResolvedValue({ success: true });
-  sdk.queue.remove.mockReset().mockResolvedValue({ success: true });
-  sdk.queue.clear.mockReset().mockResolvedValue({ success: true });
-  sdk.queue.playNow.mockReset().mockResolvedValue({ success: true });
-
-  sdk.playlist.getAll.mockReset().mockResolvedValue({ success: true, playlists: [] });
-  sdk.playlist.getActive.mockReset().mockResolvedValue({ success: true, index: 0, guid: 'pl-0' });
-  sdk.playlist.getPlaying.mockReset().mockResolvedValue({ success: true, index: 0, guid: 'pl-0' });
-  sdk.playlist.getCount.mockReset().mockResolvedValue({ success: true, count: 0 });
-  sdk.playlist.getTracks.mockReset().mockResolvedValue({ success: true, tracks: [] });
-  sdk.playlist.getTracksAt.mockReset().mockResolvedValue({ success: true, tracks: [] });
-  sdk.playlist.create.mockReset().mockResolvedValue({ success: true, index: 0, guid: 'pl-1' });
-  sdk.playlist.createManagedAutoplaylist
-    .mockReset()
-    .mockResolvedValue({ success: true, playlistGuid: 'pl-auto-1' });
-  sdk.playlist.rename.mockReset().mockResolvedValue({ success: true });
-  sdk.playlist.duplicate
-    .mockReset()
-    .mockResolvedValue({ success: true, index: 1, guid: 'pl-copy-1' });
-  sdk.playlist.remove.mockReset().mockResolvedValue({ success: true });
-  sdk.playlist.moveTracks.mockReset().mockResolvedValue({ success: true });
-  sdk.playlist.insertTracks.mockReset().mockResolvedValue({ success: true });
-  sdk.playlist.removeTracks.mockReset().mockResolvedValue({ success: true });
-  sdk.playlist.reorder.mockReset().mockResolvedValue({ success: true });
-  sdk.playlist.sort.mockReset().mockResolvedValue({ success: true });
-  sdk.playlist.shuffle.mockReset().mockResolvedValue({ success: true });
-  sdk.playlist.clear.mockReset().mockResolvedValue({ success: true });
-  sdk.playlist.addHandles
-    .mockReset()
-    .mockResolvedValue({ success: true, addedCount: 0, countBefore: 0 });
-  sdk.playlist.add.mockReset().mockResolvedValue({ success: true });
-  sdk.playlist.setActive.mockReset().mockResolvedValue({ success: true });
-  sdk.playlist.playTrack.mockReset().mockResolvedValue({ success: true });
-  sdk.playlist.replaceAllAndPlay.mockReset().mockResolvedValue({ success: true });
-
-  sdk.metadata.read.mockReset().mockResolvedValue({
-    success: true,
-    tags: {},
-    info: { duration: 0, bitrate: 0, sampleRate: 0, channels: 0, codec: '' },
-  });
-  sdk.metadata.write.mockReset().mockResolvedValue({ success: true });
-  sdk.shell.showInExplorer.mockReset().mockResolvedValue({ success: true });
-  sdk.file.read.mockReset().mockResolvedValue({ success: false, error: 'Not found' });
-  sdk.lyrics.get.mockReset().mockResolvedValue({ success: true, available: false, lyrics: '' });
-  sdk.lyrics.save.mockReset().mockResolvedValue({ success: true });
-  sdk.http.get.mockReset().mockResolvedValue({ success: false, error: 'Not found' });
-
-  sdk.menu.showNativePopup.mockReset().mockResolvedValue({ success: true });
-  sdk.misc.showPreferences.mockReset().mockResolvedValue({ success: true });
-  sdk.ui.startDrag.mockReset().mockResolvedValue({ success: true });
-  sdk.ui.toggleMaximize.mockReset().mockResolvedValue({ success: true });
-  sdk.ui.toggleFullscreen.mockReset().mockResolvedValue({ success: true });
-  sdk.ui.minimize.mockReset().mockResolvedValue({ success: true });
-  sdk.ui.close.mockReset().mockResolvedValue({ success: true });
-  sdk.ui.focus.mockReset().mockResolvedValue({ success: true });
-  sdk.ui.setMica.mockReset().mockResolvedValue({ success: true });
-  sdk.ui.setDarkMode.mockReset().mockResolvedValue({ success: true });
-  sdk.ui.setCornerPreference.mockReset().mockResolvedValue({ success: true });
-  sdk.ui.setSize.mockReset().mockResolvedValue({ success: true });
-  sdk.ui.setMinSize.mockReset().mockResolvedValue({ success: true });
-  sdk.ui.setTitle.mockReset().mockResolvedValue({ success: true });
-  sdk.ui.isMaximized.mockReset().mockResolvedValue({ success: true, isMaximized: false });
-  sdk.ui.getDpiScale.mockReset().mockResolvedValue({ success: true, dpi: 96, scale: 1 });
-  sdk.ui.getAllWindows.mockReset().mockResolvedValue({ success: true, items: [] });
-  sdk.ui.createPopup.mockReset().mockResolvedValue({ success: true, windowId: 'popup-1' });
-  sdk.ui.setTitlebarHeight.mockReset().mockResolvedValue({ success: true });
-  sdk.ui.setDragRegions.mockReset().mockResolvedValue({ success: true });
-  sdk.ui.clearDragRegions.mockReset().mockResolvedValue({ success: true });
-  sdk.ui.setNoDragRegions.mockReset().mockResolvedValue({ success: true });
-  sdk.ui.clearNoDragRegions.mockReset().mockResolvedValue({ success: true });
-  sdk.ui.setMaximizeButtonRegion.mockReset().mockResolvedValue({ success: true });
-
-  sdk.taskbar.setProgress.mockReset().mockResolvedValue({ success: true });
-  sdk.tray.create.mockReset().mockResolvedValue({ success: true });
-  sdk.tray.destroy.mockReset().mockResolvedValue({ success: true });
-  sdk.tray.setIcon.mockReset().mockResolvedValue({ success: true });
-  sdk.tray.setTooltip.mockReset().mockResolvedValue({ success: true });
-  sdk.tray.setContextMenu.mockReset().mockResolvedValue({ success: true });
-  sdk.tray.setMinimizeToTray.mockReset().mockResolvedValue({ success: true });
-  sdk.tray.setCloseToTray.mockReset().mockResolvedValue({ success: true });
-  sdk.tray.setClickAction.mockReset().mockResolvedValue({ success: true });
-
-  sdk.keyboard.setReservedKeys.mockReset().mockResolvedValue({ success: true });
-
-  sdk.config.get.mockReset().mockResolvedValue({ success: true, found: false, value: null });
-  sdk.config.set.mockReset().mockResolvedValue({ success: true });
-  sdk.config.getOutputConfig.mockReset().mockResolvedValue({ success: false });
-  sdk.config.getOutputDevices.mockReset().mockResolvedValue({ success: true, devices: [] });
-  sdk.config.setOutputDevice.mockReset().mockResolvedValue({ success: true });
-  sdk.config.setOutputBuffer.mockReset().mockResolvedValue({ success: true });
-  sdk.config.getComponents.mockReset().mockResolvedValue({ success: true, components: [] });
-  sdk.config.getVersionInfo.mockReset().mockResolvedValue({ success: false });
-  sdk.config.showLibraryPreferences.mockReset().mockResolvedValue({ success: true });
-
-  sdk.output.getEntries.mockReset().mockResolvedValue({ success: true, entries: [], count: 0 });
-  sdk.output.getDevices.mockReset().mockResolvedValue({ success: true, devices: [], count: 0 });
-  sdk.discovery.getComponents
-    .mockReset()
-    .mockResolvedValue({ success: true, components: [], count: 0 });
-  sdk.discovery.getInputFormats
-    .mockReset()
-    .mockResolvedValue({ success: true, fileTypes: [], count: 0 });
-
-  sdk.dsp.getChain.mockReset().mockResolvedValue({
-    success: true,
-    dsps: [],
-    activePreset: '',
-    activePresetIndex: -1,
-  });
-  sdk.dsp.getPresets.mockReset().mockResolvedValue({ success: true, presets: [] });
-  sdk.dsp.getAvailable.mockReset().mockResolvedValue({ success: true, dsps: [] });
-  sdk.dsp.applyPreset.mockReset().mockResolvedValue({ success: true });
-  sdk.dsp.setChain.mockReset().mockResolvedValue({ success: true });
-  sdk.dsp.addDsp.mockReset().mockResolvedValue({ success: true });
-  sdk.dsp.removeDsp.mockReset().mockResolvedValue({ success: true });
-  sdk.dsp.moveDsp.mockReset().mockResolvedValue({ success: true });
-
-  sdk.replaygain.getSettings.mockReset().mockResolvedValue({
-    success: true,
-    sourceMode: 'none',
-    processingMode: 'none',
-    preampWithRg: 0,
-    preampWithoutRg: 0,
-  });
-  sdk.replaygain.get.mockReset().mockResolvedValue({ success: true, results: [] });
-  sdk.replaygain.setMode.mockReset().mockResolvedValue({ success: true });
-  sdk.replaygain.setPreamp.mockReset().mockResolvedValue({ success: true });
-  sdk.replaygain.scan.mockReset().mockResolvedValue({ success: true });
-  sdk.replaygain.clear.mockReset().mockResolvedValue({ success: true });
-
-  sdk.titleformat.eval.mockReset().mockResolvedValue({ success: true, result: '' });
-  sdk.titleformat.evalFieldsBatch.mockReset().mockResolvedValue({ success: true, results: [] });
-  sdk.audio.decodePcm.mockReset().mockRejectedValue(new Error('decodePcm mock not configured'));
-  sdk.audio.generateFullWaveform.mockReset().mockResolvedValue({ ...DEFAULT_FULL_WAVEFORM });
-  sdk.audio.subscribeSpectrum.mockReset().mockImplementation(() => createDefaultSpectrumSub());
-  sdk.audio.subscribeStream.mockReset().mockImplementation(() => createDefaultPcmStream());
-  sdk.artwork.getFb2kUrlByPathBatch.mockReset().mockResolvedValue({ success: true, artworks: [] });
-  sdk.artwork.getFb2kUrlByPath.mockReset().mockResolvedValue({ success: true, available: false });
-  sdk.artwork.getFb2kUrl.mockReset().mockResolvedValue({ success: true, available: false });
-  sdk.artwork.getCurrent.mockReset().mockResolvedValue({ success: true, available: false });
-  sdk.artwork.getAvailableArtwork.mockReset().mockResolvedValue({ success: true, artworks: [] });
-  sdk.artwork.getFolderImages.mockReset().mockResolvedValue({ success: true, images: [] });
-  sdk.artwork.getLyrics
-    .mockReset()
-    .mockResolvedValue({ success: true, available: false, lyrics: '' });
+  wireDefaultImplementations(sdk);
 }

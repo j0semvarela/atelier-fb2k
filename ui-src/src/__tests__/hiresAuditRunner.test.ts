@@ -31,20 +31,40 @@ function makeSinePcm(
   flags: { truncated?: boolean; resampled?: boolean } = {},
 ) {
   const frames = Math.max(4096, Math.round(sampleRate * seconds));
-  const left = new Float32Array(frames);
-  const right = new Float32Array(frames);
-  for (let i = 0; i < frames; i++) {
-    const s = 0.25 * Math.sin((2 * Math.PI * freqHz * i) / sampleRate);
-    left[i] = s;
-    right[i] = s;
+  const channels = 2;
+  const headerBytes = 64;
+  const capacityFrames = frames + 16;
+  const buffer = new ArrayBuffer(headerBytes + channels * capacityFrames * 4);
+  for (let c = 0; c < channels; c++) {
+    const view = new Float32Array(buffer, headerBytes + c * capacityFrames * 4, frames);
+    for (let i = 0; i < frames; i++) {
+      view[i] = 0.25 * Math.sin((2 * Math.PI * freqHz * i) / sampleRate);
+    }
   }
-  const release = vi.fn();
+  let backing: ArrayBuffer | null = buffer;
+  const release = vi.fn(() => {
+    backing = null;
+  });
   return {
     sampleRate,
-    channels: 2,
+    channels,
+    frames,
+    capacityFrames,
+    headerBytes,
     truncated: flags.truncated ?? false,
     resampled: flags.resampled ?? false,
-    getChannelView: (c: number) => (c === 0 ? left : right),
+    get available() {
+      return backing !== null;
+    },
+    getChannelView: (c: number) => {
+      if (!backing) {
+        throw new Error('This PcmBuffer has been released or transferred');
+      }
+      if (!Number.isInteger(c) || c < 0 || c >= channels) {
+        throw new RangeError(`Channel ${c} is out of range for ${channels} channel(s)`);
+      }
+      return new Float32Array(backing, headerBytes + c * capacityFrames * 4, frames);
+    },
     release,
   };
 }
@@ -719,4 +739,308 @@ describe('runHiResAudit — zero-copy lifecycle, abort safety & LRU cache', () =
     expect(workerFlagged.decodeResampled).toBe(true);
     expect(workerFlagged.truePeakOversample).toBe(2);
   }, 30_000);
+
+  // --- Ola 3A: EM-013 & TM-017 ---
+  it('[EM-013][TM-017] rejects promptly on worker onmessageerror and malformed null event.data without hanging', async () => {
+    vi.useRealTimers();
+    const realSetTimeout = globalThis.setTimeout;
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.audio.decodePcm.mockImplementation(async () => makeSinePcm(44100, 0.2));
+
+    // 1) Deserialization failure (onmessageerror)
+    const termErr = vi.fn();
+    __setAuditWorkerFactoryForTest(() => {
+      const worker: AuditWorkerLike = {
+        onmessage: null,
+        onerror: null,
+        onmessageerror: null,
+        terminate: termErr,
+        postMessage() {
+          queueMicrotask(() => {
+            worker.onmessageerror?.({} as MessageEvent);
+          });
+        },
+      };
+      return worker;
+    });
+
+    const errOutcome = await Promise.race([
+      runHiResAudit('C:\\Music\\msg-err.flac', 0, 15, 'FLAC', { mode: 'quick' }).then(
+        () => 'resolved',
+        () => 'rejected',
+      ),
+      new Promise<string>((resolve) => realSetTimeout(() => resolve('hung'), 50)),
+    ]);
+    expect(errOutcome).toBe('rejected');
+    expect(termErr).toHaveBeenCalledTimes(1);
+
+    // 2) Malformed null event.data on onmessage (EventTarget catches synchronous listener throws)
+    const termNull = vi.fn();
+    __setAuditWorkerFactoryForTest(() => {
+      const worker: AuditWorkerLike = {
+        onmessage: null,
+        onerror: null,
+        terminate: termNull,
+        postMessage() {
+          queueMicrotask(() => {
+            try {
+              worker.onmessage?.({ data: null } as unknown as MessageEvent<AuditWorkerResponse>);
+            } catch {
+              // Simulate browser EventTarget swallowing uncaught listener exceptions
+            }
+          });
+        },
+      };
+      return worker;
+    });
+
+    const nullOutcome = await Promise.race([
+      runHiResAudit('C:\\Music\\msg-null.flac', 0, 15, 'FLAC', { mode: 'quick' }).then(
+        () => 'resolved',
+        () => 'rejected',
+      ),
+      new Promise<string>((resolve) => realSetTimeout(() => resolve('hung'), 50)),
+    ]);
+    expect(nullOutcome).toBe('rejected');
+    expect(termNull).toHaveBeenCalledTimes(1);
+  });
+
+  // --- Ola 3A: EM-062 & TM-017 ---
+  it('[EM-062][TM-017] aborts in-flight prefetched decodePcm signal immediately when Worker fails', async () => {
+    fbMock.isAvailable.mockReturnValue(true);
+
+    let callCount = 0;
+    let prefetchedSignal: AbortSignal | undefined;
+    const secondDecode = createDeferred<ReturnType<typeof makeSinePcm>>();
+    const secondDecodeStarted = createDeferred<void>();
+
+    fbMock.audio.decodePcm.mockImplementation((_path: string, opts?: { signal?: AbortSignal }) => {
+      callCount++;
+      if (callCount === 1) {
+        return Promise.resolve(makeSinePcm(44100, 0.2));
+      }
+      prefetchedSignal = opts?.signal;
+      secondDecodeStarted.resolve();
+      return secondDecode.promise;
+    });
+
+    __setAuditWorkerFactoryForTest(() => {
+      const worker: AuditWorkerLike = {
+        onmessage: null,
+        onerror: null,
+        terminate: vi.fn(),
+        postMessage(msg: AuditWorkerRequest) {
+          if (msg.type === 'init') {
+            queueMicrotask(() => {
+              worker.onmessage?.({
+                data: { type: 'ack', seq: msg.seq },
+              } as MessageEvent<AuditWorkerResponse>);
+            });
+          } else if (msg.type === 'addWindow') {
+            queueMicrotask(() => {
+              worker.onmessage?.({
+                data: { type: 'error', seq: msg.seq, message: 'Worker DSP crash' },
+              } as MessageEvent<AuditWorkerResponse>);
+            });
+          }
+        },
+      };
+      return worker;
+    });
+
+    const auditPromise = runHiResAudit('C:\\Music\\abort-prefetch.flac', 0, 200, 'FLAC', {
+      mode: 'quick',
+    });
+    const auditExpectation = expect(auditPromise).rejects.toThrow('Worker DSP crash');
+    await secondDecodeStarted.promise;
+    const latePcm = makeSinePcm(44100, 0.2);
+    await auditExpectation;
+    expect(prefetchedSignal).toBeDefined();
+    expect(prefetchedSignal?.aborted).toBe(true);
+    // Late resolution of the aborted prefetch still releases its PCM handle in teardown
+    secondDecode.resolve(latePcm);
+    await vi.waitFor(() => {
+      expect(() => latePcm.getChannelView(0)).toThrow(/released/i);
+    });
+  });
+
+  // --- Ola 3A: EM-063 ---
+  it('[EM-063] keeps |subsong:N idempotent in requestPath and cache key when path already carries a subsong suffix', async () => {
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.audio.decodePcm.mockImplementation(async () => makeSinePcm(44100, 0.2));
+
+    const pathWithSubsong = 'C:\\Music\\album.cue|subsong:2';
+    const report = await runHiResAudit(pathWithSubsong, 2, 15, 'FLAC', { mode: 'quick' });
+
+    expect(fbMock.audio.decodePcm).toHaveBeenCalledWith(
+      'C:\\Music\\album.cue|subsong:2',
+      expect.any(Object),
+    );
+    expect(getCachedHiResAudit(pathWithSubsong, 2, 'quick')).toBe(report);
+    expect(getCachedHiResAudit(pathWithSubsong, 0, 'quick')).toBe(report);
+  });
+
+  // --- Ola 3A: EM-109 ---
+  it('[EM-109] enforces <= 20 MiB fractional chunks for extreme multichannel rates (16ch @ 384 kHz) and sanitizes negative channel counts', () => {
+    const wins16ch = buildFullTrackWindows(2, 384000, 16);
+    expect(wins16ch.length).toBeGreaterThanOrEqual(3);
+    for (const w of wins16ch) {
+      const span = w.endSec - w.startSec;
+      const chunkBytes = span * 384000 * 16 * 4;
+      expect(chunkBytes).toBeLessThanOrEqual(MAX_FULL_CHUNK_BYTES);
+    }
+
+    // Negative channels (-2) must default to stereo (2ch), NOT mono (1ch)
+    const negChFull = buildFullTrackWindows(60, 192000, -2);
+    const stereoFull = buildFullTrackWindows(60, 192000, 2);
+    expect(negChFull).toEqual(stereoFull);
+
+    const negChQuick = buildQuickWindows(20, 352800, -2);
+    const stereoQuick = buildQuickWindows(20, 352800, 2);
+    expect(negChQuick).toEqual(stereoQuick);
+  });
+
+  // --- Ola 3A: EM-114 ---
+  it('[EM-114] logs worker termination errors, teardown PCM release errors, and secondary worker rejections to diagLog', async () => {
+    fbMock.isAvailable.mockReturnValue(true);
+
+    // 1) Worker terminate() failure + secondary worker rejection when decode fails first
+    const badRelease = vi.fn(() => {
+      throw new Error('release failed on teardown');
+    });
+    const secondDecode = createDeferred<ReturnType<typeof makeSinePcm>>();
+    let call = 0;
+    fbMock.audio.decodePcm.mockImplementation(() => {
+      call++;
+      if (call === 1) return Promise.resolve(makeSinePcm(44100, 0.2));
+      return secondDecode.promise;
+    });
+
+    const workerDeferred = createDeferred<void>();
+    __setAuditWorkerFactoryForTest(() => {
+      const worker: AuditWorkerLike = {
+        onmessage: null,
+        onerror: null,
+        terminate: () => {
+          throw new Error('terminate failed');
+        },
+        postMessage(msg: AuditWorkerRequest) {
+          if (msg.type === 'init') {
+            queueMicrotask(() => {
+              worker.onmessage?.({
+                data: { type: 'ack', seq: msg.seq },
+              } as MessageEvent<AuditWorkerResponse>);
+            });
+          } else if (msg.type === 'addWindow') {
+            void workerDeferred.promise.then(() => {
+              worker.onmessage?.({
+                data: { type: 'error', seq: msg.seq, message: 'secondary worker failure' },
+              } as MessageEvent<AuditWorkerResponse>);
+            });
+          }
+        },
+      };
+      return worker;
+    });
+
+    // Fail second decode while worker is still running -> triggers secondary worker rejection & terminate throw
+    const p1 = runHiResAudit('C:\\Music\\diag-sec.flac', 0, 200, 'FLAC', { mode: 'quick' });
+    await new Promise((r) => setTimeout(r, 10));
+    workerDeferred.resolve();
+    secondDecode.reject(new Error('decode 1 failed'));
+    await expect(p1).rejects.toThrow('decode 1 failed');
+
+    // Trigger pendingDecode release throw during teardown: throw inside onProgress while pendingDecode is in flight
+    const p2Decode = createDeferred<ReturnType<typeof makeSinePcm>>();
+    fbMock.audio.decodePcm.mockImplementationOnce(() => p2Decode.promise);
+    __setAuditWorkerFactoryForTest(() => {
+      const worker: AuditWorkerLike = {
+        onmessage: null,
+        onerror: null,
+        terminate: vi.fn(),
+        postMessage(msg: AuditWorkerRequest) {
+          if (msg.type === 'init') {
+            queueMicrotask(() => {
+              worker.onmessage?.({
+                data: { type: 'ack', seq: msg.seq },
+              } as MessageEvent<AuditWorkerResponse>);
+            });
+          }
+        },
+      };
+      return worker;
+    });
+
+    const p2 = runHiResAudit('C:\\Music\\diag-rel.flac', 0, 200, 'FLAC', {
+      mode: 'quick',
+      onProgress: () => {
+        throw new Error('progress listener threw');
+      },
+    });
+    await expect(p2).rejects.toThrow('progress listener threw');
+    const pcmBadRel = makeSinePcm(44100, 0.2);
+    pcmBadRel.release = badRelease;
+    p2Decode.resolve(pcmBadRel);
+
+    await vi.waitFor(() => {
+      const entries = getDiagEntries().filter((e) => e.scope === 'spectral-audit');
+      expect(entries.some((e) => /terminat/i.test(e.message))).toBe(true);
+      expect(entries.some((e) => /release/i.test(e.message))).toBe(true);
+      expect(entries.some((e) => /secondary/i.test(e.message))).toBe(true);
+    });
+  });
+
+  // --- Ola 3A: TM-017 (EM-015 through runner) ---
+  it('[TM-017] degrades Hi-Res FLAC verdict through runHiResAudit when host flags truncated or resampled PCM', async () => {
+    fbMock.isAvailable.mockReturnValue(true);
+    const makeHiResPcm = (flags: { truncated?: boolean; resampled?: boolean }) => {
+      const sr = 96000;
+      const frames = 16384;
+      const headerBytes = 64;
+      const buffer = new ArrayBuffer(headerBytes + 2 * frames * 4);
+      for (let c = 0; c < 2; c++) {
+        const ch = new Float32Array(buffer, headerBytes + c * frames * 4, frames);
+        for (let i = 0; i < frames; i++) {
+          let s = 0;
+          for (let f = 1000; f <= 34000; f += 200) {
+            const amp = f <= 22000 ? 0.008 : 0.003 * Math.exp(-(f - 22000) / 14000);
+            s += amp * Math.sin((2 * Math.PI * f * i) / sr + f * 0.01);
+          }
+          ch[i] = s;
+        }
+      }
+      let backing: ArrayBuffer | null = buffer;
+      return {
+        sampleRate: sr,
+        channels: 2,
+        truncated: flags.truncated ?? false,
+        resampled: flags.resampled ?? false,
+        getChannelView: (c: number) => {
+          if (!backing) throw new Error('This PcmBuffer has been released or transferred');
+          return new Float32Array(backing, headerBytes + c * frames * 4, frames);
+        },
+        release: vi.fn(() => {
+          backing = null;
+        }),
+      };
+    };
+
+    fbMock.audio.decodePcm.mockImplementation(async () => makeHiResPcm({ resampled: true }));
+    const repResampled = await runHiResAudit('C:\\Music\\hires-res.flac', 0, 15, 'FLAC', {
+      mode: 'quick',
+      bitDepth: 24,
+    });
+    expect(repResampled.decodeResampled).toBe(true);
+    expect(repResampled.verdict).not.toBe('authentic-hires');
+    expect(repResampled.verdictTitle).toMatch(/resampl/i);
+
+    fbMock.audio.decodePcm.mockImplementation(async () => makeHiResPcm({ truncated: true }));
+    const repTruncated = await runHiResAudit('C:\\Music\\hires-trunc.flac', 0, 15, 'FLAC', {
+      mode: 'quick',
+      bitDepth: 24,
+    });
+    expect(repTruncated.decodeTruncated).toBe(true);
+    expect(repTruncated.verdict).not.toBe('authentic-hires');
+    expect(repTruncated.verdictTitle).toMatch(/truncat/i);
+  });
 });
