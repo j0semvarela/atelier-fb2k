@@ -472,15 +472,6 @@
   font-weight: 600;
 }
 
-.sidebar-playing-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 0 9px rgba(255, 255, 255, 0.65);
-  flex-shrink: 0;
-}
-
 .sidebar-thumb {
   width: 34px;
   height: 34px;

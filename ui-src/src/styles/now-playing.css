@@ -285,29 +285,6 @@
   justify-content: center;
 }
 
-/* Soft chromatic halo pooling behind the physical album artwork */
-.np-cover-glow {
-  position: absolute;
-  inset: 8% 4% -7%;
-  width: 92%;
-  height: 99%;
-  object-fit: cover;
-  border-radius: 26px;
-  pointer-events: none;
-  z-index: 0;
-  filter: blur(20px) saturate(1.85) brightness(0.95);
-  opacity: 0.34;
-  transform: scale(0.94);
-  transition:
-    opacity 0.65s ease,
-    transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.np-cover-glow.is-playing {
-  opacity: 0.54;
-  transform: scale(1.02);
-}
-
 .np-controls-stage {
   display: flex;
   flex-direction: column;
@@ -495,20 +472,18 @@
 }
 
 .np-title-line {
-  display: flex;
-  align-items: center;
-  gap: 9px;
+  display: block;
   max-width: 100%;
 }
 
 .np-title {
-  margin: 0 0 -0.1em;
-  padding-bottom: 0.1em;
+  margin: 0 0 -0.18em;
+  padding-bottom: 0.18em;
   font-family: inherit;
   font-size: 22px;
   font-weight: 700;
   letter-spacing: -0.025em;
-  line-height: 1.22;
+  line-height: 1.28;
   color: rgba(255, 255, 255, 0.94);
   text-shadow: 0 1px 10px rgba(0, 0, 0, 0.14);
   display: -webkit-box;
@@ -517,6 +492,14 @@
   overflow: hidden;
   white-space: normal;
   word-break: break-word;
+}
+
+.np-explicit {
+  display: inline-flex;
+  vertical-align: middle;
+  margin-left: 0.35em;
+  position: relative;
+  top: -0.06em;
 }
 
 .np-artist-row {
@@ -528,13 +511,13 @@
 .np-artist {
   display: block;
   max-width: 100%;
-  margin: 0;
-  padding-bottom: 2px;
+  margin: 0 0 -0.14em;
+  padding-bottom: 0.14em;
   font-family: inherit;
   font-size: 16px;
   font-weight: 500;
   letter-spacing: -0.01em;
-  line-height: 1.36;
+  line-height: 1.42;
   color: rgba(255, 255, 255, 0.66);
   white-space: nowrap;
   overflow: hidden;
@@ -603,6 +586,14 @@
   font-size: 11px;
   letter-spacing: -0.005em;
   white-space: nowrap;
+}
+
+.np-lossless-static {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: default;
+  user-select: none;
 }
 
 /* Transport Controls */
@@ -992,4 +983,14 @@
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .np-art-backdrop.is-curr,
+  .np-orb-1,
+  .np-orb-2,
+  .np-orb-3,
+  .np-cover-art {
+    animation: none;
+  }
 }

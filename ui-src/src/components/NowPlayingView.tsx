@@ -7,7 +7,7 @@ import { useQueueData } from '@/hooks/useQueueData';
 import { CoverArt } from '@/components/CoverArt';
 import { PlaybackScrubber } from '@/components/PlaybackScrubber';
 import { OutputDevicePopover } from '@/components/OutputDevicePopover';
-import { SignalPathPopover } from '@/components/SignalPathPopover';
+import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
 import { TransportControls } from '@/components/TransportControls';
 import { VolumeIcon, VolumePopoverContent } from '@/components/VolumeControls';
 import { isUnityVolume, stepVolume, useVolumeState } from '@/services/volumeStore';
@@ -343,15 +343,6 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
           <div className="np-showcase">
             <div className="np-player-column">
               <div className="np-art-stage">
-                {ambientBackdrop.current && (
-                  <img
-                    key={`glow-${ambientBackdrop.epoch}`}
-                    src={ambientBackdrop.current.dataUrl}
-                    alt=""
-                    aria-hidden="true"
-                    className={`np-cover-glow ${playback.state === 'playing' ? 'is-playing' : ''}`}
-                  />
-                )}
                 <div
                   className={`np-cover-frame is-clickable ${playback.state === 'playing' ? 'is-playing' : ''}`}
                   role={track ? 'button' : undefined}
@@ -413,12 +404,12 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                         <div className="np-title-line">
                           <h1 className="np-title" title={track.title}>
                             {track.title || 'Untitled Track'}
+                            {isExplicit && (
+                              <span className="explicit-badge np-explicit" title="Explicit">
+                                E
+                              </span>
+                            )}
                           </h1>
-                          {isExplicit && (
-                            <span className="explicit-badge np-explicit" title="Explicit">
-                              E
-                            </span>
-                          )}
                         </div>
 
                         <div className="np-artist-row">
@@ -472,19 +463,24 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                       fallbackDuration={playback.duration || track.duration || 0}
                       centerSlot={
                         qualityTierLabel ? (
-                          <SignalPathPopover
-                            variant="now-playing"
-                            playback={playback}
-                            outputState={outputState}
-                            pillLabel={qualityTierLabel}
-                            pillMeta={qualitySpecLabel}
-                            isOpen={audioConsoleOpen}
-                            onToggle={() => {
-                              setVolOpen(false);
-                              setOutputOpen(false);
-                              onToggleAudioConsole();
-                            }}
-                          />
+                          <span className="np-lossless-inline np-lossless-static">
+                            {isLossless && (
+                              <LosslessWaveGlyph
+                                className="np-lossless-glyph is-static"
+                                width={18}
+                                height={12}
+                              />
+                            )}
+                            <span className="np-lossless-tier">{qualityTierLabel}</span>
+                            {qualitySpecLabel && (
+                              <>
+                                <span className="np-lossless-sep" aria-hidden="true">
+                                  ·
+                                </span>
+                                <span className="np-lossless-spec">{qualitySpecLabel}</span>
+                              </>
+                            )}
+                          </span>
                         ) : undefined
                       }
                       onSeek={player.seekTo}

@@ -504,19 +504,6 @@
   outline-offset: 3px;
 }
 
-.lib-hero-art-glow {
-  position: absolute;
-  inset: 12% 4% -12%;
-  width: 92%;
-  height: 100%;
-  object-fit: cover;
-  border-radius: 18px;
-  filter: blur(16px) saturate(1.85) brightness(0.9);
-  opacity: 0.52;
-  pointer-events: none;
-  z-index: 0;
-}
-
 .lib-hero-art {
   position: relative;
   z-index: 1;
@@ -817,28 +804,28 @@
 }
 
 .lib-recent-rail[data-fade='right'] {
-  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 58px), transparent 100%);
-  mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 58px), transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 116px), transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 116px), transparent 100%);
 }
 
 .lib-recent-rail[data-fade='left'] {
-  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 32px, #000 100%);
-  mask-image: linear-gradient(90deg, transparent 0%, #000 32px, #000 100%);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 80px, #000 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 80px, #000 100%);
 }
 
 .lib-recent-rail[data-fade='both'] {
   -webkit-mask-image: linear-gradient(
     90deg,
     transparent 0%,
-    #000 32px,
-    #000 calc(100% - 58px),
+    #000 80px,
+    #000 calc(100% - 116px),
     transparent 100%
   );
   mask-image: linear-gradient(
     90deg,
     transparent 0%,
-    #000 32px,
-    #000 calc(100% - 58px),
+    #000 80px,
+    #000 calc(100% - 116px),
     transparent 100%
   );
 }

@@ -264,6 +264,9 @@ describe('LibraryHeroStage — scoped Hero chromatic backdrop & imperative rail 
     expect(shell!.querySelector('.lib-hero-stage')).not.toBeNull();
     expect(shell!.querySelector('.lib-recent-shelf')).not.toBeNull();
 
+    // Ola 1C: shifted halo copy behind Hero artwork is removed
+    expect(shell!.querySelector('.lib-hero-art-glow')).toBeNull();
+
     // Dual persistent gradient layers with 0 blob: URLs in backdrop
     const backdrop = shell!.querySelector<HTMLElement>('.lib-hero-backdrop');
     expect(backdrop).not.toBeNull();

@@ -67,7 +67,7 @@ export const App: React.FC = () => {
   );
   const [sidebarMode, setSidebarMode] = usePersistedState<SidebarMode>(
     'atelier.sidebarMode',
-    'artists',
+    'albums',
     sanitizeSidebarMode,
   );
   const [sortMode, setSortMode] = usePersistedState<AlbumSortMode>(

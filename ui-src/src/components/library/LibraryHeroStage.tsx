@@ -6,7 +6,6 @@ import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
 import { AlbumCard } from '@/components/library/AlbumCard';
 import { useArtwork } from '@/hooks/useArtwork';
 import { artworkCache } from '@/services/artworkCache';
-import { useAmbientThumbUrl } from '@/utils/ambientThumb';
 import {
   DEFAULT_PALETTE,
   extractPaletteFromUrl,
@@ -109,7 +108,6 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
   }) => {
     const recentRailRef = useRef<HTMLDivElement>(null);
     const heroCoverUrl = useArtwork(heroAlbum.coverTrackPath, cacheVersion);
-    const heroBackdropThumbUrl = useAmbientThumbUrl(heroCoverUrl);
     const heroPaletteKey = buildHeroPaletteKey(heroAlbum);
     const heroCacheKey = `${heroPaletteKey}#v${cacheVersion}`;
 
@@ -322,14 +320,6 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
               }}
               title={`Open ${heroAlbum.title}`}
             >
-              {heroBackdropThumbUrl && (
-                <img
-                  src={heroBackdropThumbUrl}
-                  alt=""
-                  className="lib-hero-art-glow"
-                  aria-hidden="true"
-                />
-              )}
               <CoverArt
                 src={heroCoverUrl}
                 path={heroAlbum.coverTrackPath}

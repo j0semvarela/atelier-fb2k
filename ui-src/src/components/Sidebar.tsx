@@ -185,11 +185,7 @@ const SidebarVirtualList: React.FC<SidebarVirtualListProps> = React.memo(
                   <div className="sidebar-item-text">
                     <div className="sidebar-item-title">{artist.name}</div>
                   </div>
-                  {isPlaying ? (
-                    <span className="sidebar-playing-dot" aria-label="Playing" />
-                  ) : (
-                    <span className="sidebar-item-count">{artist.albumCount}</span>
-                  )}
+                  <span className="sidebar-item-count">{artist.albumCount}</span>
                 </div>
               </div>
             );
@@ -293,7 +289,6 @@ const SidebarVirtualList: React.FC<SidebarVirtualListProps> = React.memo(
                     {album.editionLabel ? `${album.artist} · ${album.editionLabel}` : album.artist}
                   </div>
                 </div>
-                {isPlaying && <span className="sidebar-playing-dot" aria-label="Playing" />}
               </div>
             </div>
           );
@@ -319,7 +314,6 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
     activeFilter,
     playingAlbumKey,
     playingArtistKey,
-    isPlayingNow,
     nowPlayingTitle,
     cacheVersion,
     searchQuery,
@@ -543,7 +537,6 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
             >
               <Disc3 size={15} strokeWidth={1.65} className="sidebar-nav-icon" />
               <span className="sidebar-nav-label">Now Playing</span>
-              {isPlayingNow && <span className="sidebar-playing-dot" aria-label="Playing" />}
             </button>
 
             <button
