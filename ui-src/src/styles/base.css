@@ -50,6 +50,15 @@
   --playerbar-h: 72px;
   --sidebar-w: 256px;
 
+  /* Motion tokens (interactive micro-animations strictly bounded to 140–220ms) */
+  --motion-fast: 140ms;
+  --motion-base: 180ms;
+  --motion-silky: 200ms;
+  /* Reserved exclusively for ambient LibrarySpotlightWash background crossfade */
+  --motion-ambient: 600ms;
+  --ease-silky: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out-soft: cubic-bezier(0.16, 1, 0.3, 1);
+
   /* Global z-index layering hierarchy */
   --z-stage: 1;
   --z-sidebar: 15;
@@ -117,20 +126,30 @@ svg {
   shape-rendering: geometricPrecision;
 }
 
-/* Slim unobtrusive scrollbars */
+/* Floating slim pill scrollbars (pure CSS, zero layout shift) */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 10px;
+  height: 10px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
-  border-radius: 99px;
+  background-color: rgba(255, 255, 255, 0.16);
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.28);
+  background-color: rgba(255, 255, 255, 0.32);
+  border-width: 2px;
+}
+::-webkit-scrollbar-thumb:active {
+  background-color: rgba(255, 255, 255, 0.48);
+  border-width: 2px;
 }
 
 /* ==================== App Shell & Unified Living Atmosphere ==================== */
@@ -167,7 +186,7 @@ svg {
   width: 136%;
   height: 136%;
   object-fit: cover;
-  filter: blur(24px) saturate(1.68) brightness(0.48);
+  filter: blur(20px) saturate(1.68) brightness(0.48);
   opacity: 0.46;
   transform: scale(1.04);
   transition: opacity 0.85s ease;
@@ -184,7 +203,7 @@ svg {
 }
 
 .app-ambient-backdrop.is-album-rich .app-ambient-art {
-  filter: blur(22px) saturate(1.7) brightness(0.48);
+  filter: blur(18px) saturate(1.7) brightness(0.48);
   opacity: 0.54;
   animation: appAmbientRichIn 0.72s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -491,7 +510,7 @@ svg {
   height: 100%;
   object-fit: cover;
   opacity: 0;
-  transition: opacity 0.22s ease;
+  transition: opacity var(--motion-silky) var(--ease-silky);
 }
 
 .cover-art-prev {
@@ -664,6 +683,13 @@ svg {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0.01ms;
+    --motion-base: 0.01ms;
+    --motion-silky: 0.01ms;
+    --motion-ambient: 0.01ms;
+  }
+
   *,
   *::before,
   *::after {
@@ -671,6 +697,20 @@ svg {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .album-card:hover .album-card-art-wrap,
+  .album-card.is-spotlight .album-card-art-wrap,
+  .album-card:hover .album-card-meta,
+  .album-card.is-spotlight .album-card-meta,
+  .lib-hero-art-wrap:hover,
+  .album-hero-art-wrap:hover,
+  .np-back-arrow:hover,
+  .np-back-arrow:active,
+  .pb-cover-btn:hover,
+  .pb-play-btn:hover,
+  .pb-play-btn:active {
+    transform: none !important;
   }
 
   .np-art-backdrop.is-curr,
