@@ -54,6 +54,256 @@ interface SidebarProps {
   onSelectFilter: (filter: SidebarFilter | null) => void;
 }
 
+type ArtistEntry = ReturnType<typeof buildArtistEntries>[number];
+type GenreEntry = ReturnType<typeof buildGenreEntries>[number];
+
+interface SidebarVirtualListProps {
+  listMode: SidebarMode;
+  scrollElement: HTMLDivElement | null;
+  rowHeight: number;
+  filteredArtists: ArtistEntry[];
+  filteredGenres: GenreEntry[];
+  filteredAlbums: AlbumGroup[];
+  activeFilter: SidebarFilter | null;
+  playingArtistKey: string | null;
+  selectedAlbumId: string | null;
+  playingAlbumKey: string | null;
+  cacheVersion: number;
+  onSelectFilter: (filter: SidebarFilter | null) => void;
+  onSelectAlbum: (album: AlbumGroup) => void;
+}
+
+const SidebarVirtualList: React.FC<SidebarVirtualListProps> = React.memo(
+  ({
+    listMode,
+    scrollElement,
+    rowHeight,
+    filteredArtists,
+    filteredGenres,
+    filteredAlbums,
+    activeFilter,
+    playingArtistKey,
+    selectedAlbumId,
+    playingAlbumKey,
+    cacheVersion,
+    onSelectFilter,
+    onSelectAlbum,
+  }) => {
+    const itemCount =
+      listMode === 'artists'
+        ? filteredArtists.length
+        : listMode === 'genres'
+          ? filteredGenres.length
+          : listMode === 'albums'
+            ? filteredAlbums.length
+            : 0;
+
+    const rowVirtualizer = useVirtualizer({
+      count: itemCount,
+      getScrollElement: () => scrollElement,
+      estimateSize: () => rowHeight,
+      overscan: 3,
+    });
+
+    useEffect(() => {
+      const raf = window.requestAnimationFrame(() => {
+        if (scrollElement) {
+          scrollElement.scrollTop = 0;
+        }
+        rowVirtualizer.measure();
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }, [listMode, rowHeight, scrollElement, rowVirtualizer]);
+
+    return (
+      <div
+        style={{
+          height: `${rowVirtualizer.getTotalSize()}px`,
+          width: '100%',
+          position: 'relative',
+        }}
+      >
+        {rowVirtualizer.getVirtualItems().map((vRow) => {
+          if (listMode === 'artists') {
+            const artist = filteredArtists[vRow.index];
+            if (!artist) return null;
+            const isSelected = activeFilter?.type === 'artist' && activeFilter.value === artist.key;
+            const isPlaying = playingArtistKey === artist.key;
+
+            return (
+              <div
+                key={`art-${artist.key}`}
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  width: '100%',
+                  height: `${vRow.size}px`,
+                  transform: `translate3d(0, ${vRow.start}px, 0)`,
+                }}
+              >
+                <div
+                  role="button"
+                  tabIndex={0}
+                  className={`sidebar-item is-artist-row ${isSelected ? 'is-selected' : ''} ${isPlaying ? 'is-playing' : ''}`}
+                  title={`${artist.name} · ${artist.albumCount} ${artist.albumCount === 1 ? 'album' : 'albums'} · ${artist.trackCount} tracks`}
+                  onClick={() =>
+                    onSelectFilter(
+                      isSelected ? null : { type: 'artist', value: artist.key, label: artist.name },
+                    )
+                  }
+                  onDoubleClick={() =>
+                    void playAlbumTracks(
+                      artist.albumGroups.flatMap((g) => g.tracks),
+                      0,
+                    )
+                  }
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    void showNativeContextMenu(artist.albumGroups.flatMap((g) => g.tracks));
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onSelectFilter(
+                        isSelected
+                          ? null
+                          : { type: 'artist', value: artist.key, label: artist.name },
+                      );
+                    }
+                  }}
+                >
+                  <CoverArt
+                    path={artist.coverPath}
+                    cacheVersion={cacheVersion}
+                    alt={artist.name}
+                    className="sidebar-thumb is-round"
+                    iconSize={13}
+                  />
+                  <div className="sidebar-item-text">
+                    <div className="sidebar-item-title">{artist.name}</div>
+                  </div>
+                  {isPlaying ? (
+                    <span className="sidebar-playing-dot" aria-label="Playing" />
+                  ) : (
+                    <span className="sidebar-item-count">{artist.albumCount}</span>
+                  )}
+                </div>
+              </div>
+            );
+          }
+
+          if (listMode === 'genres') {
+            const genre = filteredGenres[vRow.index];
+            if (!genre) return null;
+            const isSelected = activeFilter?.type === 'genre' && activeFilter.value === genre.key;
+
+            return (
+              <div
+                key={`gen-${genre.key}`}
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  width: '100%',
+                  height: `${vRow.size}px`,
+                  transform: `translate3d(0, ${vRow.start}px, 0)`,
+                }}
+              >
+                <div
+                  role="button"
+                  tabIndex={0}
+                  className={`sidebar-item compact ${isSelected ? 'is-selected' : ''}`}
+                  onClick={() =>
+                    onSelectFilter(
+                      isSelected ? null : { type: 'genre', value: genre.key, label: genre.name },
+                    )
+                  }
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    void showNativeContextMenu(genre.albumGroups.flatMap((g) => g.tracks));
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onSelectFilter(
+                        isSelected ? null : { type: 'genre', value: genre.key, label: genre.name },
+                      );
+                    }
+                  }}
+                >
+                  <span className="sidebar-genre-dot" />
+                  <div className="sidebar-item-text">
+                    <div className="sidebar-item-title">{genre.name}</div>
+                  </div>
+                  <span className="sidebar-item-count">{genre.albumCount}</span>
+                </div>
+              </div>
+            );
+          }
+
+          const album = filteredAlbums[vRow.index];
+          if (!album) return null;
+          const isSelected = selectedAlbumId === album.id;
+          const isPlaying = playingAlbumKey === album.id;
+
+          return (
+            <div
+              key={`alb-${album.id}`}
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                width: '100%',
+                height: `${vRow.size}px`,
+                transform: `translate3d(0, ${vRow.start}px, 0)`,
+              }}
+            >
+              <div
+                role="button"
+                tabIndex={0}
+                className={`sidebar-item ${isSelected ? 'is-selected' : ''} ${isPlaying ? 'is-playing' : ''}`}
+                onClick={() => onSelectAlbum(album)}
+                onDoubleClick={() => void playAlbumTracks(album.tracks, 0)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  void showNativeContextMenu(album.tracks);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onSelectAlbum(album);
+                  }
+                }}
+              >
+                <CoverArt
+                  path={album.coverTrackPath}
+                  cacheVersion={cacheVersion}
+                  alt={album.title}
+                  className="sidebar-thumb"
+                  iconSize={16}
+                />
+                <div className="sidebar-item-text">
+                  <div className="sidebar-item-title">{album.title}</div>
+                  <div className="sidebar-item-artist">
+                    {album.editionLabel ? `${album.artist} · ${album.editionLabel}` : album.artist}
+                  </div>
+                </div>
+                {isPlaying && <span className="sidebar-playing-dot" aria-label="Playing" />}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  },
+);
+
+SidebarVirtualList.displayName = 'SidebarVirtualList';
+
 export const Sidebar: React.FC<SidebarProps> = React.memo(
   ({
     isOpen,
@@ -84,7 +334,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
     const [searchOpen, setSearchOpen] = useState(false);
     const [menuOpen, setMenuOpen] = useState(false);
     const showRatings = useShowRatings();
-    const listParentRef = useRef<HTMLDivElement>(null);
+    const [listParentEl, setListParentEl] = useState<HTMLDivElement | null>(null);
     const dropdownRef = useRef<HTMLDivElement>(null);
     const searchFocusRafRef = useRef<number | null>(null);
 
@@ -172,33 +422,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
     const listMode: SidebarMode =
       activeCategory === 'recent' || activeCategory === 'favorites' ? 'albums' : activeCategory;
 
-    const itemCount =
-      listMode === 'artists'
-        ? filteredArtists.length
-        : listMode === 'genres'
-          ? filteredGenres.length
-          : listMode === 'albums'
-            ? filteredAlbums.length
-            : 0;
-
     const rowHeight = listMode === 'genres' ? 34 : listMode === 'artists' ? 40 : 48;
-
-    const rowVirtualizer = useVirtualizer({
-      count: itemCount,
-      getScrollElement: () => listParentRef.current,
-      estimateSize: () => rowHeight,
-      overscan: 6,
-    });
-
-    useEffect(() => {
-      const raf = window.requestAnimationFrame(() => {
-        if (listParentRef.current) {
-          listParentRef.current.scrollTop = 0;
-        }
-        rowVirtualizer.measure();
-      });
-      return () => window.cancelAnimationFrame(raf);
-    }, [listMode, rowHeight, rowVirtualizer]);
 
     if (!isOpen) return null;
 
@@ -459,7 +683,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
         )}
 
         {/* Full-Height Clean Directory List */}
-        <div ref={listParentRef} className="sidebar-list">
+        <div ref={setListParentEl} className="sidebar-list">
           {listMode === 'audio' ? (
             <div className="sidebar-audio-groups">
               {filteredAudioSections.map((group) => (
@@ -503,198 +727,21 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
               ))}
             </div>
           ) : (
-            <div
-              style={{
-                height: `${rowVirtualizer.getTotalSize()}px`,
-                width: '100%',
-                position: 'relative',
-              }}
-            >
-              {rowVirtualizer.getVirtualItems().map((vRow) => {
-                if (listMode === 'artists') {
-                  const artist = filteredArtists[vRow.index];
-                  if (!artist) return null;
-                  const isSelected =
-                    activeFilter?.type === 'artist' && activeFilter.value === artist.key;
-                  const isPlaying = playingArtistKey === artist.key;
-
-                  return (
-                    <div
-                      key={`art-${artist.key}`}
-                      style={{
-                        position: 'absolute',
-                        top: 0,
-                        left: 0,
-                        width: '100%',
-                        height: `${vRow.size}px`,
-                        transform: `translate3d(0, ${vRow.start}px, 0)`,
-                      }}
-                    >
-                      <div
-                        role="button"
-                        tabIndex={0}
-                        className={`sidebar-item is-artist-row ${isSelected ? 'is-selected' : ''} ${isPlaying ? 'is-playing' : ''}`}
-                        title={`${artist.name} · ${artist.albumCount} ${artist.albumCount === 1 ? 'album' : 'albums'} · ${artist.trackCount} tracks`}
-                        onClick={() =>
-                          onSelectFilter(
-                            isSelected
-                              ? null
-                              : { type: 'artist', value: artist.key, label: artist.name },
-                          )
-                        }
-                        onDoubleClick={() =>
-                          void playAlbumTracks(
-                            artist.albumGroups.flatMap((g) => g.tracks),
-                            0,
-                          )
-                        }
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          void showNativeContextMenu(artist.albumGroups.flatMap((g) => g.tracks));
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            onSelectFilter(
-                              isSelected
-                                ? null
-                                : { type: 'artist', value: artist.key, label: artist.name },
-                            );
-                          }
-                        }}
-                      >
-                        <CoverArt
-                          path={artist.coverPath}
-                          cacheVersion={cacheVersion}
-                          alt={artist.name}
-                          className="sidebar-thumb is-round"
-                          iconSize={13}
-                        />
-                        <div className="sidebar-item-text">
-                          <div className="sidebar-item-title">{artist.name}</div>
-                        </div>
-                        {isPlaying ? (
-                          <span className="sidebar-playing-dot" aria-label="Playing" />
-                        ) : (
-                          <span className="sidebar-item-count">{artist.albumCount}</span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                }
-
-                if (listMode === 'genres') {
-                  const genre = filteredGenres[vRow.index];
-                  if (!genre) return null;
-                  const isSelected =
-                    activeFilter?.type === 'genre' && activeFilter.value === genre.key;
-
-                  return (
-                    <div
-                      key={`gen-${genre.key}`}
-                      style={{
-                        position: 'absolute',
-                        top: 0,
-                        left: 0,
-                        width: '100%',
-                        height: `${vRow.size}px`,
-                        transform: `translate3d(0, ${vRow.start}px, 0)`,
-                      }}
-                    >
-                      <div
-                        role="button"
-                        tabIndex={0}
-                        className={`sidebar-item compact ${isSelected ? 'is-selected' : ''}`}
-                        onClick={() =>
-                          onSelectFilter(
-                            isSelected
-                              ? null
-                              : { type: 'genre', value: genre.key, label: genre.name },
-                          )
-                        }
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          void showNativeContextMenu(genre.albumGroups.flatMap((g) => g.tracks));
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            onSelectFilter(
-                              isSelected
-                                ? null
-                                : { type: 'genre', value: genre.key, label: genre.name },
-                            );
-                          }
-                        }}
-                      >
-                        <span className="sidebar-genre-dot" />
-                        <div className="sidebar-item-text">
-                          <div className="sidebar-item-title">{genre.name}</div>
-                        </div>
-                        <span className="sidebar-item-count">{genre.albumCount}</span>
-                      </div>
-                    </div>
-                  );
-                }
-
-                const album = filteredAlbums[vRow.index];
-                if (!album) return null;
-                const isSelected = selectedAlbumId === album.id;
-                const isPlaying = playingAlbumKey === album.id;
-
-                return (
-                  <div
-                    key={`alb-${album.id}`}
-                    style={{
-                      position: 'absolute',
-                      top: 0,
-                      left: 0,
-                      width: '100%',
-                      height: `${vRow.size}px`,
-                      transform: `translate3d(0, ${vRow.start}px, 0)`,
-                    }}
-                  >
-                    <div
-                      role="button"
-                      tabIndex={0}
-                      className={`sidebar-item ${isSelected ? 'is-selected' : ''} ${isPlaying ? 'is-playing' : ''}`}
-                      onClick={() => onSelectAlbum(album)}
-                      onDoubleClick={() => void playAlbumTracks(album.tracks, 0)}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        void showNativeContextMenu(album.tracks);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          onSelectAlbum(album);
-                        }
-                      }}
-                    >
-                      <CoverArt
-                        path={album.coverTrackPath}
-                        cacheVersion={cacheVersion}
-                        alt={album.title}
-                        className="sidebar-thumb"
-                        iconSize={16}
-                      />
-                      <div className="sidebar-item-text">
-                        <div className="sidebar-item-title">{album.title}</div>
-                        <div className="sidebar-item-artist">
-                          {album.editionLabel
-                            ? `${album.artist} · ${album.editionLabel}`
-                            : album.artist}
-                        </div>
-                      </div>
-                      {isPlaying && <span className="sidebar-playing-dot" aria-label="Playing" />}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <SidebarVirtualList
+              listMode={listMode}
+              scrollElement={listParentEl}
+              rowHeight={rowHeight}
+              filteredArtists={filteredArtists}
+              filteredGenres={filteredGenres}
+              filteredAlbums={filteredAlbums}
+              activeFilter={activeFilter}
+              playingArtistKey={playingArtistKey}
+              selectedAlbumId={selectedAlbumId}
+              playingAlbumKey={playingAlbumKey}
+              cacheVersion={cacheVersion}
+              onSelectFilter={onSelectFilter}
+              onSelectAlbum={onSelectAlbum}
+            />
           )}
         </div>
       </aside>

@@ -59,6 +59,8 @@ function setTrackOffset(key: string, value: number): void {
 }
 
 const SCROLL_NAV_KEYS = new Set(['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
+const RECENTER_DELAY_MS = 4550;
+const PROGRAMMATIC_SCROLL_FALLBACK_MS = 800;
 
 function safeParseJson(body: string, context: string): unknown {
   try {
@@ -166,11 +168,17 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
     const [fetchedOnline, setFetchedOnline] = useState(false);
     const [confirmOverwrite, setConfirmOverwrite] = useState<'exists' | 'unknown' | null>(null);
 
-    const scrollRef = useRef<HTMLDivElement>(null);
+    const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+    const scrollRef = useRef<HTMLDivElement | null>(null);
+    const setScrollNode = useCallback((node: HTMLDivElement | null) => {
+      scrollRef.current = node;
+      setScrollEl(node);
+    }, []);
     const activeLineRef = useRef<HTMLButtonElement>(null);
+    const lastUserScrollAtRef = useRef<number>(0);
     const userScrolledUntilRef = useRef<number>(0);
-    const programmaticScrollUntilRef = useRef<number>(0);
-    const lastProgrammaticTopRef = useRef<number>(0);
+    const isProgrammaticScrollRef = useRef<boolean>(false);
+    const programmaticTimerRef = useRef<number | null>(null);
     const recenterTimerRef = useRef<number | null>(null);
     const trackPathRef = useRef(trackKeyStr);
     trackPathRef.current = trackKeyStr;
@@ -178,6 +186,21 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
     const saveSeqRef = useRef(0);
     const savingKeysRef = useRef<Set<string>>(new Set());
     const mountedRef = useRef(true);
+
+    const clearRecenterTimer = useCallback(() => {
+      if (recenterTimerRef.current !== null) {
+        window.clearTimeout(recenterTimerRef.current);
+        recenterTimerRef.current = null;
+      }
+    }, []);
+
+    const clearProgrammaticGuard = useCallback(() => {
+      isProgrammaticScrollRef.current = false;
+      if (programmaticTimerRef.current !== null) {
+        window.clearTimeout(programmaticTimerRef.current);
+        programmaticTimerRef.current = null;
+      }
+    }, []);
 
     useEffect(() => {
       fetchSeqRef.current++;
@@ -187,23 +210,20 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
       setFetchingOnline(false);
       setSavingLrc(savingKeysRef.current.has(trackKeyStr));
       setConfirmOverwrite(null);
+      lastUserScrollAtRef.current = 0;
       userScrolledUntilRef.current = 0;
-      if (recenterTimerRef.current !== null) {
-        window.clearTimeout(recenterTimerRef.current);
-        recenterTimerRef.current = null;
-      }
-    }, [trackKeyStr]);
+      clearRecenterTimer();
+      clearProgrammaticGuard();
+    }, [trackKeyStr, clearRecenterTimer, clearProgrammaticGuard]);
 
     useEffect(() => {
       mountedRef.current = true;
       return () => {
         mountedRef.current = false;
-        if (recenterTimerRef.current !== null) {
-          window.clearTimeout(recenterTimerRef.current);
-          recenterTimerRef.current = null;
-        }
+        clearRecenterTimer();
+        clearProgrammaticGuard();
       };
-    }, []);
+    }, [clearRecenterTimer, clearProgrammaticGuard]);
 
     const adjustOffset = (next: number) => {
       const clamped = clamp(Math.round(next * 10) / 10, -5, 5);
@@ -224,8 +244,14 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
         0,
         node.offsetTop - container.clientHeight / 2 + node.offsetHeight / 2,
       );
-      lastProgrammaticTopRef.current = targetTop;
-      programmaticScrollUntilRef.current = Date.now() + 800;
+      if (programmaticTimerRef.current !== null) {
+        window.clearTimeout(programmaticTimerRef.current);
+      }
+      isProgrammaticScrollRef.current = true;
+      programmaticTimerRef.current = window.setTimeout(() => {
+        programmaticTimerRef.current = null;
+        isProgrammaticScrollRef.current = false;
+      }, PROGRAMMATIC_SCROLL_FALLBACK_MS);
       container.scrollTo({ top: targetTop, behavior: 'smooth' });
     }, []);
 
@@ -236,45 +262,70 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
       scrollActiveIntoCenter();
     }, [parsed.synced, activeIndex, scrollActiveIntoCenter]);
 
-    const markUserScroll = () => {
-      userScrolledUntilRef.current = Date.now() + 4500;
-      if (recenterTimerRef.current !== null) window.clearTimeout(recenterTimerRef.current);
-      recenterTimerRef.current = window.setTimeout(() => {
-        recenterTimerRef.current = null;
-        if (Date.now() >= userScrolledUntilRef.current) {
-          scrollActiveIntoCenter();
-        }
-      }, 4550);
-    };
+    const markUserScroll = useCallback(() => {
+      const now = Date.now();
+      lastUserScrollAtRef.current = now;
+      userScrolledUntilRef.current = now + RECENTER_DELAY_MS;
+      if (recenterTimerRef.current !== null) return;
+      const schedule = (delay: number) => {
+        recenterTimerRef.current = window.setTimeout(() => {
+          recenterTimerRef.current = null;
+          if (!mountedRef.current) return;
+          const remaining = RECENTER_DELAY_MS - (Date.now() - lastUserScrollAtRef.current);
+          if (remaining > 0) {
+            schedule(remaining);
+          } else {
+            scrollActiveIntoCenter();
+          }
+        }, delay);
+      };
+      schedule(RECENTER_DELAY_MS);
+    }, [scrollActiveIntoCenter]);
 
-    const handleLyricsScroll = () => {
-      const container = scrollRef.current;
-      if (
-        container &&
-        Date.now() < programmaticScrollUntilRef.current &&
-        Math.abs(container.scrollTop - lastProgrammaticTopRef.current) <= 4
-      ) {
-        return;
-      }
-      markUserScroll();
-    };
+    useEffect(() => {
+      if (!scrollEl) return;
+      const handleScroll = () => {
+        if (isProgrammaticScrollRef.current) {
+          return;
+        }
+        markUserScroll();
+      };
+      const handleUserIntent = () => {
+        clearProgrammaticGuard();
+        markUserScroll();
+      };
+      const handleScrollEnd = () => {
+        clearProgrammaticGuard();
+      };
+      scrollEl.addEventListener('scroll', handleScroll, { passive: true });
+      scrollEl.addEventListener('wheel', handleUserIntent, { passive: true });
+      scrollEl.addEventListener('pointerdown', handleUserIntent, { passive: true });
+      scrollEl.addEventListener('touchstart', handleUserIntent, { passive: true });
+      scrollEl.addEventListener('scrollend', handleScrollEnd, { passive: true });
+      return () => {
+        scrollEl.removeEventListener('scroll', handleScroll);
+        scrollEl.removeEventListener('wheel', handleUserIntent);
+        scrollEl.removeEventListener('pointerdown', handleUserIntent);
+        scrollEl.removeEventListener('touchstart', handleUserIntent);
+        scrollEl.removeEventListener('scrollend', handleScrollEnd);
+      };
+    }, [scrollEl, clearProgrammaticGuard, markUserScroll]);
 
     const handleLyricsKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
       if (SCROLL_NAV_KEYS.has(e.key)) {
+        clearProgrammaticGuard();
         markUserScroll();
       }
     };
 
     const handleJumpLine = useCallback(
       (targetSeconds: number) => {
+        lastUserScrollAtRef.current = 0;
         userScrolledUntilRef.current = 0;
-        if (recenterTimerRef.current !== null) {
-          window.clearTimeout(recenterTimerRef.current);
-          recenterTimerRef.current = null;
-        }
+        clearRecenterTimer();
         void onSeek(targetSeconds);
       },
-      [onSeek],
+      [onSeek, clearRecenterTimer],
     );
 
     const handleFetchLrclib = async () => {
@@ -592,12 +643,9 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
       return (
         <div className="lyrics-stage">
           <div
-            ref={scrollRef}
+            ref={setScrollNode}
             className="np-lyrics-body is-synced"
             tabIndex={0}
-            onWheel={markUserScroll}
-            onTouchMove={markUserScroll}
-            onScroll={handleLyricsScroll}
             onKeyDown={handleLyricsKeyDown}
           >
             <div className="lrc-list">

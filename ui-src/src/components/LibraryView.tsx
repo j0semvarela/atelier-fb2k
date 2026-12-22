@@ -1,4 +1,12 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { AlertTriangle, FolderPlus, Music2, Play, RefreshCw, Shuffle } from 'lucide-react';
 import type { AlbumGroup, AlbumSortMode, SidebarFilter, Track } from '@/types/models';
@@ -67,6 +75,124 @@ const FILTER_TYPE_LABELS: Record<SidebarFilter['type'], string> = {
   favorites: 'Rated',
 };
 
+interface LibraryVirtualGridHandle {
+  scrollToIndex: (index: number, options?: { align?: 'start' | 'center' | 'end' | 'auto' }) => void;
+}
+
+interface LibraryVirtualGridProps {
+  rows: AlbumGroup[][];
+  scrollElement: HTMLDivElement | null;
+  gridOffsetTop: number;
+  rowHeight: number;
+  columns: number;
+  cardWidth: number;
+  rightPad: number;
+  cacheVersion: number;
+  selectedAlbumId: string | null;
+  playingAlbumKey: string | null;
+  isPlaying: boolean;
+  pureArt: boolean;
+  onSelectAlbum: (album: AlbumGroup) => void;
+  onCardHoverStart: (album: AlbumGroup) => void;
+  onMouseLeave: () => void;
+  gridCanvasRef: React.RefObject<HTMLDivElement | null>;
+  gridHandleRef: React.RefObject<LibraryVirtualGridHandle | null>;
+}
+
+const LibraryVirtualGrid: React.FC<LibraryVirtualGridProps> = React.memo(
+  ({
+    rows,
+    scrollElement,
+    gridOffsetTop,
+    rowHeight,
+    columns,
+    cardWidth,
+    rightPad,
+    cacheVersion,
+    selectedAlbumId,
+    playingAlbumKey,
+    isPlaying,
+    pureArt,
+    onSelectAlbum,
+    onCardHoverStart,
+    onMouseLeave,
+    gridCanvasRef,
+    gridHandleRef,
+  }) => {
+    const rowVirtualizer = useVirtualizer({
+      count: rows.length,
+      getScrollElement: () => scrollElement,
+      estimateSize: () => rowHeight,
+      scrollMargin: gridOffsetTop,
+      overscan: 2,
+    });
+
+    useEffect(() => {
+      rowVirtualizer.measure();
+    }, [rowHeight, columns, gridOffsetTop, scrollElement, rowVirtualizer]);
+
+    useImperativeHandle(
+      gridHandleRef,
+      () => ({
+        scrollToIndex: (index, options) => {
+          rowVirtualizer.scrollToIndex(index, options);
+        },
+      }),
+      [rowVirtualizer],
+    );
+
+    return (
+      <div
+        ref={gridCanvasRef}
+        className="album-grid-canvas"
+        onMouseLeave={onMouseLeave}
+        style={{
+          height: `${rowVirtualizer.getTotalSize() + 18}px`,
+          position: 'relative',
+        }}
+      >
+        {rowVirtualizer.getVirtualItems().map((vRow) => {
+          const rowAlbums = rows[vRow.index];
+          const topY = vRow.start - rowVirtualizer.options.scrollMargin + 12;
+          return (
+            <div
+              key={vRow.key}
+              className="album-grid-row"
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: `${GRID_PADDING}px`,
+                right: `${rightPad}px`,
+                height: `${vRow.size}px`,
+                transform: `translate3d(0, ${topY}px, 0)`,
+                gridTemplateColumns: `repeat(${columns}, ${cardWidth}px)`,
+                gap: `${GRID_GAP}px`,
+              }}
+            >
+              {rowAlbums.map((album) => (
+                <AlbumCard
+                  key={album.id}
+                  album={album}
+                  cardWidth={cardWidth}
+                  cacheVersion={cacheVersion}
+                  isSelected={selectedAlbumId === album.id}
+                  isCurrAlbum={playingAlbumKey === album.id}
+                  isPlaying={isPlaying}
+                  pureArt={pureArt}
+                  onSelect={onSelectAlbum}
+                  onHoverStart={onCardHoverStart}
+                />
+              ))}
+            </div>
+          );
+        })}
+      </div>
+    );
+  },
+);
+
+LibraryVirtualGrid.displayName = 'LibraryVirtualGrid';
+
 export const LibraryView: React.FC<LibraryViewProps> = React.memo(
   ({
     albums,
@@ -94,9 +220,10 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(
     onReloadLibrary,
   }) => {
     const containerRef = useRef<HTMLDivElement>(null);
-    const scrollRef = useRef<HTMLDivElement>(null);
+    const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
     const gridHeaderRef = useRef<HTMLDivElement>(null);
     const gridCanvasRef = useRef<HTMLDivElement>(null);
+    const gridHandleRef = useRef<LibraryVirtualGridHandle | null>(null);
     const spotlightRef = useRef<LibrarySpotlightHandle>(null);
     const jumpTimerRef = useRef<number | null>(null);
     const sessionSeedRef = useRef<number>(Math.random());
@@ -308,22 +435,10 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(
       };
     }, [isShowcaseActive, hasAlbums, syncGridOffsetTop]);
 
-    const rowVirtualizer = useVirtualizer({
-      count: rows.length,
-      getScrollElement: () => scrollRef.current,
-      estimateSize: () => rowHeight,
-      scrollMargin: gridOffsetTop,
-      overscan: 2,
-    });
-
-    useEffect(() => {
-      rowVirtualizer.measure();
-    }, [rowHeight, columns, gridOffsetTop, rowVirtualizer]);
-
     const jumpToLetter = (letter: string) => {
       const targetRow = letterToRow.get(letter);
       if (targetRow === undefined) return;
-      rowVirtualizer.scrollToIndex(targetRow, { align: 'start' });
+      gridHandleRef.current?.scrollToIndex(targetRow, { align: 'start' });
       setJumpIndicator(letter);
       if (jumpTimerRef.current !== null) window.clearTimeout(jumpTimerRef.current);
       jumpTimerRef.current = window.setTimeout(() => {
@@ -475,7 +590,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(
           />
         ) : (
           <div className="library-body-wrap">
-            <div ref={scrollRef} className="library-scroll">
+            <div ref={setScrollEl} className="library-scroll">
               <div ref={gridHeaderRef} className="library-grid-header">
                 {showEditorialHero && heroAlbum && (
                   <LibraryHeroStage
@@ -628,51 +743,25 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(
                   <p>No albums matched the current filter.</p>
                 </div>
               ) : (
-                <div
-                  ref={gridCanvasRef}
-                  className="album-grid-canvas"
+                <LibraryVirtualGrid
+                  rows={rows}
+                  scrollElement={scrollEl}
+                  gridOffsetTop={gridOffsetTop}
+                  rowHeight={rowHeight}
+                  columns={columns}
+                  cardWidth={cardWidth}
+                  rightPad={rightPad}
+                  cacheVersion={cacheVersion}
+                  selectedAlbumId={selectedAlbumId}
+                  playingAlbumKey={playingAlbumKey}
+                  isPlaying={isPlaying}
+                  pureArt={pureArt}
+                  onSelectAlbum={onSelectAlbum}
+                  onCardHoverStart={handleCardHoverStart}
                   onMouseLeave={handleGridMouseLeave}
-                  style={{
-                    height: `${rowVirtualizer.getTotalSize() + 18}px`,
-                    position: 'relative',
-                  }}
-                >
-                  {rowVirtualizer.getVirtualItems().map((vRow) => {
-                    const rowAlbums = rows[vRow.index];
-                    const topY = vRow.start - rowVirtualizer.options.scrollMargin + 12;
-                    return (
-                      <div
-                        key={vRow.key}
-                        className="album-grid-row"
-                        style={{
-                          position: 'absolute',
-                          top: 0,
-                          left: `${GRID_PADDING}px`,
-                          right: `${rightPad}px`,
-                          height: `${vRow.size}px`,
-                          transform: `translate3d(0, ${topY}px, 0)`,
-                          gridTemplateColumns: `repeat(${columns}, ${cardWidth}px)`,
-                          gap: `${GRID_GAP}px`,
-                        }}
-                      >
-                        {rowAlbums.map((album) => (
-                          <AlbumCard
-                            key={album.id}
-                            album={album}
-                            cardWidth={cardWidth}
-                            cacheVersion={cacheVersion}
-                            isSelected={selectedAlbumId === album.id}
-                            isCurrAlbum={playingAlbumKey === album.id}
-                            isPlaying={isPlaying}
-                            pureArt={pureArt}
-                            onSelect={onSelectAlbum}
-                            onHoverStart={handleCardHoverStart}
-                          />
-                        ))}
-                      </div>
-                    );
-                  })}
-                </div>
+                  gridCanvasRef={gridCanvasRef}
+                  gridHandleRef={gridHandleRef}
+                />
               )}
             </div>
 
