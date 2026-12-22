@@ -5,4 +5,4 @@ contact_links:
     about: Check common WebView2, installation, and WASAPI/ASIO setup fixes first.
   - name: Recommended Audiophile Components
     url: https://github.com/j0semvarela/atelier-fb2k/blob/main/AUDIOPHILE_COMPONENTS.md
-    about: Setup guide for ASIO, SACD/DSD, SoX Resampler, Convolver, and Bit-Perfect playback.
+    about: Zero-plugin WASAPI Exclusive bit-perfect setup guide and verified x64 optional modules.

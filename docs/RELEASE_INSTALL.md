@@ -63,6 +63,17 @@ powershell -ExecutionPolicy Bypass -File .\Install.ps1 -TargetDir "D:\Portable\f
 
 # Explicit theme folder name (overrides default/atelier auto-detection)
 powershell -ExecutionPolicy Bypass -File .\Install.ps1 -TargetDir "$env:APPDATA\foobar2000-v2" -ThemeName "atelier" -UsePrebuilt
+
+# Uninstall a single theme slot cleanly (defaults to 'atelier'; close foobar2000 first)
+powershell -ExecutionPolicy Bypass -File .\Install.ps1 -TargetDir "D:\Portable\foobar2000" -ThemeName "atelier" -Uninstall
+```
+
+### Verify Download Integrity (`SHA256SUMS.txt`)
+
+```powershell
+Get-FileHash .\atelier-ui.zip -Algorithm SHA256
+Get-FileHash .\atelier-v1.6.0-theme.zip -Algorithm SHA256
+Get-Content .\SHA256SUMS.txt
 ```
 
 ---

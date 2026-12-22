@@ -9,7 +9,7 @@ labels: bug
 A concise description of the issue and expected behavior.
 
 ## Environment
-- **Atelier version / commit:** (e.g. v1.5.0)
+- **Atelier version / commit:** (e.g. v1.6.0)
 - **foobar2000 version:** (e.g. v2.24.x x64, Standard or Portable)
 - **`foo_ui_webview2` version:** (e.g. v2.2.0)
 - **Windows version:** (e.g. Windows 11 24H2)
@@ -21,4 +21,4 @@ A concise description of the issue and expected behavior.
 3.
 
 ## Relevant Track / Console Details
-*(Optional: codec, sample rate, bit depth, or WebView2 DevTools console errors)*
+*(Optional: codec, sample rate, bit depth, WebView2 DevTools console errors, or output from Settings → Copy Diagnostic Log)*

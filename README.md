@@ -124,14 +124,14 @@ combining editorial typography, artwork-calibrated dark atmosphere, and off-main
 - **Docked Audio Console (Signal Path, Engine & Spectrum)** — Persistent side console across all views backed by deduplicated host snapshot polling (zero IPC storms during volume drags or playback-order switches), 8-stage signal chain telemetry (*Source → Core/DSD → ReplayGain → DSP → Volume → Bit-Depth → Transport → Output Endpoint*), live 60 fps stereo `L/R` meter, **Host Runtime & Capabilities** inspection, **Safe DSP A/B** (preserves saved presets and prompts for confirmation before clearing unsaved DSP chains), 1-click *Restore Bit-Perfect* / *Lock 0 dB* controls, live ReplayGain/DSP/buffer/output switching, and a **Single-Source Post-DSP · Pre-RG / Pre-Vol** live spectrum with a **PCHIP monotonic FFT** curve, EBU R128 LUFS, **4× / 2× True Peak**, and **PSR (3 s)**.
 - **Forensic Spectral Audit Lab** — Double-buffered host-decode + off-main-thread **Web Worker** PCM auditor for high-resolution FFT inspection, **Spectral Profile** classification, **4× / 2× True Peak**, ITU-R BS.1770-4 LUFS/LRA, AES17 TT-DR dynamic range, **PCM Bit-Plane Occupancy**, and **Octave Energy Distribution (0 dB/oct = Pink Slope)**. Includes `Quick (5 Passages)` vs. exact `Full Track` scan modes, `Lin / Log` scales, `Silver / Thermal` spectrograms, and 1-click `1600×900` PNG dossier export.
 - **Dual-Mode Floating Mini-Player** — DPI-aware *Cinema Pill* and square *Album Jewel* popup modes (`Ctrl+Shift+M`).
-- **Unified Playlists & Album Detail** — 2×2 mosaic covers, smart autoplaylists, track reordering, inline metadata/tag editor, recoverable view Error Boundaries, and native foobar2000 context menus (Convert, Properties, File Operations).
+- **Unified Playlists & Album Detail** — 2×2 mosaic covers, smart autoplaylists with locked/autoplaylist edit guards, optimistic `contentVersion` playlist checks and declarative delete confirmation dialogs, track reordering, hardened metadata/tag editor (multi-value `string[]` round-tripping, scalar semicolon preservation, inline `TRACKNUMBER`/`DISCNUMBER`/`DATE` validation, async write-completion error reporting, save reentrancy lock, and an unsaved-changes discard confirmation dialog), atomic awaited **Clear Local Caches** and **Copy Diagnostic Log** in Settings, recoverable view Error Boundaries, and native foobar2000 context menus (Convert, Properties, File Operations).
 
 <details>
 <summary>Technical DSP &amp; Forensic Audit Specifications</summary>
 
-- **FFT Engine**: Adaptive `4096 / 8192 / 16384-pt` `Float64Array` periodic 4-term Blackman-Harris window (`< -90 dB` sidelobes) with single-pass `L + jR` Hermitian stereo FFT running in a dedicated Web Worker; live console spectrum uses **Single-Source Post-DSP · Pre-RG / Pre-Vol** PCM frames with **PCHIP monotonic FFT** interpolation.
+- **FFT Engine**: Adaptive `4096 / 8192 / 16384-pt` `Float64Array` periodic 4-term Blackman-Harris window (`< -90 dB` sidelobes) with single-pass `L + jR` Hermitian stereo FFT, DC/Nyquist bin accuracy, and `NaN`/`Infinity` input resilience running in a dedicated Web Worker with safe teardown; live console spectrum uses **Single-Source Post-DSP · Pre-RG / Pre-Vol** PCM frames with **PCHIP monotonic FFT** interpolation and 5.1/7.1 multichannel spectrum support.
 - **True Peak**: Overlap-save ITU-R BS.1770-4 Kaiser-sinc **`4× / 2× True Peak`** polyphase FIR oversampling detector (`2×` at `>= 176.4 kHz`, `4×` below).
-- **Loudness & Dynamics**: ITU-R BS.1770-4 / EBU R128 Integrated LUFS, EBU Tech 3342 Loudness Range (LRA), live **`PSR (3 s)`**, and continuous AES17 TT-DR blocks (`Quick (5 Passages)` transparently tags sampled estimates as `~` / `Est.` vs. exact `Full Track` scans, and discloses truncated or host-resampled decodes).
+- **Loudness & Dynamics**: Hardened ITU-R BS.1770-4 / EBU R128 K-weighting and Integrated LUFS, EBU Tech 3342 Loudness Range (LRA), delta-time (`dt`) ballistics, live **`PSR (3 s)`**, and continuous AES17 TT-DR blocks (`Quick (5 Passages)` transparently tags sampled estimates as `~` / `Est.` vs. exact `Full Track` scans, and discloses truncated or host-resampled decodes).
 - **Spectral Profile & PCM Forensics**: **`Spectral Profile`** decoded-energy classification (observing frequency energy without claiming prior mastering provenance), **`PCM Bit-Plane Occupancy`** (Q23 active-LSB inspection distinguishing active 24-bit PCM from 16/20-bit zero-padded containers), brickwall / DSD noise-shaping / narrowband tone exclusion, and **`Octave Energy Distribution (0 dB/oct = Pink Slope)`**.
 
 </details>
@@ -171,6 +171,17 @@ If you prefer not to run any installer script:
 2. Extract its contents into `<profile>\webview-ui\default\` (or `<profile>\webview-ui\atelier\` to keep an existing `default` theme).
 3. In foobar2000, enable **WebView2 UI** under **Preferences (`Ctrl + P`) → Display → User Interface Module**. If you extracted to `atelier`, press **`Ctrl + P` → Display → WebView2 UI** and select **`atelier`**.
 
+#### Verify Download Integrity (`SHA256SUMS.txt`)
+
+Releases from `v1.6.0` onward include `SHA256SUMS.txt` alongside `atelier-ui.zip` and `atelier-v<version>-theme.zip`:
+
+```powershell
+# Compare against the hash listed in SHA256SUMS.txt
+Get-FileHash .\atelier-ui.zip -Algorithm SHA256
+Get-FileHash .\atelier-v1.6.0-theme.zip -Algorithm SHA256
+Get-Content .\SHA256SUMS.txt
+```
+
 ### Option C — CLI / Build From Source (Node.js 20.19+ / 22 LTS)
 
 ```powershell
@@ -198,6 +209,12 @@ powershell -ExecutionPolicy Bypass -File .\Install.ps1 `
 powershell -ExecutionPolicy Bypass -File .\Install.ps1 `
   -TargetDir "$env:APPDATA\foobar2000-v2" `
   -ThemeName "atelier"
+
+# Uninstall a single theme slot cleanly (defaults to 'atelier'; close foobar2000 first)
+powershell -ExecutionPolicy Bypass -File .\Install.ps1 `
+  -TargetDir "D:\Portable\foobar2000" `
+  -ThemeName "atelier" `
+  -Uninstall
 ```
 
 ---
@@ -221,6 +238,8 @@ powershell -ExecutionPolicy Bypass -File .\Install.ps1 `
 
 ## Development
 
+Requires **Node.js `>=20.19.0`** (CI runs **Node.js 22 LTS** on `windows-latest`).
+
 ```powershell
 # Install dependencies & run strict QA gates
 npm --prefix ui-src ci
@@ -228,9 +247,13 @@ npm --prefix ui-src run format:check
 npm --prefix ui-src run lint
 npm --prefix ui-src run typecheck
 npm --prefix ui-src run test:coverage
+npm --prefix ui-src run build
 
 # Launch local Vite dev server (offline DEMO_TRACKS, no foobar2000)
 npm --prefix ui-src run dev
+
+# Preview the compiled production bundle locally
+npm --prefix ui-src run preview
 
 # Build to ./ui-src/dist (or auto-deploy to portable profile)
 powershell -ExecutionPolicy Bypass -File .\Build_UI.ps1
@@ -239,7 +262,7 @@ powershell -ExecutionPolicy Bypass -File .\Build_UI.ps1
 powershell -ExecutionPolicy Bypass -File .\Build_UI.ps1 `
   -OutDir "$env:APPDATA\foobar2000-v2\webview-ui\atelier"
 
-# Package a pure theme .zip (dist-release/atelier-v<version>-theme.zip)
+# Package normalized ZIPs + SHA256SUMS.txt (atelier-ui.zip, dist-release/atelier-v<version>-theme.zip)
 powershell -ExecutionPolicy Bypass -File .\Build_UI.ps1 -PackageZip
 ```
 

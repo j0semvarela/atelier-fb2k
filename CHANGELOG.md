@@ -8,6 +8,38 @@ All notable changes to **Atelier for foobar2000** are documented in this file.
 
 ---
 
+## [1.6.0] - 2026-12-21
+
+### Changed
+- **Audio DSP & Metering Precision (`audioDsp.ts`, `audioMeters.ts`, `liveSpectrumFft.ts`, `math.ts`):**
+  - Hardened ITU-R BS.1770-4 K-weighting coefficients and filter state handling, added `NaN`/`Infinity` input resilience, refined DC/Nyquist FFT bin handling, switched live meters to time-based (`dt`) ballistics, and hardened 5.1/7.1 multichannel spectrum processing.
+- **Hi-Res Forensics & Analyzer Lifecycles (`hiresAuditCore.ts`, `hiresAudit.ts`, `hiresAudit.worker.ts`, `canvasCurves.ts`, `analyzerMath.ts`, `auditExport.ts`, `analyzerDraw.ts`, `analyzerSpectrogram.ts`, `SpectrumAnalyzer.tsx`, `StudioAnalyzerModal.tsx`, `StudioAuditDossier.tsx`, `SignalOutputMeter.tsx`):**
+  - Strengthened the Hi-Res spectral audit classifier, Web Worker teardown cleanup, monotonic PCHIP curve math, analyzer calculations, and `1600×900` PNG export reliability.
+  - Hardened canvas `save`/`restore` symmetry, spectrogram cache management, `SpectrumAnalyzer` and `StudioAnalyzerModal` lifecycles (including minimize/restore recovery), and delta-time (`dt`) meter ballistics.
+- **Signal Path, Output Classification & Audio Console (`signalPath.ts`, `format.ts`, `outputDevices.ts`, `libraryQueries.ts`, `sidebarTaxonomy.ts`, `AudioConsole.tsx`, `SignalPathPopover.tsx`, `OutputDevicePopover.tsx`, `AudioEngineTab.tsx`, `SignalPathTab.tsx`):**
+  - Hardened bit-perfect signal path verdicts, WASAPI/UPnP output classification, library taxonomy queries, and audio display formatters.
+  - Hardened `AudioConsole`, `SignalPathPopover`, `OutputDevicePopover`, and the Engine/Signal tabs against stale or partial host state.
+- **Backend Bridge, Playback, Library & Lyrics (`fbActions.ts`, `windowsIntegration.ts`, `audioEngine.ts`, `diagLog.ts`, `miniPlayerLayout.ts`, `usePlayback.ts`, `useQueueData.ts`, `playbackClock.ts`, `volumeStore.ts`, `uiPrefs.ts`, `scrubberPrefs.ts`, `storage.ts`, `useLibrary.ts`, `useFileDrop.ts`, `useGlobalShortcuts.ts`, `lrcParser.ts`, `SyncedLyricsPanel.tsx`):**
+  - Hardened SDK contracts, host actions, Windows integration, `audioEngine`, bounded ring-buffer diagnostic logging (`Copy Diagnostic Log`), and mini-player layout handling.
+  - Stabilized playback and queue state, playback clock synchronization, `volumeStore`, and persisted UI/scrubber preferences and storage guards.
+  - Hardened library handle/`infoAvailable` guards, drag-and-drop handling, `Escape` key typing guards, LRC parsing/panel rendering, and lyrics subsong/overwrite protection.
+- **Media Caches & Settings (`artworkDb.ts`, `artworkCache.ts`, `ambientThumb.ts`, `colorExtract.ts`, `waveformCache.ts`, `NowPlayingBackdrop.tsx`, `SettingsModal.tsx`):**
+  - Hardened `artworkDb`/`artworkCache` lifecycle recovery, ambient thumbnails, WCAG-aware palette extraction with LRU eviction, and abortable waveform caching with LRU bounds.
+  - Made **Clear Local Caches** (IndexedDB) atomic and properly awaited, returned a boolean launch result from `openPreferences`, and hardened `SettingsModal` feedback and error handling.
+- **Metadata Editor & Playlist Write Safety (`MetadataModal.tsx`, `PlaylistsView.tsx`, `PlaylistHero.tsx`, `PlaylistSwitcherBar.tsx`, `fbActions.ts`):**
+  - Added accurate multi-value tag round-tripping (`string[]`), intact scalar semicolon preservation, empty-array tag clearing, inline validation (`TRACKNUMBER`, `DISCNUMBER`, `DATE`), async write-completion error reporting (including read-only files), save reentrancy locking, and a declarative unsaved-changes discard confirmation dialog across all close paths.
+  - Added optimistic `contentVersion` checks against stale playlist edits, locked/autoplaylist edit guards, and declarative in-app delete confirmation dialogs.
+
+### Fixed
+- **Installer, PowerShell 5.1/WPF & Release Packaging (`Install.ps1`, `Install.cmd`, `scripts/InstallGui.ps1`, `Build_UI.ps1`):**
+  - Hardened `Build_UI.ps1` with `-OutDir` and reparse-point guards while allowing repo-embedded portable `webview-ui` staging, and stripped `ReadOnly` attributes cleanly in `Remove-SafeDirectoryTree` in both `Install.ps1` and `Build_UI.ps1`.
+  - Added GitHub Release SHA-256 asset digest verification (when published by the API), 64-bit x64 PE signature checks (`0x8664`) on `foobar2000.exe` and `foo_ui_webview2.dll`, component swap rollback on theme staging failure, PowerShell 5.1 Runspace `stderr` capture, WPF GUI hardening, and slot-scoped CLI `-Uninstall`.
+  - Unified PowerShell 5.1 / `pwsh` ZIP packaging with forward-slash entries and UTF-8 encoding (`SHA256SUMS.txt` generated alongside `atelier-ui.zip` and `atelier-v1.6.0-theme.zip`).
+- **CI & Test Suite Hardening (`.github/workflows/ci.yml`, `ui-src/eslint.config.js`, `ui-src/vitest.config.ts`, `ui-src/tsconfig.json`, `ui-src/src/__tests__/`):**
+  - Expanded per-file V8 coverage thresholds, ESLint rules, Prettier formatting compliance across `ui-src/`, test isolation, timer/collation assertions, `settingsModal.test.tsx`, and Windows PowerShell 5.1 CI smoke tests (including repo-embedded portable staging and `ReadOnly` directory cleanup).
+
+---
+
 ## [1.5.0] - 2026-12-16
 
 ### Added
@@ -147,7 +179,8 @@ All notable changes to **Atelier for foobar2000** are documented in this file.
 
 - Initial open-source release of **Atelier for foobar2000** (Dark-Cinema Matte React 19 + TypeScript UI for `foo_ui_webview2` v2.2.0+, editorial Library & 3D Showcase, synced `.lrc` lyrics, Studio Analyzer, floating Mini-Player, and universal `Install.ps1` / CI release packaging).
 
-[Unreleased]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.2.0...v1.3.0
