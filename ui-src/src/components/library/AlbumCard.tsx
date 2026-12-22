@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Play } from 'lucide-react';
 import type { AlbumGroup } from '@/types/models';
 import { CoverArt } from '@/components/CoverArt';
@@ -18,6 +18,45 @@ export interface AlbumCardProps {
   onHoverStart: (album: AlbumGroup) => void;
 }
 
+const HOVER_INTENT_DELAY_MS = 100;
+
+const pendingHoverCancelers = new Set<() => void>();
+let scrollListenerAttached = false;
+
+function detachGlobalScrollListener(): void {
+  if (!scrollListenerAttached || typeof document === 'undefined') return;
+  document.removeEventListener('scroll', handleGlobalScroll, { capture: true });
+  scrollListenerAttached = false;
+}
+
+function handleGlobalScroll(): void {
+  if (pendingHoverCancelers.size === 0) return;
+  const cancelers = Array.from(pendingHoverCancelers);
+  pendingHoverCancelers.clear();
+  detachGlobalScrollListener();
+  for (let i = 0; i < cancelers.length; i++) {
+    cancelers[i]();
+  }
+}
+
+function attachGlobalScrollListener(): void {
+  if (scrollListenerAttached || typeof document === 'undefined') return;
+  document.addEventListener('scroll', handleGlobalScroll, { capture: true, passive: true });
+  scrollListenerAttached = true;
+}
+
+function registerPendingHover(cancel: () => void): void {
+  pendingHoverCancelers.add(cancel);
+  attachGlobalScrollListener();
+}
+
+function unregisterPendingHover(cancel: () => void): void {
+  pendingHoverCancelers.delete(cancel);
+  if (pendingHoverCancelers.size === 0) {
+    detachGlobalScrollListener();
+  }
+}
+
 export const AlbumCard: React.FC<AlbumCardProps> = React.memo(
   ({
     album,
@@ -31,6 +70,58 @@ export const AlbumCard: React.FC<AlbumCardProps> = React.memo(
     onHoverStart,
   }) => {
     const [hovered, setHovered] = useState(false);
+    const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const hoveredRef = useRef(false);
+    const cancelPendingRef = useRef<(() => void) | null>(null);
+    const albumRef = useRef(album);
+    const onHoverStartRef = useRef(onHoverStart);
+
+    useEffect(() => {
+      albumRef.current = album;
+      onHoverStartRef.current = onHoverStart;
+    }, [album, onHoverStart]);
+
+    const clearPendingHover = useCallback(() => {
+      if (hoverTimerRef.current !== null) {
+        clearTimeout(hoverTimerRef.current);
+        hoverTimerRef.current = null;
+      }
+      if (cancelPendingRef.current !== null) {
+        const cancelFn = cancelPendingRef.current;
+        cancelPendingRef.current = null;
+        unregisterPendingHover(cancelFn);
+      }
+    }, []);
+
+    useEffect(() => {
+      return () => {
+        clearPendingHover();
+      };
+    }, [clearPendingHover]);
+
+    const scheduleHoverIntent = useCallback(() => {
+      if (hoveredRef.current) return;
+      clearPendingHover();
+      const cancelFn = () => {
+        if (hoverTimerRef.current !== null) {
+          clearTimeout(hoverTimerRef.current);
+          hoverTimerRef.current = null;
+        }
+        cancelPendingRef.current = null;
+        unregisterPendingHover(cancelFn);
+      };
+      cancelPendingRef.current = cancelFn;
+      registerPendingHover(cancelFn);
+      hoverTimerRef.current = setTimeout(() => {
+        hoverTimerRef.current = null;
+        cancelPendingRef.current = null;
+        unregisterPendingHover(cancelFn);
+        hoveredRef.current = true;
+        setHovered(true);
+        onHoverStartRef.current(albumRef.current);
+      }, HOVER_INTENT_DELAY_MS);
+    }, [clearPendingHover]);
+
     // Only fetch cached cover URL for under-glow on this single hovered sleeve (0 re-renders on siblings)
     const rawGlowUrl = useArtwork(hovered ? album.coverTrackPath : undefined, cacheVersion);
     const glowUrl = useAmbientThumbUrl(rawGlowUrl);
@@ -52,13 +143,15 @@ export const AlbumCard: React.FC<AlbumCardProps> = React.memo(
             onSelect(album);
           }
         }}
-        onMouseEnter={() => {
-          setHovered(true);
-          onHoverStart(album);
-        }}
+        onMouseEnter={scheduleHoverIntent}
         onMouseLeave={() => {
-          setHovered(false);
+          clearPendingHover();
+          if (hoveredRef.current) {
+            hoveredRef.current = false;
+            setHovered(false);
+          }
         }}
+        onPointerDown={clearPendingHover}
         onContextMenu={(e) => {
           e.preventDefault();
           void showNativeContextMenu(album.tracks);

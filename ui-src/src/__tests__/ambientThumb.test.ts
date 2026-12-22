@@ -15,7 +15,7 @@ import {
   useAmbientBackdrop,
 } from '@/components/now-playing/NowPlayingBackdrop';
 
-describe('ambientThumb — shared 96px GPU texture cache', () => {
+describe('ambientThumb — shared 32px GPU texture cache', () => {
   beforeEach(() => {
     clearAmbientThumbCache();
     clearDiagLog();
@@ -53,20 +53,20 @@ describe('ambientThumb — shared 96px GPU texture cache', () => {
     const origImage = globalThis.Image;
     vi.stubGlobal('Image', undefined);
     try {
-      for (let i = 0; i < 60; i++) {
+      for (let i = 0; i < 128; i++) {
         await buildAmbientThumb(`http://fb2k/art/cover-${i}.jpg`);
       }
       // Pure read on entry 0 must NOT mutate LRU order
       expect(getCachedAmbientThumb('http://fb2k/art/cover-0.jpg')).not.toBeNull();
 
-      // Insert 61st entry -> entry 0 (oldest untouched) is evicted
-      await buildAmbientThumb('http://fb2k/art/cover-60.jpg');
+      // Insert 129th entry -> entry 0 (oldest untouched) is evicted
+      await buildAmbientThumb('http://fb2k/art/cover-128.jpg');
       expect(getCachedAmbientThumb('http://fb2k/art/cover-0.jpg')).toBeNull();
       expect(getCachedAmbientThumb('http://fb2k/art/cover-1.jpg')).not.toBeNull();
 
       // Calling buildAmbientThumb on entry 1 refreshes its LRU recency so entry 2 is evicted next
       await buildAmbientThumb('http://fb2k/art/cover-1.jpg');
-      await buildAmbientThumb('http://fb2k/art/cover-61.jpg');
+      await buildAmbientThumb('http://fb2k/art/cover-129.jpg');
       expect(getCachedAmbientThumb('http://fb2k/art/cover-1.jpg')).not.toBeNull();
       expect(getCachedAmbientThumb('http://fb2k/art/cover-2.jpg')).toBeNull();
     } finally {
@@ -134,10 +134,12 @@ describe('ambientThumb — shared 96px GPU texture cache', () => {
     expect(getCachedAmbientThumb('blob:stale-2')).toBeNull();
   });
 
-  it('samples luminance/saturation on sharp 96x96 BEFORE running the overscanned pre-blur pass', async () => {
+  it('downscales to <= 32x32 before getImageData, skips blur filter, and encodes WebP without PNG or blob:', async () => {
     class InstantImage {
       crossOrigin = '';
       decoding = '';
+      naturalWidth = 1400;
+      naturalHeight = 1400;
       onload: (() => void) | null = null;
       onerror: (() => void) | null = null;
       set src(_val: string) {
@@ -151,6 +153,7 @@ describe('ambientThumb — shared 96px GPU texture cache', () => {
       width: number;
       height: number;
       drawCalls: unknown[][];
+      sampleDims: Array<[number, number, number, number]>;
       filters: string[];
       toDataURL: ReturnType<typeof vi.fn>;
     }> = [];
@@ -160,10 +163,12 @@ describe('ambientThumb — shared 96px GPU texture cache', () => {
       if (tagName === 'canvas') {
         const idx = createdCanvases.length;
         const drawCalls: unknown[][] = [];
+        const sampleDims: Array<[number, number, number, number]> = [];
         const filters: string[] = [];
-        const toDataURL = vi.fn(
-          (type?: string) => `data:${type ?? 'image/png'};base64,canvas-${idx}`,
-        );
+        const toDataURL = vi.fn((type?: string, quality?: number) => {
+          callOrder.push(`encode:${idx}:${type ?? 'default'}:${quality ?? ''}`);
+          return `data:${type ?? 'image/png'};base64,canvas-${idx}`;
+        });
         let currentFilter = 'none';
         const ctx = {
           imageSmoothingEnabled: false,
@@ -179,9 +184,10 @@ describe('ambientThumb — shared 96px GPU texture cache', () => {
             drawCalls.push(args);
             callOrder.push(`draw:${idx}`);
           }),
-          getImageData: vi.fn(() => {
+          getImageData: vi.fn((sx: number, sy: number, sw: number, sh: number) => {
+            sampleDims.push([sx, sy, sw, sh]);
             callOrder.push(`sample:${idx}`);
-            const pixels = new Uint8ClampedArray(96 * 96 * 4);
+            const pixels = new Uint8ClampedArray(sw * sh * 4);
             for (let i = 0; i < pixels.length; i += 4) {
               pixels[i] = 200;
               pixels[i + 1] = 100;
@@ -191,7 +197,7 @@ describe('ambientThumb — shared 96px GPU texture cache', () => {
             return { data: pixels };
           }),
         };
-        const record = { width: 0, height: 0, drawCalls, filters, toDataURL };
+        const record = { width: 0, height: 0, drawCalls, sampleDims, filters, toDataURL };
         createdCanvases.push(record);
         return {
           get width() {
@@ -215,23 +221,253 @@ describe('ambientThumb — shared 96px GPU texture cache', () => {
 
     const info = await buildAmbientThumb('blob:sharp-1400');
     expect(info).not.toBeNull();
-    // Sharp sampling must happen on canvas 0 BEFORE downsample (canvas 1) and overscan blur (canvas 2)
-    expect(callOrder).toEqual(['draw:0', 'sample:0', 'draw:1', 'draw:2']);
-    expect(createdCanvases).toHaveLength(3);
-    expect(createdCanvases[0].width).toBe(96);
-    expect(createdCanvases[1].width).toBe(24);
-    expect(createdCanvases[2].width).toBe(96);
-    // Overscan draw (-18, -18, 132, 132) avoids dark edge vignettes with blur(6px)
-    expect(createdCanvases[2].drawCalls[0].slice(1)).toEqual([-18, -18, 132, 132]);
-    expect(createdCanvases[2].filters).toContain('blur(6px)');
-    expect(createdCanvases[2].toDataURL).toHaveBeenCalledWith('image/png');
-    expect(info?.dataUrl).toBe('data:image/png;base64,canvas-2');
-    // Luminance/saturation come from the sharp 96x96 pixels (200, 100, 50)
+    expect(createdCanvases).toHaveLength(1);
+    const outCanvas = createdCanvases[0];
+    expect(outCanvas.width).toBeLessThanOrEqual(32);
+    expect(outCanvas.height).toBeLessThanOrEqual(32);
+    expect(outCanvas.sampleDims).toHaveLength(1);
+    expect(outCanvas.sampleDims[0][2]).toBeLessThanOrEqual(32);
+    expect(outCanvas.sampleDims[0][3]).toBeLessThanOrEqual(32);
+    expect(outCanvas.filters.some((f) => f.includes('blur'))).toBe(false);
+    expect(outCanvas.toDataURL).not.toHaveBeenCalledWith('image/png');
+    expect(outCanvas.toDataURL).toHaveBeenCalledTimes(1);
+    const [mime, quality] = outCanvas.toDataURL.mock.calls[0] as [string, number];
+    expect(mime).toBe('image/webp');
+    expect(quality).toBeGreaterThanOrEqual(0.78);
+    expect(quality).toBeLessThanOrEqual(0.82);
+    expect(callOrder[0]).toBe('draw:0');
+    expect(callOrder[1]).toBe('sample:0');
+    expect(callOrder[2]).toMatch(/^encode:0:image\/webp:/);
+    expect(info?.dataUrl.startsWith('data:image/webp;')).toBe(true);
+    expect(info?.dataUrl.startsWith('blob:')).toBe(false);
     expect(info?.luminance).toBeCloseTo(
       0.2126 * (200 / 255) + 0.7152 * (100 / 255) + 0.0722 * (50 / 255),
       3,
     );
     expect(info?.saturation).toBeCloseTo((200 - 50) / 200, 3);
+  });
+
+  it('falls back from WebP to JPEG when canvas.toDataURL("image/webp") returns data:image/png', async () => {
+    class InstantImage {
+      crossOrigin = '';
+      decoding = '';
+      naturalWidth = 512;
+      naturalHeight = 512;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_val: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    vi.stubGlobal('Image', InstantImage);
+
+    const toDataURL = vi.fn((type?: string, _quality?: number) => {
+      if (type === 'image/webp') return 'data:image/png;base64,webp-unsupported';
+      if (type === 'image/jpeg') return 'data:image/jpeg;base64,fallback-ok';
+      return 'data:image/png;base64,unexpected';
+    });
+    const fakeCtx = {
+      drawImage: vi.fn(),
+      getImageData: vi.fn((_x: number, _y: number, w: number, h: number) => ({
+        data: new Uint8ClampedArray(w * h * 4).fill(160),
+      })),
+    };
+    const origCreateElement = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+      if (tagName === 'canvas') {
+        return {
+          width: 0,
+          height: 0,
+          getContext: () => fakeCtx,
+          toDataURL,
+        } as unknown as HTMLCanvasElement;
+      }
+      return origCreateElement(tagName);
+    });
+
+    const info = await buildAmbientThumb('blob:webp-fallback');
+    expect(toDataURL).toHaveBeenCalledTimes(2);
+    expect(toDataURL.mock.calls[0][0]).toBe('image/webp');
+    expect(toDataURL.mock.calls[1][0]).toBe('image/jpeg');
+    expect(toDataURL.mock.calls[1][1]).toBeGreaterThanOrEqual(0.78);
+    expect(toDataURL.mock.calls[1][1]).toBeLessThanOrEqual(0.85);
+    expect(info?.dataUrl).toBe('data:image/jpeg;base64,fallback-ok');
+  });
+
+  it('caps concurrent Image loads at <= 2 across a burst of 8+ URLs and discards invalidated queued jobs', async () => {
+    let activeLoads = 0;
+    let maxActiveLoads = 0;
+    const loadedUrls: string[] = [];
+    const pending: Array<{
+      url: string;
+      onload: (() => void) | null;
+      onerror: (() => void) | null;
+    }> = [];
+
+    class TrackedImage {
+      crossOrigin = '';
+      decoding = '';
+      naturalWidth = 64;
+      naturalHeight = 64;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(val: string) {
+        loadedUrls.push(val);
+        activeLoads++;
+        maxActiveLoads = Math.max(maxActiveLoads, activeLoads);
+        const entry = {
+          url: val,
+          onload: () => {
+            activeLoads--;
+            this.onload?.();
+          },
+          onerror: () => {
+            activeLoads--;
+            this.onerror?.();
+          },
+        };
+        pending.push(entry);
+      }
+    }
+    vi.stubGlobal('Image', TrackedImage);
+
+    const fakeCtx = {
+      drawImage: vi.fn(),
+      getImageData: vi.fn((_x: number, _y: number, w: number, h: number) => ({
+        data: new Uint8ClampedArray(w * h * 4).fill(140),
+      })),
+    };
+    const origCreateElement = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+      if (tagName === 'canvas') {
+        return {
+          width: 0,
+          height: 0,
+          getContext: () => fakeCtx,
+          toDataURL: () => 'data:image/webp;base64,queued-ok',
+        } as unknown as HTMLCanvasElement;
+      }
+      return origCreateElement(tagName);
+    });
+
+    const urls = Array.from({ length: 10 }, (_, i) => `blob:burst-${i}`);
+    const promises = urls.map((u) => buildAmbientThumb(u));
+
+    // Only 2 should be in flight immediately
+    expect(maxActiveLoads).toBeLessThanOrEqual(2);
+    expect(pending.length).toBe(2);
+
+    // Invalidate a queued URL (burst-5) and an in-flight URL (burst-0)
+    invalidateAmbientThumb('blob:burst-0');
+    invalidateAmbientThumb('blob:burst-5');
+
+    // Drain all pending loads as they are dispatched asynchronously
+    let guard = 0;
+    while (guard < 50) {
+      while (pending.length > 0) {
+        const next = pending.shift();
+        next?.onload?.();
+      }
+      await new Promise((r) => setTimeout(r, 5));
+      if (pending.length === 0 && activeLoads === 0) break;
+      guard++;
+    }
+
+    const results = await Promise.all(promises);
+    expect(maxActiveLoads).toBeLessThanOrEqual(2);
+    expect(results[0]).toBeNull();
+    expect(results[5]).toBeNull();
+    expect(getCachedAmbientThumb('blob:burst-0')).toBeNull();
+    expect(getCachedAmbientThumb('blob:burst-5')).toBeNull();
+    // Invalidated queued URL should never even instantiate an Image load
+    expect(loadedUrls).not.toContain('blob:burst-5');
+    for (let i = 0; i < urls.length; i++) {
+      if (i === 0 || i === 5) continue;
+      expect(results[i]?.dataUrl).toBe('data:image/webp;base64,queued-ok');
+    }
+  });
+
+  it('releases concurrency slots without deadlock after onerror and thrown processing errors', async () => {
+    let activeLoads = 0;
+    let maxActiveLoads = 0;
+    let failEncodeUrl: string | null = 'blob:res-throw';
+
+    class ControlledImage {
+      crossOrigin = '';
+      decoding = '';
+      naturalWidth = 64;
+      naturalHeight = 64;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(val: string) {
+        activeLoads++;
+        maxActiveLoads = Math.max(maxActiveLoads, activeLoads);
+        queueMicrotask(() => {
+          activeLoads--;
+          if (val.includes('fail')) {
+            this.onerror?.();
+          } else {
+            this.onload?.();
+          }
+        });
+      }
+    }
+    vi.stubGlobal('Image', ControlledImage);
+
+    let currentUrl = '';
+    const fakeCtx = {
+      drawImage: vi.fn((img: { _url?: string }) => {
+        currentUrl = img._url ?? '';
+      }),
+      getImageData: vi.fn((_x: number, _y: number, w: number, h: number) => ({
+        data: new Uint8ClampedArray(w * h * 4).fill(120),
+      })),
+    };
+    const origCreateElement = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation((tagName: string) => {
+      if (tagName === 'canvas') {
+        return {
+          width: 0,
+          height: 0,
+          getContext: () => fakeCtx,
+          toDataURL: () => {
+            if (failEncodeUrl && currentUrl === failEncodeUrl) {
+              failEncodeUrl = null;
+              throw new Error('Encode boom');
+            }
+            return 'data:image/webp;base64,recovered';
+          },
+        } as unknown as HTMLCanvasElement;
+      }
+      return origCreateElement(tagName);
+    });
+
+    // Track URL on the image instance via subclassing
+    class TaggedImage extends ControlledImage {
+      _url = '';
+      override set src(val: string) {
+        this._url = val;
+        super.src = val;
+      }
+    }
+    vi.stubGlobal('Image', TaggedImage);
+
+    const results = await Promise.all([
+      buildAmbientThumb('blob:res-fail-1'),
+      buildAmbientThumb('blob:res-fail-2'),
+      buildAmbientThumb('blob:res-throw'),
+      buildAmbientThumb('blob:res-ok-1'),
+      buildAmbientThumb('blob:res-ok-2'),
+      buildAmbientThumb('blob:res-ok-3'),
+    ]);
+
+    expect(maxActiveLoads).toBeLessThanOrEqual(2);
+    expect(results[0]).toBeNull();
+    expect(results[1]).toBeNull();
+    expect(results[2]).toBeNull();
+    expect(results[3]?.dataUrl).toBe('data:image/webp;base64,recovered');
+    expect(results[4]?.dataUrl).toBe('data:image/webp;base64,recovered');
+    expect(results[5]?.dataUrl).toBe('data:image/webp;base64,recovered');
   });
 
   it('[EM-032, EM-033, TM-030] scopes invalidation per URL, returns null for blob: on null 2d context, and covers useAmbientThumbUrl + NowPlayingBackdrop', async () => {
