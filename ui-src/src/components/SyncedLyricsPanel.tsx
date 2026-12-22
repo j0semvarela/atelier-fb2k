@@ -9,6 +9,7 @@ import {
 } from '@/services/fbActions';
 import { logDiag } from '@/services/diagLog';
 import { usePlaybackTime } from '@/services/playbackClock';
+import { useSmoothWheelScroll } from '@/hooks/useSmoothWheelScroll';
 import {
   findActiveLyricIndex,
   findActiveWordIndex,
@@ -310,6 +311,10 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
         scrollEl.removeEventListener('scrollend', handleScrollEnd);
       };
     }, [scrollEl, clearProgrammaticGuard, markUserScroll]);
+
+    // Register MSD wheel scroller after SyncedLyricsPanel's passive wheel listener so
+    // user intent clears isProgrammaticScrollRef before scrollTo({ behavior: 'instant' }).
+    useSmoothWheelScroll(scrollEl);
 
     const handleLyricsKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
       if (SCROLL_NAV_KEYS.has(e.key)) {

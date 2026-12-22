@@ -18,6 +18,7 @@ import {
 import type { AlbumGroup, SidebarFilter, SidebarMode, ViewTab } from '@/types/models';
 import { CoverArt } from '@/components/CoverArt';
 import { useDismissable } from '@/hooks/useDismissable';
+import { useSmoothWheelScroll } from '@/hooks/useSmoothWheelScroll';
 import {
   buildArtistEntries,
   buildAudioFacetSections,
@@ -335,6 +336,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
     const [menuOpen, setMenuOpen] = useState(false);
     const showRatings = useShowRatings();
     const [listParentEl, setListParentEl] = useState<HTMLDivElement | null>(null);
+    useSmoothWheelScroll(listParentEl);
     const dropdownRef = useRef<HTMLDivElement>(null);
     const searchFocusRafRef = useRef<number | null>(null);
 

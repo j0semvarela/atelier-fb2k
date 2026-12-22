@@ -50,14 +50,43 @@
   --playerbar-h: 72px;
   --sidebar-w: 256px;
 
-  /* Motion tokens (interactive micro-animations strictly bounded to 140–220ms) */
+  /* Motion tokens (Silky Lab v5 spring curves & interactive micro-animations) */
   --motion-fast: 140ms;
   --motion-base: 180ms;
   --motion-silky: 200ms;
-  --motion-hover-in: 220ms;
-  --motion-hover-out: 170ms;
-  /* Reserved exclusively for ambient LibrarySpotlightWash background crossfade */
-  --motion-ambient: 600ms;
+  --motion-hover-in: 360ms;
+  --motion-hover-out: 260ms;
+  --motion-play-in: 340ms;
+  --motion-play-out: 240ms;
+  --motion-press: 140ms;
+  --motion-hero-btn-in: 280ms;
+  --motion-hero-btn-out: 220ms;
+  /* Reserved exclusively for ambient Hero chromatic backdrop crossfade */
+  --motion-ambient: 620ms;
+  --ease-spring-in: linear(
+    0,
+    0.08 5%,
+    0.23 12%,
+    0.41 20%,
+    0.58 30%,
+    0.72 40%,
+    0.83 52%,
+    0.91 65%,
+    0.965 78%,
+    0.99 90%,
+    1
+  );
+  --ease-spring-out: linear(
+    0,
+    0.14 6%,
+    0.34 15%,
+    0.56 26%,
+    0.74 40%,
+    0.87 56%,
+    0.95 74%,
+    0.99 88%,
+    1
+  );
   --ease-silky: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-out-soft: cubic-bezier(0.16, 1, 0.3, 1);
 
@@ -691,6 +720,11 @@ svg {
     --motion-silky: 0.01ms;
     --motion-hover-in: 0.01ms;
     --motion-hover-out: 0.01ms;
+    --motion-play-in: 0.01ms;
+    --motion-play-out: 0.01ms;
+    --motion-press: 0.01ms;
+    --motion-hero-btn-in: 0.01ms;
+    --motion-hero-btn-out: 0.01ms;
     --motion-ambient: 0.01ms;
   }
 
@@ -713,6 +747,12 @@ svg {
   .album-card-play:focus-visible,
   .album-card-play:hover,
   .lib-hero-art-wrap:hover,
+  .lib-hero-play-btn:hover,
+  .lib-hero-play-btn:active,
+  .lib-hero-secondary-btn:hover,
+  .lib-hero-secondary-btn:active,
+  .lib-hero-dice-btn:hover,
+  .lib-hero-dice-btn:active,
   .album-hero-art-wrap:hover,
   .np-back-arrow:hover,
   .np-back-arrow:active,

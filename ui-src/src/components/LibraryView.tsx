@@ -14,11 +14,8 @@ import { CoverArt } from '@/components/CoverArt';
 import { AlbumShowcaseCarousel } from '@/components/AlbumShowcaseCarousel';
 import { AlbumCard } from '@/components/library/AlbumCard';
 import { LibraryHeroStage } from '@/components/library/LibraryHeroStage';
-import {
-  LibrarySpotlightWash,
-  type LibrarySpotlightHandle,
-} from '@/components/library/LibrarySpotlightWash';
 import { LibrarySubbar, type LibraryDisplayMode } from '@/components/library/LibrarySubbar';
+import { useSmoothWheelScroll } from '@/hooks/useSmoothWheelScroll';
 import { formatDuration, trackKey } from '@/utils/format';
 import { shuffleCopy } from '@/utils/math';
 import { usePersistedState } from '@/utils/storage';
@@ -221,10 +218,10 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(
   }) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+    useSmoothWheelScroll(scrollEl);
     const gridHeaderRef = useRef<HTMLDivElement>(null);
     const gridCanvasRef = useRef<HTMLDivElement>(null);
     const gridHandleRef = useRef<LibraryVirtualGridHandle | null>(null);
-    const spotlightRef = useRef<LibrarySpotlightHandle>(null);
     const jumpTimerRef = useRef<number | null>(null);
     const sessionSeedRef = useRef<number>(Math.random());
 
@@ -320,13 +317,9 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(
       setManualHeroId(pick.id);
     }, [albums, heroAlbum?.id]);
 
-    const handleCardHoverStart = useCallback((album: AlbumGroup) => {
-      spotlightRef.current?.setCoverPath(album.coverTrackPath);
-    }, []);
+    const handleCardHoverStart = useCallback((_album: AlbumGroup) => {}, []);
 
-    const handleGridMouseLeave = useCallback(() => {
-      spotlightRef.current?.setCoverPath(null);
-    }, []);
+    const handleGridMouseLeave = useCallback(() => {}, []);
 
     const showAlphaBar =
       (sortMode === 'album-asc' || sortMode === 'artist-asc') &&
@@ -510,11 +503,6 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(
         ref={containerRef}
         className={`library-container ${isShowcaseActive ? 'is-showcase-mode' : ''} ${showEditorialHero ? 'has-editorial-hero' : ''}`}
       >
-        {/* Live Dual-Layer Interactive Spotlight Atmosphere (Isolated from LibraryView re-renders) */}
-        {!isShowcaseActive && (
-          <LibrarySpotlightWash ref={spotlightRef} cacheVersion={cacheVersion} />
-        )}
-
         {/* Top subbar only when Hero is NOT shown (Search / Filter / Showcase / Empty) */}
         {!showEditorialHero && <LibrarySubbar {...subbarSharedProps} inline={false} />}
 

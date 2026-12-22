@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PlaylistInfo } from 'foo-webview-sdk';
 import {
   Check,
@@ -22,6 +22,7 @@ const ArtworkLightbox = lazy(() =>
 );
 import { useArtwork } from '@/hooks/useArtwork';
 import { useDismissable } from '@/hooks/useDismissable';
+import { useSmoothWheelScroll } from '@/hooks/useSmoothWheelScroll';
 import { useAmbientThumbUrl } from '@/utils/ambientThumb';
 import {
   DEFAULT_PALETTE,
@@ -91,7 +92,13 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
     const [newPlName, setNewPlName] = useState('');
     const [localRatings, setLocalRatings] = useState<Record<string, number>>({});
     const [showStickyBar, setShowStickyBar] = useState(false);
-    const scrollRef = useRef<HTMLDivElement>(null);
+    const scrollRef = useRef<HTMLDivElement | null>(null);
+    const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+    const setScrollNode = useCallback((node: HTMLDivElement | null) => {
+      scrollRef.current = node;
+      setScrollEl(node);
+    }, []);
+    useSmoothWheelScroll(scrollEl);
     const plMenuRef = useRef<HTMLDivElement>(null);
     const queuedTimerRef = useRef<number | null>(null);
     const playNextTimerRef = useRef<number | null>(null);
@@ -503,7 +510,7 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
           </div>
         </div>
 
-        <div ref={scrollRef} className="album-page-scroll">
+        <div ref={setScrollNode} className="album-page-scroll">
           <div className="album-page-inner">
             {/* Cinematic Editorial Album Hero (Fluid from Windowed to 4K F11) */}
             <header className="album-hero">

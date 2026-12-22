@@ -20,68 +20,6 @@
   background: transparent;
 }
 
-/* Live Dual-Layer A/B Spotlight Wash (isolated group alpha + 3-phase opaque crossfade) */
-.library-spotlight-wash {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  overflow: hidden;
-  contain: strict;
-  isolation: isolate;
-  opacity: 0;
-  transition: opacity var(--motion-ambient) var(--ease-out-soft);
-  will-change: opacity;
-  -webkit-mask-image: radial-gradient(
-    ellipse 95% 88% at 50% 42%,
-    #000 0%,
-    rgba(0, 0, 0, 0.62) 56%,
-    transparent 100%
-  );
-  mask-image: radial-gradient(
-    ellipse 95% 88% at 50% 42%,
-    #000 0%,
-    rgba(0, 0, 0, 0.62) 56%,
-    transparent 100%
-  );
-}
-
-.library-spotlight-wash[data-visible='true'],
-.library-spotlight-wash.is-visible {
-  opacity: 0.4;
-}
-
-.library-spotlight-img {
-  position: absolute;
-  inset: -24%;
-  width: 148%;
-  height: 148%;
-  object-fit: cover;
-  filter: blur(18px) saturate(1.65) brightness(0.48);
-  z-index: 1;
-  opacity: 0;
-  transition: none;
-  will-change: opacity;
-}
-
-.library-spotlight-img[data-phase='idle'] {
-  z-index: 1;
-  opacity: 0;
-  transition: none;
-}
-
-.library-spotlight-img[data-phase='outgoing'] {
-  z-index: 1;
-  opacity: 1;
-  transition: none;
-}
-
-.library-spotlight-img[data-phase='active'] {
-  z-index: 2;
-  opacity: 1;
-  transition: opacity var(--motion-ambient) var(--ease-out-soft);
-}
-
 .library-subbar {
   position: relative;
   z-index: 45;
@@ -466,8 +404,15 @@
 
 /* ==================== Widescreen Cinematic Editorial Hero Stage ==================== */
 
+.lib-hero-stage-shell {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+}
+
 .lib-hero-stage {
   position: relative;
+  z-index: 2;
   width: 100%;
   padding: 66px 40px 36px;
   margin-bottom: 6px;
@@ -476,45 +421,51 @@
 
 .lib-hero-backdrop {
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  bottom: -150px;
+  inset: 0 0 -24px 0;
   pointer-events: none;
   z-index: 0;
   overflow: hidden;
   -webkit-mask-image: linear-gradient(
     180deg,
-    #000000 0%,
-    rgba(0, 0, 0, 0.85) 54%,
+    #000 0%,
+    #000 56%,
+    rgba(0, 0, 0, 0.48) 78%,
     transparent 100%
   );
-  mask-image: linear-gradient(180deg, #000000 0%, rgba(0, 0, 0, 0.85) 54%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 56%, rgba(0, 0, 0, 0.48) 78%, transparent 100%);
 }
 
-.lib-hero-backdrop-img {
+.lib-hero-backdrop-layer {
   position: absolute;
-  inset: -18%;
-  width: 136%;
-  height: 136%;
-  object-fit: cover;
-  filter: blur(18px) saturate(1.75) brightness(0.56);
-  opacity: 0.68;
-  animation: heroBackdropIn 0.68s cubic-bezier(0.22, 1, 0.36, 1) both;
+  inset: 0;
+  z-index: 1;
+  opacity: 0;
+  transition: none;
+  will-change: opacity;
 }
 
-@keyframes heroBackdropIn {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 0.68;
-  }
+.lib-hero-backdrop-layer[data-phase='idle'] {
+  z-index: 1;
+  opacity: 0;
+  transition: none;
+}
+
+.lib-hero-backdrop-layer[data-phase='outgoing'] {
+  z-index: 1;
+  opacity: 1;
+  transition: none;
+}
+
+.lib-hero-backdrop-layer[data-phase='active'] {
+  z-index: 2;
+  opacity: 1;
+  transition: opacity var(--motion-ambient) var(--ease-spring-in);
 }
 
 .lib-hero-backdrop-scrim {
   position: absolute;
   inset: 0;
+  z-index: 3;
   background:
     radial-gradient(
       ellipse 72% 80% at 24% 40%,
@@ -610,9 +561,9 @@
   font-size: clamp(26px, 3vw, 40px);
   font-weight: 700;
   letter-spacing: -0.032em;
-  line-height: 1.12;
-  padding-bottom: 0.08em;
-  margin-bottom: -0.08em;
+  line-height: 1.16;
+  padding-bottom: 0.14em;
+  margin-bottom: -0.14em;
   color: #ffffff;
 }
 
@@ -643,6 +594,8 @@
 .lib-hero-artist {
   font-size: clamp(15px, 1.35vw, 18.5px);
   font-weight: 500;
+  line-height: 1.28;
+  padding-bottom: 0.1em;
   color: rgba(255, 255, 255, 0.72);
   white-space: nowrap;
   overflow: hidden;
@@ -713,17 +666,23 @@
   cursor: pointer;
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34);
   transition:
-    transform var(--motion-fast) var(--ease-silky),
-    opacity var(--motion-fast) var(--ease-silky);
+    transform var(--motion-hero-btn-out) var(--ease-spring-out),
+    opacity var(--motion-hero-btn-out) var(--ease-spring-out);
 }
 
 .lib-hero-play-btn:hover {
   opacity: 0.94;
-  transform: scale(1.025);
+  transform: translate3d(0, -1px, 0) scale(1.02);
+  transition:
+    transform var(--motion-hero-btn-in) var(--ease-spring-in),
+    opacity var(--motion-hero-btn-in) var(--ease-spring-in);
 }
 
 .lib-hero-play-btn:active {
-  transform: scale(0.97);
+  transform: translate3d(0, 0, 0) scale(0.965);
+  transition:
+    transform var(--motion-press) var(--ease-spring-out),
+    opacity var(--motion-press) var(--ease-spring-out);
 }
 
 .lib-hero-secondary-btn {
@@ -739,11 +698,25 @@
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
+  transition:
+    transform var(--motion-hero-btn-out) var(--ease-spring-out),
+    opacity var(--motion-hero-btn-out) var(--ease-spring-out);
 }
 
 .lib-hero-secondary-btn:hover {
   background: rgba(255, 255, 255, 0.15);
   color: #ffffff;
+  transform: translate3d(0, -1px, 0) scale(1.02);
+  transition:
+    transform var(--motion-hero-btn-in) var(--ease-spring-in),
+    opacity var(--motion-hero-btn-in) var(--ease-spring-in);
+}
+
+.lib-hero-secondary-btn:active {
+  transform: translate3d(0, 0, 0) scale(0.965);
+  transition:
+    transform var(--motion-press) var(--ease-spring-out),
+    opacity var(--motion-press) var(--ease-spring-out);
 }
 
 .lib-hero-dice-btn {
@@ -757,16 +730,25 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.46);
   cursor: pointer;
-  transition: transform var(--motion-fast) var(--ease-silky);
+  transition:
+    transform var(--motion-hero-btn-out) var(--ease-spring-out),
+    opacity var(--motion-hero-btn-out) var(--ease-spring-out);
 }
 
 .lib-hero-dice-btn:hover {
   background: rgba(255, 255, 255, 0.08);
   color: #ffffff;
+  transform: translate3d(0, -1px, 0) scale(1.02);
+  transition:
+    transform var(--motion-hero-btn-in) var(--ease-spring-in),
+    opacity var(--motion-hero-btn-in) var(--ease-spring-in);
 }
 
 .lib-hero-dice-btn:active {
-  transform: rotate(35deg) scale(0.92);
+  transform: translate3d(0, 0, 0) scale(0.965);
+  transition:
+    transform var(--motion-press) var(--ease-spring-out),
+    opacity var(--motion-press) var(--ease-spring-out);
 }
 
 /* ==================== Horizontal Recently Added Cinema Shelf ==================== */
@@ -825,19 +807,39 @@
   scrollbar-width: none;
   padding: 8px 58px 18px 40px;
   scroll-behavior: smooth;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.lib-recent-rail[data-fade='none'] {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.lib-recent-rail[data-fade='right'] {
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 58px), transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 58px), transparent 100%);
+}
+
+.lib-recent-rail[data-fade='left'] {
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 32px, #000 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 32px, #000 100%);
+}
+
+.lib-recent-rail[data-fade='both'] {
   -webkit-mask-image: linear-gradient(
     90deg,
     transparent 0%,
     #000 32px,
     #000 calc(100% - 58px),
-    transparent calc(100% - 26px)
+    transparent 100%
   );
   mask-image: linear-gradient(
     90deg,
     transparent 0%,
     #000 32px,
     #000 calc(100% - 58px),
-    transparent calc(100% - 26px)
+    transparent 100%
   );
 }
 
@@ -963,25 +965,13 @@
   max-width: 100%;
   border-radius: 12px;
   cursor: pointer;
-  transition: opacity var(--motion-hover-out) var(--ease-silky);
-}
-
-.album-card:hover,
-.album-card.is-spotlight {
-  transition: opacity var(--motion-hover-in) var(--ease-out-soft);
-}
-
-.album-card.is-dimmed,
-.album-grid-canvas:has(.album-card:hover) .album-card:not(:hover),
-.lib-recent-rail:has(.album-card:hover) .album-card:not(:hover) {
-  opacity: 0.58;
 }
 
 .album-card-art-wrap {
   position: relative;
   border-radius: 12px;
   overflow: visible;
-  transition: transform var(--motion-hover-out) var(--ease-silky);
+  transition: transform var(--motion-hover-out) var(--ease-spring-out);
 }
 
 .album-card-art-wrap::before {
@@ -995,7 +985,7 @@
     0 22px 48px rgba(0, 0, 0, 0.66),
     0 8px 18px rgba(0, 0, 0, 0.34);
   opacity: 0;
-  transition: opacity var(--motion-hover-out) var(--ease-silky);
+  transition: opacity var(--motion-hover-out) var(--ease-spring-out);
 }
 
 .album-card-art-wrap::after {
@@ -1009,13 +999,13 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.22),
     inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   opacity: 0;
-  transition: opacity var(--motion-hover-out) var(--ease-silky);
+  transition: opacity var(--motion-hover-out) var(--ease-spring-out);
 }
 
 .album-card:hover .album-card-art-wrap,
 .album-card.is-spotlight .album-card-art-wrap {
-  transform: translate3d(0, -3px, 0) scale(1.022);
-  transition: transform var(--motion-hover-in) var(--ease-out-soft);
+  transform: translate3d(0, -4px, 0) scale(1.032);
+  transition: transform var(--motion-hover-in) var(--ease-spring-in);
 }
 
 .album-card:hover .album-card-art-wrap::before,
@@ -1023,12 +1013,12 @@
 .album-card:hover .album-card-art-wrap::after,
 .album-card.is-spotlight .album-card-art-wrap::after {
   opacity: 1;
-  transition: opacity var(--motion-hover-in) var(--ease-out-soft);
+  transition: opacity var(--motion-hover-in) var(--ease-spring-in);
 }
 
 .album-card:active .album-card-art-wrap {
   transform: translate3d(0, -1px, 0) scale(0.994);
-  transition: transform var(--motion-fast) var(--ease-silky);
+  transition: transform var(--motion-press) var(--ease-spring-out);
 }
 
 /* Real Chromatic Under-Glow blooming softly beneath the hovered sleeve (pure CSS @keyframes fade) */
@@ -1043,7 +1033,7 @@
   opacity: 0.32;
   pointer-events: none;
   z-index: 0;
-  animation: cardGlowIn var(--motion-hover-in) var(--ease-out-soft) both;
+  animation: cardGlowIn var(--motion-hover-in) var(--ease-spring-in) both;
 }
 
 @keyframes cardGlowIn {
@@ -1064,6 +1054,10 @@
   box-shadow:
     0 12px 28px rgba(0, 0, 0, 0.48),
     0 2px 8px rgba(0, 0, 0, 0.24) !important;
+}
+
+.album-card-cover .cover-art-img {
+  transform: none;
 }
 
 .album-card.is-selected .album-card-cover {
@@ -1135,10 +1129,10 @@
   justify-content: center;
   cursor: pointer;
   opacity: 0;
-  transform: translate3d(0, 4px, 0) scale(0.94);
+  transform: translate3d(0, 6px, 0) scale(0.92);
   transition:
-    opacity var(--motion-hover-out) var(--ease-silky),
-    transform var(--motion-hover-out) var(--ease-silky);
+    opacity var(--motion-play-out) var(--ease-spring-out),
+    transform var(--motion-play-out) var(--ease-spring-out);
 }
 
 .album-card:hover .album-card-play,
@@ -1147,8 +1141,8 @@
   opacity: 1;
   transform: translate3d(0, 0, 0) scale(1);
   transition:
-    opacity var(--motion-hover-in) var(--ease-out-soft),
-    transform var(--motion-hover-in) var(--ease-out-soft);
+    opacity var(--motion-play-in) var(--ease-spring-in),
+    transform var(--motion-play-in) var(--ease-spring-in);
 }
 
 .album-card-play:hover {

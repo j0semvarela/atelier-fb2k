@@ -7,6 +7,7 @@ import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
 import { PlaylistSwitcherBar } from '@/components/playlists/PlaylistSwitcherBar';
 import { PlaylistHero } from '@/components/playlists/PlaylistHero';
 import { useArtwork } from '@/hooks/useArtwork';
+import { useSmoothWheelScroll } from '@/hooks/useSmoothWheelScroll';
 import { useAmbientThumbUrl } from '@/utils/ambientThumb';
 import {
   formatDuration,
@@ -316,6 +317,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
     const [pendingRemoveTrack, setPendingRemoveTrack] = useState<PendingRemoveTrack | null>(null);
 
     const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+    useSmoothWheelScroll(scrollEl);
     const heroRef = useRef<HTMLElement>(null);
     const tracksCanvasRef = useRef<HTMLDivElement>(null);
     const mountedRef = useRef(true);
