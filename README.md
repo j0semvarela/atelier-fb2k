@@ -17,24 +17,24 @@ combining editorial typography, artwork-calibrated dark atmosphere, and off-main
 
 <br/>
 
-![Atelier — Dark-Cinema Now Playing](./docs/screenshots/now-playing-sepia.png)
+![Atelier — Dark-Cinema Now Playing (Warm Amber)](./docs/screenshots/now-playing-1.png)
 
 <table>
   <tr>
     <td width="33.3%" align="center">
-      <img src="./docs/screenshots/now-playing-midnight.png" alt="Atelier — Now Playing (Midnight Blue)" />
+      <img src="./docs/screenshots/now-playing-2.png" alt="Atelier — Now Playing (Espresso Olive)" />
       <br/>
-      <sub><em>Midnight Blue</em></sub>
+      <sub><em>Espresso Olive</em></sub>
     </td>
     <td width="33.3%" align="center">
-      <img src="./docs/screenshots/now-playing-prism.png" alt="Atelier — Now Playing (Obsidian Prism)" />
+      <img src="./docs/screenshots/now-playing-3.png" alt="Atelier — Now Playing (Deep Crimson)" />
       <br/>
-      <sub><em>Obsidian Prism</em></sub>
+      <sub><em>Deep Crimson</em></sub>
     </td>
     <td width="33.3%" align="center">
-      <img src="./docs/screenshots/now-playing-mono.png" alt="Atelier — Now Playing (Monochrome Silver)" />
+      <img src="./docs/screenshots/now-playing-4.png" alt="Atelier — Now Playing (Coastal Slate)" />
       <br/>
-      <sub><em>Monochrome Silver</em></sub>
+      <sub><em>Coastal Slate</em></sub>
     </td>
   </tr>
 </table>
@@ -52,14 +52,14 @@ combining editorial typography, artwork-calibrated dark atmosphere, and off-main
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/rediscover.png" alt="Atelier — Editorial Library (Rediscover Hero)" />
+      <img src="./docs/screenshots/library-rediscover.png" alt="Atelier — Editorial Library (Rediscover Hero)" />
       <br/>
-      <sub><strong>Rediscover Hero</strong> — Full-bleed artwork atmosphere, lossless metadata &amp; <em>Recently Added</em> cinema shelf</sub>
+      <sub><strong>Rediscover Hero</strong> — Artwork-calibrated backdrop scoped to Hero &amp; <em>Recently Added</em>, lossless metadata &amp; virtualized <em>All Albums</em> grid</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/library-2.png" alt="Atelier — Editorial Library (Now Playing Hero)" />
+      <img src="./docs/screenshots/library-now-playing.png" alt="Atelier — Editorial Library (Now Playing Hero)" />
       <br/>
-      <sub><strong>Now Playing Hero</strong> — Live artwork-calibrated crimson wash &amp; adaptive editorial typography</sub>
+      <sub><strong>Now Playing Hero</strong> — Live crimson-burgundy wash &amp; adaptive editorial typography</sub>
     </td>
   </tr>
 </table>
