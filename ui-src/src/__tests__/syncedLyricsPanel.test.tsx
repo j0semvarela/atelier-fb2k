@@ -510,6 +510,9 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
     scrollToSpy.mockClear();
 
     Object.defineProperty(body2, 'scrollTop', { value: 180, configurable: true });
+    act(() => {
+      body2.dispatchEvent(new Event('scrollend'));
+    });
     fireEvent.scroll(body2);
     act(() => {
       playbackClock.sync({ playing: true, position: 11, duration: 120 });
@@ -746,5 +749,226 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
     );
     expect(screen.getByRole('button', { name: '0.0s' })).toBeInTheDocument();
     unmount();
+  });
+
+  // --- Ola 0C: PERF-06 ---
+  it('[PERF-06] attaches passive native scroll/wheel/pointerdown/touchstart listeners on empty -> synced transition (no JSX onScroll) and cleans them up on unmount', () => {
+    const added: Array<{
+      type: string;
+      listener: EventListenerOrEventListenerObject;
+      options: unknown;
+    }> = [];
+    const removed: Array<{ type: string; listener: EventListenerOrEventListenerObject }> = [];
+    const eventTargetProto = Object.getPrototypeOf(window.Node.prototype) as EventTarget;
+    const origAdd = eventTargetProto.addEventListener;
+    const origRemove = eventTargetProto.removeEventListener;
+
+    vi.spyOn(eventTargetProto, 'addEventListener').mockImplementation(function (
+      this: EventTarget,
+      type: string,
+      listener: EventListenerOrEventListenerObject | null,
+      options?: boolean | AddEventListenerOptions,
+    ) {
+      if (
+        listener &&
+        this instanceof window.HTMLElement &&
+        this.classList.contains('np-lyrics-body') &&
+        ['scroll', 'wheel', 'pointerdown', 'touchstart'].includes(type)
+      ) {
+        added.push({ type, listener, options });
+      }
+      return origAdd.call(this, type, listener, options);
+    });
+
+    vi.spyOn(eventTargetProto, 'removeEventListener').mockImplementation(function (
+      this: EventTarget,
+      type: string,
+      listener: EventListenerOrEventListenerObject | null,
+      options?: boolean | EventListenerOptions,
+    ) {
+      if (
+        listener &&
+        this instanceof window.HTMLElement &&
+        this.classList.contains('np-lyrics-body') &&
+        ['scroll', 'wheel', 'pointerdown', 'touchstart'].includes(type)
+      ) {
+        removed.push({ type, listener });
+      }
+      return origRemove.call(this, type, listener, options);
+    });
+
+    const track = makeTrack({ path: 'C:\\Music\\Perf06\\01.flac', title: 'Passive Song' });
+    const lyrics = ['[00:01.00]Line 1', '[00:05.00]Line 2', '[00:10.00]Line 3'].join('\n');
+
+    // Start empty/loading -> transition to synced lyrics
+    const { container, rerender, unmount } = render(
+      <SyncedLyricsPanel
+        track={track}
+        lyricsText=""
+        isLoading={true}
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+    expect(added).toHaveLength(0);
+
+    rerender(
+      <SyncedLyricsPanel
+        track={track}
+        lyricsText={lyrics}
+        isLoading={false}
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+
+    const body = container.querySelector<HTMLDivElement>('.np-lyrics-body.is-synced')!;
+    expect(body).not.toBeNull();
+
+    // No synthetic JSX onScroll prop
+    const reactPropsKey = Object.keys(body).find((k) => k.startsWith('__reactProps$'));
+    expect(reactPropsKey).toBeDefined();
+    const reactProps = (body as unknown as Record<string, Record<string, unknown>>)[reactPropsKey!];
+    expect(reactProps.onScroll).toBeUndefined();
+
+    for (const evtName of ['scroll', 'wheel', 'pointerdown', 'touchstart']) {
+      const entry = added.find((e) => e.type === evtName);
+      expect(entry, `Expected native ${evtName} listener`).toBeDefined();
+      expect(entry!.options).toEqual({ passive: true });
+    }
+
+    unmount();
+
+    for (const evtName of ['scroll', 'wheel', 'pointerdown', 'touchstart']) {
+      const addedEntry = added.find((e) => e.type === evtName)!;
+      const removedEntry = removed.find((e) => e.type === evtName);
+      expect(removedEntry, `Expected removeEventListener for ${evtName}`).toBeDefined();
+      expect(removedEntry!.listener).toBe(addedEntry.listener);
+    }
+  });
+
+  it('[PERF-06] coalesces 30 scroll events in 300ms to <= 2 setTimeout calls, 0 scrollTop reads, no recenter at 4550ms, recenters at 4850ms', () => {
+    vi.useFakeTimers();
+    const scrollToSpy = vi.fn();
+    Element.prototype.scrollTo = scrollToSpy;
+
+    const track = makeTrack({ path: 'C:\\Music\\Perf06\\Burst.flac', title: 'Burst Song' });
+    const lyrics = [
+      '[00:01.00]Line 1',
+      '[00:05.00]Line 2',
+      '[00:10.00]Line 3',
+      '[00:15.00]Line 4',
+    ].join('\n');
+
+    playbackClock.sync({ playing: true, position: 1, duration: 120 });
+    const { container, unmount } = render(
+      <SyncedLyricsPanel track={track} lyricsText={lyrics} onSeek={vi.fn(async () => {})} />,
+    );
+    const body = container.querySelector<HTMLDivElement>('.np-lyrics-body.is-synced')!;
+    expect(body).not.toBeNull();
+
+    // Finish initial programmatic scroll
+    act(() => {
+      body.dispatchEvent(new Event('scrollend'));
+    });
+
+    let scrollTopReads = 0;
+    Object.defineProperty(body, 'scrollTop', {
+      configurable: true,
+      get() {
+        scrollTopReads++;
+        return 120;
+      },
+    });
+
+    const setTimeoutSpy = vi.spyOn(window, 'setTimeout');
+    scrollToSpy.mockClear();
+    setTimeoutSpy.mockClear();
+
+    // 30 scroll events distributed from t = 0 to t = 300ms
+    let elapsed = 0;
+    for (let i = 0; i < 30; i++) {
+      const targetTime = Math.round((i * 300) / 29);
+      const delta = targetTime - elapsed;
+      if (delta > 0) {
+        act(() => {
+          vi.advanceTimersByTime(delta);
+        });
+        elapsed = targetTime;
+      }
+      act(() => {
+        body.dispatchEvent(new Event('scroll'));
+      });
+    }
+    expect(elapsed).toBe(300);
+    expect(scrollTopReads).toBe(0);
+
+    // Advance playback line while user scroll window is active (must NOT auto-center)
+    act(() => {
+      playbackClock.sync({ playing: true, position: 6, duration: 120 });
+    });
+    expect(scrollToSpy).not.toHaveBeenCalled();
+
+    // Advance to t = 4550ms (4250ms after last scroll) -> MUST NOT recenter yet
+    act(() => {
+      vi.advanceTimersByTime(4550 - elapsed);
+    });
+    expect(scrollToSpy).not.toHaveBeenCalled();
+    // Only 1 initial timer (4550ms) + 1 deadline re-arm (300ms) for the entire 30-event burst
+    expect(setTimeoutSpy.mock.calls.length).toBeLessThanOrEqual(2);
+    expect(setTimeoutSpy.mock.calls.map((c) => c[1])).toEqual([4550, 300]);
+
+    // Advance to t = 4850ms (300 + 4550ms) -> MUST recenter now
+    act(() => {
+      vi.advanceTimersByTime(4850 - 4550);
+    });
+    expect(scrollToSpy).toHaveBeenCalledTimes(1);
+    expect(scrollTopReads).toBe(0);
+
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('[PERF-06] cancels programmatic scroll guard immediately on wheel or pointerdown followed by scroll and leaks 0 timers on unmount', () => {
+    vi.useFakeTimers();
+    const scrollToSpy = vi.fn();
+    Element.prototype.scrollTo = scrollToSpy;
+
+    const track = makeTrack({ path: 'C:\\Music\\Perf06\\Interrupt.flac', title: 'Interrupt Song' });
+    const lyrics = [
+      '[00:01.00]Line 1',
+      '[00:05.00]Line 2',
+      '[00:10.00]Line 3',
+      '[00:15.00]Line 4',
+    ].join('\n');
+
+    for (const inputEvent of ['wheel', 'pointerdown'] as const) {
+      playbackClock.sync({ playing: true, position: 1, duration: 120 });
+      const { container, unmount } = render(
+        <SyncedLyricsPanel track={track} lyricsText={lyrics} onSeek={vi.fn(async () => {})} />,
+      );
+      const body = container.querySelector<HTMLDivElement>('.np-lyrics-body.is-synced')!;
+
+      // Trigger programmatic scroll by changing active lyric line
+      scrollToSpy.mockClear();
+      act(() => {
+        playbackClock.sync({ playing: true, position: 6, duration: 120 });
+      });
+      expect(scrollToSpy).toHaveBeenCalledTimes(1);
+      scrollToSpy.mockClear();
+
+      // User interrupts immediately (before scrollend / fallback timer)
+      act(() => {
+        body.dispatchEvent(new Event(inputEvent));
+        body.dispatchEvent(new Event('scroll'));
+      });
+
+      // Another active lyric line change MUST NOT override user control
+      act(() => {
+        playbackClock.sync({ playing: true, position: 11, duration: 120 });
+      });
+      expect(scrollToSpy).not.toHaveBeenCalled();
+
+      unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    }
   });
 });

@@ -2,12 +2,13 @@ import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 
 import type { Track } from 'foo-webview-sdk';
 import { Disc3, ListMusic, MessageSquareQuote, MoreHorizontal, Star } from 'lucide-react';
 import type { PlaybackHookResult } from '@/hooks/usePlayback';
+import type { PresencePhase } from '@/hooks/useAnimatedPresence';
 import { useDismissable } from '@/hooks/useDismissable';
 import { useQueueData } from '@/hooks/useQueueData';
 import { CoverArt } from '@/components/CoverArt';
 import { PlaybackScrubber } from '@/components/PlaybackScrubber';
 import { OutputDevicePopover } from '@/components/OutputDevicePopover';
-import { SignalPathPopover } from '@/components/SignalPathPopover';
+import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
 import { TransportControls } from '@/components/TransportControls';
 import { VolumeIcon, VolumePopoverContent } from '@/components/VolumeControls';
 import { isUnityVolume, stepVolume, useVolumeState } from '@/services/volumeStore';
@@ -42,6 +43,7 @@ interface NowPlayingViewProps {
   onNavigateToArtist?: (artistName: string) => void;
   onNavigateToTrackAlbum?: (track: Track) => void;
   onToast?: (msg: string) => void;
+  presencePhase?: PresencePhase;
 }
 
 export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
@@ -56,7 +58,9 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
     onNavigateToArtist,
     onNavigateToTrackAlbum,
     onToast,
+    presencePhase = 'entered',
   }) => {
+    const isExiting = presencePhase === 'exiting';
     const { playback, coverUrl, outputState, refreshOutputDevices, selectOutputDevice } = player;
     const volumeState = useVolumeState();
     const showRatings = useShowRatings();
@@ -106,6 +110,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
       };
 
       if (
+        isExiting ||
         sidePanel !== 'none' ||
         volOpen ||
         outputOpen ||
@@ -148,9 +153,16 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
         window.removeEventListener('mousedown', onActiveInput);
         window.removeEventListener('keydown', onActiveInput);
       };
-    }, [sidePanel, volOpen, outputOpen, audioConsoleOpen, lightboxOpen, playback.state]);
+    }, [isExiting, sidePanel, volOpen, outputOpen, audioConsoleOpen, lightboxOpen, playback.state]);
 
-    useDismissable(volOpen, volPopoverRef, () => setVolOpen(false));
+    useEffect(() => {
+      if (!isExiting) return;
+      setVolOpen(false);
+      setOutputOpen(false);
+      setLightboxOpen(false);
+    }, [isExiting]);
+
+    useDismissable(volOpen && !isExiting, volPopoverRef, () => setVolOpen(false));
 
     const closeAudioConsoleIfOpen = useCallback(() => {
       if (!audioConsoleOpen) return;
@@ -315,7 +327,13 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
     const stageStyle = computeBackdropStageStyle(ambientBackdrop);
 
     return (
-      <div className={`now-playing-stage ${isZenIdle ? 'is-zen-idle' : ''}`} style={stageStyle}>
+      <div
+        className={`now-playing-stage ${isZenIdle ? 'is-zen-idle' : ''}`}
+        style={stageStyle}
+        data-presence={presencePhase}
+        aria-hidden={isExiting ? true : undefined}
+        inert={isExiting}
+      >
         <NowPlayingBackdrop ambient={ambientBackdrop} />
 
         {/* Transient Volume HUD (appears briefly ONLY when foobar2000 volume changes) */}
@@ -343,15 +361,6 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
           <div className="np-showcase">
             <div className="np-player-column">
               <div className="np-art-stage">
-                {ambientBackdrop.current && (
-                  <img
-                    key={`glow-${ambientBackdrop.epoch}`}
-                    src={ambientBackdrop.current.dataUrl}
-                    alt=""
-                    aria-hidden="true"
-                    className={`np-cover-glow ${playback.state === 'playing' ? 'is-playing' : ''}`}
-                  />
-                )}
                 <div
                   className={`np-cover-frame is-clickable ${playback.state === 'playing' ? 'is-playing' : ''}`}
                   role={track ? 'button' : undefined}
@@ -413,12 +422,12 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                         <div className="np-title-line">
                           <h1 className="np-title" title={track.title}>
                             {track.title || 'Untitled Track'}
+                            {isExplicit && (
+                              <span className="explicit-badge np-explicit" title="Explicit">
+                                E
+                              </span>
+                            )}
                           </h1>
-                          {isExplicit && (
-                            <span className="explicit-badge np-explicit" title="Explicit">
-                              E
-                            </span>
-                          )}
                         </div>
 
                         <div className="np-artist-row">
@@ -472,19 +481,24 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                       fallbackDuration={playback.duration || track.duration || 0}
                       centerSlot={
                         qualityTierLabel ? (
-                          <SignalPathPopover
-                            variant="now-playing"
-                            playback={playback}
-                            outputState={outputState}
-                            pillLabel={qualityTierLabel}
-                            pillMeta={qualitySpecLabel}
-                            isOpen={audioConsoleOpen}
-                            onToggle={() => {
-                              setVolOpen(false);
-                              setOutputOpen(false);
-                              onToggleAudioConsole();
-                            }}
-                          />
+                          <span className="np-lossless-inline np-lossless-static">
+                            {isLossless && (
+                              <LosslessWaveGlyph
+                                className="np-lossless-glyph is-static"
+                                width={18}
+                                height={12}
+                              />
+                            )}
+                            <span className="np-lossless-tier">{qualityTierLabel}</span>
+                            {qualitySpecLabel && (
+                              <>
+                                <span className="np-lossless-sep" aria-hidden="true">
+                                  ·
+                                </span>
+                                <span className="np-lossless-spec">{qualitySpecLabel}</span>
+                              </>
+                            )}
+                          </span>
                         ) : undefined
                       }
                       onSeek={player.seekTo}
@@ -610,10 +624,10 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
           )}
         </div>
 
-        {lightboxOpen && (
+        {lightboxOpen && !isExiting && (
           <Suspense fallback={null}>
             <ArtworkLightbox
-              isOpen={lightboxOpen}
+              isOpen={lightboxOpen && !isExiting}
               trackPath={track?.path}
               absolutePath={track?.absolutePath}
               initialCoverUrl={coverUrl}

@@ -7,6 +7,8 @@ import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
 import { PlaylistSwitcherBar } from '@/components/playlists/PlaylistSwitcherBar';
 import { PlaylistHero } from '@/components/playlists/PlaylistHero';
 import { useArtwork } from '@/hooks/useArtwork';
+import type { PresencePhase } from '@/hooks/useAnimatedPresence';
+import { useSmoothWheelScroll } from '@/hooks/useSmoothWheelScroll';
 import { useAmbientThumbUrl } from '@/utils/ambientThumb';
 import {
   formatDuration,
@@ -45,6 +47,7 @@ interface PlaylistsViewProps {
   cacheVersion: number;
   searchQuery: string;
   onToast?: (msg: string) => void;
+  presencePhase?: PresencePhase;
 }
 
 interface PreferredSelection {
@@ -77,6 +80,222 @@ function hasBalancedQueryParens(query: string): boolean {
   return depth === 0;
 }
 
+interface PlaylistVirtualTracklistProps {
+  filteredTracks: PlaylistTrackPartial[];
+  scrollElement: HTMLDivElement | null;
+  tracksOffsetTop: number;
+  currentKey: string | null;
+  currentTrackEncoding?: string;
+  encodingByPath?: ReadonlyMap<string, string>;
+  localEncodings: Record<string, string>;
+  isPlaying: boolean;
+  cacheVersion: number;
+  canEditSelectedTracks: boolean;
+  mutatingTrack: boolean;
+  selectedPlaylistTarget: string | number;
+  selectedPlaylistGuid: string;
+  onPlayTrack: (target: string | number, trackIndex: number) => void;
+  onContextMenuTrack: (track: PlaylistTrackPartial) => void;
+  onMoveTrack: (rowIndex: number, delta: number) => void;
+  onRequestRemoveTrack: (pending: PendingRemoveTrack) => void;
+}
+
+const PlaylistVirtualTracklist: React.FC<PlaylistVirtualTracklistProps> = React.memo(
+  ({
+    filteredTracks,
+    scrollElement,
+    tracksOffsetTop,
+    currentKey,
+    currentTrackEncoding,
+    encodingByPath,
+    localEncodings,
+    isPlaying,
+    cacheVersion,
+    canEditSelectedTracks,
+    mutatingTrack,
+    selectedPlaylistTarget,
+    selectedPlaylistGuid,
+    onPlayTrack,
+    onContextMenuTrack,
+    onMoveTrack,
+    onRequestRemoveTrack,
+  }) => {
+    const rowVirtualizer = useVirtualizer({
+      count: filteredTracks.length,
+      getScrollElement: () => scrollElement,
+      estimateSize: () => 56,
+      scrollMargin: tracksOffsetTop,
+      overscan: 4,
+    });
+
+    useEffect(() => {
+      rowVirtualizer.measure();
+    }, [tracksOffsetTop, scrollElement, rowVirtualizer]);
+
+    return (
+      <div
+        className="pl-tracklist-canvas"
+        style={{
+          height: `${rowVirtualizer.getTotalSize()}px`,
+          width: '100%',
+          position: 'relative',
+        }}
+      >
+        {rowVirtualizer.getVirtualItems().map((vRow) => {
+          const track = filteredTracks[vRow.index];
+          const tIndex = typeof track.index === 'number' ? track.index : vRow.index;
+          const key = track.path ? trackKey({ path: track.path, subsong: track.subsong ?? 0 }) : '';
+          const isCurr = Boolean(currentKey && key === currentKey);
+          const trackEncoding =
+            (key ? (encodingByPath?.get(key) ?? localEncodings[key]) : undefined) ??
+            (isCurr ? currentTrackEncoding : undefined);
+          const codecUpper = (track.codec || '').toUpperCase();
+          const isTrackDsd = isDsdCodec(codecUpper);
+          const isTrackLossless =
+            isLosslessCodec(codecUpper, trackEncoding) ||
+            (isTrackDsd && trackEncoding?.trim().toLowerCase() !== 'lossy');
+          const isTrackHiRes = isTrackDsd || (isTrackLossless && (track.sampleRate || 0) > 48000);
+          const rateLabel =
+            track.sampleRate && track.sampleRate > 0 ? formatSampleRate(track.sampleRate) : '';
+          const topY = vRow.start - rowVirtualizer.options.scrollMargin;
+
+          return (
+            <div
+              key={`${key}-${tIndex}`}
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                width: '100%',
+                height: `${vRow.size}px`,
+                transform: `translate3d(0, ${topY}px, 0)`,
+              }}
+            >
+              <div
+                className={`pl-track-row ${canEditSelectedTracks ? 'is-editable' : ''} ${isCurr ? 'is-current' : ''}`}
+                role="button"
+                tabIndex={0}
+                aria-label={`Play ${track.title || track.path || 'track'}`}
+                onDoubleClick={() => onPlayTrack(selectedPlaylistTarget, tIndex)}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onPlayTrack(selectedPlaylistTarget, tIndex);
+                  }
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  onContextMenuTrack(track);
+                }}
+              >
+                <div className="pl-col-idx">
+                  {isCurr && isPlaying ? (
+                    <span className="eq-bars light" aria-label="Playing">
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                  ) : (
+                    tIndex + 1
+                  )}
+                </div>
+
+                <CoverArt
+                  path={track.path}
+                  cacheVersion={cacheVersion}
+                  alt={track.album || track.title || ''}
+                  className="pl-track-thumb"
+                  iconSize={15}
+                />
+
+                <div className="pl-col-title">
+                  <div className="pl-track-title">{track.title || track.path}</div>
+                  <div className="pl-track-artist">{track.artist || 'Unknown Artist'}</div>
+                </div>
+
+                <div className="pl-col-album">{track.album || ''}</div>
+
+                <div
+                  className={`pl-col-spec ${isTrackHiRes ? 'is-hires' : ''}`}
+                  title={[codecUpper, rateLabel].filter(Boolean).join(' · ')}
+                >
+                  {isTrackLossless ? (
+                    <>
+                      <LosslessWaveGlyph
+                        className="pl-lossless-wave is-compact"
+                        width={14}
+                        height={10}
+                      />
+                      <span>{rateLabel || codecUpper}</span>
+                    </>
+                  ) : (
+                    <span>{[codecUpper, rateLabel].filter(Boolean).join(' · ')}</span>
+                  )}
+                </div>
+
+                <div className="pl-col-dur">{formatDuration(track.duration)}</div>
+
+                {canEditSelectedTracks && (
+                  <div className="pl-row-controls">
+                    <button
+                      type="button"
+                      disabled={mutatingTrack || tIndex === 0}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onMoveTrack(tIndex, -1);
+                      }}
+                      title="Move up"
+                      aria-label="Move track up"
+                    >
+                      <ArrowUp size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={mutatingTrack || tIndex >= filteredTracks.length - 1}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onMoveTrack(tIndex, 1);
+                      }}
+                      title="Move down"
+                      aria-label="Move track down"
+                    >
+                      <ArrowDown size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="is-remove"
+                      disabled={mutatingTrack}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onRequestRemoveTrack({
+                          index: tIndex,
+                          title: track.title || track.path || `Track ${tIndex + 1}`,
+                          targetGuid: selectedPlaylistGuid,
+                        });
+                      }}
+                      title="Remove from playlist"
+                      aria-label="Remove track"
+                    >
+                      <X size={12} />
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  },
+);
+
+PlaylistVirtualTracklist.displayName = 'PlaylistVirtualTracklist';
+
 export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
   ({
     currentTrack,
@@ -86,7 +305,9 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
     cacheVersion,
     searchQuery,
     onToast,
+    presencePhase = 'entered',
   }) => {
+    const isExiting = presencePhase === 'exiting';
     const [playlists, setPlaylists] = useState<PlaylistInfo[]>([]);
     const [selectedGuid, setSelectedGuid] = useState<string | null>(null);
     const [selectedIndex, setSelectedIndex] = useState<number>(0);
@@ -99,7 +320,8 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
     const [mutatingTrack, setMutatingTrack] = useState(false);
     const [pendingRemoveTrack, setPendingRemoveTrack] = useState<PendingRemoveTrack | null>(null);
 
-    const scrollRef = useRef<HTMLDivElement>(null);
+    const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+    useSmoothWheelScroll(scrollEl);
     const heroRef = useRef<HTMLElement>(null);
     const tracksCanvasRef = useRef<HTMLDivElement>(null);
     const mountedRef = useRef(true);
@@ -445,18 +667,6 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
       };
     }, [selectedPlaylist?.guid, selectedPlaylist?.index, measureTracksOffset]);
 
-    const rowVirtualizer = useVirtualizer({
-      count: filteredTracks.length,
-      getScrollElement: () => scrollRef.current,
-      estimateSize: () => 56,
-      scrollMargin: tracksOffsetTop,
-      overscan: 10,
-    });
-
-    useEffect(() => {
-      rowVirtualizer.measure();
-    }, [tracksOffsetTop, rowVirtualizer]);
-
     const handleSelectPlaylist = useCallback(
       (pl: PlaylistInfo) => {
         selectedGuidRef.current = pl.guid || null;
@@ -659,43 +869,72 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
       }
     }, [filteredTracks, onToast, selectedPlaylist]);
 
-    const handleMoveTrack = async (rowIndex: number, delta: number) => {
-      if (!selectedPlaylist || !isHostAvailable() || mutatingTrackRef.current) return;
-      if (
-        !selectedPlaylist.guid ||
-        selectedPlaylist.isLocked ||
-        selectedPlaylist.isAutoplaylist ||
-        isLibAutoPlaylist(selectedPlaylist)
-      ) {
-        return;
-      }
-      const targetPlaylist = selectedPlaylist;
-      const targetGuid = selectedPlaylist.guid;
-      const expectedVersion = contentVersionRef.current;
+    const handlePlayTrack = useCallback(
+      (target: string | number, trackIndex: number) => {
+        void playPlaylistTrack(target, trackIndex).then((ok) => {
+          if (!ok) onToast?.('Failed to play playlist track');
+        });
+      },
+      [onToast],
+    );
 
-      mutatingTrackRef.current = true;
-      setMutatingTrack(true);
-      try {
-        const res = await movePlaylistTracks(targetGuid, [rowIndex], delta, expectedVersion);
-        if (!mountedRef.current || selectedGuidRef.current !== targetGuid) return;
-        if (res.success) {
-          if (res.contentVersion) {
-            contentVersionRef.current = res.contentVersion;
+    const handleContextMenuTrack = useCallback(
+      (track: PlaylistTrackPartial) => {
+        if (track.path) {
+          void showNativeContextMenu([track as Track]).then((ok) => {
+            if (!ok) onToast?.('Failed to open context menu');
+          });
+        }
+      },
+      [onToast],
+    );
+
+    const handleRequestRemoveTrack = useCallback((pending: PendingRemoveTrack) => {
+      setPendingRemoveTrack(pending);
+    }, []);
+
+    const handleMoveTrack = useCallback(
+      (rowIndex: number, delta: number) => {
+        if (!selectedPlaylist || !isHostAvailable() || mutatingTrackRef.current) return;
+        if (
+          !selectedPlaylist.guid ||
+          selectedPlaylist.isLocked ||
+          selectedPlaylist.isAutoplaylist ||
+          isLibAutoPlaylist(selectedPlaylist)
+        ) {
+          return;
+        }
+        const targetPlaylist = selectedPlaylist;
+        const targetGuid = selectedPlaylist.guid;
+        const expectedVersion = contentVersionRef.current;
+
+        mutatingTrackRef.current = true;
+        setMutatingTrack(true);
+        void (async () => {
+          try {
+            const res = await movePlaylistTracks(targetGuid, [rowIndex], delta, expectedVersion);
+            if (!mountedRef.current || selectedGuidRef.current !== targetGuid) return;
+            if (res.success) {
+              if (res.contentVersion) {
+                contentVersionRef.current = res.contentVersion;
+              }
+              await loadPlaylistTracks(targetPlaylist);
+            } else if (res.code === 'STALE_TARGET') {
+              onToast?.('Playlist changed — reloading latest tracks');
+              await loadPlaylistTracks(targetPlaylist);
+            } else {
+              onToast?.(`Failed to reorder playlist track${res.error ? `: ${res.error}` : ''}`);
+            }
+          } finally {
+            mutatingTrackRef.current = false;
+            if (mountedRef.current) {
+              setMutatingTrack(false);
+            }
           }
-          await loadPlaylistTracks(targetPlaylist);
-        } else if (res.code === 'STALE_TARGET') {
-          onToast?.('Playlist changed — reloading latest tracks');
-          await loadPlaylistTracks(targetPlaylist);
-        } else {
-          onToast?.(`Failed to reorder playlist track${res.error ? `: ${res.error}` : ''}`);
-        }
-      } finally {
-        mutatingTrackRef.current = false;
-        if (mountedRef.current) {
-          setMutatingTrack(false);
-        }
-      }
-    };
+        })();
+      },
+      [loadPlaylistTracks, onToast, selectedPlaylist],
+    );
 
     const handleConfirmRemoveTrack = async () => {
       const pending = pendingRemoveTrack;
@@ -740,7 +979,12 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
     };
 
     return (
-      <div className="playlists-stage">
+      <div
+        className="playlists-stage"
+        data-presence={presencePhase}
+        aria-hidden={isExiting ? true : undefined}
+        inert={isExiting}
+      >
         {leadBackdropThumbUrl && (
           <div className="pl-backdrop" aria-hidden="true">
             <img
@@ -754,7 +998,7 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
           </div>
         )}
 
-        <div ref={scrollRef} className="pl-scroll-host">
+        <div ref={setScrollEl} className="pl-scroll-host">
           <PlaylistSwitcherBar
             playlists={playlists}
             selectedIndex={selectedPlaylist?.index ?? selectedIndex}
@@ -908,190 +1152,25 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
                     </p>
                   </div>
                 ) : (
-                  <div
-                    className="pl-tracklist-canvas"
-                    style={{
-                      height: `${rowVirtualizer.getTotalSize()}px`,
-                      width: '100%',
-                      position: 'relative',
-                    }}
-                  >
-                    {rowVirtualizer.getVirtualItems().map((vRow) => {
-                      const track = filteredTracks[vRow.index];
-                      const tIndex = typeof track.index === 'number' ? track.index : vRow.index;
-                      const key = track.path
-                        ? trackKey({ path: track.path, subsong: track.subsong ?? 0 })
-                        : '';
-                      const isCurr = Boolean(currentKey && key === currentKey);
-                      const trackEncoding =
-                        (key ? (encodingByPath?.get(key) ?? localEncodings[key]) : undefined) ??
-                        (isCurr ? currentTrackEncoding : undefined);
-                      const codecUpper = (track.codec || '').toUpperCase();
-                      const isTrackDsd = isDsdCodec(codecUpper);
-                      const isTrackLossless =
-                        isLosslessCodec(codecUpper, trackEncoding) ||
-                        (isTrackDsd && trackEncoding?.trim().toLowerCase() !== 'lossy');
-                      const isTrackHiRes =
-                        isTrackDsd || (isTrackLossless && (track.sampleRate || 0) > 48000);
-                      const rateLabel =
-                        track.sampleRate && track.sampleRate > 0
-                          ? formatSampleRate(track.sampleRate)
-                          : '';
-                      const topY = vRow.start - rowVirtualizer.options.scrollMargin;
-
-                      return (
-                        <div
-                          key={`${key}-${tIndex}`}
-                          style={{
-                            position: 'absolute',
-                            top: 0,
-                            left: 0,
-                            width: '100%',
-                            height: `${vRow.size}px`,
-                            transform: `translate3d(0, ${topY}px, 0)`,
-                          }}
-                        >
-                          <div
-                            className={`pl-track-row ${canEditSelectedTracks ? 'is-editable' : ''} ${isCurr ? 'is-current' : ''}`}
-                            role="button"
-                            tabIndex={0}
-                            aria-label={`Play ${track.title || track.path || 'track'}`}
-                            onDoubleClick={() => {
-                              if (selectedPlaylist) {
-                                void playPlaylistTrack(
-                                  selectedPlaylist.guid || selectedPlaylist.index,
-                                  tIndex,
-                                ).then((ok) => {
-                                  if (!ok) onToast?.('Failed to play playlist track');
-                                });
-                              }
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.target !== e.currentTarget) return;
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                if (selectedPlaylist) {
-                                  void playPlaylistTrack(
-                                    selectedPlaylist.guid || selectedPlaylist.index,
-                                    tIndex,
-                                  ).then((ok) => {
-                                    if (!ok) onToast?.('Failed to play playlist track');
-                                  });
-                                }
-                              }
-                            }}
-                            onContextMenu={(e) => {
-                              e.preventDefault();
-                              if (track.path) {
-                                void showNativeContextMenu([track as Track]).then((ok) => {
-                                  if (!ok) onToast?.('Failed to open context menu');
-                                });
-                              }
-                            }}
-                          >
-                            <div className="pl-col-idx">
-                              {isCurr && isPlaying ? (
-                                <span className="eq-bars light" aria-label="Playing">
-                                  <i />
-                                  <i />
-                                  <i />
-                                </span>
-                              ) : (
-                                tIndex + 1
-                              )}
-                            </div>
-
-                            <CoverArt
-                              path={track.path}
-                              cacheVersion={cacheVersion}
-                              alt={track.album || track.title || ''}
-                              className="pl-track-thumb"
-                              iconSize={15}
-                            />
-
-                            <div className="pl-col-title">
-                              <div className="pl-track-title">{track.title || track.path}</div>
-                              <div className="pl-track-artist">
-                                {track.artist || 'Unknown Artist'}
-                              </div>
-                            </div>
-
-                            <div className="pl-col-album">{track.album || ''}</div>
-
-                            <div
-                              className={`pl-col-spec ${isTrackHiRes ? 'is-hires' : ''}`}
-                              title={[codecUpper, rateLabel].filter(Boolean).join(' · ')}
-                            >
-                              {isTrackLossless ? (
-                                <>
-                                  <LosslessWaveGlyph
-                                    className="pl-lossless-wave is-compact"
-                                    width={14}
-                                    height={10}
-                                  />
-                                  <span>{rateLabel || codecUpper}</span>
-                                </>
-                              ) : (
-                                <span>{[codecUpper, rateLabel].filter(Boolean).join(' · ')}</span>
-                              )}
-                            </div>
-
-                            <div className="pl-col-dur">{formatDuration(track.duration)}</div>
-
-                            {canEditSelectedTracks && (
-                              <div className="pl-row-controls">
-                                <button
-                                  type="button"
-                                  disabled={mutatingTrack || tIndex === 0}
-                                  onMouseDown={(e) => e.preventDefault()}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    void handleMoveTrack(tIndex, -1);
-                                  }}
-                                  title="Move up"
-                                  aria-label="Move track up"
-                                >
-                                  <ArrowUp size={12} />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={mutatingTrack || tIndex >= filteredTracks.length - 1}
-                                  onMouseDown={(e) => e.preventDefault()}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    void handleMoveTrack(tIndex, 1);
-                                  }}
-                                  title="Move down"
-                                  aria-label="Move track down"
-                                >
-                                  <ArrowDown size={12} />
-                                </button>
-                                <button
-                                  type="button"
-                                  className="is-remove"
-                                  disabled={mutatingTrack}
-                                  onMouseDown={(e) => e.preventDefault()}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setPendingRemoveTrack({
-                                      index: tIndex,
-                                      title: track.title || track.path || `Track ${tIndex + 1}`,
-                                      targetGuid: selectedPlaylist!.guid,
-                                    });
-                                  }}
-                                  title="Remove from playlist"
-                                  aria-label="Remove track"
-                                >
-                                  <X size={12} />
-                                </button>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                  <PlaylistVirtualTracklist
+                    filteredTracks={filteredTracks}
+                    scrollElement={scrollEl}
+                    tracksOffsetTop={tracksOffsetTop}
+                    currentKey={currentKey}
+                    currentTrackEncoding={currentTrackEncoding}
+                    encodingByPath={encodingByPath}
+                    localEncodings={localEncodings}
+                    isPlaying={isPlaying}
+                    cacheVersion={cacheVersion}
+                    canEditSelectedTracks={canEditSelectedTracks}
+                    mutatingTrack={mutatingTrack}
+                    selectedPlaylistTarget={selectedPlaylist.guid || selectedPlaylist.index}
+                    selectedPlaylistGuid={selectedPlaylist.guid ?? ''}
+                    onPlayTrack={handlePlayTrack}
+                    onContextMenuTrack={handleContextMenuTrack}
+                    onMoveTrack={handleMoveTrack}
+                    onRequestRemoveTrack={handleRequestRemoveTrack}
+                  />
                 )}
               </div>
             </div>

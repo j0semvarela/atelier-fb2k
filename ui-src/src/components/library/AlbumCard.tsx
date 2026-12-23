@@ -1,9 +1,7 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Play } from 'lucide-react';
 import type { AlbumGroup } from '@/types/models';
 import { CoverArt } from '@/components/CoverArt';
-import { useArtwork } from '@/hooks/useArtwork';
-import { useAmbientThumbUrl } from '@/utils/ambientThumb';
 import { playAlbumTracks, showNativeContextMenu } from '@/services/fbActions';
 
 export interface AlbumCardProps {
@@ -19,25 +17,10 @@ export interface AlbumCardProps {
 }
 
 export const AlbumCard: React.FC<AlbumCardProps> = React.memo(
-  ({
-    album,
-    cardWidth,
-    cacheVersion,
-    isSelected,
-    isCurrAlbum,
-    isPlaying,
-    pureArt,
-    onSelect,
-    onHoverStart,
-  }) => {
-    const [hovered, setHovered] = useState(false);
-    // Only fetch cached cover URL for under-glow on this single hovered sleeve (0 re-renders on siblings)
-    const rawGlowUrl = useArtwork(hovered ? album.coverTrackPath : undefined, cacheVersion);
-    const glowUrl = useAmbientThumbUrl(rawGlowUrl);
-
+  ({ album, cardWidth, cacheVersion, isSelected, isCurrAlbum, isPlaying, pureArt, onSelect }) => {
     return (
       <article
-        className={`album-card ${isSelected ? 'is-selected' : ''} ${isCurrAlbum ? 'is-playing' : ''} ${hovered ? 'is-spotlight' : ''} ${pureArt ? 'is-pure-art' : ''}`}
+        className={`album-card ${isSelected ? 'is-selected' : ''} ${isCurrAlbum ? 'is-playing' : ''} ${pureArt ? 'is-pure-art' : ''}`}
         style={{ width: cardWidth }}
         role="button"
         tabIndex={0}
@@ -52,22 +35,12 @@ export const AlbumCard: React.FC<AlbumCardProps> = React.memo(
             onSelect(album);
           }
         }}
-        onMouseEnter={() => {
-          setHovered(true);
-          onHoverStart(album);
-        }}
-        onMouseLeave={() => {
-          setHovered(false);
-        }}
         onContextMenu={(e) => {
           e.preventDefault();
           void showNativeContextMenu(album.tracks);
         }}
       >
         <div className="album-card-art-wrap" style={{ width: cardWidth, height: cardWidth }}>
-          {glowUrl && (
-            <img src={glowUrl} alt="" className="album-card-under-glow" aria-hidden="true" />
-          )}
           <CoverArt
             path={album.coverTrackPath}
             cacheVersion={cacheVersion}
@@ -76,7 +49,7 @@ export const AlbumCard: React.FC<AlbumCardProps> = React.memo(
             iconSize={Math.round(cardWidth * 0.24)}
           />
           {pureArt && (
-            <div className="album-card-pure-overlay" aria-hidden={!hovered}>
+            <div className="album-card-pure-overlay" aria-hidden="true">
               <div className="album-card-pure-title">{album.title}</div>
               <div className="album-card-pure-artist">{album.artist}</div>
             </div>

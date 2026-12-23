@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Disc3 } from 'lucide-react';
 import { useArtwork } from '@/hooks/useArtwork';
 import { artworkCache } from '@/services/artworkCache';
@@ -28,10 +28,12 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(
       alreadyDecoded && url ? { url, path: activePath, cacheVersion } : null,
     );
     const [failedUrl, setFailedUrl] = useState<string | null>(null);
+    const retainedUrlsRef = useRef<Map<string, () => void>>(new Map());
+    const retainedPrevPathRef = useRef<{ path: string; release: () => void } | null>(null);
 
     // Retry failed URLs and drop stale committed frames whenever caches are refreshed/cleared
     useEffect(() => {
-      setFailedUrl(null);
+      setFailedUrl((prev) => (prev === null ? prev : null));
       setCommitted((prev) => (prev && prev.cacheVersion !== cacheVersion ? null : prev));
     }, [cacheVersion]);
 
@@ -39,7 +41,7 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(
     // or clear frame when artwork is explicitly absent
     useEffect(() => {
       if (failedUrl !== null && url !== failedUrl) {
-        setFailedUrl(null);
+        setFailedUrl((prev) => (prev === null ? prev : null));
       }
       if (url && artworkCache.isDecoded(url) && failedUrl !== url) {
         setCommitted((prev) =>
@@ -48,27 +50,14 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(
             : { url, path: activePath, cacheVersion },
         );
       } else if (src === null || (!path && !url)) {
-        setCommitted(null);
-        setFailedUrl(null);
+        setCommitted((prev) => (prev === null ? prev : null));
+        setFailedUrl((prev) => (prev === null ? prev : null));
       }
     }, [url, src, path, activePath, cacheVersion, failedUrl]);
 
     const committedUrl =
       committed && committed.cacheVersion === cacheVersion ? committed.url : null;
-
-    // Retain committedUrl by URL so `.cover-art-prev` and active frames cannot be revoked
-    // across `clear()`, LRU eviction, or album alias remapping in BOTH `path` and `src` modes.
-    useEffect(() => {
-      if (!committedUrl) return;
-      return artworkCache.retainUrl(committedUrl);
-    }, [committedUrl]);
-
-    // In `src` mode, also retain the active incoming URL while it loads before committing
-    const retainedActiveSrc = src !== undefined && url && url !== committedUrl ? url : null;
-    useEffect(() => {
-      if (!retainedActiveSrc) return;
-      return artworkCache.retainUrl(retainedActiveSrc);
-    }, [retainedActiveSrc]);
+    const activeSrcUrl = src !== undefined && url ? url : null;
 
     // Keep previous album's path retained while .cover-art-prev is mounted during crossfade
     const retainedPrevPath =
@@ -80,10 +69,56 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(
         ? committed.path
         : undefined;
 
+    // Consolidated retention sync: diff held URLs and previous path in place so committing an
+    // already-retained `src` URL or re-rendering with the same tuple performs 0 retain/release churn.
     useEffect(() => {
-      if (!retainedPrevPath) return;
-      return artworkCache.retain(retainedPrevPath);
-    }, [retainedPrevPath]);
+      const heldUrls = retainedUrlsRef.current;
+      const desiredUrls = new Set<string>();
+      if (committedUrl) desiredUrls.add(committedUrl);
+      if (activeSrcUrl) desiredUrls.add(activeSrcUrl);
+
+      for (const nextUrl of desiredUrls) {
+        if (!heldUrls.has(nextUrl)) {
+          heldUrls.set(nextUrl, artworkCache.retainUrl(nextUrl));
+        }
+      }
+      for (const [heldUrl, release] of Array.from(heldUrls.entries())) {
+        if (!desiredUrls.has(heldUrl)) {
+          heldUrls.delete(heldUrl);
+          release();
+        }
+      }
+
+      const prevHeld = retainedPrevPathRef.current;
+      if (prevHeld?.path !== retainedPrevPath) {
+        if (prevHeld) {
+          retainedPrevPathRef.current = null;
+          prevHeld.release();
+        }
+        if (retainedPrevPath) {
+          retainedPrevPathRef.current = {
+            path: retainedPrevPath,
+            release: artworkCache.retain(retainedPrevPath),
+          };
+        }
+      }
+    }, [committedUrl, activeSrcUrl, retainedPrevPath]);
+
+    // Release all active URL/path retentions on unmount
+    useEffect(() => {
+      const heldUrls = retainedUrlsRef.current;
+      return () => {
+        for (const release of heldUrls.values()) {
+          release();
+        }
+        heldUrls.clear();
+        const prevHeld = retainedPrevPathRef.current;
+        if (prevHeld) {
+          retainedPrevPathRef.current = null;
+          prevHeld.release();
+        }
+      };
+    }, []);
 
     const isCurrentFailed = Boolean(url && failedUrl === url);
     const isCurrentReady = Boolean(
@@ -108,9 +143,9 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(
             alt=""
             aria-hidden="true"
             crossOrigin="anonymous"
-            decoding="sync"
+            decoding="async"
             draggable={false}
-            onError={() => setCommitted(null)}
+            onError={() => setCommitted((prev) => (prev === null ? prev : null))}
             className="cover-art-img cover-art-prev is-loaded no-fade"
           />
         )}
@@ -120,16 +155,33 @@ export const CoverArt: React.FC<CoverArtProps> = React.memo(
             alt={alt}
             crossOrigin="anonymous"
             loading={alreadyDecoded || isBlobLike || src !== undefined ? 'eager' : 'lazy'}
-            decoding={alreadyDecoded ? 'sync' : 'async'}
+            decoding="async"
             draggable={false}
             onLoad={() => {
               artworkCache.markDecoded(url);
-              setFailedUrl((prev) => (prev === url ? null : prev));
-              setCommitted({ url, path: activePath, cacheVersion });
+              if (failedUrl === url) {
+                setFailedUrl((prev) => (prev === url ? null : prev));
+              }
+              if (
+                committed &&
+                committed.url === url &&
+                committed.path === activePath &&
+                committed.cacheVersion === cacheVersion
+              ) {
+                return;
+              }
+              setCommitted((prev) =>
+                prev &&
+                prev.url === url &&
+                prev.path === activePath &&
+                prev.cacheVersion === cacheVersion
+                  ? prev
+                  : { url, path: activePath, cacheVersion },
+              );
             }}
             onError={() => {
-              setFailedUrl(url);
-              setCommitted(null);
+              setFailedUrl((prev) => (prev === url ? prev : url));
+              setCommitted((prev) => (prev === null ? prev : null));
             }}
             className={`cover-art-img ${isCurrentReady ? 'is-loaded' : ''} ${alreadyDecoded || hasPreviousFrame ? 'no-fade' : ''}`}
           />

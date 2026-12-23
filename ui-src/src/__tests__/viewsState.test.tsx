@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -1486,5 +1488,173 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
         delete (HTMLElement.prototype as { offsetHeight?: number }).offsetHeight;
       }
     }
+  });
+
+  describe('Ola 1C visual polish regressions', () => {
+    it('renders Lossless / Hi-Res badge as a static non-interactive element in NowPlayingView without calling onToggleAudioConsole', async () => {
+      const user = userEvent.setup();
+      const onToggleAudioConsole = vi.fn();
+      const player = makePlayer({
+        track: makeTrack({ sampleRate: 96000, codec: 'FLAC' }),
+        tech: {
+          codec: 'FLAC',
+          bitDepth: 24,
+          sampleRate: 96000,
+          bitrate: 2800,
+          channels: 2,
+          encoding: 'lossless',
+          profile: '',
+        },
+      });
+
+      const { container } = render(
+        <NowPlayingView
+          player={player}
+          cacheVersion={0}
+          audioConsoleOpen={false}
+          onToggleAudioConsole={onToggleAudioConsole}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={vi.fn()}
+        />,
+      );
+
+      const badge = container.querySelector<HTMLElement>('.np-lossless-inline');
+      expect(badge).not.toBeNull();
+      expect(badge!.tagName).not.toBe('BUTTON');
+      expect(badge!.getAttribute('role')).not.toBe('button');
+      expect(badge!.getAttribute('tabindex')).toBeNull();
+      expect(badge!.textContent).toContain('Hi-Res Lossless');
+      expect(badge!.textContent).toContain('24-bit/96 kHz');
+      expect(container.querySelector('.np-signal-trigger')).toBeNull();
+
+      await user.click(badge!);
+      expect(onToggleAudioConsole).not.toHaveBeenCalled();
+    });
+
+    it('renders Explicit badge inline inside h1.np-title in NowPlayingView', async () => {
+      const track = makeTrack({
+        title: 'An Extraordinarily Long Track Title That Wraps Across Two Lines',
+      });
+      fbMock.titleformat.eval.mockResolvedValue({
+        success: true,
+        result: '1',
+      });
+
+      const { container } = render(
+        <NowPlayingView
+          player={makePlayer({ track })}
+          cacheVersion={0}
+          audioConsoleOpen={false}
+          onToggleAudioConsole={vi.fn()}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={vi.fn()}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(container.querySelector('.explicit-badge.np-explicit')).not.toBeNull();
+      });
+
+      const titleHeading = container.querySelector('h1.np-title');
+      expect(titleHeading).not.toBeNull();
+      const explicitBadge = titleHeading!.querySelector('.explicit-badge.np-explicit');
+      expect(explicitBadge).not.toBeNull();
+      expect(explicitBadge!.textContent).toBe('E');
+    });
+
+    it('renders ambient backdrop image when coverUrl is present and omits .np-cover-glow', async () => {
+      const player = makePlayer();
+      player.coverUrl =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+      const { container } = render(
+        <NowPlayingView
+          player={player}
+          cacheVersion={0}
+          audioConsoleOpen={false}
+          onToggleAudioConsole={vi.fn()}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={vi.fn()}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(container.querySelector('img.np-art-backdrop.is-curr')).not.toBeNull();
+      });
+      expect(container.querySelector('.np-cover-glow')).toBeNull();
+    });
+
+    it('omits .sidebar-playing-dot from Now Playing, artist, and album rows in Sidebar and defaults App sidebarMode to albums', () => {
+      const album = makeAlbum();
+      const origClientHeight = Object.getOwnPropertyDescriptor(
+        HTMLElement.prototype,
+        'clientHeight',
+      );
+      const origOffsetHeight = Object.getOwnPropertyDescriptor(
+        HTMLElement.prototype,
+        'offsetHeight',
+      );
+      Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+        configurable: true,
+        get: () => 600,
+      });
+      Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+        configurable: true,
+        get: () => 600,
+      });
+
+      try {
+        const inputRef = { current: null };
+        const baseProps = {
+          isOpen: true,
+          activeTab: 'library' as ViewTab,
+          onTabChange: vi.fn(),
+          onToggleSidebar: vi.fn(),
+          onModeChange: vi.fn(),
+          rawAlbums: [album],
+          albums: [album],
+          selectedAlbumId: null,
+          activeFilter: null,
+          playingAlbumKey: album.id,
+          playingArtistKey: album.artist.toLowerCase(),
+          isPlayingNow: true,
+          cacheVersion: 0,
+          searchQuery: '',
+          onSearchChange: vi.fn(),
+          searchInputRef: inputRef,
+          searchOpenRequest: false,
+          onConsumeSearchOpenRequest: vi.fn(),
+          onSelectAll: vi.fn(),
+          onSelectAlbum: vi.fn(),
+          onSelectFilter: vi.fn(),
+        };
+
+        const { container, rerender } = render(<Sidebar {...baseProps} mode="albums" />);
+        expect(container.querySelector('.sidebar-cat-label')?.textContent).toBe('Albums');
+        expect(container.querySelector('.sidebar-playing-dot')).toBeNull();
+
+        rerender(<Sidebar {...baseProps} mode="artists" />);
+        expect(container.querySelector('.sidebar-playing-dot')).toBeNull();
+        expect(
+          container.querySelector('.sidebar-item.is-artist-row .sidebar-item-count'),
+        ).not.toBeNull();
+
+        const appSource = readFileSync(path.resolve(__dirname, '../App.tsx'), 'utf8');
+        expect(appSource).toMatch(
+          /usePersistedState<SidebarMode>\(\s*'atelier\.sidebarMode',\s*'albums',/,
+        );
+      } finally {
+        if (origClientHeight) {
+          Object.defineProperty(HTMLElement.prototype, 'clientHeight', origClientHeight);
+        } else {
+          delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+        }
+        if (origOffsetHeight) {
+          Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
+        } else {
+          delete (HTMLElement.prototype as { offsetHeight?: number }).offsetHeight;
+        }
+      }
+    });
   });
 });

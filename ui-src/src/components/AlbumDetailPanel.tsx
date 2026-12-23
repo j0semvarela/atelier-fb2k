@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PlaylistInfo } from 'foo-webview-sdk';
 import {
   Check,
@@ -21,8 +21,9 @@ const ArtworkLightbox = lazy(() =>
   import('@/components/ArtworkLightbox').then((m) => ({ default: m.ArtworkLightbox })),
 );
 import { useArtwork } from '@/hooks/useArtwork';
+import type { PresencePhase } from '@/hooks/useAnimatedPresence';
 import { useDismissable } from '@/hooks/useDismissable';
-import { useAmbientThumbUrl } from '@/utils/ambientThumb';
+import { useSmoothWheelScroll } from '@/hooks/useSmoothWheelScroll';
 import {
   DEFAULT_PALETTE,
   extractPaletteFromUrl,
@@ -63,6 +64,7 @@ interface AlbumDetailPanelProps {
   onNavigateToArtist?: (artistName: string) => void;
   onPaletteChange?: (palette: DynamicPalette | null) => void;
   onToast?: (msg: string) => void;
+  presencePhase?: PresencePhase;
 }
 
 export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
@@ -75,9 +77,10 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
     onNavigateToArtist,
     onPaletteChange,
     onToast,
+    presencePhase = 'entered',
   }) => {
+    const isExiting = presencePhase === 'exiting';
     const albumCoverUrl = useArtwork(album?.coverTrackPath, cacheVersion);
-    const albumGlowThumbUrl = useAmbientThumbUrl(albumCoverUrl);
     const showRatings = useShowRatings();
     const [albumPalette, setAlbumPalette] = useState<DynamicPalette>(
       () => getCachedPaletteForPath(album?.coverTrackPath) ?? DEFAULT_PALETTE,
@@ -91,7 +94,13 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
     const [newPlName, setNewPlName] = useState('');
     const [localRatings, setLocalRatings] = useState<Record<string, number>>({});
     const [showStickyBar, setShowStickyBar] = useState(false);
-    const scrollRef = useRef<HTMLDivElement>(null);
+    const scrollRef = useRef<HTMLDivElement | null>(null);
+    const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+    const setScrollNode = useCallback((node: HTMLDivElement | null) => {
+      scrollRef.current = node;
+      setScrollEl(node);
+    }, []);
+    useSmoothWheelScroll(scrollEl);
     const plMenuRef = useRef<HTMLDivElement>(null);
     const queuedTimerRef = useRef<number | null>(null);
     const playNextTimerRef = useRef<number | null>(null);
@@ -158,7 +167,13 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
       };
     }, [plMenuOpen]);
 
-    useDismissable(plMenuOpen, plMenuRef, () => setPlMenuOpen(false));
+    useEffect(() => {
+      if (!isExiting) return;
+      setPlMenuOpen(false);
+      setLightboxOpen(false);
+    }, [isExiting]);
+
+    useDismissable(plMenuOpen && !isExiting, plMenuRef, () => setPlMenuOpen(false));
 
     // Extract monochromatic cover canvas directly from THIS album's cover
     // and propagate it up to App so the ENTIRE window adopts the album's color seamlessly.
@@ -359,7 +374,14 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
     };
 
     return (
-      <section className="album-page" style={pageStyle} aria-label={`Album: ${album.title}`}>
+      <section
+        className="album-page"
+        style={pageStyle}
+        aria-label={`Album: ${album.title}`}
+        data-presence={presencePhase}
+        aria-hidden={isExiting ? true : undefined}
+        inert={isExiting}
+      >
         {/* Borderless Matte Top Bar + Smart Sticky Compact Identity on Scroll */}
         <div className={`album-page-bar ${showStickyBar ? 'is-scrolled' : ''}`}>
           <div className="album-bar-left">
@@ -503,7 +525,7 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
           </div>
         </div>
 
-        <div ref={scrollRef} className="album-page-scroll">
+        <div ref={setScrollNode} className="album-page-scroll">
           <div className="album-page-inner">
             {/* Cinematic Editorial Album Hero (Fluid from Windowed to 4K F11) */}
             <header className="album-hero">
@@ -526,15 +548,6 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
                   void showNativeContextMenu(album.tracks);
                 }}
               >
-                {albumGlowThumbUrl && (
-                  <img
-                    src={albumGlowThumbUrl}
-                    alt=""
-                    className="album-hero-glow"
-                    aria-hidden="true"
-                    decoding="async"
-                  />
-                )}
                 <CoverArt
                   src={albumCoverUrl}
                   alt={album.title}
@@ -810,10 +823,10 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
           </div>
         </div>
 
-        {lightboxOpen && (
+        {lightboxOpen && !isExiting && (
           <Suspense fallback={null}>
             <ArtworkLightbox
-              isOpen={lightboxOpen}
+              isOpen={lightboxOpen && !isExiting}
               trackPath={album.coverTrackPath}
               absolutePath={album.tracks[0]?.absolutePath}
               initialCoverUrl={albumCoverUrl}

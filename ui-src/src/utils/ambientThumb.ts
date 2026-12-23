@@ -7,14 +7,24 @@ export interface AmbientThumbInfo {
   saturation: number; // 0 (monochrome) .. 1 (vivid)
 }
 
-const AMBIENT_THUMB_SIZE = 96;
-const AMBIENT_DOWNSAMPLE_SIZE = 24;
-const AMBIENT_OVERSCAN = 18;
-const MAX_AMBIENT_CACHE = 60;
+const AMBIENT_THUMB_SIZE = 32;
+const AMBIENT_WEBP_QUALITY = 0.8;
+const AMBIENT_JPEG_QUALITY = 0.82;
+const MAX_AMBIENT_CACHE = 128;
+const MAX_CONCURRENT_THUMBS = 2;
+
+interface QueuedThumbTask {
+  isCurrent: () => boolean;
+  start: () => void;
+  cancel: () => void;
+}
 
 const ambientThumbCache = new Map<string, AmbientThumbInfo>();
 const inFlightThumbs = new Map<string, Promise<AmbientThumbInfo | null>>();
 const urlInvalidationEpoch = new Map<string, number>();
+const pendingQueue: QueuedThumbTask[] = [];
+let activeThumbCount = 0;
+let drainScheduled = false;
 let ambientGen = 0;
 
 function getUrlEpoch(url: string): number {
@@ -38,11 +48,57 @@ function touchCachedThumb(src: string): AmbientThumbInfo | null {
   return hit;
 }
 
+function pruneInvalidatedQueueTasks(): void {
+  const cancelled: QueuedThumbTask[] = [];
+  let write = 0;
+  for (let i = 0; i < pendingQueue.length; i++) {
+    const task = pendingQueue[i];
+    if (task.isCurrent()) {
+      pendingQueue[write++] = task;
+    } else {
+      cancelled.push(task);
+    }
+  }
+  pendingQueue.length = write;
+  for (let i = 0; i < cancelled.length; i++) {
+    cancelled[i].cancel();
+  }
+}
+
+function drainQueue(): void {
+  while (pendingQueue.length > 0 && activeThumbCount < MAX_CONCURRENT_THUMBS) {
+    const next = pendingQueue.shift();
+    if (!next) break;
+    if (!next.isCurrent()) {
+      next.cancel();
+      continue;
+    }
+    next.start();
+  }
+}
+
+function scheduleQueueDrain(): void {
+  if (drainScheduled || pendingQueue.length === 0 || activeThumbCount >= MAX_CONCURRENT_THUMBS) {
+    return;
+  }
+  drainScheduled = true;
+  const run = () => {
+    drainScheduled = false;
+    drainQueue();
+  };
+  if (typeof globalThis.requestIdleCallback === 'function') {
+    globalThis.requestIdleCallback(run, { timeout: 50 });
+  } else {
+    setTimeout(run, 0);
+  }
+}
+
 export function clearAmbientThumbCache(): void {
   ambientGen++;
   ambientThumbCache.clear();
   inFlightThumbs.clear();
   urlInvalidationEpoch.clear();
+  pruneInvalidatedQueueTasks();
 }
 
 export function invalidateAmbientThumb(urls: string | readonly string[]): void {
@@ -54,6 +110,7 @@ export function invalidateAmbientThumb(urls: string | readonly string[]): void {
     ambientThumbCache.delete(u);
     inFlightThumbs.delete(u);
   }
+  pruneInvalidatedQueueTasks();
 }
 
 function storeThumb(src: string, info: AmbientThumbInfo): void {
@@ -66,9 +123,9 @@ function storeThumb(src: string, info: AmbientThumbInfo): void {
 }
 
 /**
- * Downscales full-resolution artwork (720–1400 px) to a cached 96×96 lossless PNG data URL
- * and extracts luminance/saturation metrics. Feeding 96×96 instead of 1400×1400 into full-screen
- * CSS `blur(18px–24px)` cuts GPU pixel bandwidth without JPEG 8×8 DCT blocking or 4:2:0 chroma banding.
+ * Downscales full-resolution artwork (720–1400 px) directly to a cached 32×32 WebP data URL
+ * (falling back to JPEG when WebP encoding returns PNG) and extracts luminance/saturation metrics.
+ * Work runs through a bounded concurrency queue (<= 2 active loads) with non-blocking idle dispatch.
  */
 export function buildAmbientThumb(src: string): Promise<AmbientThumbInfo | null> {
   if (!src) return Promise.resolve(null);
@@ -100,115 +157,136 @@ export function buildAmbientThumb(src: string): Promise<AmbientThumbInfo | null>
 
   const promise: Promise<AmbientThumbInfo | null> = new Promise<AmbientThumbInfo | null>(
     (resolve) => {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.decoding = 'async';
+      let started = false;
+      let released = false;
+      let settled = false;
 
-      const finishWithFallback = () => {
-        resolve(isCurrent() ? fallbackInfo() : null);
+      const settle = (value: AmbientThumbInfo | null) => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
       };
 
-      img.onload = () => {
-        if (!isCurrent()) {
-          resolve(null);
-          return;
-        }
-        if (
-          (img.naturalWidth !== undefined && img.naturalWidth <= 0) ||
-          (img.naturalHeight !== undefined && img.naturalHeight <= 0)
-        ) {
-          resolve(null);
-          return;
-        }
+      const releaseSlot = () => {
+        if (!started || released) return;
+        released = true;
+        if (activeThumbCount > 0) activeThumbCount--;
+        scheduleQueueDrain();
+      };
+
+      const finish = (value: AmbientThumbInfo | null) => {
         try {
-          const canvas = document.createElement('canvas');
-          canvas.width = AMBIENT_THUMB_SIZE;
-          canvas.height = AMBIENT_THUMB_SIZE;
-          const ctx = canvas.getContext('2d', { willReadFrequently: true });
-          if (!ctx) {
-            finishWithFallback();
-            return;
-          }
-          ctx.drawImage(img, 0, 0, AMBIENT_THUMB_SIZE, AMBIENT_THUMB_SIZE);
+          settle(value);
+        } finally {
+          releaseSlot();
+        }
+      };
 
-          // Fast luminance & saturation sampling (~0.05 ms) for dark-cinema backdrop calibration
-          let lumSum = 0;
-          let satSum = 0;
-          let count = 0;
-          const { data } = ctx.getImageData(0, 0, AMBIENT_THUMB_SIZE, AMBIENT_THUMB_SIZE);
-          for (let i = 0; i < data.length; i += 16) {
-            const a = data[i + 3];
-            if (a === 0) continue;
-            const r = data[i] / 255;
-            const g = data[i + 1] / 255;
-            const b = data[i + 2] / 255;
-            const max = Math.max(r, g, b);
-            const min = Math.min(r, g, b);
-            lumSum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
-            satSum += max > 0 ? (max - min) / max : 0;
-            count++;
-          }
+      const finishWithFallback = () => {
+        finish(isCurrent() ? fallbackInfo() : null);
+      };
 
-          // Pre-blur pass AFTER luminance/saturation sampling: bicubic downsample + overscan
-          // draw (-18, -18, 132, 132) prevents dark edge vignettes while allowing CSS background
-          // blur radii to stay at 18px–24px (~16× lower Skia GPU cost).
-          let outputCanvas = canvas;
-          const smallCanvas = document.createElement('canvas');
-          smallCanvas.width = AMBIENT_DOWNSAMPLE_SIZE;
-          smallCanvas.height = AMBIENT_DOWNSAMPLE_SIZE;
-          const smallCtx = smallCanvas.getContext('2d');
-          const blurCanvas = document.createElement('canvas');
-          blurCanvas.width = AMBIENT_THUMB_SIZE;
-          blurCanvas.height = AMBIENT_THUMB_SIZE;
-          const blurCtx = blurCanvas.getContext('2d');
+      const start = () => {
+        if (!isCurrent()) {
+          settle(null);
+          return;
+        }
+        started = true;
+        activeThumbCount++;
+        try {
+          const img = new Image();
+          img.crossOrigin = 'anonymous';
+          img.decoding = 'async';
 
-          if (smallCtx && blurCtx) {
-            smallCtx.imageSmoothingEnabled = true;
-            smallCtx.imageSmoothingQuality = 'high';
-            smallCtx.drawImage(canvas, 0, 0, AMBIENT_DOWNSAMPLE_SIZE, AMBIENT_DOWNSAMPLE_SIZE);
-
-            blurCtx.imageSmoothingEnabled = true;
-            blurCtx.imageSmoothingQuality = 'high';
-            try {
-              blurCtx.filter = 'blur(6px)';
-            } catch {
-              // Ignore environments without CanvasRenderingContext2D.filter
+          img.onload = () => {
+            if (!isCurrent()) {
+              finish(null);
+              return;
             }
-            const overscanSize = AMBIENT_THUMB_SIZE + AMBIENT_OVERSCAN * 2;
-            blurCtx.drawImage(
-              smallCanvas,
-              -AMBIENT_OVERSCAN,
-              -AMBIENT_OVERSCAN,
-              overscanSize,
-              overscanSize,
-            );
-            try {
-              blurCtx.filter = 'none';
-            } catch {
-              // Ignore environments without CanvasRenderingContext2D.filter
+            if (
+              (img.naturalWidth !== undefined && img.naturalWidth <= 0) ||
+              (img.naturalHeight !== undefined && img.naturalHeight <= 0)
+            ) {
+              finish(null);
+              return;
             }
-            outputCanvas = blurCanvas;
-          }
+            try {
+              const canvas = document.createElement('canvas');
+              canvas.width = AMBIENT_THUMB_SIZE;
+              canvas.height = AMBIENT_THUMB_SIZE;
+              const ctx = canvas.getContext('2d', { willReadFrequently: true });
+              if (!ctx) {
+                finishWithFallback();
+                return;
+              }
+              ctx.imageSmoothingEnabled = true;
+              ctx.imageSmoothingQuality = 'medium';
+              ctx.drawImage(img, 0, 0, AMBIENT_THUMB_SIZE, AMBIENT_THUMB_SIZE);
 
-          const info: AmbientThumbInfo = {
-            dataUrl: outputCanvas.toDataURL('image/png'),
-            luminance: count > 0 ? lumSum / count : 0.35,
-            saturation: count > 0 ? satSum / count : 0.3,
+              // Sample luminance & saturation directly on the downscaled <= 32×32 grid
+              let lumSum = 0;
+              let satSum = 0;
+              let count = 0;
+              const { data } = ctx.getImageData(0, 0, AMBIENT_THUMB_SIZE, AMBIENT_THUMB_SIZE);
+              for (let i = 0; i < data.length; i += 4) {
+                const a = data[i + 3];
+                if (a === 0) continue;
+                const r = data[i] / 255;
+                const g = data[i + 1] / 255;
+                const b = data[i + 2] / 255;
+                const max = Math.max(r, g, b);
+                const min = Math.min(r, g, b);
+                lumSum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                satSum += max > 0 ? (max - min) / max : 0;
+                count++;
+              }
+
+              let dataUrl = canvas.toDataURL('image/webp', AMBIENT_WEBP_QUALITY);
+              if (dataUrl.startsWith('data:image/png')) {
+                dataUrl = canvas.toDataURL('image/jpeg', AMBIENT_JPEG_QUALITY);
+              }
+
+              const info: AmbientThumbInfo = {
+                dataUrl,
+                luminance: count > 0 ? lumSum / count : 0.35,
+                saturation: count > 0 ? satSum / count : 0.3,
+              };
+
+              if (!isCurrent()) {
+                finish(null);
+                return;
+              }
+              storeThumb(src, info);
+              finish(info);
+            } catch (err) {
+              logDiag('artwork', 'Failed to generate ambient thumbnail', err);
+              finishWithFallback();
+            }
           };
 
-          if (!isCurrent()) {
-            resolve(null);
-            return;
-          }
-          storeThumb(src, info);
-          resolve(info);
+          img.onerror = () => {
+            finish(null);
+          };
+
+          img.src = src;
         } catch (err) {
           logDiag('artwork', 'Failed to generate ambient thumbnail', err);
           finishWithFallback();
         }
       };
-      img.onerror = () => resolve(null);
-      img.src = src;
+
+      const task: QueuedThumbTask = {
+        isCurrent,
+        start,
+        cancel: () => settle(null),
+      };
+
+      if (activeThumbCount < MAX_CONCURRENT_THUMBS && pendingQueue.length === 0) {
+        start();
+      } else {
+        pendingQueue.push(task);
+        scheduleQueueDrain();
+      }
     },
   ).finally(() => {
     if (inFlightThumbs.get(src) === promise) {
@@ -221,7 +299,7 @@ export function buildAmbientThumb(src: string): Promise<AmbientThumbInfo | null>
 }
 
 /**
- * React hook returning the cached 96×96 ambient texture data URL for any cover URL.
+ * React hook returning the cached 32×32 ambient texture data URL for any cover URL.
  * Returns synchronously on cache hit, and resolves asynchronously without blocking UI frames.
  */
 export function useAmbientThumbUrl(src: string | null | undefined): string | null {

@@ -2661,8 +2661,8 @@ describe('Bloque 7 GPU compositor, scrubber transforms, A11y & reduced-motion re
     vi.unstubAllGlobals();
   });
 
-  // (a) Mock of useAmbientThumbUrl confirming all 5 views never render raw 720/1400px URLs in blur layers
-  it('routes all 5 blurred backdrop/glow views through useAmbientThumbUrl and clears Showcase bgPair when cover becomes null', async () => {
+  // (a) Mock of useAmbientThumbUrl confirming the 4 remaining blurred backdrop/glow views never render raw 720/1400px URLs and AlbumDetailPanel omits .album-hero-glow
+  it('routes the 4 blurred backdrop/glow views through useAmbientThumbUrl, omits .album-hero-glow in AlbumDetailPanel, and clears Showcase bgPair when cover becomes null', async () => {
     const RAW_COVER = 'blob:raw-1400px-cover';
     const THUMB_COVER = 'data:image/jpeg;base64,preblurred-96px';
 
@@ -2781,7 +2781,7 @@ describe('Bloque 7 GPU compositor, scrubber transforms, A11y & reduced-motion re
     expect(standaloneGlow?.getAttribute('src')).not.toBe(RAW_COVER);
     heroRender.unmount();
 
-    // 5. AlbumDetailPanel (.album-hero-glow)
+    // 5. AlbumDetailPanel omits the shifted .album-hero-glow halo (Ola 1C.5)
     const detailAlbum = makeAlbum('ad-1', [
       makeTrack({ path: 'C:\\Music\\AD1.flac', album: 'Detail Album' }),
     ]);
@@ -2795,8 +2795,7 @@ describe('Bloque 7 GPU compositor, scrubber transforms, A11y & reduced-motion re
       />,
     );
     const detailGlow = detailRender.container.querySelector<HTMLImageElement>('.album-hero-glow');
-    expect(detailGlow?.getAttribute('src')).toBe(THUMB_COVER);
-    expect(detailGlow?.getAttribute('src')).not.toBe(RAW_COVER);
+    expect(detailGlow).toBeNull();
     detailRender.unmount();
   });
 

@@ -28,6 +28,7 @@ interface PlayerBarProps {
   outputPopoverRequest: number | null;
   onConsumeOutputPopoverRequest: () => void;
   onOpenNowPlaying: () => void;
+  onPreloadNowPlaying?: () => void;
   onOpenSettings: () => void;
   onToast?: (msg: string) => void;
 }
@@ -41,6 +42,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
     outputPopoverRequest,
     onConsumeOutputPopoverRequest,
     onOpenNowPlaying,
+    onPreloadNowPlaying,
     onOpenSettings,
     onToast,
   }) => {
@@ -118,6 +120,8 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
             type="button"
             className="pb-cover-btn"
             onClick={onOpenNowPlaying}
+            onPointerEnter={onPreloadNowPlaying}
+            onFocus={onPreloadNowPlaying}
             title="Open Now Playing view"
             aria-label="Open Now Playing view"
           >

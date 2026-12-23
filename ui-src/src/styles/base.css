@@ -50,6 +50,54 @@
   --playerbar-h: 72px;
   --sidebar-w: 256px;
 
+  /* Motion tokens (Silky Lab v5 spring curves & interactive micro-animations) */
+  --motion-fast: 140ms;
+  --motion-base: 180ms;
+  --motion-silky: 200ms;
+  --motion-hover-in: 360ms;
+  --motion-hover-out: 260ms;
+  --motion-play-in: 340ms;
+  --motion-play-out: 240ms;
+  --motion-press: 140ms;
+  --motion-hero-btn-in: 280ms;
+  --motion-hero-btn-out: 220ms;
+  --motion-view-in: 320ms;
+  --motion-view-out: 200ms;
+  --motion-sheet-in: 360ms;
+  --motion-sheet-out: 220ms;
+  --motion-modal-in: 260ms;
+  --motion-modal-out: 180ms;
+  --motion-toast-in: 240ms;
+  --motion-toast-out: 180ms;
+  /* Reserved exclusively for ambient Hero chromatic backdrop crossfade */
+  --motion-ambient: 620ms;
+  --ease-spring-in: linear(
+    0,
+    0.08 5%,
+    0.23 12%,
+    0.41 20%,
+    0.58 30%,
+    0.72 40%,
+    0.83 52%,
+    0.91 65%,
+    0.965 78%,
+    0.99 90%,
+    1
+  );
+  --ease-spring-out: linear(
+    0,
+    0.14 6%,
+    0.34 15%,
+    0.56 26%,
+    0.74 40%,
+    0.87 56%,
+    0.95 74%,
+    0.99 88%,
+    1
+  );
+  --ease-silky: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out-soft: cubic-bezier(0.16, 1, 0.3, 1);
+
   /* Global z-index layering hierarchy */
   --z-stage: 1;
   --z-sidebar: 15;
@@ -117,20 +165,30 @@ svg {
   shape-rendering: geometricPrecision;
 }
 
-/* Slim unobtrusive scrollbars */
+/* Floating slim pill scrollbars (pure CSS, zero layout shift) */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 10px;
+  height: 10px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
-  border-radius: 99px;
+  background-color: rgba(255, 255, 255, 0.16);
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.28);
+  background-color: rgba(255, 255, 255, 0.32);
+  border-width: 2px;
+}
+::-webkit-scrollbar-thumb:active {
+  background-color: rgba(255, 255, 255, 0.48);
+  border-width: 2px;
 }
 
 /* ==================== App Shell & Unified Living Atmosphere ==================== */
@@ -167,7 +225,7 @@ svg {
   width: 136%;
   height: 136%;
   object-fit: cover;
-  filter: blur(24px) saturate(1.68) brightness(0.48);
+  filter: blur(20px) saturate(1.68) brightness(0.48);
   opacity: 0.46;
   transform: scale(1.04);
   transition: opacity 0.85s ease;
@@ -184,7 +242,7 @@ svg {
 }
 
 .app-ambient-backdrop.is-album-rich .app-ambient-art {
-  filter: blur(22px) saturate(1.7) brightness(0.48);
+  filter: blur(18px) saturate(1.7) brightness(0.48);
   opacity: 0.54;
   animation: appAmbientRichIn 0.72s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -491,7 +549,7 @@ svg {
   height: 100%;
   object-fit: cover;
   opacity: 0;
-  transition: opacity 0.22s ease;
+  transition: opacity var(--motion-silky) var(--ease-silky);
 }
 
 .cover-art-prev {
@@ -554,13 +612,161 @@ svg {
   background: transparent;
 }
 
+.app-shell.is-now-playing-settled .app-ambient-backdrop {
+  visibility: hidden;
+}
+
+.library-layer {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
 .now-playing-overlay {
   position: fixed;
   inset: 0;
   z-index: var(--z-now-playing);
   display: flex;
   background: #0c0c0e;
-  animation: fadeInFast 0.16s ease;
+}
+
+/* ==================== Centralized GPU-Only Presence Transitions ==================== */
+
+[data-presence='exiting'] {
+  pointer-events: none;
+}
+
+.now-playing-overlay[data-presence='entering'] {
+  opacity: 0;
+  transform: translate3d(0, 32px, 0);
+}
+
+.now-playing-overlay[data-presence='entered'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform var(--motion-sheet-in) var(--ease-spring-in),
+    opacity var(--motion-sheet-in) var(--ease-spring-in);
+}
+
+.now-playing-overlay[data-presence='exiting'] {
+  opacity: 0;
+  transform: translate3d(0, 26px, 0);
+  pointer-events: none;
+  transition:
+    transform var(--motion-sheet-out) var(--ease-spring-out),
+    opacity var(--motion-sheet-out) var(--ease-spring-out);
+}
+
+.album-page[data-presence='entering'] {
+  opacity: 0;
+  transform: translate3d(0, 18px, 0);
+}
+
+.album-page[data-presence='entered'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform var(--motion-view-in) var(--ease-spring-in),
+    opacity var(--motion-view-in) var(--ease-spring-in);
+}
+
+.album-page[data-presence='exiting'] {
+  opacity: 0;
+  transform: translate3d(0, 14px, 0);
+  pointer-events: none;
+  transition:
+    transform var(--motion-view-out) var(--ease-spring-out),
+    opacity var(--motion-view-out) var(--ease-spring-out);
+}
+
+.playlists-stage[data-presence='entering'] {
+  opacity: 0;
+  transform: translate3d(0, 14px, 0);
+}
+
+.playlists-stage[data-presence='entered'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform var(--motion-view-in) var(--ease-spring-in),
+    opacity var(--motion-view-in) var(--ease-spring-in);
+}
+
+.playlists-stage[data-presence='exiting'] {
+  opacity: 0;
+  transform: translate3d(0, 14px, 0);
+  pointer-events: none;
+  transition:
+    transform var(--motion-view-out) var(--ease-spring-out),
+    opacity var(--motion-view-out) var(--ease-spring-out);
+}
+
+.modal-backdrop[data-presence] {
+  animation: none;
+}
+
+.modal-backdrop[data-presence='entering'] {
+  opacity: 0;
+}
+
+.modal-backdrop[data-presence='entering'] .modal-card {
+  opacity: 0;
+  transform: translate3d(0, 14px, 0);
+}
+
+.modal-backdrop[data-presence='entered'] {
+  opacity: 1;
+  transition: opacity var(--motion-modal-in) var(--ease-spring-in);
+}
+
+.modal-backdrop[data-presence='entered'] .modal-card {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform var(--motion-modal-in) var(--ease-spring-in),
+    opacity var(--motion-modal-in) var(--ease-spring-in);
+}
+
+.modal-backdrop[data-presence='exiting'] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-modal-out) var(--ease-spring-out);
+}
+
+.modal-backdrop[data-presence='exiting'] .modal-card {
+  opacity: 0;
+  transform: translate3d(0, 10px, 0);
+  transition:
+    transform var(--motion-modal-out) var(--ease-spring-out),
+    opacity var(--motion-modal-out) var(--ease-spring-out);
+}
+
+.toast-pill[data-presence] {
+  animation: none;
+}
+
+.toast-pill[data-presence='entering'] {
+  opacity: 0;
+  transform: translate3d(-50%, 10px, 0);
+}
+
+.toast-pill[data-presence='entered'] {
+  opacity: 1;
+  transform: translate3d(-50%, 0, 0);
+  transition:
+    transform var(--motion-toast-in) var(--ease-spring-in),
+    opacity var(--motion-toast-in) var(--ease-spring-in);
+}
+
+.toast-pill[data-presence='exiting'] {
+  opacity: 0;
+  transform: translate3d(-50%, 8px, 0);
+  pointer-events: none;
+  transition:
+    transform var(--motion-toast-out) var(--ease-spring-out),
+    opacity var(--motion-toast-out) var(--ease-spring-out);
 }
 
 @keyframes fadeInFast {
@@ -664,6 +870,28 @@ svg {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0.01ms;
+    --motion-base: 0.01ms;
+    --motion-silky: 0.01ms;
+    --motion-hover-in: 0.01ms;
+    --motion-hover-out: 0.01ms;
+    --motion-play-in: 0.01ms;
+    --motion-play-out: 0.01ms;
+    --motion-press: 0.01ms;
+    --motion-hero-btn-in: 0.01ms;
+    --motion-hero-btn-out: 0.01ms;
+    --motion-view-in: 0.01ms;
+    --motion-view-out: 0.01ms;
+    --motion-sheet-in: 0.01ms;
+    --motion-sheet-out: 0.01ms;
+    --motion-modal-in: 0.01ms;
+    --motion-modal-out: 0.01ms;
+    --motion-toast-in: 0.01ms;
+    --motion-toast-out: 0.01ms;
+    --motion-ambient: 0.01ms;
+  }
+
   *,
   *::before,
   *::after {
@@ -671,6 +899,36 @@ svg {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  [data-presence],
+  [data-presence] .modal-card {
+    transform: none !important;
+  }
+
+  .album-card:hover .album-card-art-wrap,
+  .album-card.is-spotlight .album-card-art-wrap,
+  .album-card:active .album-card-art-wrap,
+  .album-card:hover .album-card-meta,
+  .album-card.is-spotlight .album-card-meta,
+  .album-card:hover .album-card-play,
+  .album-card:focus-within .album-card-play,
+  .album-card-play:focus-visible,
+  .album-card-play:hover,
+  .lib-hero-art-wrap:hover,
+  .lib-hero-play-btn:hover,
+  .lib-hero-play-btn:active,
+  .lib-hero-secondary-btn:hover,
+  .lib-hero-secondary-btn:active,
+  .lib-hero-dice-btn:hover,
+  .lib-hero-dice-btn:active,
+  .album-hero-art-wrap:hover,
+  .np-back-arrow:hover,
+  .np-back-arrow:active,
+  .pb-cover-btn:hover,
+  .pb-play-btn:hover,
+  .pb-play-btn:active {
+    transform: none !important;
   }
 
   .np-art-backdrop.is-curr,

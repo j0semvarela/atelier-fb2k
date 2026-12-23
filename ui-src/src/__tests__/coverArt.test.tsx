@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
@@ -378,5 +379,93 @@ describe('CoverArt — double-buffered rendering & deterministic error recovery'
       expect(curr).toHaveClass('is-loaded');
     });
     expect(view.container.querySelector('.cover-art-prev')).toBeNull();
+  });
+
+  it('[PERF-02] bails out on repeated onLoad with identical (url, path, cacheVersion) without extra renders or retainUrl/releaseUrl churn', () => {
+    const urlA = 'http://fb2k/art/bailout-a.jpg';
+    const releaseCounts = new Map<string, number>();
+    const retainCounts = new Map<string, number>();
+    const origRetainUrl = artworkCache.retainUrl.bind(artworkCache);
+
+    vi.spyOn(artworkCache, 'retainUrl').mockImplementation((url) => {
+      if (url) retainCounts.set(url, (retainCounts.get(url) ?? 0) + 1);
+      const release = origRetainUrl(url);
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        if (url) releaseCounts.set(url, (releaseCounts.get(url) ?? 0) + 1);
+        release();
+      };
+    });
+
+    const onRender = vi.fn();
+    const { container, unmount } = render(
+      <React.Profiler id="CoverArt" onRender={onRender}>
+        <CoverArt src={urlA} alt="Bailout Cover" cacheVersion={0} />
+      </React.Profiler>,
+    );
+
+    const img = container.querySelector<HTMLImageElement>('img[alt="Bailout Cover"]')!;
+    fireEvent.load(img);
+
+    const rendersAfterFirstLoad = onRender.mock.calls.length;
+    const retainsAfterFirstLoad = retainCounts.get(urlA) ?? 0;
+    const releasesAfterFirstLoad = releaseCounts.get(urlA) ?? 0;
+
+    // Repeated onLoad with identical (url, activePath, cacheVersion) must trigger 0 extra renders
+    // and 0 additional retainUrl / releaseUrl calls
+    fireEvent.load(img);
+    fireEvent.load(img);
+
+    expect(onRender.mock.calls.length).toBe(rendersAfterFirstLoad);
+    expect(retainCounts.get(urlA) ?? 0).toBe(retainsAfterFirstLoad);
+    expect(releaseCounts.get(urlA) ?? 0).toBe(releasesAfterFirstLoad);
+
+    unmount();
+    expect((retainCounts.get(urlA) ?? 0) - (releaseCounts.get(urlA) ?? 0)).toBe(0);
+  });
+
+  it('[PERF-02] renders .cover-art-prev with decoding="async", retains urlA until urlB loads, and closes retainUrl/releaseUrl balance at 0', () => {
+    const urlA = 'http://fb2k/art/prev-async-a.jpg';
+    const urlB = 'http://fb2k/art/prev-async-b.jpg';
+    const retainCounts = new Map<string, number>();
+    const releaseCounts = new Map<string, number>();
+    const origRetainUrl = artworkCache.retainUrl.bind(artworkCache);
+
+    vi.spyOn(artworkCache, 'retainUrl').mockImplementation((url) => {
+      if (url) retainCounts.set(url, (retainCounts.get(url) ?? 0) + 1);
+      const release = origRetainUrl(url);
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        if (url) releaseCounts.set(url, (releaseCounts.get(url) ?? 0) + 1);
+        release();
+      };
+    });
+
+    const { container, rerender, unmount } = render(<CoverArt src={urlA} alt="Cross A" />);
+    fireEvent.load(container.querySelector('img[alt="Cross A"]')!);
+
+    // Switch to urlB -> .cover-art-prev displays urlA with decoding="async" and keeps urlA retained
+    rerender(<CoverArt src={urlB} alt="Cross B" />);
+    const prevImg = container.querySelector<HTMLImageElement>('.cover-art-prev');
+    expect(prevImg).not.toBeNull();
+    expect(prevImg?.getAttribute('decoding')).toBe('async');
+    expect((retainCounts.get(urlA) ?? 0) - (releaseCounts.get(urlA) ?? 0)).toBeGreaterThan(0);
+
+    // Main image also uses async decoding to avoid scroll decode stalls
+    const mainImg = container.querySelector<HTMLImageElement>('img[alt="Cross B"]');
+    expect(mainImg?.getAttribute('decoding')).toBe('async');
+
+    // Finish loading urlB -> .cover-art-prev unmounts and urlA balance returns to 0
+    fireEvent.load(mainImg!);
+    expect(container.querySelector('.cover-art-prev')).toBeNull();
+    expect((retainCounts.get(urlA) ?? 0) - (releaseCounts.get(urlA) ?? 0)).toBe(0);
+
+    // Unmount -> urlB balance returns to 0
+    unmount();
+    expect((retainCounts.get(urlB) ?? 0) - (releaseCounts.get(urlB) ?? 0)).toBe(0);
   });
 });
