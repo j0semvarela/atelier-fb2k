@@ -247,19 +247,6 @@
   transform: translate3d(0, -3px, 0) scale(1.014);
 }
 
-.album-hero-glow {
-  position: absolute;
-  inset: 12% 4% -12%;
-  width: 92%;
-  height: 100%;
-  object-fit: cover;
-  border-radius: 18px;
-  filter: blur(16px) saturate(1.75) brightness(0.72);
-  opacity: 0.36;
-  pointer-events: none;
-  z-index: 0;
-}
-
 .album-hero-art {
   position: relative;
   z-index: 1;

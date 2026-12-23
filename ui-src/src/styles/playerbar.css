@@ -22,7 +22,7 @@
     rgba(10, 10, 14, 0.94) 68%,
     rgba(9, 9, 12, 0.98) 100%
   );
-  border-top: 1px solid rgba(255, 255, 255, 0.055);
+  border-top: none;
   box-shadow: none;
   contain: layout style;
   animation: playerBarRise var(--motion-silky) var(--ease-silky);

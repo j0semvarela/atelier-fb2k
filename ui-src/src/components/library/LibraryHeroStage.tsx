@@ -77,17 +77,6 @@ function buildBackdropGradient(palette: DynamicPalette): string {
   ].join(', ');
 }
 
-function computeRailFade(el: HTMLDivElement): 'none' | 'left' | 'right' | 'both' {
-  const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
-  if (maxScroll <= 1) return 'none';
-  const canLeft = el.scrollLeft > 1;
-  const canRight = el.scrollLeft < maxScroll - 1;
-  if (canLeft && canRight) return 'both';
-  if (canLeft) return 'left';
-  if (canRight) return 'right';
-  return 'none';
-}
-
 export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
   ({
     heroAlbum,
@@ -236,30 +225,6 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
       heroAlbum.coverTrackSubsong,
       commitBackdropPalette,
     ]);
-
-    // Imperative horizontal edge-fade state on .lib-recent-rail (0 re-renders on scroll)
-    useEffect(() => {
-      if (!showRecentShelf) return;
-      const el = recentRailRef.current;
-      if (!el) return;
-
-      const updateFade = () => {
-        const nextFade = computeRailFade(el);
-        if (el.dataset.fade !== nextFade) {
-          el.dataset.fade = nextFade;
-        }
-      };
-
-      updateFade();
-      el.addEventListener('scroll', updateFade, { passive: true });
-      const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateFade) : null;
-      ro?.observe(el);
-
-      return () => {
-        el.removeEventListener('scroll', updateFade);
-        ro?.disconnect();
-      };
-    }, [showRecentShelf]);
 
     const heroQuality = useMemo(() => {
       const info = getAlbumQualityInfo(heroAlbum);

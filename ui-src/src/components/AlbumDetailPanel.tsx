@@ -23,7 +23,6 @@ const ArtworkLightbox = lazy(() =>
 import { useArtwork } from '@/hooks/useArtwork';
 import { useDismissable } from '@/hooks/useDismissable';
 import { useSmoothWheelScroll } from '@/hooks/useSmoothWheelScroll';
-import { useAmbientThumbUrl } from '@/utils/ambientThumb';
 import {
   DEFAULT_PALETTE,
   extractPaletteFromUrl,
@@ -78,7 +77,6 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
     onToast,
   }) => {
     const albumCoverUrl = useArtwork(album?.coverTrackPath, cacheVersion);
-    const albumGlowThumbUrl = useAmbientThumbUrl(albumCoverUrl);
     const showRatings = useShowRatings();
     const [albumPalette, setAlbumPalette] = useState<DynamicPalette>(
       () => getCachedPaletteForPath(album?.coverTrackPath) ?? DEFAULT_PALETTE,
@@ -533,15 +531,6 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
                   void showNativeContextMenu(album.tracks);
                 }}
               >
-                {albumGlowThumbUrl && (
-                  <img
-                    src={albumGlowThumbUrl}
-                    alt=""
-                    className="album-hero-glow"
-                    aria-hidden="true"
-                    decoding="async"
-                  />
-                )}
                 <CoverArt
                   src={albumCoverUrl}
                   alt={album.title}

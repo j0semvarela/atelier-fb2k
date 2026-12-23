@@ -34,6 +34,7 @@ vi.mock('@/services/fbActions', () => ({
   showNativeContextMenu: vi.fn(async () => {}),
 }));
 
+import { playAlbumTracks, showNativeContextMenu } from '@/services/fbActions';
 import { AlbumCard } from '@/components/library/AlbumCard';
 
 function makeAlbum(id: string, title = `Album ${id}`): AlbumGroup {
@@ -135,59 +136,21 @@ describe('AlbumCard — hover intent debounce & scroll cancellation (PERF-05)', 
     unmount();
   });
 
-  it('activates under-glow and onHoverStart after sustained hover (>= 100 ms) without scroll', () => {
+  it('does not mount under-glow, trigger extra re-renders, call glow hooks, or attach scroll listeners during sustained hover (>= 100 ms) while preserving interactions', () => {
     const album = makeAlbum('sustain-1');
+    const onSelect = vi.fn();
     const onHoverStart = vi.fn();
+    let renderCount = 0;
+
+    const addSpy = vi.spyOn(document, 'addEventListener');
 
     const { container, unmount } = render(
-      <AlbumCard
-        album={album}
-        cardWidth={200}
-        cacheVersion={0}
-        isSelected={false}
-        isCurrAlbum={false}
-        isPlaying={false}
-        pureArt={false}
-        onSelect={vi.fn()}
-        onHoverStart={onHoverStart}
-      />,
-    );
-
-    const card = container.querySelector<HTMLElement>('.album-card')!;
-    act(() => {
-      fireEvent.mouseEnter(card);
-      vi.advanceTimersByTime(75);
-    });
-
-    // Still inside debounce window
-    expect(container.querySelector('.album-card-under-glow')).toBeNull();
-    expect(onHoverStart).not.toHaveBeenCalled();
-
-    act(() => {
-      vi.advanceTimersByTime(30);
-    });
-
-    const glow = container.querySelector<HTMLImageElement>('.album-card-under-glow');
-    expect(glow).not.toBeNull();
-    expect(glow?.getAttribute('src')).toContain('data:image/webp;base64,thumb-');
-    expect(onHoverStart).toHaveBeenCalledTimes(1);
-    expect(onHoverStart).toHaveBeenCalledWith(album);
-
-    // Leaving after activation clears glow cleanly
-    act(() => {
-      fireEvent.mouseLeave(card);
-    });
-    expect(container.querySelector('.album-card-under-glow')).toBeNull();
-
-    unmount();
-  });
-
-  it('cancels pending hover intent on capture-phase scroll and pointerDown', () => {
-    const album = makeAlbum('cancel-1');
-    const onHoverStart = vi.fn();
-
-    const { container, unmount } = render(
-      <div className="scroll-parent">
+      <Profiler
+        id="album-card-sustain"
+        onRender={() => {
+          renderCount++;
+        }}
+      >
         <AlbumCard
           album={album}
           cardWidth={200}
@@ -196,80 +159,69 @@ describe('AlbumCard — hover intent debounce & scroll cancellation (PERF-05)', 
           isCurrAlbum={false}
           isPlaying={false}
           pureArt={false}
-          onSelect={vi.fn()}
+          onSelect={onSelect}
           onHoverStart={onHoverStart}
         />
-      </div>,
+      </Profiler>,
     );
 
-    const scroller = container.querySelector<HTMLDivElement>('.scroll-parent')!;
+    const initialRenders = renderCount;
+    expect(initialRenders).toBe(1);
+    const initialArtworkCalls = useArtworkMock.mock.calls.filter(([p]) => p !== undefined).length;
+    const initialThumbCalls = useAmbientThumbUrlMock.mock.calls.filter(
+      ([src]) => src != null,
+    ).length;
+
     const card = container.querySelector<HTMLElement>('.album-card')!;
-
-    // 1. Scroll on nested container (non-bubbling, caught in capture phase)
     act(() => {
       fireEvent.mouseEnter(card);
-      vi.advanceTimersByTime(40);
-      scroller.dispatchEvent(new Event('scroll', { bubbles: false }));
-      vi.advanceTimersByTime(200);
+      vi.advanceTimersByTime(150);
     });
-    expect(container.querySelector('.album-card-under-glow')).toBeNull();
-    expect(onHoverStart).not.toHaveBeenCalled();
 
-    // 2. pointerDown cancels pending hover intent
+    expect(container.querySelector('.album-card-under-glow')).toBeNull();
+    expect(renderCount - initialRenders).toBe(0);
+    expect(initialArtworkCalls).toBe(0);
+    expect(initialThumbCalls).toBe(0);
+    expect(useArtworkMock.mock.calls.filter(([p]) => p !== undefined)).toHaveLength(0);
+    expect(useAmbientThumbUrlMock.mock.calls.filter(([src]) => src != null)).toHaveLength(0);
+    expect(addSpy.mock.calls.filter(([type]) => type === 'scroll')).toHaveLength(0);
+
+    // Leaving after sustained hover keeps DOM clean with 0 extra renders
     act(() => {
-      fireEvent.mouseEnter(card);
-      vi.advanceTimersByTime(40);
-      fireEvent.pointerDown(card);
-      vi.advanceTimersByTime(200);
+      fireEvent.mouseLeave(card);
+      vi.advanceTimersByTime(150);
     });
     expect(container.querySelector('.album-card-under-glow')).toBeNull();
-    expect(onHoverStart).not.toHaveBeenCalled();
+    expect(renderCount - initialRenders).toBe(0);
+
+    // Click, play button, and keyboard activation remain intact
+    fireEvent.click(card);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith(album);
+
+    fireEvent.keyDown(card, { key: 'Enter' });
+    expect(onSelect).toHaveBeenCalledTimes(2);
+
+    fireEvent.keyDown(card, { key: ' ' });
+    expect(onSelect).toHaveBeenCalledTimes(3);
+
+    const playBtn = container.querySelector<HTMLButtonElement>('.album-card-play')!;
+    fireEvent.click(playBtn);
+    expect(playAlbumTracks).toHaveBeenCalledWith(album.tracks, 0);
+    // Play button click stops propagation so onSelect is not triggered again
+    expect(onSelect).toHaveBeenCalledTimes(3);
+
+    fireEvent.contextMenu(card);
+    expect(showNativeContextMenu).toHaveBeenCalledWith(album.tracks);
 
     unmount();
   });
 
-  it('shares at most one capture-phase passive scroll listener across 3+ AlbumCard instances and cleans it up to 0', () => {
-    let activeScrollListeners = 0;
-    let maxScrollListeners = 0;
-    const origAdd = document.addEventListener.bind(document);
-    const origRemove = document.removeEventListener.bind(document);
-
-    const addSpy = vi
-      .spyOn(document, 'addEventListener')
-      .mockImplementation(
-        (
-          type: string,
-          listener: EventListenerOrEventListenerObject,
-          options?: boolean | AddEventListenerOptions,
-        ) => {
-          if (type === 'scroll') {
-            activeScrollListeners++;
-            maxScrollListeners = Math.max(maxScrollListeners, activeScrollListeners);
-            expect(options).toEqual({ capture: true, passive: true });
-          }
-          origAdd(type, listener, options);
-        },
-      );
-
-    const removeSpy = vi
-      .spyOn(document, 'removeEventListener')
-      .mockImplementation(
-        (
-          type: string,
-          listener: EventListenerOrEventListenerObject,
-          options?: boolean | EventListenerOptions,
-        ) => {
-          if (type === 'scroll') {
-            activeScrollListeners--;
-          }
-          origRemove(type, listener, options);
-        },
-      );
-
+  it('attaches 0 document scroll listeners across 3+ AlbumCard instances on sustained hover', () => {
+    const addSpy = vi.spyOn(document, 'addEventListener');
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     const albums = [makeAlbum('s-1'), makeAlbum('s-2'), makeAlbum('s-3')];
-    const onHoverStart = vi.fn();
 
     const { container, unmount } = render(
       <div>
@@ -284,7 +236,7 @@ describe('AlbumCard — hover intent debounce & scroll cancellation (PERF-05)', 
             isPlaying={false}
             pureArt={false}
             onSelect={vi.fn()}
-            onHoverStart={onHoverStart}
+            onHoverStart={vi.fn()}
           />
         ))}
       </div>,
@@ -292,30 +244,18 @@ describe('AlbumCard — hover intent debounce & scroll cancellation (PERF-05)', 
 
     const cards = Array.from(container.querySelectorAll<HTMLElement>('.album-card'));
     expect(cards).toHaveLength(3);
-    // Zero scroll listeners before any pending hover intent exists
-    expect(activeScrollListeners).toBe(0);
 
-    // Trigger mouseEnter on all 3 cards simultaneously
     act(() => {
       for (const card of cards) {
         fireEvent.mouseEnter(card);
       }
-    });
-
-    expect(maxScrollListeners).toBe(1);
-    expect(activeScrollListeners).toBe(1);
-
-    // Unmount all cards while timers are still pending
-    unmount();
-    expect(activeScrollListeners).toBe(0);
-
-    // Advance past debounce window: no callbacks and no React warnings
-    act(() => {
       vi.advanceTimersByTime(250);
     });
-    expect(onHoverStart).not.toHaveBeenCalled();
+
+    expect(container.querySelectorAll('.album-card-under-glow')).toHaveLength(0);
+    expect(addSpy.mock.calls.filter(([t]) => t === 'scroll')).toHaveLength(0);
+
+    unmount();
     expect(errorSpy).not.toHaveBeenCalled();
-    expect(addSpy.mock.calls.filter(([t]) => t === 'scroll')).toHaveLength(1);
-    expect(removeSpy.mock.calls.filter(([t]) => t === 'scroll')).toHaveLength(1);
   });
 });

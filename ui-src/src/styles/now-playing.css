@@ -497,7 +497,7 @@
 .np-explicit {
   display: inline-flex;
   vertical-align: middle;
-  margin-left: 0.35em;
+  margin-left: 10px;
   position: relative;
   top: -0.06em;
 }
