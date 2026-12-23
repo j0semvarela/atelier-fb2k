@@ -7,6 +7,7 @@ import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
 import { PlaylistSwitcherBar } from '@/components/playlists/PlaylistSwitcherBar';
 import { PlaylistHero } from '@/components/playlists/PlaylistHero';
 import { useArtwork } from '@/hooks/useArtwork';
+import type { PresencePhase } from '@/hooks/useAnimatedPresence';
 import { useSmoothWheelScroll } from '@/hooks/useSmoothWheelScroll';
 import { useAmbientThumbUrl } from '@/utils/ambientThumb';
 import {
@@ -46,6 +47,7 @@ interface PlaylistsViewProps {
   cacheVersion: number;
   searchQuery: string;
   onToast?: (msg: string) => void;
+  presencePhase?: PresencePhase;
 }
 
 interface PreferredSelection {
@@ -303,7 +305,9 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
     cacheVersion,
     searchQuery,
     onToast,
+    presencePhase = 'entered',
   }) => {
+    const isExiting = presencePhase === 'exiting';
     const [playlists, setPlaylists] = useState<PlaylistInfo[]>([]);
     const [selectedGuid, setSelectedGuid] = useState<string | null>(null);
     const [selectedIndex, setSelectedIndex] = useState<number>(0);
@@ -975,7 +979,12 @@ export const PlaylistsView: React.FC<PlaylistsViewProps> = React.memo(
     };
 
     return (
-      <div className="playlists-stage">
+      <div
+        className="playlists-stage"
+        data-presence={presencePhase}
+        aria-hidden={isExiting ? true : undefined}
+        inert={isExiting}
+      >
         {leadBackdropThumbUrl && (
           <div className="pl-backdrop" aria-hidden="true">
             <img

@@ -61,6 +61,14 @@
   --motion-press: 140ms;
   --motion-hero-btn-in: 280ms;
   --motion-hero-btn-out: 220ms;
+  --motion-view-in: 320ms;
+  --motion-view-out: 200ms;
+  --motion-sheet-in: 360ms;
+  --motion-sheet-out: 220ms;
+  --motion-modal-in: 260ms;
+  --motion-modal-out: 180ms;
+  --motion-toast-in: 240ms;
+  --motion-toast-out: 180ms;
   /* Reserved exclusively for ambient Hero chromatic backdrop crossfade */
   --motion-ambient: 620ms;
   --ease-spring-in: linear(
@@ -604,13 +612,161 @@ svg {
   background: transparent;
 }
 
+.app-shell.is-now-playing-settled .app-ambient-backdrop {
+  visibility: hidden;
+}
+
+.library-layer {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
 .now-playing-overlay {
   position: fixed;
   inset: 0;
   z-index: var(--z-now-playing);
   display: flex;
   background: #0c0c0e;
-  animation: fadeInFast 0.16s ease;
+}
+
+/* ==================== Centralized GPU-Only Presence Transitions ==================== */
+
+[data-presence='exiting'] {
+  pointer-events: none;
+}
+
+.now-playing-overlay[data-presence='entering'] {
+  opacity: 0;
+  transform: translate3d(0, 32px, 0);
+}
+
+.now-playing-overlay[data-presence='entered'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform var(--motion-sheet-in) var(--ease-spring-in),
+    opacity var(--motion-sheet-in) var(--ease-spring-in);
+}
+
+.now-playing-overlay[data-presence='exiting'] {
+  opacity: 0;
+  transform: translate3d(0, 26px, 0);
+  pointer-events: none;
+  transition:
+    transform var(--motion-sheet-out) var(--ease-spring-out),
+    opacity var(--motion-sheet-out) var(--ease-spring-out);
+}
+
+.album-page[data-presence='entering'] {
+  opacity: 0;
+  transform: translate3d(0, 18px, 0);
+}
+
+.album-page[data-presence='entered'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform var(--motion-view-in) var(--ease-spring-in),
+    opacity var(--motion-view-in) var(--ease-spring-in);
+}
+
+.album-page[data-presence='exiting'] {
+  opacity: 0;
+  transform: translate3d(0, 14px, 0);
+  pointer-events: none;
+  transition:
+    transform var(--motion-view-out) var(--ease-spring-out),
+    opacity var(--motion-view-out) var(--ease-spring-out);
+}
+
+.playlists-stage[data-presence='entering'] {
+  opacity: 0;
+  transform: translate3d(0, 14px, 0);
+}
+
+.playlists-stage[data-presence='entered'] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform var(--motion-view-in) var(--ease-spring-in),
+    opacity var(--motion-view-in) var(--ease-spring-in);
+}
+
+.playlists-stage[data-presence='exiting'] {
+  opacity: 0;
+  transform: translate3d(0, 14px, 0);
+  pointer-events: none;
+  transition:
+    transform var(--motion-view-out) var(--ease-spring-out),
+    opacity var(--motion-view-out) var(--ease-spring-out);
+}
+
+.modal-backdrop[data-presence] {
+  animation: none;
+}
+
+.modal-backdrop[data-presence='entering'] {
+  opacity: 0;
+}
+
+.modal-backdrop[data-presence='entering'] .modal-card {
+  opacity: 0;
+  transform: translate3d(0, 14px, 0);
+}
+
+.modal-backdrop[data-presence='entered'] {
+  opacity: 1;
+  transition: opacity var(--motion-modal-in) var(--ease-spring-in);
+}
+
+.modal-backdrop[data-presence='entered'] .modal-card {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform var(--motion-modal-in) var(--ease-spring-in),
+    opacity var(--motion-modal-in) var(--ease-spring-in);
+}
+
+.modal-backdrop[data-presence='exiting'] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-modal-out) var(--ease-spring-out);
+}
+
+.modal-backdrop[data-presence='exiting'] .modal-card {
+  opacity: 0;
+  transform: translate3d(0, 10px, 0);
+  transition:
+    transform var(--motion-modal-out) var(--ease-spring-out),
+    opacity var(--motion-modal-out) var(--ease-spring-out);
+}
+
+.toast-pill[data-presence] {
+  animation: none;
+}
+
+.toast-pill[data-presence='entering'] {
+  opacity: 0;
+  transform: translate3d(-50%, 10px, 0);
+}
+
+.toast-pill[data-presence='entered'] {
+  opacity: 1;
+  transform: translate3d(-50%, 0, 0);
+  transition:
+    transform var(--motion-toast-in) var(--ease-spring-in),
+    opacity var(--motion-toast-in) var(--ease-spring-in);
+}
+
+.toast-pill[data-presence='exiting'] {
+  opacity: 0;
+  transform: translate3d(-50%, 8px, 0);
+  pointer-events: none;
+  transition:
+    transform var(--motion-toast-out) var(--ease-spring-out),
+    opacity var(--motion-toast-out) var(--ease-spring-out);
 }
 
 @keyframes fadeInFast {
@@ -725,6 +881,14 @@ svg {
     --motion-press: 0.01ms;
     --motion-hero-btn-in: 0.01ms;
     --motion-hero-btn-out: 0.01ms;
+    --motion-view-in: 0.01ms;
+    --motion-view-out: 0.01ms;
+    --motion-sheet-in: 0.01ms;
+    --motion-sheet-out: 0.01ms;
+    --motion-modal-in: 0.01ms;
+    --motion-modal-out: 0.01ms;
+    --motion-toast-in: 0.01ms;
+    --motion-toast-out: 0.01ms;
     --motion-ambient: 0.01ms;
   }
 
@@ -735,6 +899,11 @@ svg {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  [data-presence],
+  [data-presence] .modal-card {
+    transform: none !important;
   }
 
   .album-card:hover .album-card-art-wrap,

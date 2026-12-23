@@ -1,4 +1,13 @@
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type {
   AlbumGroup,
   AlbumSortMode,
@@ -15,10 +24,12 @@ import { usePlayback } from '@/hooks/usePlayback';
 import { useArtwork } from '@/hooks/useArtwork';
 import { useGlobalShortcuts } from '@/hooks/useGlobalShortcuts';
 import { useFileDrop } from '@/hooks/useFileDrop';
+import { useAnimatedPresence, useRetainedValue } from '@/hooks/useAnimatedPresence';
 import { getAlbumKey, trackKey } from '@/utils/format';
 import { usePersistedState } from '@/utils/storage';
 import { clamp } from '@/utils/math';
 import { useAmbientThumbUrl } from '@/utils/ambientThumb';
+import { createIdempotentLoader, scheduleIdlePreload } from '@/utils/viewPreload';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Titlebar } from '@/components/Titlebar';
 import { Sidebar } from '@/components/Sidebar';
@@ -32,12 +43,30 @@ import {
   useWindowsIntegration,
 } from '@/services/windowsIntegration';
 
-const loadNowPlayingView = () =>
-  import('@/components/NowPlayingView').then((m) => ({ default: m.NowPlayingView }));
-const PlaylistsView = lazy(() =>
+const loadNowPlayingView = createIdempotentLoader(() =>
+  import('@/components/NowPlayingView').then((m) => ({ default: m.NowPlayingView })),
+);
+const loadPlaylistsView = createIdempotentLoader(() =>
   import('@/components/PlaylistsView').then((m) => ({ default: m.PlaylistsView })),
 );
+const PlaylistsView = lazy(loadPlaylistsView);
 const NowPlayingView = lazy(loadNowPlayingView);
+
+const ALBUM_EXIT_MS = 200;
+const PLAYLISTS_EXIT_MS = 200;
+const NOW_PLAYING_EXIT_MS = 220;
+const MODAL_EXIT_MS = 180;
+const TOAST_EXIT_MS = 180;
+
+const PresenceReadySignal: React.FC<{ onReadyChange: (ready: boolean) => void }> = ({
+  onReadyChange,
+}) => {
+  useLayoutEffect(() => {
+    onReadyChange(true);
+    return () => onReadyChange(false);
+  }, [onReadyChange]);
+  return null;
+};
 const StudioAnalyzerModal = lazy(() =>
   import('@/components/StudioAnalyzerModal').then((m) => ({ default: m.StudioAnalyzerModal })),
 );
@@ -92,7 +121,11 @@ export const App: React.FC = () => {
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const prevFocusBeforeNpRef = useRef<HTMLElement | null>(null);
+  const wasNowPlayingOpenRef = useRef(false);
   const uiPrefs = useUiPrefs();
+  const [nowPlayingReady, setNowPlayingReady] = useState(false);
+  const [playlistsReady, setPlaylistsReady] = useState(false);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -118,15 +151,16 @@ export const App: React.FC = () => {
     return () => window.clearTimeout(id);
   }, [searchInput]);
 
-  // Reserve Ctrl+F & F11 ONCE on mount + pre-warm NowPlaying chunk during idle so switching is 0ms
+  // Reserve Ctrl+F & F11 ONCE on mount + pre-warm lazy view chunks during idle
   useEffect(() => {
     const cancelReservedKeys = registerReservedKeysWhenReady(['Ctrl+F', 'F11', 'Ctrl+Shift+M']);
-    const id = window.setTimeout(() => {
+    const cancelIdlePreload = scheduleIdlePreload(() => {
       void loadNowPlayingView();
-    }, 1500);
+      void loadPlaylistsView();
+    }, 1200);
     return () => {
       cancelReservedKeys();
-      window.clearTimeout(id);
+      cancelIdlePreload();
     };
   }, []);
 
@@ -211,6 +245,9 @@ export const App: React.FC = () => {
   }, []);
   const handleCloseAlbum = useCallback(() => setSelectedAlbumId(null), []);
   const handleOpenNowPlaying = useCallback(() => setActiveTab('now-playing'), []);
+  const handlePreloadNowPlaying = useCallback(() => {
+    void loadNowPlayingView();
+  }, []);
   const handleOpenStudioAnalyzer = useCallback(() => setStudioOpen(true), []);
   const handleCloseStudioAnalyzer = useCallback(() => setStudioOpen(false), []);
   const handleOpenSettings = useCallback(() => setSettingsOpen(true), []);
@@ -289,6 +326,40 @@ export const App: React.FC = () => {
     ],
   );
 
+  const nowPlayingOpen = activeTab === 'now-playing';
+  const playlistsOpen = activeTab === 'playlists';
+
+  const albumPresence = useAnimatedPresence(selectedAlbum !== null, ALBUM_EXIT_MS);
+  const retainedAlbum = useRetainedValue(selectedAlbum, albumPresence.mounted);
+
+  const playlistsPresence = useAnimatedPresence(playlistsOpen, PLAYLISTS_EXIT_MS, {
+    ready: playlistsReady,
+  });
+
+  const nowPlayingPresence = useAnimatedPresence(nowPlayingOpen, NOW_PLAYING_EXIT_MS, {
+    ready: nowPlayingReady,
+  });
+
+  const settingsPresence = useAnimatedPresence(settingsOpen, MODAL_EXIT_MS);
+  const metadataPresence = useAnimatedPresence(metadataOpen, MODAL_EXIT_MS);
+
+  const toastPresence = useAnimatedPresence(toast !== null, TOAST_EXIT_MS);
+  const retainedToast = useRetainedValue(toast, toastPresence.mounted);
+
+  // Restore focus immediately when closing Now Playing
+  useEffect(() => {
+    if (nowPlayingOpen && !wasNowPlayingOpenRef.current) {
+      prevFocusBeforeNpRef.current = document.activeElement as HTMLElement | null;
+    } else if (!nowPlayingOpen && wasNowPlayingOpenRef.current) {
+      const prev = prevFocusBeforeNpRef.current;
+      prevFocusBeforeNpRef.current = null;
+      if (prev && prev.isConnected && typeof prev.focus === 'function') {
+        prev.focus({ preventScroll: true });
+      }
+    }
+    wasNowPlayingOpenRef.current = nowPlayingOpen;
+  }, [nowPlayingOpen]);
+
   const hasAlbumTheme = activeTab === 'library' && selectedAlbum !== null && albumTheme !== null;
   const selectedAlbumCoverUrl = useArtwork(
     activeTab === 'library' ? selectedAlbum?.coverTrackPath : undefined,
@@ -296,9 +367,7 @@ export const App: React.FC = () => {
   );
   const shellAmbientUrl =
     hasAlbumTheme && selectedAlbumCoverUrl ? selectedAlbumCoverUrl : player.coverUrl;
-  const shellAmbientThumbUrl = useAmbientThumbUrl(
-    activeTab !== 'now-playing' ? shellAmbientUrl : null,
-  );
+  const shellAmbientThumbUrl = useAmbientThumbUrl(shellAmbientUrl);
   const activePalette = hasAlbumTheme ? albumTheme : player.palette;
   const shellStyle = {
     '--ambient-top': activePalette.canvasTop,
@@ -313,34 +382,32 @@ export const App: React.FC = () => {
       : {}),
   } as React.CSSProperties;
 
-  const showPlayerBar = activeTab !== 'now-playing' && Boolean(player.playback.track);
+  const showPlayerBar = !nowPlayingOpen && Boolean(player.playback.track);
 
   return (
     <AppActionsProvider value={appActionsValue}>
       <div
-        className={`app-shell ${activeTab === 'now-playing' ? 'is-now-playing' : ''} ${hasAlbumTheme ? 'has-album-theme' : ''} ${sidebarOpen && activeTab !== 'now-playing' ? 'has-sidebar-open' : ''} ${showPlayerBar ? 'has-player-bar' : ''}`}
+        className={`app-shell ${nowPlayingOpen ? 'is-now-playing' : ''} ${nowPlayingPresence.phase === 'entered' ? 'is-now-playing-settled' : ''} ${hasAlbumTheme ? 'has-album-theme' : ''} ${sidebarOpen && !nowPlayingOpen ? 'has-sidebar-open' : ''} ${showPlayerBar ? 'has-player-bar' : ''}`}
         style={shellStyle}
         {...dragHandlers}
       >
-        {/* Unified Living Atmospheric Canvas (Shared 96px GPU Texture across Sidebar + Content) */}
-        {activeTab !== 'now-playing' && (
-          <div
-            className={`app-ambient-backdrop ${hasAlbumTheme ? 'is-album-rich' : ''} ${shellAmbientThumbUrl ? 'has-art' : ''}`}
-            aria-hidden="true"
-          >
-            {shellAmbientThumbUrl && (
-              <img
-                key={shellAmbientThumbUrl}
-                src={shellAmbientThumbUrl}
-                alt=""
-                className="app-ambient-art"
-                decoding="async"
-              />
-            )}
-            <div className="app-ambient-scrim" />
-            <div className="app-ambient-grain" />
-          </div>
-        )}
+        {/* Unified Living Atmospheric Canvas (kept mounted to avoid remount/blur cost on NP close) */}
+        <div
+          className={`app-ambient-backdrop ${hasAlbumTheme ? 'is-album-rich' : ''} ${shellAmbientThumbUrl ? 'has-art' : ''}`}
+          aria-hidden="true"
+        >
+          {shellAmbientThumbUrl && (
+            <img
+              key={shellAmbientThumbUrl}
+              src={shellAmbientThumbUrl}
+              alt=""
+              className="app-ambient-art"
+              decoding="async"
+            />
+          )}
+          <div className="app-ambient-scrim" />
+          <div className="app-ambient-grain" />
+        </div>
 
         <div className="workspace-body">
           <Sidebar
@@ -380,49 +447,64 @@ export const App: React.FC = () => {
 
             <main className="main-stage">
               <div className={`stage-pane ${activeTab === 'library' ? 'is-visible' : 'is-hidden'}`}>
-                <div className={`library-stage ${selectedAlbum ? 'is-album-open' : ''}`}>
-                  <LibraryView
-                    albums={filteredAlbums}
-                    encodingByPath={library.encodingByPath}
-                    recentAlbums={recentAlbums}
-                    totalTracks={library.tracks.length}
-                    matchingTracks={matchingTracks}
-                    searchQuery={debouncedQuery}
-                    activeFilter={activeFilter}
-                    onClearFilter={handleClearFilter}
-                    sortMode={sortMode}
-                    onSortModeChange={setSortMode}
-                    coverSize={coverSize}
-                    onCoverSizeChange={setCoverSize}
-                    selectedAlbumId={selectedAlbumId}
-                    playingAlbumKey={playingAlbumKey}
-                    currentTrack={player.playback.track}
-                    isPlaying={player.playback.state === 'playing'}
-                    isLoading={library.isLoading}
-                    isReloading={library.isReloading}
-                    libraryEnabled={library.libraryEnabled}
-                    error={library.error}
-                    cacheVersion={library.cacheVersion}
-                    onSelectAlbum={handleSelectGridAlbum}
-                    onReloadLibrary={handleReloadLibrary}
-                  />
+                <div
+                  className={`library-stage ${albumPresence.mounted ? 'is-album-open' : ''} ${albumPresence.phase === 'entered' ? 'is-album-settled' : ''}`}
+                >
+                  <div
+                    className="library-layer"
+                    aria-hidden={albumPresence.mounted ? true : undefined}
+                    inert={albumPresence.mounted}
+                  >
+                    <LibraryView
+                      albums={filteredAlbums}
+                      encodingByPath={library.encodingByPath}
+                      recentAlbums={recentAlbums}
+                      totalTracks={library.tracks.length}
+                      matchingTracks={matchingTracks}
+                      searchQuery={debouncedQuery}
+                      activeFilter={activeFilter}
+                      onClearFilter={handleClearFilter}
+                      sortMode={sortMode}
+                      onSortModeChange={setSortMode}
+                      coverSize={coverSize}
+                      onCoverSizeChange={setCoverSize}
+                      selectedAlbumId={selectedAlbumId}
+                      playingAlbumKey={playingAlbumKey}
+                      currentTrack={player.playback.track}
+                      isPlaying={player.playback.state === 'playing'}
+                      isLoading={library.isLoading}
+                      isReloading={library.isReloading}
+                      libraryEnabled={library.libraryEnabled}
+                      error={library.error}
+                      cacheVersion={library.cacheVersion}
+                      onSelectAlbum={handleSelectGridAlbum}
+                      onReloadLibrary={handleReloadLibrary}
+                    />
+                  </div>
 
-                  <AlbumDetailPanel
-                    album={selectedAlbum}
-                    currentTrack={player.playback.track}
-                    isPlaying={player.playback.state === 'playing'}
-                    cacheVersion={library.cacheVersion}
-                    onClose={handleCloseAlbum}
-                    onNavigateToArtist={handleNavigateToArtist}
-                    onPaletteChange={setAlbumTheme}
-                    onToast={showToast}
-                  />
+                  {albumPresence.mounted && retainedAlbum && (
+                    <AlbumDetailPanel
+                      album={retainedAlbum}
+                      currentTrack={player.playback.track}
+                      isPlaying={player.playback.state === 'playing'}
+                      cacheVersion={library.cacheVersion}
+                      onClose={handleCloseAlbum}
+                      onNavigateToArtist={handleNavigateToArtist}
+                      onPaletteChange={setAlbumTheme}
+                      onToast={showToast}
+                      presencePhase={albumPresence.phase}
+                    />
+                  )}
                 </div>
               </div>
 
-              {activeTab === 'playlists' && (
-                <div className="stage-pane stage-pane-overlay is-visible">
-                  <ErrorBoundary label="Playlists" resetKey={activeTab}>
+              {playlistsPresence.mounted && (
+                <div
+                  className="stage-pane stage-pane-overlay is-visible"
+                  aria-hidden={playlistsPresence.phase === 'exiting' ? true : undefined}
+                  inert={playlistsPresence.phase === 'exiting'}
+                >
+                  <ErrorBoundary label="Playlists" resetKey="playlists">
                     <Suspense fallback={null}>
                       <PlaylistsView
                         currentTrack={player.playback.track}
@@ -432,7 +514,9 @@ export const App: React.FC = () => {
                         cacheVersion={library.cacheVersion}
                         searchQuery={debouncedQuery}
                         onToast={showToast}
+                        presencePhase={playlistsPresence.phase}
                       />
+                      <PresenceReadySignal onReadyChange={setPlaylistsReady} />
                     </Suspense>
                   </ErrorBoundary>
                 </div>
@@ -467,8 +551,13 @@ export const App: React.FC = () => {
           </ErrorBoundary>
         </div>
 
-        {activeTab === 'now-playing' && (
-          <div className="now-playing-overlay">
+        {nowPlayingPresence.mounted && (
+          <div
+            className="now-playing-overlay"
+            data-presence={nowPlayingPresence.phase}
+            aria-hidden={nowPlayingPresence.phase === 'exiting' ? true : undefined}
+            inert={nowPlayingPresence.phase === 'exiting'}
+          >
             <ErrorBoundary
               label="Now Playing"
               resetKey={player.playback.track ? trackKey(player.playback.track) : undefined}
@@ -485,7 +574,9 @@ export const App: React.FC = () => {
                   onNavigateToArtist={handleNavigateToArtist}
                   onNavigateToTrackAlbum={handleNavigateToTrackAlbum}
                   onToast={showToast}
+                  presencePhase={nowPlayingPresence.phase}
                 />
+                <PresenceReadySignal onReadyChange={setNowPlayingReady} />
               </Suspense>
             </ErrorBoundary>
           </div>
@@ -500,6 +591,7 @@ export const App: React.FC = () => {
             outputPopoverRequest={outputPopoverRequest}
             onConsumeOutputPopoverRequest={handleConsumeOutputPopoverRequest}
             onOpenNowPlaying={handleOpenNowPlaying}
+            onPreloadNowPlaying={handlePreloadNowPlaying}
             onOpenSettings={handleOpenSettings}
             onToast={showToast}
           />
@@ -522,7 +614,7 @@ export const App: React.FC = () => {
           </ErrorBoundary>
         )}
 
-        {settingsOpen && (
+        {settingsPresence.mounted && (
           <ErrorBoundary label="Settings" onDismiss={handleCloseSettings}>
             <Suspense fallback={null}>
               <SettingsModal
@@ -537,7 +629,7 @@ export const App: React.FC = () => {
           </ErrorBoundary>
         )}
 
-        {metadataOpen && (
+        {metadataPresence.mounted && (
           <ErrorBoundary
             label="Metadata Editor"
             resetKey={player.playback.track ? trackKey(player.playback.track) : undefined}
@@ -565,9 +657,15 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {toast && (
-          <div className="toast-pill" role="status" aria-live="polite">
-            {toast}
+        {toastPresence.mounted && retainedToast !== null && (
+          <div
+            className="toast-pill"
+            role="status"
+            aria-live="polite"
+            data-presence={toastPresence.phase}
+            aria-hidden={toastPresence.phase === 'exiting' ? true : undefined}
+          >
+            {retainedToast}
           </div>
         )}
       </div>

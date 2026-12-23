@@ -1,6 +1,9 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+import { useAnimatedPresence } from '@/hooks/useAnimatedPresence';
+
+const MODAL_EXIT_MS = 180;
 
 export function getModalPortalTarget(): Element | null {
   if (typeof document === 'undefined') return null;
@@ -124,7 +127,17 @@ export const ModalShell: React.FC<ModalShellProps> = ({
   const cardRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  const backdropHandlers = useDragSafeBackdrop(onClose);
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
+
+  const safeClose = useCallback(() => {
+    if (!isOpenRef.current) return;
+    onCloseRef.current();
+  }, []);
+
+  const backdropHandlers = useDragSafeBackdrop(safeClose);
+  const presence = useAnimatedPresence(isOpen, MODAL_EXIT_MS);
+  const isExiting = presence.phase === 'exiting';
 
   useModalFocusTrap(isOpen, cardRef);
 
@@ -144,7 +157,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
     };
   }, [isOpen]);
 
-  if (!isOpen) return null;
+  if (!presence.mounted) return null;
 
   const portalTarget = getModalPortalTarget();
   if (!portalTarget) return null;
@@ -155,6 +168,9 @@ export const ModalShell: React.FC<ModalShellProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={ariaLabel}
+      data-presence={presence.phase}
+      aria-hidden={isExiting ? true : undefined}
+      inert={isExiting}
       {...backdropHandlers}
     >
       <div
@@ -182,7 +198,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
               type="button"
               className="modal-close-btn"
               onMouseDown={(e) => e.preventDefault()}
-              onClick={onClose}
+              onClick={safeClose}
               title="Close (Esc)"
               aria-label={closeAriaLabel}
             >

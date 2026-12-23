@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 
 import type { Track } from 'foo-webview-sdk';
 import { Disc3, ListMusic, MessageSquareQuote, MoreHorizontal, Star } from 'lucide-react';
 import type { PlaybackHookResult } from '@/hooks/usePlayback';
+import type { PresencePhase } from '@/hooks/useAnimatedPresence';
 import { useDismissable } from '@/hooks/useDismissable';
 import { useQueueData } from '@/hooks/useQueueData';
 import { CoverArt } from '@/components/CoverArt';
@@ -42,6 +43,7 @@ interface NowPlayingViewProps {
   onNavigateToArtist?: (artistName: string) => void;
   onNavigateToTrackAlbum?: (track: Track) => void;
   onToast?: (msg: string) => void;
+  presencePhase?: PresencePhase;
 }
 
 export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
@@ -56,7 +58,9 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
     onNavigateToArtist,
     onNavigateToTrackAlbum,
     onToast,
+    presencePhase = 'entered',
   }) => {
+    const isExiting = presencePhase === 'exiting';
     const { playback, coverUrl, outputState, refreshOutputDevices, selectOutputDevice } = player;
     const volumeState = useVolumeState();
     const showRatings = useShowRatings();
@@ -106,6 +110,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
       };
 
       if (
+        isExiting ||
         sidePanel !== 'none' ||
         volOpen ||
         outputOpen ||
@@ -148,9 +153,16 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
         window.removeEventListener('mousedown', onActiveInput);
         window.removeEventListener('keydown', onActiveInput);
       };
-    }, [sidePanel, volOpen, outputOpen, audioConsoleOpen, lightboxOpen, playback.state]);
+    }, [isExiting, sidePanel, volOpen, outputOpen, audioConsoleOpen, lightboxOpen, playback.state]);
 
-    useDismissable(volOpen, volPopoverRef, () => setVolOpen(false));
+    useEffect(() => {
+      if (!isExiting) return;
+      setVolOpen(false);
+      setOutputOpen(false);
+      setLightboxOpen(false);
+    }, [isExiting]);
+
+    useDismissable(volOpen && !isExiting, volPopoverRef, () => setVolOpen(false));
 
     const closeAudioConsoleIfOpen = useCallback(() => {
       if (!audioConsoleOpen) return;
@@ -315,7 +327,13 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
     const stageStyle = computeBackdropStageStyle(ambientBackdrop);
 
     return (
-      <div className={`now-playing-stage ${isZenIdle ? 'is-zen-idle' : ''}`} style={stageStyle}>
+      <div
+        className={`now-playing-stage ${isZenIdle ? 'is-zen-idle' : ''}`}
+        style={stageStyle}
+        data-presence={presencePhase}
+        aria-hidden={isExiting ? true : undefined}
+        inert={isExiting}
+      >
         <NowPlayingBackdrop ambient={ambientBackdrop} />
 
         {/* Transient Volume HUD (appears briefly ONLY when foobar2000 volume changes) */}
@@ -606,10 +624,10 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
           )}
         </div>
 
-        {lightboxOpen && (
+        {lightboxOpen && !isExiting && (
           <Suspense fallback={null}>
             <ArtworkLightbox
-              isOpen={lightboxOpen}
+              isOpen={lightboxOpen && !isExiting}
               trackPath={track?.path}
               absolutePath={track?.absolutePath}
               initialCoverUrl={coverUrl}

@@ -1,6 +1,6 @@
 /* ==================== Cinematic Matte Album Detail Page ==================== */
 
-.library-stage.is-album-open .library-container {
+.library-stage.is-album-settled .library-container {
   visibility: hidden;
   pointer-events: none;
 }
@@ -19,7 +19,6 @@
   display: flex;
   flex-direction: column;
   background: transparent;
-  animation: fadeInFast 0.16s ease;
 }
 
 .album-page-bar {

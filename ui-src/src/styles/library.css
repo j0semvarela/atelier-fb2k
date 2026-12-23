@@ -542,13 +542,14 @@
 }
 
 .lib-hero-title {
-  margin: 2px 0 0;
+  margin: 0;
+  margin-top: -5px;
   max-width: 100%;
   min-width: 0;
   font-size: clamp(26px, 3vw, 40px);
   font-weight: 700;
   letter-spacing: -0.032em;
-  line-height: 1.28;
+  line-height: 1.14;
   color: #ffffff;
 }
 
@@ -562,10 +563,10 @@
   min-width: 0;
   background: none;
   border: 0;
-  padding: 0 0 0.16em;
-  margin-bottom: -0.16em;
+  padding: 0 0 0.18em;
+  margin-bottom: -0.18em;
   font: inherit;
-  line-height: 1.28;
+  line-height: 1.14;
   letter-spacing: inherit;
   color: inherit;
   text-align: inherit;
@@ -581,8 +582,10 @@
 .lib-hero-artist {
   font-size: clamp(15px, 1.35vw, 18.5px);
   font-weight: 500;
-  line-height: 1.28;
-  padding-bottom: 0.1em;
+  line-height: 1.24;
+  margin-top: 4px;
+  padding-bottom: 0.12em;
+  margin-bottom: -0.12em;
   color: rgba(255, 255, 255, 0.72);
   white-space: nowrap;
   overflow: hidden;
