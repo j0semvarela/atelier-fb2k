@@ -8,6 +8,39 @@ All notable changes to **Atelier for foobar2000** are documented in this file.
 
 ---
 
+## [1.7.0] - 2026-12-22
+
+### Added
+- **Global Damped-Spring Wheel Scroll (`useSmoothWheelScroll.ts`, `LibraryView.tsx`, `AlbumDetailPanel.tsx`, `PlaylistsView.tsx`, `Sidebar.tsx`, `SyncedLyricsPanel.tsx`):**
+  - Added a critically damped mass-spring-damper (MSD) wheel scroll hook (`useSmoothWheelScroll`) across all five scrollable views, respecting `prefers-reduced-motion: reduce`.
+- **Symmetric GPU-Only Presence Transitions & Lazy Chunk Preloading (`useAnimatedPresence.ts`, `viewPreload.ts`, `App.tsx`, `NowPlayingView.tsx`, `AlbumDetailPanel.tsx`, `PlaylistsView.tsx`, `ModalShell.tsx`, `PlayerBar.tsx`, `base.css`):**
+  - Added `useAnimatedPresence` and `useRetainedValue` (`PERF-12`) to drive symmetric GPU-only `translate3d` + `opacity` enter and exit transitions (zero root `scale()`) for `NowPlayingView`, `AlbumDetailPanel`, `PlaylistsView`, `ModalShell`, and toasts.
+  - Added idempotent idle/intent chunk preloading (`createIdempotentLoader`, `scheduleIdlePreload`) for `React.lazy` views.
+  - Added full accessibility hygiene during `exiting` phases (`aria-hidden`, `inert`, immediate focus restoration on close) and preserved `LibraryView` without `display: none`.
+- **Spring Physics Motion Tokens (`base.css`, `library.css`):**
+  - Added `linear()` spring easing curves (`--ease-spring-in`, `--ease-spring-out`) and motion duration tokens (`--motion-fast`, `--motion-base`, `--motion-silky`, `--motion-ambient`, sheet/view/modal/toast timings) with automatic `prefers-reduced-motion: reduce` collapsing.
+
+### Changed
+- **Artwork Pipeline, Ambient Cache & Palette Extraction (`ambientThumb.ts`, `CoverArt.tsx`, `artworkCache.ts`, `colorExtract.ts`, `AlbumCard.tsx`):**
+  - Replaced `96×96` lossless PNG + blur ambient generation with a concurrency-bounded `32×32` WebP queue (with JPEG fallback) and added hover debouncing in `AlbumCard`.
+  - Resolved `PERF-02`, `PERF-03`, `PERF-08`, and `PERF-09` across `CoverArt`, `artworkCache` (bounded concurrent blob fetches, queued delivery settlement, ref-counted LRU), and `colorExtract` (deferred scheduling via `requestIdleCallback` and `createImageBitmap` blob decoding).
+- **Virtualizer Isolation, Passive Lyrics Scroll & Compositor Cleanup (`LibraryView.tsx`, `PlaylistsView.tsx`, `Sidebar.tsx`, `SyncedLyricsPanel.tsx`, `playerbar.css`, `album.css`, `library.css`, `base.css`):**
+  - Isolated virtualized lists into `React.memo` subcomponents (`LibraryVirtualGrid`, `PlaylistVirtualTracklist`, `SidebarVirtualList`) and trimmed overscan (`LibraryView`: `2`, `PlaylistsView`: `10 → 4`, `Sidebar`: `6 → 3`).
+  - Switched `SyncedLyricsPanel` scroll tracking to passive behavior to avoid layout thrashing during playback.
+  - Resolved `PERF-10` and `PERF-11` by removing `backdrop-filter: blur(22px)` from `PlayerBar`, replacing non-composited transitions and `transition: all` rules with compositor-only `transform`/`opacity` transitions, and hiding the library scrollbar.
+- **Scoped Hero Backdrop & Full-Frame AlbumCard Hover (`LibraryHeroStage.tsx`, `AlbumCard.tsx`, `library.css`):**
+  - Removed `LibrarySpotlightWash` and scoped the artwork-calibrated Hero backdrop exclusively to the Hero + *Recently Added* region.
+  - Refined `AlbumCard` hover to a clean full-frame lift with no cover clipping and no dimming of sibling cards.
+
+### Fixed
+- **Visual & Typographic Polish (`NowPlayingView.tsx`, `AlbumDetailPanel.tsx`, `LibraryHeroStage.tsx`, `AlbumCard.tsx`, `Sidebar.tsx`, `App.tsx`, `library.css`, `now-playing.css`, `album.css`, `playerbar.css`, `sidebar.css`):**
+  - Removed shifted blurred cover glow elements across the Hero, `NowPlayingView`, `AlbumDetailPanel`, and `AlbumCard`, and removed the *Recently Added* horizontal rail fade masks.
+  - Removed the top seam on `PlayerBar` (`border-top: none; box-shadow: none`), removed `.sidebar-playing-dot` from `Sidebar`, and switched the default initial sidebar tab (`atelier.sidebarMode`) from `artists` to `albums`.
+  - Replaced the interactive `SignalPathPopover` badge in `NowPlayingView` with a static `Lossless / Hi-Res` inline indicator (`np-lossless-static`), and restored crisp `10px` inline spacing before the `Explicit` (`E`) badge.
+  - Fixed Hero title descender clipping (`y`, `g`, `p`), tightened Hero vertical rhythm, and applied `-3px` optical left alignment on the Hero title button.
+
+---
+
 ## [1.6.0] - 2026-12-21
 
 ### Changed
@@ -179,7 +212,8 @@ All notable changes to **Atelier for foobar2000** are documented in this file.
 
 - Initial open-source release of **Atelier for foobar2000** (Dark-Cinema Matte React 19 + TypeScript UI for `foo_ui_webview2` v2.2.0+, editorial Library & 3D Showcase, synced `.lrc` lyrics, Studio Analyzer, floating Mini-Player, and universal `Install.ps1` / CI release packaging).
 
-[Unreleased]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.3.0...v1.4.0

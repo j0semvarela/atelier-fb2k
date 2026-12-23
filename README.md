@@ -119,8 +119,9 @@ combining editorial typography, artwork-calibrated dark atmosphere, and off-main
 
 ## Highlights
 
-- **Editorial Library & 3D Showcase** — Full-bleed *Rediscover / Now Playing* hero, *Recently Added* cinema shelf, virtualized album grid scaling smoothly across thousands of albums, CSS-driven *Pure Art* hover spotlight, 3-tier zero-flicker HiDPI artwork pipeline with cached `96×96` GPU ambient textures, and a 3D perspective *Showcase* view with drag scrubbing and A–Z jumping.
-- **Dark-Cinema Now Playing** — Luminance-calibrated blurred artwork backdrop with micro-grain, frameless synced `.lrc` lyrics (embedded tags, sidecar files, and optional on-demand [LRCLIB](https://lrclib.net) lookup), virtualized *Playing Next* queue, Zen idle mode, and full-resolution artwork/booklet lightbox.
+- **Editorial Library & 3D Showcase** — Full-bleed *Rediscover / Now Playing* hero with an artwork-calibrated backdrop scoped cleanly to Hero + *Recently Added*, virtualized album grid scaling smoothly across thousands of albums, full-frame spring-physics `AlbumCard` hover lift (no cover clipping or sibling dimming), 3-tier zero-flicker HiDPI artwork pipeline backed by a queued `32×32` WebP ambient cache, and a 3D perspective *Showcase* view with drag scrubbing and A–Z jumping.
+- **Fluid Motion & GPU-Only Architecture** — Critically damped mass-spring-damper (MSD) wheel scrolling across all five scrollable views (respecting `prefers-reduced-motion: reduce`), `linear()` spring physics tokens, symmetric GPU-only `translate3d` + `opacity` enter/exit transitions (`NowPlayingView`, `AlbumDetailPanel`, `PlaylistsView`, modals, and toasts) with idle/intent lazy chunk preloading, isolated memoized virtualizers with trimmed overscan, passive synced-lyrics scrolling, and zero `backdrop-filter` blur inside `PlayerBar`.
+- **Dark-Cinema Now Playing** — Luminance-calibrated blurred artwork backdrop with micro-grain, static `Lossless / Hi-Res` badge, inline `Explicit` tag spacing, frameless synced `.lrc` lyrics (embedded tags, sidecar files, and optional on-demand [LRCLIB](https://lrclib.net) lookup), virtualized *Playing Next* queue, Zen idle mode, and full-resolution artwork/booklet lightbox.
 - **Docked Audio Console (Signal Path, Engine & Spectrum)** — Persistent side console across all views backed by deduplicated host snapshot polling (zero IPC storms during volume drags or playback-order switches), 8-stage signal chain telemetry (*Source → Core/DSD → ReplayGain → DSP → Volume → Bit-Depth → Transport → Output Endpoint*), live 60 fps stereo `L/R` meter, **Host Runtime & Capabilities** inspection, **Safe DSP A/B** (preserves saved presets and prompts for confirmation before clearing unsaved DSP chains), 1-click *Restore Bit-Perfect* / *Lock 0 dB* controls, live ReplayGain/DSP/buffer/output switching, and a **Single-Source Post-DSP · Pre-RG / Pre-Vol** live spectrum with a **PCHIP monotonic FFT** curve, EBU R128 LUFS, **4× / 2× True Peak**, and **PSR (3 s)**.
 - **Forensic Spectral Audit Lab** — Double-buffered host-decode + off-main-thread **Web Worker** PCM auditor for high-resolution FFT inspection, **Spectral Profile** classification, **4× / 2× True Peak**, ITU-R BS.1770-4 LUFS/LRA, AES17 TT-DR dynamic range, **PCM Bit-Plane Occupancy**, and **Octave Energy Distribution (0 dB/oct = Pink Slope)**. Includes `Quick (5 Passages)` vs. exact `Full Track` scan modes, `Lin / Log` scales, `Silver / Thermal` spectrograms, and 1-click `1600×900` PNG dossier export.
 - **Dual-Mode Floating Mini-Player** — DPI-aware *Cinema Pill* and square *Album Jewel* popup modes (`Ctrl+Shift+M`).
@@ -178,7 +179,7 @@ Releases from `v1.6.0` onward include `SHA256SUMS.txt` alongside `atelier-ui.zip
 ```powershell
 # Compare against the hash listed in SHA256SUMS.txt
 Get-FileHash .\atelier-ui.zip -Algorithm SHA256
-Get-FileHash .\atelier-v1.6.0-theme.zip -Algorithm SHA256
+Get-FileHash .\atelier-v1.7.0-theme.zip -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
