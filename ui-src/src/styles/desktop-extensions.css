@@ -773,17 +773,26 @@
   border: 1px solid color-mix(in srgb, var(--text-primary) 4.5%, transparent);
   box-shadow: var(--shadow-popover);
   z-index: var(--z-popover);
-  animation: npVolPopoverIn var(--motion-fast) var(--ease-silky);
+  animation:
+    npVolPopoverTransformIn 260ms var(--ease-spring) 1 backwards,
+    npVolPopoverOpacityIn 160ms var(--ease-silky) 1 backwards;
 }
 
-@keyframes npVolPopoverIn {
+@keyframes npVolPopoverTransformIn {
+  from {
+    transform: translate3d(var(--vol-pop-x), calc(var(--vol-pop-y) - 6px), 0) scale(0.95);
+  }
+  to {
+    transform: translate3d(var(--vol-pop-x), var(--vol-pop-y), 0) scale(1);
+  }
+}
+
+@keyframes npVolPopoverOpacityIn {
   from {
     opacity: 0;
-    transform: translate3d(var(--vol-pop-x), calc(var(--vol-pop-y) - 4px), 0) scale(0.98);
   }
   to {
     opacity: 1;
-    transform: translate3d(var(--vol-pop-x), var(--vol-pop-y), 0) scale(1);
   }
 }
 

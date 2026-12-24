@@ -106,6 +106,8 @@
 }
 
 .pb-ctrl-btn {
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -114,28 +116,70 @@
   border: none;
   border-radius: 50%;
   background: transparent;
-  color: rgba(255, 255, 255, 0.72);
+  color: var(--text-secondary);
   cursor: pointer;
   transition: transform var(--motion-fast) var(--ease-silky);
+}
+
+.pb-ctrl-btn::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--bg-hover);
+  opacity: 0;
+  z-index: -1;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-silky);
 }
 
 .pb-ctrl-btn.sm {
   width: 28px;
   height: 28px;
-  color: rgba(255, 255, 255, 0.44);
+  color: var(--text-muted);
+}
+
+.pb-ctrl-btn.sm::after {
+  content: '';
+  position: absolute;
+  bottom: 1px;
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--bitperfect);
+  opacity: 0;
+  transform: scale(0.35);
+  pointer-events: none;
+  transition:
+    transform 220ms var(--ease-spring),
+    opacity var(--motion-fast) var(--ease-silky);
 }
 
 .pb-ctrl-btn:hover {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.08);
+  color: var(--bitperfect);
+  background: transparent;
+}
+
+.pb-ctrl-btn:hover::before {
+  opacity: 1;
 }
 
 .pb-ctrl-btn.is-active {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.12);
+  color: var(--bitperfect);
+  background: transparent;
+}
+
+.pb-ctrl-btn.sm.is-active::after {
+  opacity: 1;
+  transform: scale(1);
 }
 
 .pb-play-btn {
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -144,15 +188,31 @@
   border: none;
   border-radius: 50%;
   background: transparent;
-  color: rgba(255, 255, 255, 0.92);
+  color: color-mix(in srgb, var(--text-primary) 94%, transparent);
   cursor: pointer;
   transition: transform var(--motion-fast) var(--ease-silky);
 }
 
+.pb-play-btn::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--bg-hover);
+  opacity: 0;
+  z-index: -1;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-silky);
+}
+
 .pb-play-btn:hover {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.1);
+  color: var(--bitperfect);
+  background: transparent;
   transform: scale(1.07);
+}
+
+.pb-play-btn:hover::before {
+  opacity: 1;
 }
 
 .pb-play-btn:active {
@@ -248,17 +308,26 @@
   background: color-mix(in srgb, var(--bg-base) 92%, var(--surface-control-track));
   border: 1px solid color-mix(in srgb, var(--text-primary) 4.5%, transparent);
   box-shadow: var(--shadow-popover);
-  animation: pbPopoverIn var(--motion-fast) var(--ease-silky);
+  animation:
+    pbPopoverTransformIn 260ms var(--ease-spring) 1 backwards,
+    pbPopoverOpacityIn 160ms var(--ease-silky) 1 backwards;
 }
 
-@keyframes pbPopoverIn {
+@keyframes pbPopoverTransformIn {
+  from {
+    transform: translate3d(0, 6px, 0) scale(0.95);
+  }
+  to {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes pbPopoverOpacityIn {
   from {
     opacity: 0;
-    transform: translate3d(0, 4px, 0) scale(0.98);
   }
   to {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
@@ -314,7 +383,7 @@
 .vol-precision-slider .thin-slider-rail {
   height: 2px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--text-primary) 22%, transparent);
+  background: color-mix(in srgb, var(--text-primary) 38%, transparent);
   transform-origin: center;
   transition: transform var(--motion-fast) var(--ease-silky);
 }
@@ -323,7 +392,7 @@
 .vol-precision-slider.is-dragging .thin-slider-rail,
 .vol-precision-slider:focus-visible .thin-slider-rail {
   transform: scaleY(1.65);
-  background: color-mix(in srgb, var(--text-primary) 32%, transparent);
+  background: color-mix(in srgb, var(--text-primary) 48%, transparent);
 }
 
 .vol-precision-slider .thin-slider-fill {
@@ -417,6 +486,7 @@
 
 .pb-output-btn {
   position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -429,14 +499,63 @@
   cursor: pointer;
 }
 
-.pb-output-btn:hover,
-.pb-output-btn.is-open {
-  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+.pb-output-btn::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 6px;
+  background: var(--surface-tint);
+  opacity: 0;
+  z-index: -1;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-silky);
+}
+
+.pb-output-btn::after {
+  content: '';
+  position: absolute;
+  bottom: 1px;
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--bitperfect);
+  opacity: 0;
+  transform: scale(0.35);
+  pointer-events: none;
+  transition:
+    transform 220ms var(--ease-spring),
+    opacity var(--motion-fast) var(--ease-silky);
+}
+
+.pb-output-btn:hover {
+  background: transparent;
   color: var(--text-primary);
+}
+
+.pb-output-btn:hover::before {
+  opacity: 1;
+}
+
+.pb-output-btn.is-open {
+  background: transparent;
+  color: var(--bitperfect);
+}
+
+.pb-output-btn.is-open::after {
+  opacity: 1;
+  transform: scale(1);
 }
 
 .pb-output-btn.is-exclusive {
   color: var(--bitperfect);
+}
+
+/* Preserve the single Bloque 7 .exclusive-dot without adding a duplicate open-state dot. */
+.pb-output-btn.is-exclusive::after {
+  content: none;
 }
 
 .exclusive-dot {
@@ -478,7 +597,9 @@
   box-shadow: var(--shadow-popover);
   overflow: hidden;
   z-index: var(--z-popover);
-  animation: pbPopoverIn var(--motion-fast) var(--ease-silky);
+  animation:
+    pbPopoverTransformIn 260ms var(--ease-spring) 1 backwards,
+    pbPopoverOpacityIn 160ms var(--ease-silky) 1 backwards;
 }
 
 .output-popover-header {
@@ -1426,10 +1547,19 @@
 @media (prefers-reduced-motion: reduce) {
   .pb-volume-popover,
   .output-popover,
-  .audio-output-popover {
+  .audio-output-popover,
+  .queue-popover {
     animation: none;
   }
 
+  .pb-ctrl-btn,
+  .pb-ctrl-btn::before,
+  .pb-ctrl-btn.sm::after,
+  .pb-play-btn,
+  .pb-play-btn::before,
+  .pb-output-btn,
+  .pb-output-btn::before,
+  .pb-output-btn::after,
   .pb-volume-popover .vol-mute-btn,
   .pb-volume-popover .vol-mute-btn::before,
   .vol-precision-slider .thin-slider-rail,
@@ -1448,6 +1578,8 @@
     transition: none;
   }
 
+  .pb-ctrl-btn.sm::after,
+  .pb-output-btn::after,
   .pb-volume-popover .vol-mute-btn:active,
   .bitperfect-pill:active,
   .vol-precision-slider:hover .thin-slider-rail,

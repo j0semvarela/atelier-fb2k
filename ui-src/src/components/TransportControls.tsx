@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import type { PlaybackOrder } from '@/types/models';
 import type { PlaybackHookResult } from '@/hooks/usePlayback';
 import {
@@ -35,6 +35,32 @@ export const TransportControls: React.FC<TransportControlsProps> = React.memo(
     const { isShuffled, isRepeatAll, isRepeatOne, repeatTitle } = getPlaybackOrderFlags(
       playback.order,
     );
+    const repeatMode = isRepeatOne ? 2 : isRepeatAll ? 1 : 0;
+
+    // Mount-safe one-shot counters (> 0 triggers replay strictly on inner <span aria-hidden="true">).
+    const [prevIsPlaying, setPrevIsPlaying] = useState(isPlaying);
+    const [playTrigger, setPlayTrigger] = useState(0);
+    const [prevShuffled, setPrevShuffled] = useState(isShuffled);
+    const [shuffleTrigger, setShuffleTrigger] = useState(0);
+    const [prevRepeatMode, setPrevRepeatMode] = useState(repeatMode);
+    const [repeatTrigger, setRepeatTrigger] = useState(0);
+    const [prevKickCount, setPrevKickCount] = useState(0);
+    const [nextKickCount, setNextKickCount] = useState(0);
+
+    if (isPlaying !== prevIsPlaying) {
+      setPrevIsPlaying(isPlaying);
+      setPlayTrigger((n) => n + 1);
+    }
+
+    if (isShuffled !== prevShuffled) {
+      setPrevShuffled(isShuffled);
+      setShuffleTrigger((n) => n + 1);
+    }
+
+    if (repeatMode !== prevRepeatMode) {
+      setPrevRepeatMode(repeatMode);
+      setRepeatTrigger((n) => n + 1);
+    }
 
     const containerClass = isNowPlaying ? 'np-transport' : 'pb-transport';
     const subClass = isNowPlaying ? 'np-trans-sub' : 'pb-ctrl-btn sm';
@@ -55,18 +81,31 @@ export const TransportControls: React.FC<TransportControlsProps> = React.memo(
           title={isShuffled ? 'Shuffle: On' : 'Shuffle: Off'}
           aria-label="Shuffle"
         >
-          <ShuffleIcon size={subSize} />
+          <span
+            key={shuffleTrigger > 0 ? shuffleTrigger : undefined}
+            className={`pb-ctl-aux-glyph${shuffleTrigger > 0 ? ' is-popping' : ''}`}
+            aria-hidden="true"
+          >
+            <ShuffleIcon size={subSize} />
+          </span>
         </button>
 
         <button
           type="button"
           className={`${mainClass} pb-ctl pb-ctl--skip pb-ctl--prev`}
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => void player.prevTrack()}
+          onClick={() => {
+            setPrevKickCount((n) => n + 1);
+            void player.prevTrack();
+          }}
           title="Previous track"
           aria-label="Previous track"
         >
-          <span className="pb-ctl-glyph" aria-hidden="true">
+          <span
+            key={prevKickCount > 0 ? prevKickCount : undefined}
+            className={`pb-ctl-glyph${prevKickCount > 0 ? ' is-kicking' : ''}`}
+            aria-hidden="true"
+          >
             <PrevIcon size={skipSize} />
           </span>
         </button>
@@ -79,18 +118,31 @@ export const TransportControls: React.FC<TransportControlsProps> = React.memo(
           title={isPlaying ? 'Pause' : 'Play'}
           aria-label={isPlaying ? 'Pause' : 'Play'}
         >
-          <PlayPauseGlyph isPlaying={isPlaying} size={playSize} />
+          <span
+            key={playTrigger > 0 ? playTrigger : undefined}
+            className={`pb-ctl-play-glyph${playTrigger > 0 ? ' is-animating' : ''}`}
+            aria-hidden="true"
+          >
+            <PlayPauseGlyph isPlaying={isPlaying} size={playSize} />
+          </span>
         </button>
 
         <button
           type="button"
           className={`${mainClass} pb-ctl pb-ctl--skip pb-ctl--next`}
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => void player.nextTrack()}
+          onClick={() => {
+            setNextKickCount((n) => n + 1);
+            void player.nextTrack();
+          }}
           title="Next track"
           aria-label="Next track"
         >
-          <span className="pb-ctl-glyph" aria-hidden="true">
+          <span
+            key={nextKickCount > 0 ? nextKickCount : undefined}
+            className={`pb-ctl-glyph${nextKickCount > 0 ? ' is-kicking' : ''}`}
+            aria-hidden="true"
+          >
             <NextIcon size={skipSize} />
           </span>
         </button>
@@ -103,7 +155,13 @@ export const TransportControls: React.FC<TransportControlsProps> = React.memo(
           title={repeatTitle}
           aria-label="Repeat"
         >
-          {isRepeatOne ? <RepeatOneIcon size={subSize} /> : <RepeatIcon size={subSize} />}
+          <span
+            key={repeatTrigger > 0 ? repeatTrigger : undefined}
+            className={`pb-ctl-aux-glyph${repeatTrigger > 0 ? ' is-popping' : ''}`}
+            aria-hidden="true"
+          >
+            {isRepeatOne ? <RepeatOneIcon size={subSize} /> : <RepeatIcon size={subSize} />}
+          </span>
         </button>
       </div>
     );

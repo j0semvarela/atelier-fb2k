@@ -1657,4 +1657,266 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       }
     });
   });
+
+  describe('Bloque 10 tactile spring choreography & active controls', () => {
+    it('stays silent on initial mount for both NowPlayingView and PlayerBar transport controls', () => {
+      const player = makePlayer({ state: 'playing', order: 'shuffle-tracks' });
+
+      const { container: npContainer, unmount } = render(
+        <NowPlayingView
+          player={player}
+          cacheVersion={0}
+          audioConsoleOpen={false}
+          onToggleAudioConsole={vi.fn()}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={vi.fn()}
+        />,
+      );
+
+      expect(npContainer.querySelector('.pb-ctl-play-glyph.is-animating')).toBeNull();
+      expect(npContainer.querySelector('.pb-ctl-glyph.is-kicking')).toBeNull();
+      expect(npContainer.querySelector('.pb-ctl-aux-glyph.is-popping')).toBeNull();
+      unmount();
+
+      const { container: pbContainer } = render(
+        <PlayerBar
+          player={player}
+          cacheVersion={0}
+          audioConsoleOpen={false}
+          onToggleAudioConsole={vi.fn()}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={vi.fn()}
+          onOpenNowPlaying={vi.fn()}
+          onOpenSettings={vi.fn()}
+        />,
+      );
+
+      expect(pbContainer.querySelector('.pb-ctl-play-glyph.is-animating')).toBeNull();
+      expect(pbContainer.querySelector('.pb-ctl-glyph.is-kicking')).toBeNull();
+      expect(pbContainer.querySelector('.pb-ctl-aux-glyph.is-popping')).toBeNull();
+    });
+
+    it('re-triggers one-shot inner <span aria-hidden="true"> wrappers on rapid transport actions without unmounting buttons or losing focus', async () => {
+      const user = userEvent.setup();
+
+      function TransportHarness() {
+        const [playState, setPlayState] = useState<PlaybackSnapshot['state']>('paused');
+        const [order, setOrder] = useState<PlaybackSnapshot['order']>('default');
+
+        const base = makePlayer({ state: playState, order });
+        const player: PlaybackHookResult = {
+          ...base,
+          togglePlayPause: vi.fn(async () => {
+            setPlayState((s) => (s === 'playing' ? 'paused' : 'playing'));
+          }),
+          toggleShuffle: vi.fn(async () => {
+            setOrder((o) => (o.startsWith('shuffle') ? 'default' : 'shuffle-tracks'));
+          }),
+          cycleRepeat: vi.fn(async () => {
+            setOrder((o) =>
+              o === 'repeat-playlist'
+                ? 'repeat-track'
+                : o === 'repeat-track'
+                  ? 'default'
+                  : 'repeat-playlist',
+            );
+          }),
+        };
+
+        return (
+          <NowPlayingView
+            player={player}
+            cacheVersion={0}
+            audioConsoleOpen={false}
+            onToggleAudioConsole={vi.fn()}
+            outputPopoverRequest={null}
+            onConsumeOutputPopoverRequest={vi.fn()}
+          />
+        );
+      }
+
+      render(<TransportHarness />);
+
+      // Play/Pause via keyboard Space + rapid re-toggle
+      const playBtn = screen.getByRole('button', { name: 'Play' });
+      playBtn.focus();
+      const initialPlayWrapper = playBtn.querySelector('.pb-ctl-play-glyph');
+      expect(initialPlayWrapper).not.toBeNull();
+      expect(initialPlayWrapper).toHaveAttribute('aria-hidden', 'true');
+      expect(initialPlayWrapper).not.toHaveClass('is-animating');
+
+      await user.keyboard(' ');
+      const firstPlayWrapper = playBtn.querySelector('.pb-ctl-play-glyph');
+      expect(firstPlayWrapper).toHaveClass('is-animating');
+      expect(firstPlayWrapper).not.toBe(initialPlayWrapper);
+      expect(document.activeElement).toBe(playBtn);
+      expect(playBtn).toHaveAttribute('aria-label', 'Pause');
+
+      await user.keyboard('{Enter}');
+      const secondPlayWrapper = playBtn.querySelector('.pb-ctl-play-glyph');
+      expect(secondPlayWrapper).toHaveClass('is-animating');
+      expect(secondPlayWrapper).not.toBe(firstPlayWrapper);
+      expect(document.activeElement).toBe(playBtn);
+      expect(playBtn).toHaveAttribute('aria-label', 'Play');
+
+      // Previous rapid consecutive activations preserve button identity & focus
+      const prevBtn = screen.getByRole('button', { name: 'Previous track' });
+      prevBtn.focus();
+      const prevW0 = prevBtn.querySelector('.pb-ctl-glyph');
+      expect(prevW0).not.toHaveClass('is-kicking');
+      await user.keyboard('{Enter}');
+      const prevW1 = prevBtn.querySelector('.pb-ctl-glyph');
+      expect(prevW1).toHaveClass('is-kicking');
+      expect(prevW1).not.toBe(prevW0);
+      expect(document.activeElement).toBe(prevBtn);
+      await user.click(prevBtn);
+      const prevW2 = prevBtn.querySelector('.pb-ctl-glyph');
+      expect(prevW2).toHaveClass('is-kicking');
+      expect(prevW2).not.toBe(prevW1);
+      expect(document.activeElement).toBe(prevBtn);
+
+      // Next rapid consecutive activations preserve button identity & focus
+      const nextBtn = screen.getByRole('button', { name: 'Next track' });
+      nextBtn.focus();
+      const nextW0 = nextBtn.querySelector('.pb-ctl-glyph');
+      expect(nextW0).not.toHaveClass('is-kicking');
+      await user.keyboard(' ');
+      const nextW1 = nextBtn.querySelector('.pb-ctl-glyph');
+      expect(nextW1).toHaveClass('is-kicking');
+      expect(nextW1).not.toBe(nextW0);
+      expect(document.activeElement).toBe(nextBtn);
+      await user.click(nextBtn);
+      const nextW2 = nextBtn.querySelector('.pb-ctl-glyph');
+      expect(nextW2).toHaveClass('is-kicking');
+      expect(nextW2).not.toBe(nextW1);
+      expect(document.activeElement).toBe(nextBtn);
+
+      // Shuffle toggle
+      const shuffleBtn = screen.getByRole('button', { name: 'Shuffle' });
+      shuffleBtn.focus();
+      const shufW0 = shuffleBtn.querySelector('.pb-ctl-aux-glyph');
+      expect(shufW0).not.toHaveClass('is-popping');
+      await user.keyboard('{Enter}');
+      const shufW1 = shuffleBtn.querySelector('.pb-ctl-aux-glyph');
+      expect(shufW1).toHaveClass('is-popping');
+      expect(shufW1).not.toBe(shufW0);
+      expect(shuffleBtn).toHaveClass('is-active');
+      expect(document.activeElement).toBe(shuffleBtn);
+
+      // Repeat cycle: Off -> Playlist -> Track -> Off
+      const repeatBtn = screen.getByRole('button', { name: 'Repeat' });
+      repeatBtn.focus();
+      const repW0 = repeatBtn.querySelector('.pb-ctl-aux-glyph');
+      expect(repW0).not.toHaveClass('is-popping');
+      await user.keyboard('{Enter}');
+      const repW1 = repeatBtn.querySelector('.pb-ctl-aux-glyph');
+      expect(repW1).toHaveClass('is-popping');
+      expect(repW1).not.toBe(repW0);
+      expect(repeatBtn).toHaveAttribute('title', 'Repeat: Playlist');
+      expect(document.activeElement).toBe(repeatBtn);
+
+      await user.keyboard('{Enter}');
+      const repW2 = repeatBtn.querySelector('.pb-ctl-aux-glyph');
+      expect(repW2).toHaveClass('is-popping');
+      expect(repW2).not.toBe(repW1);
+      expect(repeatBtn).toHaveAttribute('title', 'Repeat: Track');
+      expect(document.activeElement).toBe(repeatBtn);
+
+      await user.keyboard('{Enter}');
+      const repW3 = repeatBtn.querySelector('.pb-ctl-aux-glyph');
+      expect(repW3).toHaveClass('is-popping');
+      expect(repW3).not.toBe(repW2);
+      expect(repeatBtn).toHaveAttribute('title', 'Repeat: Off');
+      expect(document.activeElement).toBe(repeatBtn);
+    });
+
+    it('keeps a single exclusive indicator dot on Audio Output trigger when open and enforces zero spin & reduced-motion CSS contracts', async () => {
+      const user = userEvent.setup();
+      const baseOutput = makeOutputState({
+        currentOutputModule: 'WASAPI (exclusive)',
+        currentOutputName: 'WASAPI (exclusive)',
+        currentDeviceName: 'Topping E30 II',
+        devices: [
+          {
+            id: 'wasapi-exc:dac',
+            outputId: 'wasapi-exc',
+            deviceId: 'dac',
+            name: 'WASAPI (exclusive) : Topping E30 II',
+            isCurrent: true,
+          },
+        ],
+      });
+      const player: PlaybackHookResult = {
+        ...makePlayer(),
+        outputState: baseOutput,
+      };
+
+      const { unmount } = render(
+        <NowPlayingView
+          player={player}
+          cacheVersion={0}
+          audioConsoleOpen={false}
+          onToggleAudioConsole={vi.fn()}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={vi.fn()}
+        />,
+      );
+      const npOutputBtn = screen.getByRole('button', { name: 'Audio Output Device' });
+      await user.click(npOutputBtn);
+      expect(npOutputBtn).toHaveClass('is-exclusive', 'is-active');
+      expect(npOutputBtn.querySelectorAll('.exclusive-dot')).toHaveLength(1);
+      unmount();
+
+      render(
+        <PlayerBar
+          player={player}
+          cacheVersion={0}
+          audioConsoleOpen={false}
+          onToggleAudioConsole={vi.fn()}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={vi.fn()}
+          onOpenNowPlaying={vi.fn()}
+          onOpenSettings={vi.fn()}
+        />,
+      );
+      const pbOutputBtn = screen.getByRole('button', { name: 'Audio Output Device' });
+      await user.click(pbOutputBtn);
+      expect(pbOutputBtn).toHaveClass('is-exclusive', 'is-open');
+      expect(pbOutputBtn.querySelectorAll('.exclusive-dot')).toHaveLength(1);
+
+      const baseCss = readFileSync(path.resolve(__dirname, '../styles/base.css'), 'utf8');
+      const nowPlayingCss = readFileSync(
+        path.resolve(__dirname, '../styles/now-playing.css'),
+        'utf8',
+      );
+      const playerbarCss = readFileSync(path.resolve(__dirname, '../styles/playerbar.css'), 'utf8');
+      const desktopExtCss = readFileSync(
+        path.resolve(__dirname, '../styles/desktop-extensions.css'),
+        'utf8',
+      );
+
+      // Zero rotate() in Play/Pause morph or spring keyframes
+      const playMorphSlice = baseCss.slice(baseCss.indexOf('@keyframes pbPlaySpringScale'));
+      expect(playMorphSlice.slice(0, playMorphSlice.indexOf('@media'))).not.toMatch(/rotate\(/);
+      expect(baseCss).toContain('--ease-spring:');
+
+      // Exclusive dot suppression prevents duplicate active dots when open
+      expect(nowPlayingCss).toMatch(/\.np-util-btn\.is-exclusive::after\s*\{\s*content:\s*none;/);
+      expect(playerbarCss).toMatch(/\.pb-output-btn\.is-exclusive::after\s*\{\s*content:\s*none;/);
+
+      // Resting volume rail contrast >= 3:1 over obsidian surface
+      expect(playerbarCss).toContain(
+        'background: color-mix(in srgb, var(--text-primary) 38%, transparent);',
+      );
+
+      // Reduced motion coverage across all touched stylesheets
+      for (const sheet of [baseCss, nowPlayingCss, playerbarCss, desktopExtCss]) {
+        expect(sheet).toContain('@media (prefers-reduced-motion: reduce)');
+      }
+      expect(baseCss).toContain('.pb-ctl-play-glyph.is-animating');
+      expect(nowPlayingCss).toContain('.np-util-btn::after');
+      expect(playerbarCss).toContain('.queue-popover');
+      expect(desktopExtCss).toContain('.np-vol-popover');
+    });
+  });
 });

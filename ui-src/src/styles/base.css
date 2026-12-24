@@ -95,6 +95,7 @@
     0.99 88%,
     1
   );
+  --ease-spring: cubic-bezier(0.22, 1.35, 0.36, 1);
   --ease-silky: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-out-soft: cubic-bezier(0.16, 1, 0.3, 1);
 
@@ -933,6 +934,13 @@ button.album-sticky-play:active:not(:disabled) {
   transition: transform var(--motion-fast) var(--ease-silky);
 }
 
+.pb-ctl-play-glyph,
+.pb-ctl-aux-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 button.pb-ctl.pb-ctl--prev:hover:not(:disabled) .pb-ctl-glyph {
   transform: translate3d(-0.75px, 0, 0);
 }
@@ -949,6 +957,81 @@ button.pb-ctl.pb-ctl--next:active:not(:disabled) .pb-ctl-glyph {
   transform: translate3d(2.25px, 0, 0);
 }
 
+@keyframes pbPlaySpringScale {
+  0% {
+    transform: scale(0.82);
+  }
+  58% {
+    transform: scale(1.04);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes pbPlaySpringOpacity {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes pbSkipPrevKick {
+  0% {
+    transform: translate3d(-3.5px, 0, 0) scale(0.95);
+  }
+  58% {
+    transform: translate3d(0.75px, 0, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes pbSkipNextKick {
+  0% {
+    transform: translate3d(3.5px, 0, 0) scale(0.95);
+  }
+  58% {
+    transform: translate3d(-0.75px, 0, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes pbAuxPop {
+  0% {
+    transform: scale(0.88);
+  }
+  55% {
+    transform: scale(1.08);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.pb-ctl-play-glyph.is-animating {
+  animation:
+    pbPlaySpringScale 220ms var(--ease-silky) 1 backwards,
+    pbPlaySpringOpacity 160ms var(--ease-silky) 1 backwards;
+}
+
+button.pb-ctl.pb-ctl--prev .pb-ctl-glyph.is-kicking {
+  animation: pbSkipPrevKick 240ms var(--ease-silky) 1 backwards;
+}
+
+button.pb-ctl.pb-ctl--next .pb-ctl-glyph.is-kicking {
+  animation: pbSkipNextKick 240ms var(--ease-silky) 1 backwards;
+}
+
+.pb-ctl-aux-glyph.is-popping {
+  animation: pbAuxPop 220ms var(--ease-silky) 1 backwards;
+}
+
 .pb-play-morph {
   display: inline-grid;
   place-items: center;
@@ -957,24 +1040,20 @@ button.pb-ctl.pb-ctl--next:active:not(:disabled) .pb-ctl-glyph {
 .pb-play-morph-layer {
   grid-area: 1 / 1;
   transition:
-    transform var(--motion-silky) var(--ease-silky),
+    transform 220ms var(--ease-spring),
     opacity var(--motion-fast) var(--ease-silky);
 }
 
 .pb-play-morph.is-paused .pb-play-morph-play,
 .pb-play-morph.is-playing .pb-play-morph-pause {
   opacity: 1;
-  transform: scale(1) rotate(0deg);
+  transform: scale(1);
 }
 
-.pb-play-morph.is-playing .pb-play-morph-play {
-  opacity: 0;
-  transform: scale(0.68) rotate(-18deg);
-}
-
+.pb-play-morph.is-playing .pb-play-morph-play,
 .pb-play-morph.is-paused .pb-play-morph-pause {
   opacity: 0;
-  transform: scale(0.68) rotate(18deg);
+  transform: scale(0.82);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -988,6 +1067,13 @@ button.pb-ctl.pb-ctl--next:active:not(:disabled) .pb-ctl-glyph {
   .pb-ctl-glyph,
   .pb-play-morph-layer {
     transition: none;
+  }
+
+  .pb-ctl-play-glyph.is-animating,
+  button.pb-ctl.pb-ctl--prev .pb-ctl-glyph.is-kicking,
+  button.pb-ctl.pb-ctl--next .pb-ctl-glyph.is-kicking,
+  .pb-ctl-aux-glyph.is-popping {
+    animation: none;
   }
 
   button.pb-ctl.pb-ctl--play:hover:not(:disabled),
