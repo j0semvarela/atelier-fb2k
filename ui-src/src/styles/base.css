@@ -1,6 +1,6 @@
 :root {
-  /* Obsidian Dark-Cinema Matte palette */
-  --bg-base: #0d0d0f;
+  /* Single Obsidian Dark-Cinema Matte palette */
+  --bg-base: #09090b;
   --bg-hover: rgba(255, 255, 255, 0.08);
   --bg-selected: rgba(255, 255, 255, 0.14);
 
@@ -23,26 +23,26 @@
   --glow-3: rgba(56, 56, 62, 0.14);
   --surface-tint: rgba(255, 255, 255, 0.06);
 
-  /* Monochrome Bit-Perfect & Hi-Res acoustic tokens */
+  /* Monochrome Bit-Perfect & Hi-Res light hierarchy + sober differentiated alert tone */
   --bitperfect: #ffffff;
-  --tone-gold: rgba(246, 224, 174, 0.92);
-  --tone-gold-bg: rgba(246, 224, 174, 0.13);
-  --tone-warn: #ebb878;
-  --tone-warn-bg: rgba(235, 184, 120, 0.14);
+  --tone-gold: rgba(255, 255, 255, 0.92);
+  --tone-gold-bg: rgba(255, 255, 255, 0.1);
+  --tone-warn: #e09f97;
+  --tone-warn-bg: rgba(224, 159, 151, 0.13);
 
   /* Live album ambient anchors (overridden inline on .app-shell) */
   --ambient-top: #242428;
   --ambient-mid: #1a1a1e;
   --ambient-bottom: #121215;
 
-  /* Unified Dark-Cinema Matte floating surfaces (subtle live album tint, zero glass blur) */
-  --surface-modal: color-mix(in srgb, var(--ambient-bottom) 38%, #121216);
-  --surface-popover: color-mix(in srgb, var(--ambient-mid) 34%, #131317);
-  --surface-menu: color-mix(in srgb, var(--ambient-mid) 30%, #15151a);
-  --surface-control-track: color-mix(in srgb, var(--ambient-bottom) 24%, #0d0d10);
-  --surface-control-active: color-mix(in srgb, var(--ambient-top) 36%, #202026);
-  --border-floating: rgba(255, 255, 255, 0.09);
-  --border-floating-subtle: rgba(255, 255, 255, 0.065);
+  /* Unified Obsidian Matte floating surfaces (subtle live album tint, zero glass blur) */
+  --surface-modal: color-mix(in srgb, var(--ambient-bottom) 24%, #0c0c0f);
+  --surface-popover: color-mix(in srgb, var(--ambient-mid) 22%, #0e0e12);
+  --surface-menu: color-mix(in srgb, var(--ambient-mid) 20%, #101014);
+  --surface-control-track: color-mix(in srgb, var(--ambient-bottom) 18%, #070709);
+  --surface-control-active: color-mix(in srgb, var(--ambient-top) 24%, #1a1a20);
+  --border-floating: rgba(255, 255, 255, 0.085);
+  --border-floating-subtle: rgba(255, 255, 255, 0.055);
   --shadow-popover: 0 22px 54px rgba(0, 0, 0, 0.72);
   --shadow-modal: 0 28px 80px rgba(0, 0, 0, 0.78);
 

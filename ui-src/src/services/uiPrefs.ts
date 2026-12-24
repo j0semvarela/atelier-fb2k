@@ -5,8 +5,10 @@ import { readJson, readStorage, writeJson } from '@/utils/storage';
 
 import type { ViewTab } from '@/types/models';
 
-export type ThemeMode = 'liquid-dark' | 'oled-black' | 'mica';
+export type ThemeMode = 'liquid-dark';
 export type StartupView = ViewTab;
+
+const CANONICAL_THEME: ThemeMode = 'liquid-dark';
 
 export interface UiPreferences {
   themeMode: ThemeMode;
@@ -39,10 +41,7 @@ function sanitizePrefs(raw: unknown, legacyRatings = false): UiPreferences {
   }
   const candidate = raw as Record<string, unknown>;
   return {
-    themeMode:
-      candidate.themeMode === 'oled-black' || candidate.themeMode === 'mica'
-        ? candidate.themeMode
-        : 'liquid-dark',
+    themeMode: CANONICAL_THEME,
     startupView: sanitizeStartupView(candidate.startupView),
     showRatings: typeof candidate.showRatings === 'boolean' ? candidate.showRatings : legacyRatings,
     taskbarProgress:
@@ -61,19 +60,17 @@ function readLocalPrefs(): UiPreferences {
 let currentPrefs: UiPreferences = readLocalPrefs();
 let localMutationEpoch = 0;
 
-function applyThemeToDom(mode: ThemeMode): void {
+function applyThemeToDom(): void {
   if (typeof document !== 'undefined') {
-    const root = document.documentElement;
-    root.classList.toggle('theme-oled', mode === 'oled-black');
-    root.classList.toggle('theme-mica', mode === 'mica');
+    document.documentElement.classList.remove('theme-oled', 'theme-mica');
   }
 }
 
-function applyThemeToDomAndHost(mode: ThemeMode): void {
-  applyThemeToDom(mode);
+function resetHostBackdropToStandard(): void {
+  applyThemeToDom();
   if (fb.isAvailable()) {
     void fb.ui
-      .setMica({ enabled: mode === 'mica', variant: 'mica-alt', darkMode: true })
+      .setMica({ enabled: false, variant: 'mica-alt', darkMode: true })
       .then((res) => {
         if (!res.success) {
           logDiag(
@@ -153,19 +150,16 @@ if (typeof window !== 'undefined') {
     const next = sanitizePrefs(parsed);
     if (prefsEqual(next, currentPrefs)) return;
     localMutationEpoch++;
-    const themeChanged = next.themeMode !== currentPrefs.themeMode;
     currentPrefs = next;
-    if (themeChanged) {
-      applyThemeToDom(next.themeMode);
-    }
+    applyThemeToDom();
     emit();
   };
   host[STORAGE_HANDLER_KEY] = onStorage;
   window.addEventListener('storage', onStorage);
 }
 
-// Apply initial theme immediately on boot + hydrate portable fb.config if present
-applyThemeToDomAndHost(currentPrefs.themeMode);
+// Force canonical obsidian matte theme on boot and reset any legacy Mica backdrop state
+resetHostBackdropToStandard();
 
 if (typeof window !== 'undefined' && fb.isAvailable()) {
   const bootEpoch = localMutationEpoch;
@@ -175,14 +169,9 @@ if (typeof window !== 'undefined' && fb.isAvailable()) {
       if (localMutationEpoch !== bootEpoch) return;
       if (!res.success || !res.found || !res.value || typeof res.value !== 'object') return;
       const hydrated = sanitizePrefs(res.value as Partial<UiPreferences>);
-      if (
-        hydrated.themeMode !== currentPrefs.themeMode ||
-        hydrated.startupView !== currentPrefs.startupView ||
-        hydrated.showRatings !== currentPrefs.showRatings ||
-        hydrated.taskbarProgress !== currentPrefs.taskbarProgress
-      ) {
+      if (!prefsEqual(hydrated, currentPrefs)) {
         currentPrefs = hydrated;
-        applyThemeToDomAndHost(hydrated.themeMode);
+        applyThemeToDom();
         writeJson(STORAGE_KEY, hydrated);
         emit();
       }
@@ -193,21 +182,12 @@ if (typeof window !== 'undefined' && fb.isAvailable()) {
 }
 
 export function updateUiPrefs(patch: Partial<UiPreferences>): void {
-  const next: UiPreferences = { ...currentPrefs, ...patch };
-  if (
-    next.themeMode === currentPrefs.themeMode &&
-    next.startupView === currentPrefs.startupView &&
-    next.showRatings === currentPrefs.showRatings &&
-    next.taskbarProgress === currentPrefs.taskbarProgress
-  ) {
+  const next: UiPreferences = { ...currentPrefs, ...patch, themeMode: CANONICAL_THEME };
+  if (prefsEqual(next, currentPrefs)) {
     return;
   }
   localMutationEpoch++;
-  const themeChanged = next.themeMode !== currentPrefs.themeMode;
   currentPrefs = next;
-  if (themeChanged) {
-    applyThemeToDomAndHost(next.themeMode);
-  }
   persistPrefs(next);
   emit();
 }
@@ -216,8 +196,9 @@ export function setShowRatings(enabled: boolean): void {
   updateUiPrefs({ showRatings: enabled });
 }
 
-export function setThemeMode(mode: ThemeMode): void {
-  updateUiPrefs({ themeMode: mode });
+export function setThemeMode(_mode: ThemeMode): void {
+  applyThemeToDom();
+  updateUiPrefs({ themeMode: CANONICAL_THEME });
 }
 
 export function setStartupView(view: StartupView): void {

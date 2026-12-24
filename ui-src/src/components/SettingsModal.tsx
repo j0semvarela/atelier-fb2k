@@ -19,10 +19,8 @@ import {
   setShowRatings,
   setStartupView,
   setTaskbarProgress,
-  setThemeMode,
   useUiPrefs,
   type StartupView,
-  type ThemeMode,
 } from '@/services/uiPrefs';
 import { setScrubberMode, useScrubberMode } from '@/services/scrubberPrefs';
 import { clearAlbumExtraMetaCache, isHostAvailable, openPreferences } from '@/services/fbActions';
@@ -42,32 +40,6 @@ interface SettingsModalProps {
 }
 
 type SettingsTab = 'interface' | 'tools' | 'shortcuts';
-
-const THEME_OPTIONS: Array<{
-  value: ThemeMode;
-  label: string;
-  caption: string;
-  swatchClass: string;
-}> = [
-  {
-    value: 'liquid-dark',
-    label: 'Obsidian Matte',
-    caption: 'Solid cinema dark',
-    swatchClass: 'is-obsidian',
-  },
-  {
-    value: 'oled-black',
-    label: 'OLED Black',
-    caption: 'Pure #000 canvas',
-    swatchClass: 'is-oled',
-  },
-  {
-    value: 'mica',
-    label: 'Win 11 Mica',
-    caption: 'Desktop tint',
-    swatchClass: 'is-mica',
-  },
-];
 
 const STARTUP_VIEW_OPTIONS: ReadonlyArray<{ value: StartupView; label: string }> = [
   { value: 'library', label: 'Library' },
@@ -312,105 +284,63 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
       >
         <div className="settings-modal-body">
           {tab === 'interface' && (
-            <>
-              {/* Theme Surface Swatch Picker */}
-              <section className="settings-group">
-                <div className="settings-group-title">
-                  <span>Surface Theme</span>
+            <section className="settings-group">
+              <div className="settings-rows">
+                <div className="settings-row">
+                  <div>
+                    <div className="settings-row-title">Startup View</div>
+                    <div className="settings-row-sub">Initial workspace when Atelier opens</div>
+                  </div>
+                  <SegmentedControl
+                    options={STARTUP_VIEW_OPTIONS}
+                    value={prefs.startupView}
+                    onChange={setStartupView}
+                    ariaLabel="Startup view"
+                  />
                 </div>
-                <div className="theme-card-grid" role="radiogroup" aria-label="Surface theme">
-                  {THEME_OPTIONS.map((opt) => {
-                    const selected = prefs.themeMode === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        className={`theme-card ${selected ? 'is-active' : ''}`}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => setThemeMode(opt.value)}
-                      >
-                        <span className={`theme-swatch ${opt.swatchClass}`} aria-hidden="true" />
-                        <span className="theme-card-copy">
-                          <span className="theme-card-label">{opt.label}</span>
-                          <span className="theme-card-caption">{opt.caption}</span>
-                        </span>
-                        {selected && (
-                          <Check
-                            size={13}
-                            strokeWidth={1.8}
-                            className="theme-card-check"
-                            aria-hidden="true"
-                          />
-                        )}
-                      </button>
-                    );
-                  })}
+
+                <div className="settings-row">
+                  <div>
+                    <div className="settings-row-title">Seekbar Style</div>
+                    <div className="settings-row-sub">Thin hairline bar or 600-pt RMS waveform</div>
+                  </div>
+                  <SegmentedControl
+                    options={SCRUBBER_OPTIONS}
+                    value={scrubberMode}
+                    onChange={setScrubberMode}
+                    ariaLabel="Seekbar style"
+                  />
                 </div>
-              </section>
 
-              {/* Hairline Interface Preferences */}
-              <section className="settings-group">
-                <div className="settings-rows">
-                  <div className="settings-row">
-                    <div>
-                      <div className="settings-row-title">Startup View</div>
-                      <div className="settings-row-sub">Initial workspace when Atelier opens</div>
+                <div className="settings-row">
+                  <div>
+                    <div className="settings-row-title">Track Star Ratings</div>
+                    <div className="settings-row-sub">
+                      Opt-in 1–5★ controls &amp; Favorites filter
                     </div>
-                    <SegmentedControl
-                      options={STARTUP_VIEW_OPTIONS}
-                      value={prefs.startupView}
-                      onChange={setStartupView}
-                      ariaLabel="Startup view"
-                    />
                   </div>
-
-                  <div className="settings-row">
-                    <div>
-                      <div className="settings-row-title">Seekbar Style</div>
-                      <div className="settings-row-sub">
-                        Thin hairline bar or 600-pt RMS waveform
-                      </div>
-                    </div>
-                    <SegmentedControl
-                      options={SCRUBBER_OPTIONS}
-                      value={scrubberMode}
-                      onChange={setScrubberMode}
-                      ariaLabel="Seekbar style"
-                    />
-                  </div>
-
-                  <div className="settings-row">
-                    <div>
-                      <div className="settings-row-title">Track Star Ratings</div>
-                      <div className="settings-row-sub">
-                        Opt-in 1–5★ controls &amp; Favorites filter
-                      </div>
-                    </div>
-                    <ToggleSwitch
-                      checked={prefs.showRatings}
-                      onChange={setShowRatings}
-                      ariaLabel="Track star ratings"
-                    />
-                  </div>
-
-                  <div className="settings-row">
-                    <div>
-                      <div className="settings-row-title">Windows Taskbar Progress</div>
-                      <div className="settings-row-sub">
-                        Show live playback progress on taskbar icon
-                      </div>
-                    </div>
-                    <ToggleSwitch
-                      checked={prefs.taskbarProgress}
-                      onChange={setTaskbarProgress}
-                      ariaLabel="Windows taskbar progress"
-                    />
-                  </div>
+                  <ToggleSwitch
+                    checked={prefs.showRatings}
+                    onChange={setShowRatings}
+                    ariaLabel="Track star ratings"
+                  />
                 </div>
-              </section>
-            </>
+
+                <div className="settings-row">
+                  <div>
+                    <div className="settings-row-title">Windows Taskbar Progress</div>
+                    <div className="settings-row-sub">
+                      Show live playback progress on taskbar icon
+                    </div>
+                  </div>
+                  <ToggleSwitch
+                    checked={prefs.taskbarProgress}
+                    onChange={setTaskbarProgress}
+                    ariaLabel="Windows taskbar progress"
+                  />
+                </div>
+              </div>
+            </section>
           )}
 
           {tab === 'tools' && (

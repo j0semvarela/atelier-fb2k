@@ -54,11 +54,20 @@ describe('uiPrefs — boot hydration epoch guard & persistence error handling', 
 
     const prefsMod = await import('@/services/uiPrefs');
 
-    // User mutates theme & ratings locally before host hydration returns
-    prefsMod.updateUiPrefs({ themeMode: 'oled-black', showRatings: true });
-    expect(document.documentElement.classList.contains('theme-oled')).toBe(true);
+    // User mutates ratings locally before host hydration returns (legacy themeMode coerced to liquid-dark)
+    prefsMod.updateUiPrefs({
+      themeMode: 'oled-black' as unknown as 'liquid-dark',
+      showRatings: true,
+    });
+    expect(fbMock.ui.setMica).toHaveBeenCalledWith({
+      enabled: false,
+      variant: 'mica-alt',
+      darkMode: true,
+    });
+    expect(document.documentElement.classList.contains('theme-oled')).toBe(false);
+    expect(document.documentElement.classList.contains('theme-mica')).toBe(false);
 
-    // Deferred host hydration resolves with stale values -> must be ignored!
+    // Deferred host hydration resolves with stale legacy values -> must be ignored!
     resolveHostGet({
       success: true,
       found: true,
@@ -72,7 +81,7 @@ describe('uiPrefs — boot hydration epoch guard & persistence error handling', 
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(document.documentElement.classList.contains('theme-oled')).toBe(true);
+    expect(document.documentElement.classList.contains('theme-oled')).toBe(false);
     expect(document.documentElement.classList.contains('theme-mica')).toBe(false);
     expect(prefsMod.getInitialStartupView()).toBe('library');
   });
@@ -114,8 +123,13 @@ describe('uiPrefs — boot hydration epoch guard & persistence error handling', 
     });
 
     const prefsMod = await import('@/services/uiPrefs');
-    prefsMod.setThemeMode('mica');
+    prefsMod.setShowRatings(true);
 
+    expect(fbMock.ui.setMica).toHaveBeenCalledWith({
+      enabled: false,
+      variant: 'mica-alt',
+      darkMode: true,
+    });
     expect(fbMock.config.set).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => {
       const entries = diagMod.getDiagEntries();
@@ -138,7 +152,8 @@ describe('uiPrefs — boot hydration epoch guard & persistence error handling', 
     });
   });
 
-  it('[EM-079] rejects string booleans and arrays in sanitizePrefs and isolates throwing listeners', async () => {
+  it('[EM-079] coerces legacy localStorage theme values silently, rejects string booleans/arrays, and isolates throwing listeners', async () => {
+    document.documentElement.classList.add('theme-oled', 'theme-mica');
     window.localStorage.setItem(
       'atelier.uiPrefs.v1',
       JSON.stringify({
@@ -148,12 +163,20 @@ describe('uiPrefs — boot hydration epoch guard & persistence error handling', 
         taskbarProgress: 'false',
       }),
     );
-    await prepareFreshEnv();
+    const { fbMock } = await prepareFreshEnv();
     const prefsMod = await import('@/services/uiPrefs');
     const { renderHook, act } = await import('@testing-library/react');
     const { result } = renderHook(() => prefsMod.useUiPrefs());
+    expect(result.current.themeMode).toBe('liquid-dark');
     expect(result.current.showRatings).toBe(false);
     expect(result.current.taskbarProgress).toBe(true);
+    expect(document.documentElement.classList.contains('theme-oled')).toBe(false);
+    expect(document.documentElement.classList.contains('theme-mica')).toBe(false);
+    expect(fbMock.ui.setMica).toHaveBeenCalledWith({
+      enabled: false,
+      variant: 'mica-alt',
+      darkMode: true,
+    });
 
     // Array payload falls back to defaults
     window.localStorage.setItem('atelier.uiPrefs.v1', JSON.stringify(['bad']));
@@ -248,11 +271,12 @@ describe('uiPrefs — boot hydration epoch guard & persistence error handling', 
       );
     });
 
-    expect(uiHook.result.current.themeMode).toBe('oled-black');
+    expect(uiHook.result.current.themeMode).toBe('liquid-dark');
     expect(uiHook.result.current.startupView).toBe('now-playing');
     expect(uiHook.result.current.showRatings).toBe(true);
     expect(uiHook.result.current.taskbarProgress).toBe(false);
-    expect(document.documentElement.classList.contains('theme-oled')).toBe(true);
+    expect(document.documentElement.classList.contains('theme-oled')).toBe(false);
+    expect(document.documentElement.classList.contains('theme-mica')).toBe(false);
     expect(scrubHook.result.current).toBe('minimal');
 
     // Remote hydration must NOT echo back to localStorage or fb.config
@@ -281,10 +305,11 @@ describe('uiPrefs — boot hydration epoch guard & persistence error handling', 
     expect(ratingsHook.result.current).toBe(false);
 
     act(() => {
-      prefsMod.setThemeMode('oled-black');
+      prefsMod.setThemeMode('oled-black' as unknown as 'liquid-dark');
     });
-    expect(prefsHook.result.current.themeMode).toBe('oled-black');
-    expect(document.documentElement.classList.contains('theme-oled')).toBe(true);
+    expect(prefsHook.result.current.themeMode).toBe('liquid-dark');
+    expect(document.documentElement.classList.contains('theme-oled')).toBe(false);
+    expect(document.documentElement.classList.contains('theme-mica')).toBe(false);
 
     act(() => {
       prefsMod.setStartupView('now-playing');

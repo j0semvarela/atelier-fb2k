@@ -622,7 +622,7 @@ describe('SettingsModal (TM-012)', () => {
   });
 
   describe('Interface & Shortcuts tabs', () => {
-    it('switches theme, startup view, seekbar mode, toggles, and renders shortcut groups', () => {
+    it('omits Surface Theme picker, switches startup view, seekbar mode, toggles, and renders shortcut groups', () => {
       const onClose = vi.fn();
       const onOpenMetadata = vi.fn();
 
@@ -636,13 +636,13 @@ describe('SettingsModal (TM-012)', () => {
         />,
       );
 
-      fireEvent.click(screen.getByRole('radio', { name: /OLED Black/i }));
-      expect(screen.getByRole('radio', { name: /OLED Black/i })).toHaveAttribute(
-        'aria-checked',
-        'true',
-      );
-      expect(document.querySelectorAll('.theme-swatch-bar')).toHaveLength(0);
-      expect(document.querySelectorAll('.theme-swatch')).toHaveLength(3);
+      expect(screen.queryByText('Surface Theme')).not.toBeInTheDocument();
+      expect(screen.queryByRole('radiogroup', { name: /Surface theme/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('radio', { name: /Obsidian Matte/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('radio', { name: /OLED Black/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('radio', { name: /Win 11 Mica/i })).not.toBeInTheDocument();
+      expect(document.querySelectorAll('.theme-card-grid')).toHaveLength(0);
+      expect(document.querySelectorAll('.theme-swatch')).toHaveLength(0);
 
       fireEvent.click(screen.getByRole('radio', { name: 'Playlists' }));
       fireEvent.click(screen.getByRole('radio', { name: 'Waveform' }));

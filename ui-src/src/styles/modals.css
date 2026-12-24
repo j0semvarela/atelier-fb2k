@@ -420,127 +420,6 @@
   color: var(--text-muted);
 }
 
-/* 3-Column Editorial Surface Theme Picker (zero nested boxes) */
-.theme-card-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.theme-card {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 10px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-  transition:
-    opacity var(--motion-fast) var(--ease-silky),
-    transform var(--motion-fast) var(--ease-silky);
-}
-
-.theme-card:hover {
-  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
-}
-
-.theme-card:active {
-  transform: scale(0.985);
-}
-
-.theme-card.is-active {
-  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
-}
-
-.theme-card.is-active::after {
-  content: '';
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: 0;
-  height: 1.5px;
-  border-radius: 2px;
-  background: var(--text-primary);
-}
-
-.theme-swatch {
-  position: relative;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  border: 1px solid color-mix(in srgb, var(--text-primary) 22%, transparent);
-  flex-shrink: 0;
-}
-
-.theme-swatch.is-obsidian {
-  background: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--text-primary) 20%, var(--surface-control-active)) 0%,
-    color-mix(in srgb, var(--text-primary) 6%, var(--surface-control-active)) 100%
-  );
-  border-color: color-mix(in srgb, var(--text-primary) 24%, transparent);
-}
-
-.theme-swatch.is-oled {
-  background: black;
-  border-color: color-mix(in srgb, var(--text-primary) 30%, transparent);
-}
-
-.theme-swatch.is-mica {
-  background:
-    radial-gradient(
-      circle at 24% 20%,
-      color-mix(in srgb, var(--text-primary) 46%, transparent) 0%,
-      transparent 62%
-    ),
-    linear-gradient(
-      135deg,
-      color-mix(in srgb, var(--text-primary) 26%, var(--surface-control-active)) 0%,
-      color-mix(in srgb, var(--glow-1) 68%, var(--surface-modal)) 58%,
-      color-mix(in srgb, var(--text-primary) 10%, var(--surface-modal)) 100%
-    );
-  border-color: color-mix(in srgb, var(--text-primary) 32%, transparent);
-}
-
-.theme-card-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-  flex: 1;
-}
-
-.theme-card-label {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.theme-card:hover .theme-card-label,
-.theme-card.is-active .theme-card-label {
-  color: var(--text-primary);
-  font-weight: 600;
-}
-
-.theme-card-caption {
-  font-size: 10.5px;
-  color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.theme-card-check {
-  color: var(--text-primary);
-  flex-shrink: 0;
-}
-
 /* Hairline Settings Rows */
 .settings-rows {
   display: flex;
@@ -1092,7 +971,6 @@
 }
 
 @media (max-width: 560px) {
-  .settings-modal-card .theme-card-grid,
   .metadata-modal-card .metadata-grid,
   .settings-modal-card .shortcuts-list {
     grid-template-columns: 1fr;
@@ -1118,7 +996,6 @@
   .settings-modal-card .floating-seg-opt,
   .settings-modal-card .floating-switch,
   .settings-modal-card .floating-switch-thumb,
-  .settings-modal-card .theme-card,
   .settings-modal-card .settings-tool-row,
   .settings-modal-card .settings-tool-chevron,
   .metadata-explorer-btn,
@@ -1138,7 +1015,6 @@
   .settings-modal-card .modal-close-btn:active,
   .metadata-modal-card .modal-close-btn:active,
   .settings-modal-card .floating-seg-opt:active:not(:disabled),
-  .settings-modal-card .theme-card:active,
   .settings-modal-card .settings-tool-row:hover:not(:disabled) .settings-tool-chevron,
   .metadata-explorer-btn:active:not(:disabled),
   .metadata-copy-btn:active,
