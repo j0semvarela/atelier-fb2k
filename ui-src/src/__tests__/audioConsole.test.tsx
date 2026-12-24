@@ -32,11 +32,14 @@ vi.mock('@/components/SpectrumAnalyzer', () => ({
 }));
 
 import { AudioConsole, type AudioConsoleTab } from '@/components/AudioConsole';
-import { OutputDevicePopover } from '@/components/OutputDevicePopover';
+import { classifyAudioDeviceKind, OutputDevicePopover } from '@/components/OutputDevicePopover';
 import { SignalPathPopover } from '@/components/SignalPathPopover';
+import { VolumePopoverContent } from '@/components/VolumeControls';
+import type { PlaybackHookResult } from '@/hooks/usePlayback';
 import { clearHostRuntimeCapabilitiesCache } from '@/services/audioEngine';
 import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
 import { resetVolumeState, syncVolumeState } from '@/services/volumeStore';
+import { DEFAULT_PALETTE } from '@/utils/colorExtract';
 
 describe('AudioConsole', () => {
   beforeEach(() => {
@@ -1354,13 +1357,14 @@ describe('AudioConsole', () => {
     await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
     const listbox = await screen.findByRole('listbox', { name: 'Available output devices' });
     expect(within(listbox).getByText('WASAPI Exclusive')).toBeInTheDocument();
+    expect(within(listbox).getByText('Bit-Perfect')).toBeInTheDocument();
     const option = within(listbox).getByRole('option', { name: /Chord Qutest DAC/i });
     expect(option).toHaveAttribute('aria-selected', 'true');
     expect(option.classList.contains('is-exclusive')).toBe(true);
-    expect(within(option).getByText('Exclusive')).toBeInTheDocument();
+    expect(within(option).queryByText('Exclusive')).toBeNull();
   });
 
-  it('groups generic "Default" WASAPI Exclusive under WASAPI Exclusive and omits 16-bit in OutputDevicePopover subtitle for WASAPI Shared', async () => {
+  it('groups generic "Default" WASAPI Exclusive under WASAPI Exclusive and omits technical subtitle in OutputDevicePopover header', async () => {
     const user = userEvent.setup();
     fbMock.output.getEntries.mockResolvedValue({
       success: true,
@@ -1441,9 +1445,8 @@ describe('AudioConsole', () => {
     await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
     expect(await screen.findByText('WASAPI Exclusive')).toBeInTheDocument();
     expect(screen.getByText('System Shared')).toBeInTheDocument();
-    const sub = container.querySelector('.output-popover-sub');
-    expect(sub?.textContent).toBe('Windows Shared Mixer · 1000 ms');
-    expect(sub?.textContent).not.toContain('16-bit');
+    expect(container.querySelector('.output-popover-sub')).toBeNull();
+    expect(screen.queryByText(/Windows Shared Mixer/i)).toBeNull();
   });
 
   it('resolves generic "Default" WASAPI Exclusive as Bit-Perfect in Signal Path and readable Active Output in Engine tab', async () => {
@@ -1965,9 +1968,12 @@ describe('AudioConsole', () => {
       expect(trigger?.querySelector('.exclusive-dot')).not.toBeNull();
     });
 
-    // After opening: subtitle also shows .is-exclusive
+    // After opening: clean header without technical subtitle, and active row is marked exclusive & selected
     await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
-    expect(container.querySelector('.output-popover-sub.is-exclusive')).not.toBeNull();
+    expect(container.querySelector('.output-popover-sub')).toBeNull();
+    const activeRow = container.querySelector('.output-device-row.is-current.is-exclusive');
+    expect(activeRow).not.toBeNull();
+    expect(activeRow).toHaveAttribute('aria-selected', 'true');
   });
 
   it('[EM-054][TM-040] does not degrade SignalPathPopover glyph to os-mixer on output-entries failure for Default Exclusive', async () => {
@@ -2640,5 +2646,229 @@ describe('AudioConsole', () => {
     });
     expect(screen.getByText('DR14')).toBeInTheDocument();
     expect(screen.queryByText('DR8')).not.toBeInTheDocument();
+  });
+});
+
+describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & VolumePopoverContent', () => {
+  beforeEach(() => {
+    resetMockFbSdk(fbMock);
+    resetVolumeState();
+    clearHostRuntimeCapabilitiesCache();
+    clearDiagLog();
+    fbMock.isAvailable.mockReturnValue(true);
+  });
+
+  afterEach(() => {
+    resetVolumeState();
+    vi.restoreAllMocks();
+  });
+
+  it('classifies all 5 audio device categories with strict precedence and word boundaries', () => {
+    // 1. Virtual (highest precedence: group Virtual or virtual/cable/voicemeeter/null)
+    expect(classifyAudioDeviceKind('VB-Cable Input', 'System Shared')).toBe('virtual');
+    expect(classifyAudioDeviceKind('VBCable Output')).toBe('virtual');
+    expect(classifyAudioDeviceKind('VoiceMeeter Aux Input')).toBe('virtual');
+    expect(classifyAudioDeviceKind('Null Output', 'Virtual')).toBe('virtual');
+    expect(classifyAudioDeviceKind('Silent Sink', 'Virtual')).toBe('virtual');
+
+    // 2. Headphones / Bluetooth (must precede DAC brands like Moondrop and TV brands like Sony/Samsung)
+    expect(classifyAudioDeviceKind('Sony WH-1000XM5', 'System Shared')).toBe('headphones');
+    expect(classifyAudioDeviceKind('Sony WF-1000XM4', 'System Shared')).toBe('headphones');
+    expect(classifyAudioDeviceKind('Samsung Galaxy Buds', 'System Shared')).toBe('headphones');
+    expect(classifyAudioDeviceKind('Bluetooth A2DP', 'System Shared')).toBe('headphones');
+    expect(classifyAudioDeviceKind('Bose QuietComfort Hands-Free')).toBe('headphones');
+    expect(classifyAudioDeviceKind('AirPods Pro')).toBe('headphones');
+    expect(classifyAudioDeviceKind('Moondrop Blessing IEM')).toBe('headphones');
+
+    // 3. DAC / USB / ASIO / S/PDIF (must NEVER match WASAPI)
+    expect(classifyAudioDeviceKind('FiiO K7 USB Audio', 'WASAPI Exclusive')).toBe('dac');
+    expect(classifyAudioDeviceKind('HiBy FC4', 'WASAPI Exclusive')).toBe('dac');
+    expect(classifyAudioDeviceKind('iFi ZEN DAC')).toBe('dac');
+    expect(classifyAudioDeviceKind('Topping E30 II', 'Direct · Bit-Perfect')).toBe('dac');
+    expect(classifyAudioDeviceKind('Schiit Modi Optical')).toBe('dac');
+    expect(classifyAudioDeviceKind('Realtek Digital Output (S/PDIF)')).toBe('dac');
+    expect(classifyAudioDeviceKind('Focusrite USB Audio', 'ASIO')).toBe('dac');
+
+    // 4. TV / Monitor / HDMI / DisplayPort
+    expect(classifyAudioDeviceKind('LG OLED HDMI', 'System Shared')).toBe('tv');
+    expect(classifyAudioDeviceKind('Samsung Monitor (DisplayPort)')).toBe('tv');
+    expect(classifyAudioDeviceKind('NVIDIA High Definition Audio (DP)')).toBe('tv');
+    expect(classifyAudioDeviceKind('AMD High Definition Audio')).toBe('tv');
+
+    // 5. Speakers / Fallback (including WASAPI Exclusive speakers & word-boundary guards)
+    expect(classifyAudioDeviceKind('Speakers (WASAPI Exclusive)', 'WASAPI Exclusive')).toBe(
+      'speaker',
+    );
+    expect(classifyAudioDeviceKind('Primary Sound Driver', 'System Shared')).toBe('speaker');
+    expect(classifyAudioDeviceKind('Speakers', 'Realtek(R) Audio')).toBe('speaker');
+    expect(classifyAudioDeviceKind('Capable Studio Monitors', 'System Shared')).toBe('speaker');
+    expect(classifyAudioDeviceKind('A2DP Generic', '')).toBe('headphones');
+  });
+
+  it('renders editorial OutputDevicePopover without subtitle, without repeated Exclusive row tags, and with coherent geometric device icons', async () => {
+    const user = userEvent.setup();
+    const output = makeOutput({
+      currentOutputModule: 'WASAPI (exclusive)',
+      currentDeviceName: 'FiiO K7 USB Audio',
+      currentOutputName: 'FiiO K7 USB Audio',
+      devices: [
+        {
+          id: 'asio:1',
+          outputId: 'asio',
+          deviceId: '1',
+          name: 'ASIO : Topping E30 II',
+          isCurrent: false,
+        },
+        {
+          id: 'excl:1',
+          outputId: 'excl',
+          deviceId: '1',
+          name: 'FiiO K7 USB Audio [exclusive]',
+          isCurrent: true,
+        },
+        {
+          id: 'excl:2',
+          outputId: 'excl',
+          deviceId: '2',
+          name: 'Speakers (Realtek(R) Audio) [exclusive]',
+          isCurrent: false,
+        },
+        {
+          id: 'shared:1',
+          outputId: 'shared',
+          deviceId: '1',
+          name: 'Sony WH-1000XM5 (Bluetooth A2DP)',
+          isCurrent: false,
+        },
+        {
+          id: 'shared:2',
+          outputId: 'shared',
+          deviceId: '2',
+          name: 'LG OLED HDMI (NVIDIA High Definition Audio)',
+          isCurrent: false,
+        },
+        {
+          id: 'shared:3',
+          outputId: 'shared',
+          deviceId: '3',
+          name: 'VB-Cable Input',
+          isCurrent: false,
+        },
+      ],
+    });
+
+    const { container } = render(
+      <OutputDevicePopover
+        variant="now-playing"
+        outputState={output}
+        refreshOutputDevices={vi.fn(async () => {})}
+        selectOutputDevice={vi.fn(async () => true)}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
+
+    // Editorial header: title + Refresh only, zero technical subtitle
+    expect(screen.getByText('Audio Output')).toBeInTheDocument();
+    expect(container.querySelector('.output-popover-sub')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Refresh audio devices' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Output Preferences/i })).toBeInTheDocument();
+
+    // Section header consolidates Bit-Perfect once; rows under WASAPI Exclusive do NOT repeat "Exclusive"
+    const listbox = screen.getByRole('listbox', { name: 'Available output devices' });
+    expect(within(listbox).getByText('WASAPI Exclusive')).toBeInTheDocument();
+    expect(within(listbox).getByText('Bit-Perfect')).toBeInTheDocument();
+    expect(within(listbox).queryAllByText('Exclusive')).toHaveLength(0);
+
+    // Direct · Bit-Perfect still shows ASIO tag
+    const asioRow = within(listbox).getByRole('option', { name: /Topping E30 II/i });
+    expect(within(asioRow).getByText('ASIO')).toBeInTheDocument();
+
+    // Device icon classification & unified SVG geometry (viewBox 0 0 24 24, strokeWidth 1.8, aria-hidden)
+    const iconKinds = Array.from(container.querySelectorAll('.output-device-icon')).map((el) =>
+      el.getAttribute('data-device-kind'),
+    );
+    expect(iconKinds).toEqual(['dac', 'dac', 'speaker', 'headphones', 'tv', 'virtual']);
+
+    const deviceSvgs = container.querySelectorAll('.output-device-icon svg');
+    expect(deviceSvgs.length).toBe(6);
+    deviceSvgs.forEach((svg) => {
+      expect(svg.getAttribute('viewBox')).toBe('0 0 24 24');
+      expect(svg.getAttribute('stroke-width')).toBe('1.8');
+      expect(svg.getAttribute('aria-hidden')).toBe('true');
+    });
+  });
+
+  it('preserves mute button, ARIA slider, and clean unity gain 0.00 dB readout without bitperfect-dot in VolumePopoverContent', async () => {
+    const user = userEvent.setup();
+    const toggleMute = vi.fn(async () => {});
+    const setVolume = vi.fn(async () => {});
+    const setBitPerfectVolume = vi.fn(async () => true);
+
+    const player: PlaybackHookResult = {
+      playback: makePlayback(),
+      coverUrl: null,
+      palette: DEFAULT_PALETTE,
+      outputState: makeOutput(),
+      togglePlayPause: vi.fn(async () => {}),
+      nextTrack: vi.fn(async () => {}),
+      prevTrack: vi.fn(async () => {}),
+      stopPlayback: vi.fn(async () => {}),
+      seekTo: vi.fn(async () => {}),
+      setVolume,
+      setBitPerfectVolume,
+      toggleMute,
+      toggleShuffle: vi.fn(async () => {}),
+      cycleRepeat: vi.fn(async () => {}),
+      setPlaybackOrder: vi.fn(async () => true),
+      toggleStopAfterCurrent: vi.fn(async () => ({ ok: true as const, enabled: false })),
+      refreshOutputDevices: vi.fn(async () => {}),
+      selectOutputDevice: vi.fn(async () => true),
+      setOutputBufferMs: vi.fn(async () => true),
+    };
+
+    syncVolumeState({ volume: 100, volumeDb: 0, isMuted: false });
+
+    const { container, rerender } = render(
+      <VolumePopoverContent
+        player={player}
+        popoverClassName="np-vol-popover"
+        muteBtnClassName="np-vol-icon"
+        sliderClassName="np-vol-slider"
+        pillAttenuatedClass="is-attenuated"
+      />,
+    );
+
+    expect(screen.getByRole('dialog', { name: 'Volume control' })).toBeInTheDocument();
+    expect(container.querySelector('.bitperfect-dot')).toBeNull();
+    expect(screen.getByText('0.00 dB')).toBeInTheDocument();
+
+    // Interactive mute button preserved
+    const muteBtn = screen.getByRole('button', { name: 'Mute' });
+    await user.click(muteBtn);
+    expect(toggleMute).toHaveBeenCalledTimes(1);
+
+    // ARIA slider preserved & keyboard accessible
+    const slider = screen.getByRole('slider', { name: 'Volume' });
+    expect(slider).toHaveAttribute('aria-valuenow', '100');
+    fireEvent.keyDown(slider, { key: 'ArrowLeft' });
+    expect(setVolume).toHaveBeenCalledWith(99);
+
+    // Attenuated state shows dB value and clicking restores 0.00 dB
+    act(() => {
+      syncVolumeState({ volume: 74, volumeDb: -6.5, isMuted: false });
+    });
+    rerender(
+      <VolumePopoverContent
+        player={player}
+        popoverClassName="np-vol-popover"
+        muteBtnClassName="np-vol-icon"
+        sliderClassName="np-vol-slider"
+        pillAttenuatedClass="is-attenuated"
+      />,
+    );
+    const dbBtn = screen.getByRole('button', { name: '-6.5 dB' });
+    await user.click(dbBtn);
+    expect(setBitPerfectVolume).toHaveBeenCalledTimes(1);
   });
 });

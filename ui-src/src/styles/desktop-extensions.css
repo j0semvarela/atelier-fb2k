@@ -124,22 +124,23 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   border: none;
   border-radius: 50%;
   background: transparent;
-  color: rgba(255, 255, 255, 0.65);
+  color: var(--text-secondary);
   cursor: pointer;
   flex-shrink: 0;
-  transition:
-    color 0.14s ease,
-    background-color 0.14s ease;
 }
 
 .np-vol-icon:hover {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.np-vol-icon.is-muted {
+  color: var(--text-muted);
 }
 
 .np-vol-slider {
@@ -356,6 +357,10 @@
   .np-link-btn {
     transition: none;
     transform: none;
+  }
+
+  .np-vol-popover {
+    animation: none;
   }
 
   .lyrics-tools-footer:hover .lyrics-floating-tools,
@@ -692,34 +697,62 @@ html.theme-mica .titlebar {
   text-align: right;
 }
 
-/* Discreet Volume Popover in NowPlayingView bottom utility strip */
+/* Discreet Volume Popover in NowPlayingView bottom utility strip (opens below strip to guarantee zero transport overlap) */
 .np-vol-attenuated-dot {
   position: absolute;
-  top: 7px;
-  right: 7px;
-  width: 5px;
-  height: 5px;
+  top: 6px;
+  right: 6px;
+  width: 4px;
+  height: 4px;
   border-radius: 50%;
-  background: #f0b86e;
-  box-shadow: 0 0 6px rgba(240, 184, 110, 0.7);
+  background: var(--tone-warn);
 }
 
 .np-vol-popover {
+  --vol-pop-x: -50%;
+  --vol-pop-y: 0px;
   position: absolute;
-  bottom: calc(100% + 10px);
+  top: calc(100% + 8px);
   left: 50%;
-  transform: translateX(-50%);
-  width: 256px;
-  height: 42px;
+  transform: translate3d(var(--vol-pop-x), var(--vol-pop-y), 0);
+  width: min(232px, calc(100vw - 32px));
+  height: 34px;
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 0 12px 0 8px;
-  border-radius: 11px;
+  gap: 8px;
+  padding: 0 10px 0 6px;
+  border-radius: 10px;
   background: var(--surface-popover);
-  border: 1px solid var(--border-floating);
+  border: 1px solid var(--border-floating-subtle);
   box-shadow: var(--shadow-popover);
   z-index: var(--z-popover);
-  transition: background-color 0.45s ease;
-  animation: fadeInFast 0.14s ease;
+  animation: npVolPopoverIn var(--motion-fast) var(--ease-silky);
+}
+
+@keyframes npVolPopoverIn {
+  from {
+    opacity: 0;
+    transform: translate3d(var(--vol-pop-x), calc(var(--vol-pop-y) - 4px), 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(var(--vol-pop-x), var(--vol-pop-y), 0) scale(1);
+  }
+}
+
+@media (max-width: 520px) {
+  .np-vol-popover {
+    --vol-pop-x: 0px;
+    left: -40px;
+  }
+}
+
+@media (max-height: 620px) {
+  .np-vol-popover {
+    --vol-pop-x: 0px;
+    --vol-pop-y: -50%;
+    top: 50%;
+    left: calc(100% + 8px);
+    width: min(220px, calc(100vw - 120px));
+  }
 }

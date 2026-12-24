@@ -35,18 +35,19 @@ export const VolumePopoverContent: React.FC<VolumePopoverContentProps> = React.m
   ({ player, popoverClassName, muteBtnClassName, sliderClassName, pillAttenuatedClass = '' }) => {
     const volumeState = useVolumeState();
     const isBitPerfect = isUnityVolume(volumeState);
+    const isMutedOrZero = volumeState.isMuted || volumeState.volume === 0;
 
     return (
       <div className={popoverClassName} role="dialog" aria-label="Volume control">
         <button
           type="button"
-          className={`${muteBtnClassName} pb-ctl pb-ctl--aux`}
+          className={`${muteBtnClassName} vol-mute-btn pb-ctl pb-ctl--aux ${isMutedOrZero ? 'is-muted' : ''}`}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => void player.toggleMute()}
           title={volumeState.isMuted ? 'Unmute' : 'Mute'}
           aria-label={volumeState.isMuted ? 'Unmute' : 'Mute'}
         >
-          <VolumeIcon isMuted={volumeState.isMuted} volume={volumeState.volume} size={15} />
+          <VolumeIcon isMuted={volumeState.isMuted} volume={volumeState.volume} size={14} />
         </button>
 
         <ThinSlider
@@ -57,7 +58,7 @@ export const VolumePopoverContent: React.FC<VolumePopoverContentProps> = React.m
           onChange={(val) => void player.setVolume(val)}
           ariaLabel="Volume"
           variant="default"
-          className={sliderClassName}
+          className={`vol-precision-slider ${sliderClassName}`}
         />
 
         <button
@@ -73,7 +74,6 @@ export const VolumePopoverContent: React.FC<VolumePopoverContentProps> = React.m
                 : `Current volume: ${volumeState.volumeDb.toFixed(2)} dB — Click to lock at 0.00 dB (Bit-Perfect)`
           }
         >
-          {isBitPerfect && <span className="bitperfect-dot" aria-hidden="true" />}
           <span>
             {isBitPerfect
               ? '0.00 dB'

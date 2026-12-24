@@ -1,17 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Check,
-  ChevronRight,
-  Cpu,
-  Headphones,
-  RefreshCw,
-  Settings,
-  Speaker,
-  Tv,
-  VolumeOff,
-} from 'lucide-react';
+import { Check, ChevronRight, Settings } from 'lucide-react';
 import type { OutputDeviceState } from '@/hooks/usePlayback';
-import { AudioOutputIcon } from '@/components/PlaybackIcons';
+import { AudioOutputIcon, DEFAULT_ICON_STROKE } from '@/components/PlaybackIcons';
 import { useDismissable } from '@/hooks/useDismissable';
 import { logDiag } from '@/services/diagLog';
 import { fetchHostRuntimeCapabilities } from '@/services/audioEngine';
@@ -21,12 +11,42 @@ import {
   findMatchingOutputEntry,
   isExclusiveBackend,
 } from '@/services/signalPath';
-import {
-  formatOutputTelemetry,
-  groupOutputDevices,
-  type OutputDeviceIconKind,
-  type OutputDeviceLookupContext,
-} from '@/utils/outputDevices';
+import { groupOutputDevices, type OutputDeviceLookupContext } from '@/utils/outputDevices';
+
+export type AudioDeviceKind = 'virtual' | 'headphones' | 'dac' | 'tv' | 'speaker';
+
+const VIRTUAL_DEVICE_RE = /\b(?:virtual|vb-?cable|voicemeeter|cable|null)\b/i;
+const HEADPHONES_BT_RE =
+  /\b(?:headphone|headphones|headset|earphone|earphones|iem|bose|airpods|buds|bluetooth|hands-?free|a2dp)\b|\b(?:wh|wf)-/i;
+const DAC_PRO_DEVICE_RE =
+  /\b(?:dac|hiby|fiio|ifi|topping|schiit|smsl|moondrop|focusrite|usb\s+audio|asio|s\/pdif|spdif|optical|coax|coaxial)\b/i;
+const TV_MONITOR_DEVICE_RE =
+  /\b(?:lg|samsung|sony|hdmi|tv|displayport|dp|nvidia|amd|monitor|oled)\b/i;
+
+/**
+ * Pure deterministic frontend classifier for Audio Output device icons.
+ * Precedence is strict to prevent vendor/protocol false positives:
+ * 1. Virtual  2. Headphones / Bluetooth  3. DAC / USB / ASIO / S/PDIF (never WASAPI)
+ * 4. TV / Monitor / HDMI / DisplayPort  5. Speakers (fallback)
+ */
+export function classifyAudioDeviceKind(name: string, subtitleOrGroup = ''): AudioDeviceKind {
+  const normalizedGroup = subtitleOrGroup.trim().toLowerCase();
+  const combined = `${name} ${subtitleOrGroup}`.trim();
+
+  if (normalizedGroup === 'virtual' || VIRTUAL_DEVICE_RE.test(combined)) {
+    return 'virtual';
+  }
+  if (HEADPHONES_BT_RE.test(combined)) {
+    return 'headphones';
+  }
+  if (DAC_PRO_DEVICE_RE.test(combined)) {
+    return 'dac';
+  }
+  if (TV_MONITOR_DEVICE_RE.test(combined)) {
+    return 'tv';
+  }
+  return 'speaker';
+}
 
 interface OutputDevicePopoverProps {
   variant: 'bar' | 'now-playing';
@@ -38,18 +58,84 @@ interface OutputDevicePopoverProps {
   onToast?: (msg: string) => void;
 }
 
-function renderDeviceIcon(kind: OutputDeviceIconKind) {
+const OutputRefreshIcon: React.FC<{ className?: string }> = React.memo(({ className }) => (
+  <svg
+    width={14}
+    height={14}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={DEFAULT_ICON_STROKE}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    className={className}
+    aria-hidden="true"
+    focusable="false"
+  >
+    <path d="M20 11A8 8 0 0 0 6.3 5.7L4 8" />
+    <path d="M4 4V8H8" />
+    <path d="M4 13A8 8 0 0 0 17.7 18.3L20 16" />
+    <path d="M20 20V16H16" />
+  </svg>
+));
+OutputRefreshIcon.displayName = 'OutputRefreshIcon';
+
+function renderDeviceIcon(kind: AudioDeviceKind) {
+  const common = {
+    width: 15,
+    height: 15,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: DEFAULT_ICON_STROKE,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true as const,
+    focusable: false as const,
+  };
+
   switch (kind) {
+    case 'virtual':
+      return (
+        <svg {...common}>
+          <circle cx="6.5" cy="17.5" r="2.5" />
+          <circle cx="17.5" cy="6.5" r="2.5" />
+          <path d="M9 17.5H12.2A2.5 2.5 0 0 0 14.7 15V9A2.5 2.5 0 0 1 17.2 6.5" />
+        </svg>
+      );
     case 'headphones':
-      return <Headphones size={14} strokeWidth={1.75} />;
-    case 'tv':
-      return <Tv size={14} strokeWidth={1.75} />;
+      return (
+        <svg {...common}>
+          <path d="M4.5 14V12A7.5 7.5 0 0 1 19.5 12V14" />
+          <rect x="3.5" y="13.5" width="3.6" height="6" rx="1.6" />
+          <rect x="16.9" y="13.5" width="3.6" height="6" rx="1.6" />
+        </svg>
+      );
     case 'dac':
-      return <Cpu size={14} strokeWidth={1.75} />;
-    case 'null':
-      return <VolumeOff size={14} strokeWidth={1.75} />;
+      return (
+        <svg {...common}>
+          <rect x="3" y="7.5" width="18" height="9" rx="2.2" />
+          <circle cx="15.8" cy="12" r="2" />
+          <path d="M6.8 10.6H10.6" />
+          <path d="M6.8 13.4H9.4" />
+        </svg>
+      );
+    case 'tv':
+      return (
+        <svg {...common}>
+          <rect x="3" y="4.5" width="18" height="12" rx="2" />
+          <path d="M8.5 20H15.5" />
+          <path d="M12 16.5V20" />
+        </svg>
+      );
     default:
-      return <Speaker size={14} strokeWidth={1.75} />;
+      return (
+        <svg {...common}>
+          <rect x="5.5" y="3.2" width="13" height="17.6" rx="2.2" />
+          <circle cx="12" cy="8.2" r="1.15" />
+          <circle cx="12" cy="14.6" r="2.8" />
+        </svg>
+      );
   }
 }
 
@@ -115,11 +201,6 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
     const groups = useMemo(
       () => groupOutputDevices(outputState.devices, outputLookup),
       [outputState.devices, outputLookup],
-    );
-
-    const telemetry = useMemo(
-      () => formatOutputTelemetry(outputState, activeOutputEntry),
-      [outputState, activeOutputEntry],
     );
 
     const loadOutputLookup = useCallback(async (forceRefresh = false) => {
@@ -297,23 +378,17 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
             aria-label="Audio output devices"
           >
             <div className="output-popover-header">
-              <div className="output-popover-heading">
-                <div className="output-popover-title">Audio Output</div>
-                <div className={`output-popover-sub ${isExclusiveOut ? 'is-exclusive' : ''}`}>
-                  {isExclusiveOut && <span className="output-mode-dot" aria-hidden="true" />}
-                  <span>{telemetry}</span>
-                </div>
-              </div>
+              <div className="output-popover-title">Audio Output</div>
               <button
                 type="button"
-                className="output-refresh-btn"
+                className="output-refresh-btn pb-ctl pb-ctl--aux"
                 disabled={refreshing}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => void triggerRefresh()}
                 title="Refresh audio devices"
                 aria-label="Refresh audio devices"
               >
-                <RefreshCw size={13} className={refreshing ? 'spin-icon' : ''} />
+                <OutputRefreshIcon className={refreshing ? 'spin-icon' : undefined} />
               </button>
             </div>
 
@@ -332,62 +407,85 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
                     : 'No audio output devices reported by foobar2000'}
                 </div>
               ) : (
-                groups.map((group) => (
-                  <div
-                    key={group.id}
-                    className={`output-group ${group.id === 'virtual' ? 'is-virtual' : ''}`}
-                  >
-                    <div className="output-group-label">{group.label}</div>
-                    {group.items.map((item) => {
-                      const { device } = item;
-                      const toastLabel = item.secondaryLabel
-                        ? `${item.primaryLabel} (${item.secondaryLabel})`
-                        : item.primaryLabel;
-                      return (
-                        <button
-                          key={`${device.outputId}:${device.deviceId}`}
-                          type="button"
-                          role="option"
-                          aria-selected={device.isCurrent}
-                          disabled={switchingOutput}
-                          className={`output-device-row ${device.isCurrent ? 'is-current' : ''} ${item.isExclusive ? 'is-exclusive' : ''}`}
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() =>
-                            void handleDevicePick(
-                              device.outputId,
-                              device.deviceId,
-                              toastLabel,
-                              device.isCurrent,
-                            )
-                          }
-                        >
-                          <span className="output-device-icon" aria-hidden="true">
-                            {renderDeviceIcon(item.iconKind)}
-                          </span>
-                          <span className="output-device-copy">
-                            <span className="output-device-primary">{item.primaryLabel}</span>
-                            {item.secondaryLabel && (
-                              <span className="output-device-secondary">{item.secondaryLabel}</span>
-                            )}
-                          </span>
-                          <span className="output-device-tail">
-                            {item.modeTag && (
-                              <span className="output-mode-tag">{item.modeTag}</span>
-                            )}
-                            {device.isCurrent && (
-                              <Check
-                                size={14}
-                                strokeWidth={2.2}
-                                className="output-active-check"
-                                aria-hidden="true"
-                              />
-                            )}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                ))
+                groups.map((group) => {
+                  const isExclusiveGroup = group.id === 'wasapi-exclusive' || group.id === 'direct';
+                  return (
+                    <div
+                      key={group.id}
+                      className={`output-group ${group.id === 'virtual' ? 'is-virtual' : ''}`}
+                    >
+                      <div
+                        className={`output-group-header ${isExclusiveGroup ? 'is-exclusive-group' : ''}`}
+                      >
+                        <span className="output-group-label">{group.label}</span>
+                        {group.id === 'wasapi-exclusive' && (
+                          <span className="output-group-meta">Bit-Perfect</span>
+                        )}
+                      </div>
+                      {group.items.map((item) => {
+                        const { device } = item;
+                        const toastLabel = item.secondaryLabel
+                          ? `${item.primaryLabel} (${item.secondaryLabel})`
+                          : item.primaryLabel;
+                        const deviceKind = classifyAudioDeviceKind(
+                          item.primaryLabel,
+                          [item.secondaryLabel, item.backend === 'asio' ? 'ASIO' : '', group.label]
+                            .filter(Boolean)
+                            .join(' '),
+                        );
+                        const showRowModeTag = group.id === 'direct' && Boolean(item.modeTag);
+                        return (
+                          <button
+                            key={`${device.outputId}:${device.deviceId}`}
+                            type="button"
+                            role="option"
+                            aria-selected={device.isCurrent}
+                            disabled={switchingOutput}
+                            className={`output-device-row ${device.isCurrent ? 'is-current' : ''} ${item.isExclusive ? 'is-exclusive' : ''}`}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() =>
+                              void handleDevicePick(
+                                device.outputId,
+                                device.deviceId,
+                                toastLabel,
+                                device.isCurrent,
+                              )
+                            }
+                          >
+                            <span
+                              className="output-device-icon"
+                              data-device-kind={deviceKind}
+                              aria-hidden="true"
+                            >
+                              {renderDeviceIcon(deviceKind)}
+                            </span>
+                            <span className="output-device-copy">
+                              <span className="output-device-primary">{item.primaryLabel}</span>
+                              {item.secondaryLabel && (
+                                <span className="output-device-secondary">
+                                  {item.secondaryLabel}
+                                </span>
+                              )}
+                            </span>
+                            <span className="output-device-tail">
+                              {showRowModeTag && (
+                                <span className="output-mode-tag">{item.modeTag}</span>
+                              )}
+                              {device.isCurrent && (
+                                <Check
+                                  size={14}
+                                  strokeWidth={DEFAULT_ICON_STROKE}
+                                  className="output-active-check"
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  );
+                })
               )}
             </div>
 
@@ -402,10 +500,15 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
                 }}
               >
                 <span className="output-prefs-link-left">
-                  <Settings size={13} />
+                  <Settings size={13} strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" />
                   <span>Output Preferences</span>
                 </span>
-                <ChevronRight size={13} className="output-prefs-chevron" />
+                <ChevronRight
+                  size={13}
+                  strokeWidth={DEFAULT_ICON_STROKE}
+                  className="output-prefs-chevron"
+                  aria-hidden="true"
+                />
               </button>
             </div>
           </div>
