@@ -63,7 +63,7 @@ export const VolumePopoverContent: React.FC<VolumePopoverContentProps> = React.m
 
         <button
           type="button"
-          className={`bitperfect-pill ${isBitPerfect ? 'is-perfect' : pillAttenuatedClass}`}
+          className={`bitperfect-pill ${isBitPerfect ? 'is-perfect' : pillAttenuatedClass}${volumeState.isMuted ? ' is-muted' : ''}`}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => void player.setBitPerfectVolume()}
           title={

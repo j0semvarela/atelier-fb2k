@@ -96,25 +96,6 @@ function buildCanonicalTrackKey(track: Pick<Track, 'path' | 'subsong'> | null): 
   return track.subsong && track.subsong > 0 ? `${track.path}|subsong:${track.subsong}` : track.path;
 }
 
-function formatLyricsOriginLabel(
-  sourceLabel: string | undefined,
-  synced: boolean,
-  enhanced: boolean,
-): string {
-  const raw = sourceLabel?.trim() ?? '';
-  if (!raw) return '';
-  if (enhanced) {
-    if (/\b(?:karaoke|enhanced)\b/i.test(raw)) return raw;
-    const base = raw.replace(/\s*·\s*synced$/i, '');
-    return `${base} · Karaoke`;
-  }
-  if (synced) {
-    if (/\bsynced\b/i.test(raw)) return raw;
-    return `${raw} · Synced`;
-  }
-  return raw;
-}
-
 interface LrcLineRowProps {
   line: LrcLine;
   isActive: boolean;
@@ -177,7 +158,7 @@ const LrcLineRow: React.FC<LrcLineRowProps> = React.memo(
 LrcLineRow.displayName = 'LrcLineRow';
 
 export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
-  ({ track, lyricsText, sourceLabel, isLoading = false, onSeek, onLyricsFetched, onToast }) => {
+  ({ track, lyricsText, isLoading = false, onSeek, onLyricsFetched, onToast }) => {
     const { position } = usePlaybackTime();
     const parsed = useMemo(() => parseLyricsText(lyricsText), [lyricsText]);
 
@@ -564,21 +545,13 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
 
     const hasTools = parsed.synced || fetchedOnline || (Boolean(track) && hostAvailable);
     const pinTools = confirmOverwrite !== null || savingLrc || fetchingOnline;
-    const originLabel = formatLyricsOriginLabel(sourceLabel, parsed.synced, parsed.enhanced);
     const showSaveBtn = fetchedOnline && confirmOverwrite === null;
     const showOverwriteDialog = fetchedOnline && confirmOverwrite !== null;
     const showFindSyncedBtn = !parsed.synced && Boolean(track) && hostAvailable;
 
     const floatingTools = hasTools ? (
-      <div className="lyrics-tools-footer">
+      <div className={`lyrics-tools-footer ${pinTools ? 'is-pinned' : ''}`}>
         <div className={`lyrics-floating-tools ${pinTools ? 'is-pinned' : ''}`}>
-          {originLabel && <span className="lyrics-subtle-origin">{originLabel}</span>}
-
-          {originLabel &&
-            (parsed.synced || showSaveBtn || showOverwriteDialog || showFindSyncedBtn) && (
-              <span className="lyrics-tool-divider" aria-hidden="true" />
-            )}
-
           {parsed.synced && (
             <div className="lyrics-offset-group" title="Adjust lyrics sync offset">
               <button
@@ -586,7 +559,7 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
                 onClick={() => adjustOffset(offsetSec - 0.1)}
                 aria-label="Delay lyrics by 100ms"
               >
-                <Minus size={11} strokeWidth={1.8} aria-hidden="true" />
+                <Minus size={11} strokeWidth={1.8} aria-hidden="true" focusable="false" />
               </button>
               <button
                 type="button"
@@ -601,13 +574,9 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
                 onClick={() => adjustOffset(offsetSec + 0.1)}
                 aria-label="Advance lyrics by 100ms"
               >
-                <Plus size={11} strokeWidth={1.8} aria-hidden="true" />
+                <Plus size={11} strokeWidth={1.8} aria-hidden="true" focusable="false" />
               </button>
             </div>
-          )}
-
-          {parsed.synced && (showSaveBtn || showOverwriteDialog || showFindSyncedBtn) && (
-            <span className="lyrics-tool-divider" aria-hidden="true" />
           )}
 
           {showSaveBtn && (
@@ -644,7 +613,7 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
               aria-label="Confirm overwrite sidecar lyrics"
               className="lyrics-overwrite-group"
             >
-              <span className="lyrics-subtle-origin">
+              <span className="lyrics-overwrite-prompt">
                 {confirmOverwrite === 'exists'
                   ? 'Existing .lrc — overwrite?'
                   : 'Cannot verify .lrc — overwrite?'}
@@ -677,9 +646,15 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
               title="Search synced lyrics on LRCLIB"
             >
               {fetchingOnline ? (
-                <RefreshCw size={11} strokeWidth={1.8} className="spin-icon" aria-hidden="true" />
+                <RefreshCw
+                  size={11}
+                  strokeWidth={1.8}
+                  className="spin-icon"
+                  aria-hidden="true"
+                  focusable="false"
+                />
               ) : (
-                <CloudDownload size={11} strokeWidth={1.8} aria-hidden="true" />
+                <CloudDownload size={11} strokeWidth={1.8} aria-hidden="true" focusable="false" />
               )}
               <span>Find Synced</span>
             </button>

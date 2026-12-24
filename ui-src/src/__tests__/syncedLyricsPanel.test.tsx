@@ -972,7 +972,7 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
     }
   });
 
-  it('deduplicates Synced label and mounts tools in a dedicated footer outside .np-lyrics-body', () => {
+  it('omits visible LRCLIB origin label and dividers while mounting frameless tools outside .np-lyrics-body', () => {
     const track = makeTrack({ path: 'C:\\Music\\Origin\\01.flac', title: 'Origin Song' });
 
     const { container, rerender } = render(
@@ -984,15 +984,19 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
       />,
     );
 
-    const origin = container.querySelector('.lyrics-subtle-origin');
-    expect(origin).toHaveTextContent('LRCLIB · Synced');
-    expect(origin?.textContent).not.toMatch(/Synced\s*·\s*Synced/i);
+    expect(container.querySelector('.lyrics-subtle-origin')).toBeNull();
+    expect(container.querySelector('.lyrics-tool-divider')).toBeNull();
+    expect(screen.queryByText(/LRCLIB\s*·\s*Synced/i)).not.toBeInTheDocument();
 
     const body = container.querySelector('.np-lyrics-body');
     const footer = container.querySelector('.lyrics-tools-footer');
     expect(body).not.toBeNull();
     expect(footer).not.toBeNull();
     expect(body?.contains(footer)).toBe(false);
+    expect(footer).not.toHaveClass('is-pinned');
+    expect(screen.getByRole('button', { name: 'Delay lyrics by 100ms' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '0.0s' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Advance lyrics by 100ms' })).toBeInTheDocument();
 
     rerender(
       <SyncedLyricsPanel
@@ -1002,7 +1006,8 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
         onSeek={vi.fn(async () => {})}
       />,
     );
-    expect(container.querySelector('.lyrics-subtle-origin')).toHaveTextContent('LRCLIB · Karaoke');
+    expect(container.querySelector('.lyrics-subtle-origin')).toBeNull();
+    expect(screen.queryByText(/LRCLIB\s*·\s*Karaoke/i)).not.toBeInTheDocument();
 
     rerender(
       <SyncedLyricsPanel
@@ -1012,7 +1017,8 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
         onSeek={vi.fn(async () => {})}
       />,
     );
-    expect(container.querySelector('.lyrics-subtle-origin')).toHaveTextContent('Embedded · Synced');
+    expect(container.querySelector('.lyrics-subtle-origin')).toBeNull();
+    expect(screen.queryByText(/Embedded\s*·\s*Synced/i)).not.toBeInTheDocument();
 
     rerender(
       <SyncedLyricsPanel
@@ -1022,7 +1028,8 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
         onSeek={vi.fn(async () => {})}
       />,
     );
-    expect(container.querySelector('.lyrics-subtle-origin')).toHaveTextContent('Sidecar File');
+    expect(container.querySelector('.lyrics-subtle-origin')).toBeNull();
+    expect(screen.queryByText(/Sidecar File/i)).not.toBeInTheDocument();
   });
 
   it('auto-hides LRCLIB bar after offset changes and fetch, pinning only during active transient states', async () => {
@@ -1035,7 +1042,7 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
       duration: 180,
     });
 
-    // 1) Synced lyrics: adjusting offset must NOT pin the bar
+    // 1) Synced lyrics: adjusting offset must NOT pin the bar or footer veil
     const { container, rerender } = render(
       <SyncedLyricsPanel
         track={track}
@@ -1044,11 +1051,14 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
         onSeek={vi.fn(async () => {})}
       />,
     );
+    const footer = () => container.querySelector('.lyrics-tools-footer');
     const bar = () => container.querySelector('.lyrics-floating-tools');
+    expect(footer()).not.toHaveClass('is-pinned');
     expect(bar()).not.toHaveClass('is-pinned');
 
     await user.click(screen.getByRole('button', { name: 'Advance lyrics by 100ms' }));
     expect(screen.getByText('+0.1s')).toBeInTheDocument();
+    expect(footer()).not.toHaveClass('is-pinned');
     expect(bar()).not.toHaveClass('is-pinned');
 
     // 2) Plain lyrics -> Find Synced: pins while fetchingOnline, unpins once fetchedOnline is true
@@ -1068,9 +1078,11 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
         onSeek={vi.fn(async () => {})}
       />,
     );
+    expect(footer()).not.toHaveClass('is-pinned');
     expect(bar()).not.toHaveClass('is-pinned');
 
     await user.click(screen.getByRole('button', { name: 'Find Synced' }));
+    expect(footer()).toHaveClass('is-pinned');
     expect(bar()).toHaveClass('is-pinned');
 
     await act(async () => {
@@ -1084,10 +1096,11 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
     });
 
     await waitFor(() => {
+      expect(footer()).not.toHaveClass('is-pinned');
       expect(bar()).not.toHaveClass('is-pinned');
     });
 
-    // Rerender with fetched lyricsText (fetchedOnline remains true): still NOT pinned
+    // Rerender with fetched lyricsText (fetchedOnline remains true): still NOT pinned and no LRCLIB · Synced label
     rerender(
       <SyncedLyricsPanel
         track={track}
@@ -1097,9 +1110,11 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
       />,
     );
     expect(screen.getByRole('button', { name: 'Save .lrc' })).toBeInTheDocument();
+    expect(screen.queryByText(/LRCLIB\s*·\s*Synced/i)).not.toBeInTheDocument();
+    expect(footer()).not.toHaveClass('is-pinned');
     expect(bar()).not.toHaveClass('is-pinned');
 
-    // 3) Transient overwrite confirmation MUST pin the bar
+    // 3) Transient overwrite confirmation MUST pin the bar and footer veil
     fbMock.lyrics.exists.mockResolvedValueOnce({
       success: true,
       exists: true,
@@ -1107,6 +1122,8 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
     });
     await user.click(screen.getByRole('button', { name: 'Save .lrc' }));
     expect(await screen.findByRole('button', { name: 'Overwrite' })).toBeInTheDocument();
+    expect(screen.getByText('Existing .lrc — overwrite?')).toBeInTheDocument();
+    expect(footer()).toHaveClass('is-pinned');
     expect(bar()).toHaveClass('is-pinned');
 
     // 4) Transient save in progress MUST pin the bar, then unpin after completion
@@ -1118,12 +1135,14 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
         }),
     );
     await user.click(screen.getByRole('button', { name: 'Overwrite' }));
+    expect(footer()).toHaveClass('is-pinned');
     expect(bar()).toHaveClass('is-pinned');
 
     await act(async () => {
       resolveSave({ success: true });
     });
     await waitFor(() => {
+      expect(footer()).not.toHaveClass('is-pinned');
       expect(bar()).not.toHaveClass('is-pinned');
     });
   });
