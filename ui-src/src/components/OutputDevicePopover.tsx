@@ -4,7 +4,6 @@ import {
   ChevronRight,
   Cpu,
   Headphones,
-  Radio,
   RefreshCw,
   Settings,
   Speaker,
@@ -12,6 +11,7 @@ import {
   VolumeOff,
 } from 'lucide-react';
 import type { OutputDeviceState } from '@/hooks/usePlayback';
+import { AudioOutputIcon } from '@/components/PlaybackIcons';
 import { useDismissable } from '@/hooks/useDismissable';
 import { logDiag } from '@/services/diagLog';
 import { fetchHostRuntimeCapabilities } from '@/services/audioEngine';
@@ -268,24 +268,24 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
           <button
             ref={triggerRef}
             type="button"
-            className={`np-util-btn ${open ? 'is-active' : ''} ${isExclusiveOut ? 'is-exclusive' : ''}`}
+            className={`np-util-btn pb-ctl pb-ctl--aux ${open ? 'is-active' : ''} ${isExclusiveOut ? 'is-exclusive' : ''}`}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => setOpen(!open)}
             title={title}
             aria-label="Audio Output Device"
           >
-            <Radio size={18} strokeWidth={1.65} />
+            <AudioOutputIcon size={18} />
           </button>
         ) : (
           <button
             ref={triggerRef}
             type="button"
-            className={`pb-output-btn ${isExclusiveOut ? 'is-exclusive' : ''} ${open ? 'is-open' : ''}`}
+            className={`pb-output-btn pb-ctl pb-ctl--aux ${isExclusiveOut ? 'is-exclusive' : ''} ${open ? 'is-open' : ''}`}
             onClick={() => setOpen(!open)}
             title={title}
             aria-label="Audio Output Device"
           >
-            <Speaker size={15} />
+            <AudioOutputIcon size={15} />
             {isExclusiveOut && <span className="exclusive-dot" />}
           </button>
         )}

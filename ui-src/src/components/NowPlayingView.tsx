@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import type { Track } from 'foo-webview-sdk';
-import { Disc3, ListMusic, MessageSquareQuote, MoreHorizontal, Star } from 'lucide-react';
+import { Disc3, Star } from 'lucide-react';
 import type { PlaybackHookResult } from '@/hooks/usePlayback';
 import type { PresencePhase } from '@/hooks/useAnimatedPresence';
 import { useDismissable } from '@/hooks/useDismissable';
@@ -9,6 +9,7 @@ import { CoverArt } from '@/components/CoverArt';
 import { PlaybackScrubber } from '@/components/PlaybackScrubber';
 import { OutputDevicePopover } from '@/components/OutputDevicePopover';
 import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
+import { LyricsIcon, MoreIcon, QueueIcon } from '@/components/PlaybackIcons';
 import { TransportControls } from '@/components/TransportControls';
 import { VolumeIcon, VolumePopoverContent } from '@/components/VolumeControls';
 import { isUnityVolume, stepVolume, useVolumeState } from '@/services/volumeStore';
@@ -509,14 +510,14 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                     <div className="np-bottom-strip">
                       <button
                         type="button"
-                        className={`np-util-btn ${sidePanel === 'lyrics' ? 'is-active' : ''}`}
+                        className={`np-util-btn pb-ctl pb-ctl--aux ${sidePanel === 'lyrics' ? 'is-active' : ''}`}
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => toggleSide('lyrics')}
                         title="Lyrics"
                         aria-label="Toggle Lyrics"
                         aria-expanded={sidePanel === 'lyrics'}
                       >
-                        <MessageSquareQuote size={18} strokeWidth={1.65} />
+                        <LyricsIcon size={18} />
                       </button>
 
                       <div
@@ -526,7 +527,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                       >
                         <button
                           type="button"
-                          className={`np-util-btn ${volOpen ? 'is-active' : ''}`}
+                          className={`np-util-btn pb-ctl pb-ctl--aux ${volOpen ? 'is-active' : ''}`}
                           onMouseDown={(e) => e.preventDefault()}
                           onClick={handleToggleVol}
                           title={
@@ -542,7 +543,6 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                             isMuted={volumeState.isMuted}
                             volume={volumeState.volume}
                             size={18}
-                            strokeWidth={1.65}
                           />
                           {!isBitPerfectVol && (
                             <span className="np-vol-attenuated-dot" aria-hidden="true" />
@@ -572,14 +572,14 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
 
                       <button
                         type="button"
-                        className={`np-util-btn ${sidePanel === 'queue' ? 'is-active' : ''}`}
+                        className={`np-util-btn pb-ctl pb-ctl--aux ${sidePanel === 'queue' ? 'is-active' : ''}`}
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => toggleSide('queue')}
                         title="Playing Next"
                         aria-label="Toggle Playing Next"
                         aria-expanded={sidePanel === 'queue'}
                       >
-                        <ListMusic size={18} strokeWidth={1.65} />
+                        <QueueIcon size={18} />
                         {queueItems.length > 0 && (
                           <span className="np-util-dot">{queueItems.length}</span>
                         )}
@@ -587,13 +587,13 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
 
                       <button
                         type="button"
-                        className="np-util-btn"
+                        className="np-util-btn pb-ctl pb-ctl--aux"
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => void showNowPlayingContextMenu()}
                         title="foobar2000 native menu (Convert, Properties…)"
                         aria-label="Track options"
                       >
-                        <MoreHorizontal size={18} strokeWidth={1.65} />
+                        <MoreIcon size={18} />
                       </button>
                     </div>
                   </>

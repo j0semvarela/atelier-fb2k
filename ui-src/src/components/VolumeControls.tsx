@@ -1,6 +1,6 @@
 import React from 'react';
-import { Volume1, Volume2, VolumeX } from 'lucide-react';
 import type { PlaybackHookResult } from '@/hooks/usePlayback';
+import { VolumeHighIcon, VolumeLowIcon, VolumeMutedIcon } from '@/components/PlaybackIcons';
 import { ThinSlider } from '@/components/ThinSlider';
 import { isUnityVolume, stepVolume, useVolumeState } from '@/services/volumeStore';
 
@@ -15,9 +15,9 @@ interface VolumeIconProps {
 
 export const VolumeIcon: React.FC<VolumeIconProps> = React.memo(
   ({ isMuted, volume, size = 15, strokeWidth }) => {
-    if (isMuted || volume === 0) return <VolumeX size={size} strokeWidth={strokeWidth} />;
-    if (volume < 50) return <Volume1 size={size} strokeWidth={strokeWidth} />;
-    return <Volume2 size={size} strokeWidth={strokeWidth} />;
+    if (isMuted || volume === 0) return <VolumeMutedIcon size={size} strokeWidth={strokeWidth} />;
+    if (volume < 50) return <VolumeLowIcon size={size} strokeWidth={strokeWidth} />;
+    return <VolumeHighIcon size={size} strokeWidth={strokeWidth} />;
   },
 );
 
@@ -40,7 +40,7 @@ export const VolumePopoverContent: React.FC<VolumePopoverContentProps> = React.m
       <div className={popoverClassName} role="dialog" aria-label="Volume control">
         <button
           type="button"
-          className={muteBtnClassName}
+          className={`${muteBtnClassName} pb-ctl pb-ctl--aux`}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => void player.toggleMute()}
           title={volumeState.isMuted ? 'Unmute' : 'Mute'}

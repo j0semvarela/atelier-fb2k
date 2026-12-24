@@ -869,6 +869,155 @@ svg {
   background: rgba(255, 255, 255, 0.9);
 }
 
+/* ==================== Unified Playback Control Micro-Animations (GPU-Only) ==================== */
+
+button.pb-ctl,
+button.pb-output-btn,
+button.pb-ctrl-btn,
+button.apple-white-play-pill,
+button.liquid-circle-action,
+button.liquid-pill-icon,
+button.album-sticky-play {
+  transition:
+    transform var(--motion-base) var(--ease-silky),
+    opacity var(--motion-fast) var(--ease-silky);
+}
+
+button.pb-ctl.pb-ctl--play:hover:not(:disabled),
+button.pb-ctl.pb-ctl--skip:hover:not(:disabled) {
+  transform: scale(1.06);
+}
+
+button.pb-ctl.pb-ctl--play:active:not(:disabled),
+button.pb-ctl.pb-ctl--skip:active:not(:disabled) {
+  transform: scale(0.92);
+  opacity: 0.86;
+  transition-duration: var(--motion-press);
+}
+
+button.pb-ctl.pb-ctl--aux:hover:not(:disabled),
+button.pb-output-btn:hover:not(:disabled),
+button.pb-ctrl-btn.sm:hover:not(:disabled),
+button.liquid-circle-action:hover:not(:disabled),
+button.liquid-pill-icon:hover:not(:disabled) {
+  transform: scale(1.05);
+}
+
+button.pb-ctl.pb-ctl--aux:active:not(:disabled),
+button.pb-output-btn:active:not(:disabled),
+button.pb-ctrl-btn.sm:active:not(:disabled),
+button.liquid-circle-action:active:not(:disabled),
+button.liquid-pill-icon:active:not(:disabled) {
+  transform: scale(0.93);
+  opacity: 0.84;
+  transition-duration: var(--motion-press);
+}
+
+button.apple-white-play-pill:hover:not(:disabled),
+button.album-sticky-play:hover:not(:disabled) {
+  transform: scale(1.025);
+  opacity: 0.94;
+}
+
+button.apple-white-play-pill:active:not(:disabled),
+button.album-sticky-play:active:not(:disabled) {
+  transform: scale(0.96);
+  opacity: 0.88;
+  transition-duration: var(--motion-press);
+}
+
+.pb-ctl-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform var(--motion-fast) var(--ease-silky);
+}
+
+button.pb-ctl.pb-ctl--prev:hover:not(:disabled) .pb-ctl-glyph {
+  transform: translate3d(-0.75px, 0, 0);
+}
+
+button.pb-ctl.pb-ctl--next:hover:not(:disabled) .pb-ctl-glyph {
+  transform: translate3d(0.75px, 0, 0);
+}
+
+button.pb-ctl.pb-ctl--prev:active:not(:disabled) .pb-ctl-glyph {
+  transform: translate3d(-2.25px, 0, 0);
+}
+
+button.pb-ctl.pb-ctl--next:active:not(:disabled) .pb-ctl-glyph {
+  transform: translate3d(2.25px, 0, 0);
+}
+
+.pb-play-morph {
+  display: inline-grid;
+  place-items: center;
+}
+
+.pb-play-morph-layer {
+  grid-area: 1 / 1;
+  transition:
+    transform var(--motion-silky) var(--ease-silky),
+    opacity var(--motion-fast) var(--ease-silky);
+}
+
+.pb-play-morph.is-paused .pb-play-morph-play,
+.pb-play-morph.is-playing .pb-play-morph-pause {
+  opacity: 1;
+  transform: scale(1) rotate(0deg);
+}
+
+.pb-play-morph.is-playing .pb-play-morph-play {
+  opacity: 0;
+  transform: scale(0.68) rotate(-18deg);
+}
+
+.pb-play-morph.is-paused .pb-play-morph-pause {
+  opacity: 0;
+  transform: scale(0.68) rotate(18deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button.pb-ctl,
+  button.pb-output-btn,
+  button.pb-ctrl-btn,
+  button.apple-white-play-pill,
+  button.liquid-circle-action,
+  button.liquid-pill-icon,
+  button.album-sticky-play,
+  .pb-ctl-glyph,
+  .pb-play-morph-layer {
+    transition: none;
+  }
+
+  button.pb-ctl.pb-ctl--play:hover:not(:disabled),
+  button.pb-ctl.pb-ctl--play:active:not(:disabled),
+  button.pb-ctl.pb-ctl--skip:hover:not(:disabled),
+  button.pb-ctl.pb-ctl--skip:active:not(:disabled),
+  button.pb-ctl.pb-ctl--aux:hover:not(:disabled),
+  button.pb-ctl.pb-ctl--aux:active:not(:disabled),
+  button.pb-output-btn:hover:not(:disabled),
+  button.pb-output-btn:active:not(:disabled),
+  button.pb-ctrl-btn.sm:hover:not(:disabled),
+  button.pb-ctrl-btn.sm:active:not(:disabled),
+  button.apple-white-play-pill:hover:not(:disabled),
+  button.apple-white-play-pill:active:not(:disabled),
+  button.liquid-circle-action:hover:not(:disabled),
+  button.liquid-circle-action:active:not(:disabled),
+  button.liquid-pill-icon:hover:not(:disabled),
+  button.liquid-pill-icon:active:not(:disabled),
+  button.album-sticky-play:hover:not(:disabled),
+  button.album-sticky-play:active:not(:disabled),
+  button.pb-ctl.pb-ctl--prev:hover:not(:disabled) .pb-ctl-glyph,
+  button.pb-ctl.pb-ctl--prev:active:not(:disabled) .pb-ctl-glyph,
+  button.pb-ctl.pb-ctl--next:hover:not(:disabled) .pb-ctl-glyph,
+  button.pb-ctl.pb-ctl--next:active:not(:disabled) .pb-ctl-glyph,
+  .pb-play-morph.is-playing .pb-play-morph-play,
+  .pb-play-morph.is-paused .pb-play-morph-pause {
+    transform: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-fast: 0.01ms;
