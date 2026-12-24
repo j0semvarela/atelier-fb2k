@@ -12,11 +12,136 @@ interface SignalOutputMeterProps {
   onPostDspFormatChange?: (fmt: PostDspFormat | null) => void;
 }
 
-const METER_FLOOR_DB = -60;
+export const METER_FLOOR_DB = -60;
+export const DYNAMICS_WINDOW_MS = 8000;
+export const DYNAMICS_SAMPLE_INTERVAL_MS = 50;
+export const DYNAMICS_CAPACITY = Math.round(DYNAMICS_WINDOW_MS / DYNAMICS_SAMPLE_INTERVAL_MS);
+
 const HOLD_MS = 1100;
 const REF_DT_SEC = 1 / 60;
 const MAX_DT_SEC = 0.1;
 const MAX_DRAIN_CHUNKS = 32;
+const SILENCE_SETTLE_MS = 1500;
+const WARN_PEAK_DB = -0.5;
+const CLIP_PEAK_DB = -0.15;
+
+export const METER_SCALE_TICKS = [-48, -36, -24, -12, -6, -3, 0] as const;
+const METER_MAJOR_TICKS = new Set<number>([-48, -24, -12, -6, -3, 0]);
+export const METER_SCALE_LABELS = [
+  { db: -48, label: '-48' },
+  { db: -24, label: '-24' },
+  { db: -12, label: '-12' },
+  { db: -6, label: '-6' },
+  { db: -3, label: '-3' },
+  { db: 0, label: '0' },
+] as const;
+
+export interface DynamicsRing {
+  buffer: Float32Array;
+  head: number;
+  count: number;
+  lastSampleAt: number | null;
+}
+
+/** Projects a dBFS reading in [METER_FLOOR_DB, 0] to normalized [0, 1]. */
+export function dbToMeterNorm(db: number): number {
+  if (!Number.isFinite(db) || db <= METER_FLOOR_DB) return 0;
+  if (db >= 0) return 1;
+  return (db - METER_FLOOR_DB) / -METER_FLOOR_DB;
+}
+
+/** Clamps frame delta time (ms) into safe seconds `(0, MAX_DT_SEC]`. */
+export function clampMeterDtSec(rawDtMs: number): number {
+  const sec = rawDtMs / 1000;
+  if (!Number.isFinite(sec) || sec <= 0) return REF_DT_SEC;
+  return Math.min(sec, MAX_DT_SEC);
+}
+
+/** Creates a preallocated fixed-size ring buffer for the 8s dynamics envelope. */
+export function createDynamicsRing(capacity = DYNAMICS_CAPACITY): DynamicsRing {
+  return {
+    buffer: new Float32Array(capacity),
+    head: 0,
+    count: 0,
+    lastSampleAt: null,
+  };
+}
+
+/** Clears the 8s dynamics ring buffer without reallocating. */
+export function resetDynamicsRing(ring: DynamicsRing): void {
+  ring.buffer.fill(0);
+  ring.head = 0;
+  ring.count = 0;
+  ring.lastSampleAt = null;
+}
+
+/**
+ * Timestamp-driven sampler for the 8s dynamics envelope ring buffer.
+ * Zero allocations; writes at most once per `DYNAMICS_SAMPLE_INTERVAL_MS`.
+ */
+export function pushDynamicsSample(ring: DynamicsRing, nowMs: number, peakDb: number): boolean {
+  if (!Number.isFinite(nowMs)) return false;
+  if (
+    ring.lastSampleAt !== null &&
+    nowMs >= ring.lastSampleAt &&
+    nowMs - ring.lastSampleAt < DYNAMICS_SAMPLE_INTERVAL_MS
+  ) {
+    return false;
+  }
+  const norm = dbToMeterNorm(peakDb);
+  ring.buffer[ring.head] = norm;
+  ring.head = (ring.head + 1) % ring.buffer.length;
+  if (ring.count < ring.buffer.length) {
+    ring.count += 1;
+  }
+  ring.lastSampleAt = nowMs;
+  return true;
+}
+
+/** Copies ring buffer samples chronologically (oldest -> newest) into `out`. */
+export function getDynamicsChronological(ring: DynamicsRing, out: Float32Array): number {
+  const n = Math.min(ring.count, out.length);
+  const cap = ring.buffer.length;
+  const start = (ring.head - n + cap) % cap;
+  for (let i = 0; i < n; i++) {
+    out[i] = ring.buffer[(start + i) % cap];
+  }
+  return n;
+}
+
+interface MeterPalette {
+  fg: string;
+  pure: string;
+  warn: string;
+  clip: string;
+}
+
+/**
+ * Resolves CSS design tokens ONCE (never inside the rAF callback).
+ * Falls back cleanly to monochrome `'white'` when CSS custom properties are
+ * unavailable (e.g. `jsdom`/`happy-dom`).
+ */
+function resolveMeterPalette(el: Element): MeterPalette {
+  const fallback: MeterPalette = {
+    fg: 'white',
+    pure: 'white',
+    warn: 'white',
+    clip: 'white',
+  };
+  if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') {
+    return fallback;
+  }
+  try {
+    const cs = window.getComputedStyle(el);
+    const fg = cs.getPropertyValue('--text-primary').trim() || 'white';
+    const pure = cs.getPropertyValue('--bitperfect').trim() || fg;
+    const warn = cs.getPropertyValue('--tone-warn').trim() || fg;
+    const clip = cs.getPropertyValue('--accent-bright').trim() || warn;
+    return { fg, pure, warn, clip };
+  } catch {
+    return fallback;
+  }
+}
 
 function canonicalTrackId(trackPath?: string, trackSubsong?: number): string {
   if (!trackPath) return '';
@@ -35,59 +160,65 @@ function drainStreamBacklog(stream: PcmStream | null): void {
   }
 }
 
-function dbToNorm(db: number): number {
-  if (!Number.isFinite(db) || db <= METER_FLOOR_DB) return 0;
-  if (db >= 0) return 1;
-  return (db - METER_FLOOR_DB) / -METER_FLOOR_DB;
+function fillRoundedOrRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  if (typeof ctx.roundRect === 'function') {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, r);
+    ctx.fill();
+  } else {
+    ctx.fillRect(x, y, w, h);
+  }
 }
-
-const METER_SCALE_TICKS = [-48, -36, -24, -12, -6, -3, 0] as const;
-const METER_MAJOR_TICKS = new Set<number>([-48, -24, -12, -6, 0]);
-const METER_SCALE_LABELS = [
-  { db: -48, label: '-48' },
-  { db: -24, label: '-24' },
-  { db: -12, label: '-12' },
-  { db: -6, label: '-6' },
-  { db: 0, label: '0' },
-] as const;
 
 function drawTrackBar(
   ctx: CanvasRenderingContext2D,
+  xOffset: number,
   w: number,
   y: number,
   h: number,
   levelNorm: number,
   holdNorm: number,
-  fillGrad: CanvasGradient,
+  levelDb: number,
+  holdDb: number,
+  palette: MeterPalette,
 ): void {
   const r = Math.min(1, h / 2);
 
-  // Base whisper-fine resting instrument rail
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.085)';
-  ctx.beginPath();
-  ctx.roundRect(0, y, w, h, r);
-  ctx.fill();
+  // Subtle resting rail
+  ctx.save();
+  ctx.globalAlpha = 0.09;
+  ctx.fillStyle = palette.pure;
+  fillRoundedOrRect(ctx, xOffset, y, w, h, r);
 
-  // Active level fill (pre-cached width-keyed gradient, zero DOM layout churn)
+  // Active level fill (strictly monochrome; warning token only near clipping >= -0.5 dB)
   if (levelNorm > 0.004) {
     const fillW = Math.max(h, levelNorm * w);
-    ctx.fillStyle = fillGrad;
-    ctx.beginPath();
-    ctx.roundRect(0, y, fillW, h, r);
-    ctx.fill();
+    ctx.globalAlpha = levelDb >= WARN_PEAK_DB ? 0.96 : 0.88;
+    ctx.fillStyle =
+      levelDb >= CLIP_PEAK_DB
+        ? palette.clip
+        : levelDb >= WARN_PEAK_DB
+          ? palette.warn
+          : palette.pure;
+    fillRoundedOrRect(ctx, xOffset, y, fillW, h, r);
   }
 
   // Peak-hold precision micro tick
   if (holdNorm > 0.02) {
-    const hx = Math.min(w - 1.5, Math.max(0, holdNorm * w - 1.5));
+    const hx = xOffset + Math.min(w - 1.5, Math.max(0, holdNorm * w - 1.5));
+    ctx.globalAlpha = holdDb >= WARN_PEAK_DB ? 1 : 0.9;
     ctx.fillStyle =
-      holdNorm >= 0.995
-        ? '#ff6b6b'
-        : holdNorm >= 0.88
-          ? 'rgba(246, 224, 174, 0.96)'
-          : 'rgba(255, 255, 255, 0.82)';
+      holdDb >= CLIP_PEAK_DB ? palette.clip : holdDb >= WARN_PEAK_DB ? palette.warn : palette.pure;
     ctx.fillRect(hx, y - 1, 1.5, h + 2);
   }
+  ctx.restore();
 }
 
 function foldPlanesPeak(planes: readonly Float32Array[]): { lPk: number; rPk: number } {
@@ -132,21 +263,41 @@ function foldPlanesPeak(planes: readonly Float32Array[]): { lPk: number; rPk: nu
   return { lPk, rPk };
 }
 
+function formatDbText(db: number): string {
+  if (!Number.isFinite(db) || db <= METER_FLOOR_DB + 0.5) return '−∞ dB';
+  return `${db.toFixed(1)} dB`;
+}
+
+function isReducedMotionPreferred(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
 export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
   ({ isPlaying, sampleRate, trackPath, trackSubsong, onPostDspFormatChange }) => {
     const trackId = canonicalTrackId(trackPath, trackSubsong);
     const prevTrackIdRef = useRef<string>(trackId);
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const readoutRef = useRef<HTMLSpanElement>(null);
+    const peakReadoutRef = useRef<HTMLSpanElement>(null);
     const isPlayingRef = useRef(isPlaying);
     isPlayingRef.current = isPlaying;
     const sampleRateRef = useRef(sampleRate);
     sampleRateRef.current = sampleRate;
+    const hasTrackRef = useRef(Boolean(trackId));
+    hasTrackRef.current = Boolean(trackId);
     const onPostDspFormatChangeRef = useRef(onPostDspFormatChange);
     onPostDspFormatChangeRef.current = onPostDspFormatChange;
     const lastReportedFmtRef = useRef<PostDspFormat | null>(null);
     const pcmStreamRef = useRef<PcmStream | null>(null);
     const startLoopRef = useRef<(() => void) | null>(null);
+    const stopLoopRef = useRef<((freeze?: boolean) => void) | null>(null);
+    const paintRef = useRef<(() => void) | null>(null);
+
+    const dynamicsRef = useRef<DynamicsRing>(createDynamicsRing());
+    const scratchTraceRef = useRef<Float32Array>(new Float32Array(DYNAMICS_CAPACITY));
 
     const emitPostDspFormat = (next: PostDspFormat | null) => {
       const prev = lastReportedFmtRef.current;
@@ -165,13 +316,34 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
       rDb: METER_FLOOR_DB,
       lHoldDb: METER_FLOOR_DB,
       rHoldDb: METER_FLOOR_DB,
+      sessionPeakDb: METER_FLOOR_DB,
       lHoldUntil: 0,
       rHoldUntil: 0,
       lastTextAt: 0,
       lastTickAt: null as number | null,
+      silenceSince: null as number | null,
     });
 
-    // Reset peaks and drain any stale ring backlog cleanly on track/subsong change
+    const syncDomReadouts = (forcePeakZero?: boolean) => {
+      const s = stateRef.current;
+      if (readoutRef.current) {
+        const peakNow = forcePeakZero ? METER_FLOOR_DB : Math.max(s.lDb, s.rDb);
+        readoutRef.current.textContent = formatDbText(peakNow);
+        readoutRef.current.classList.toggle('is-clip', peakNow >= CLIP_PEAK_DB);
+        readoutRef.current.classList.toggle(
+          'is-hot',
+          peakNow >= WARN_PEAK_DB && peakNow < CLIP_PEAK_DB,
+        );
+      }
+      if (peakReadoutRef.current) {
+        const held = forcePeakZero ? METER_FLOOR_DB : s.sessionPeakDb;
+        peakReadoutRef.current.textContent = formatDbText(held);
+        peakReadoutRef.current.classList.toggle('is-warn', held >= WARN_PEAK_DB);
+        peakReadoutRef.current.classList.toggle('is-clip', held >= CLIP_PEAK_DB);
+      }
+    };
+
+    // Reset peaks, ring buffer, and drain any stale backlog on idle or track/subsong change
     useEffect(() => {
       if (prevTrackIdRef.current !== trackId) {
         prevTrackIdRef.current = trackId;
@@ -182,12 +354,16 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
       s.rDb = METER_FLOOR_DB;
       s.lHoldDb = METER_FLOOR_DB;
       s.rHoldDb = METER_FLOOR_DB;
+      s.sessionPeakDb = METER_FLOOR_DB;
       s.lHoldUntil = 0;
       s.rHoldUntil = 0;
       s.lastTickAt = null;
-      if (readoutRef.current) {
-        readoutRef.current.textContent = '−∞ dB';
-        readoutRef.current.classList.remove('is-hot', 'is-clip');
+      s.silenceSince = null;
+      resetDynamicsRing(dynamicsRef.current);
+      syncDomReadouts(true);
+      paintRef.current?.();
+      if (!trackId) {
+        stopLoopRef.current?.(false);
       }
     }, [trackId]);
 
@@ -198,38 +374,15 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
       let alive = true;
       let rafId: number | null = null;
       let widthCss = 0;
-      let heightCss = 22;
-      let gradCache: {
-        ctx: CanvasRenderingContext2D;
-        width: number;
-        normalGrad: CanvasGradient;
-        clipGrad: CanvasGradient;
-      } | null = null;
-
-      const getBarGradients = (ctx: CanvasRenderingContext2D, w: number) => {
-        if (gradCache && gradCache.ctx === ctx && gradCache.width === w) {
-          return gradCache;
-        }
-        const normalGrad = ctx.createLinearGradient(0, 0, w, 0);
-        normalGrad.addColorStop(0, 'rgba(255, 255, 255, 0.62)');
-        normalGrad.addColorStop(0.76, 'rgba(255, 255, 255, 0.88)');
-        normalGrad.addColorStop(0.9, 'rgba(246, 224, 174, 0.94)');
-        normalGrad.addColorStop(1, 'rgba(246, 224, 174, 0.98)');
-
-        const clipGrad = ctx.createLinearGradient(0, 0, w, 0);
-        clipGrad.addColorStop(0, 'rgba(255, 255, 255, 0.62)');
-        clipGrad.addColorStop(0.76, 'rgba(255, 255, 255, 0.88)');
-        clipGrad.addColorStop(0.9, 'rgba(246, 224, 174, 0.94)');
-        clipGrad.addColorStop(1, '#ff6b6b');
-
-        gradCache = { ctx, width: w, normalGrad, clipGrad };
-        return gradCache;
-      };
+      let heightCss = 104;
+      let reducedMotion = isReducedMotionPreferred();
+      // Cached palette resolved strictly outside the rAF loop
+      let palette = resolveMeterPalette(canvas);
 
       const syncCanvasSize = () => {
         const rect = canvas.getBoundingClientRect();
-        widthCss = Math.max(40, Math.round(rect.width));
-        heightCss = Math.max(18, Math.round(rect.height || 22));
+        widthCss = Math.max(80, Math.round(rect.width || 240));
+        heightCss = Math.max(92, Math.round(rect.height || 104));
         const rawDpr = window.devicePixelRatio;
         const dpr = Number.isFinite(rawDpr) && rawDpr > 0 ? Math.min(rawDpr, 2) : 1;
         const pw = Math.round(widthCss * dpr);
@@ -244,52 +397,149 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
         const ctx = canvas.getContext('2d');
         if (!ctx || widthCss <= 0) return;
         const dpr = canvas.width / widthCss;
-        const { normalGrad, clipGrad } = getBarGradients(ctx, widthCss);
+
         ctx.save();
         ctx.scale(dpr, dpr);
         ctx.clearRect(0, 0, widthCss, heightCss);
 
         const s = stateRef.current;
-        const barH = 3;
-        const topY = Math.round(heightCss * 0.25) - 1;
-        const botY = Math.round(heightCss * 0.75) - 2;
+        const gutter = 14;
+        const barW = Math.max(40, widthCss - gutter);
+        const barH = 4;
+        const lY = 4;
+        const rY = 14;
+        const tickLineY = 23;
+        const labelY = 33;
+        const traceTop = 48;
+        const traceH = Math.max(36, heightCss - traceTop - 4);
 
-        // Subtle mastering console reference ticks in center gap
-        const midY = Math.round((topY + barH + botY) / 2);
+        // Compact L / R indicators aligned on exact bar rows
+        ctx.fillStyle = palette.fg;
+        ctx.globalAlpha = 0.56;
+        ctx.font = '600 9px "Segoe UI Variable", Inter, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('L', 0, lY + barH / 2 + 0.5);
+        ctx.fillText('R', 0, rY + barH / 2 + 0.5);
+        ctx.globalAlpha = 1;
+
+        drawTrackBar(
+          ctx,
+          gutter,
+          barW,
+          lY,
+          barH,
+          dbToMeterNorm(s.lDb),
+          dbToMeterNorm(s.lHoldDb),
+          s.lDb,
+          s.lHoldDb,
+          palette,
+        );
+        drawTrackBar(
+          ctx,
+          gutter,
+          barW,
+          rY,
+          barH,
+          dbToMeterNorm(s.rDb),
+          dbToMeterNorm(s.rHoldDb),
+          s.rDb,
+          s.rHoldDb,
+          palette,
+        );
+
+        // Mathematically aligned dB scale ticks using exact same dbToMeterNorm projection
         for (const tickDb of METER_SCALE_TICKS) {
           const isMajor = METER_MAJOR_TICKS.has(tickDb);
-          const rawX = Math.round(dbToNorm(tickDb) * widthCss);
-          const tx = Math.min(widthCss - 1, Math.max(0, rawX));
-          ctx.fillStyle =
-            tickDb === 0
-              ? 'rgba(246, 224, 174, 0.36)'
-              : isMajor
-                ? 'rgba(255, 255, 255, 0.2)'
-                : 'rgba(255, 255, 255, 0.1)';
-          ctx.fillRect(tx, isMajor ? midY - 1 : midY, 1, isMajor ? 2.5 : 1.5);
+          const tx =
+            gutter + Math.min(barW - 1, Math.max(0, Math.round(dbToMeterNorm(tickDb) * barW)));
+          ctx.fillStyle = tickDb === 0 ? palette.warn : palette.fg;
+          ctx.globalAlpha = tickDb === 0 ? 0.58 : isMajor ? 0.28 : 0.14;
+          ctx.fillRect(tx, tickLineY, 1, isMajor ? 3 : 2);
         }
 
-        drawTrackBar(
-          ctx,
-          widthCss,
-          topY,
-          barH,
-          dbToNorm(s.lDb),
-          dbToNorm(s.lHoldDb),
-          s.lDb >= -0.15 ? clipGrad : normalGrad,
-        );
-        drawTrackBar(
-          ctx,
-          widthCss,
-          botY,
-          barH,
-          dbToNorm(s.rDb),
-          dbToNorm(s.rHoldDb),
-          s.rDb >= -0.15 ? clipGrad : normalGrad,
-        );
+        // Pixel-exact dB labels positioned with the exact same dbToMeterNorm projection
+        ctx.font = '500 8.5px "Segoe UI Variable", Inter, sans-serif';
+        ctx.textBaseline = 'alphabetic';
+        for (const item of METER_SCALE_LABELS) {
+          const norm = dbToMeterNorm(item.db);
+          const lx = gutter + norm * barW;
+          ctx.fillStyle = item.db === 0 ? palette.warn : palette.fg;
+          ctx.globalAlpha = item.db === 0 ? 0.72 : 0.5;
+          if (norm <= 0.02) {
+            ctx.textAlign = 'left';
+          } else if (norm >= 0.98) {
+            ctx.textAlign = 'right';
+          } else {
+            ctx.textAlign = 'center';
+          }
+          ctx.fillText(item.label, lx, labelY);
+        }
+
+        // Subtle baseline & label for integrated 8s dynamics envelope
+        ctx.globalAlpha = 0.48;
+        ctx.fillStyle = palette.fg;
+        ctx.font = '600 8.5px "Segoe UI Variable", Inter, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText(reducedMotion ? 'DYNAMICS · STATIC' : 'DYNAMICS · 8S', 0, traceTop - 4);
+
+        const baseLineY = traceTop + traceH;
+        ctx.globalAlpha = 0.12;
+        ctx.fillStyle = palette.fg;
+        ctx.fillRect(0, baseLineY, widthCss, 1);
+
+        // Mid-scale -24 dB subtle guide inside dynamics scope
+        const midY = traceTop + traceH * (1 - dbToMeterNorm(-24));
+        ctx.globalAlpha = 0.06;
+        ctx.fillRect(0, Math.round(midY), widthCss, 1);
+
+        // Monochrome 8s dynamics envelope trace (frozen on pause, static calm render in reduced motion)
+        const ring = dynamicsRef.current;
+        const scratch = scratchTraceRef.current;
+        const sampleCount = getDynamicsChronological(ring, scratch);
+
+        if (sampleCount > 1 && !reducedMotion) {
+          const stepX = widthCss / Math.max(1, ring.buffer.length - 1);
+          const startX = widthCss - (sampleCount - 1) * stepX;
+
+          ctx.beginPath();
+          ctx.moveTo(startX, baseLineY);
+          for (let i = 0; i < sampleCount; i++) {
+            const px = startX + i * stepX;
+            const py = baseLineY - scratch[i] * traceH;
+            ctx.lineTo(px, py);
+          }
+          ctx.lineTo(startX + (sampleCount - 1) * stepX, baseLineY);
+          ctx.closePath();
+          ctx.globalAlpha = 0.09;
+          ctx.fillStyle = palette.pure;
+          ctx.fill();
+
+          ctx.beginPath();
+          for (let i = 0; i < sampleCount; i++) {
+            const px = startX + i * stepX;
+            const py = baseLineY - scratch[i] * traceH;
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.globalAlpha = 0.78;
+          ctx.strokeStyle = palette.pure;
+          ctx.lineWidth = 1.25;
+          ctx.lineJoin = 'round';
+          ctx.stroke();
+        } else if (reducedMotion) {
+          // Under prefers-reduced-motion, keep bars & PEAK fully live and show a calm static level marker
+          const instNorm = dbToMeterNorm(Math.max(s.lDb, s.rDb));
+          const levelY = baseLineY - instNorm * traceH;
+          ctx.globalAlpha = 0.42;
+          ctx.fillStyle = palette.pure;
+          ctx.fillRect(0, Math.round(levelY), widthCss, 1);
+        }
 
         ctx.restore();
       };
+      paintRef.current = paint;
 
       syncCanvasSize();
       paint();
@@ -297,17 +547,30 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
       const ro =
         typeof ResizeObserver !== 'undefined'
           ? new ResizeObserver(() => {
+              palette = resolveMeterPalette(canvas);
               syncCanvasSize();
               paint();
             })
           : null;
       ro?.observe(canvas);
 
+      const mql =
+        typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+          ? window.matchMedia('(prefers-reduced-motion: reduce)')
+          : null;
+      const onMotionChange = (e: MediaQueryListEvent) => {
+        reducedMotion = e.matches;
+        paint();
+      };
+      mql?.addEventListener?.('change', onMotionChange);
+
       const pcmStream = subscribeAudioStream({ bufferSeconds: 0.2, interval: 0.033 });
       if (!pcmStream) {
         emitPostDspFormat(null);
         return () => {
           alive = false;
+          paintRef.current = null;
+          mql?.removeEventListener?.('change', onMotionChange);
           ro?.disconnect();
         };
       }
@@ -349,10 +612,9 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
 
       publishCurrentStreamFormat();
 
-      const isCurrentlySettledIdle = () => {
+      const isFullyQuiet = () => {
         const s = stateRef.current;
         return (
-          !isPlayingRef.current &&
           s.lDb <= METER_FLOOR_DB + 0.1 &&
           s.rDb <= METER_FLOOR_DB + 0.1 &&
           s.lHoldDb <= METER_FLOOR_DB + 0.1 &&
@@ -360,16 +622,29 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
         );
       };
 
-      const tick = (now: number) => {
-        if (!alive || document.hidden) {
-          stateRef.current.lastTickAt = null;
+      const stopLoop = (freeze = true) => {
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
           rafId = null;
+        }
+        stateRef.current.lastTickAt = null;
+        stateRef.current.silenceSince = null;
+        // Reset dynamics sample anchor on pause/hide so resuming never causes a dt jump
+        dynamicsRef.current.lastSampleAt = null;
+        if (freeze) {
+          paint();
+        }
+      };
+      stopLoopRef.current = stopLoop;
+
+      const tick = (now: number) => {
+        if (!alive || document.hidden || !isPlayingRef.current || !hasTrackRef.current) {
+          stopLoop(true);
           return;
         }
+
         const s = stateRef.current;
-        const rawDtSec = s.lastTickAt === null ? REF_DT_SEC : (now - s.lastTickAt) / 1000;
-        const dtSec =
-          Number.isFinite(rawDtSec) && rawDtSec > 0 ? Math.min(rawDtSec, MAX_DT_SEC) : REF_DT_SEC;
+        const dtSec = s.lastTickAt === null ? REF_DT_SEC : clampMeterDtSec(now - s.lastTickAt);
         s.lastTickAt = now;
         const dtFrames = dtSec * 60;
 
@@ -382,6 +657,7 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
 
             const instL = linearToDb(lPk, METER_FLOOR_DB);
             const instR = linearToDb(rPk, METER_FLOOR_DB);
+            const instMax = Math.max(instL, instR);
 
             const attackKeep = Math.pow(0.25, dtFrames);
             const releaseKeep = Math.pow(0.84, dtFrames);
@@ -402,11 +678,14 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
               s.rHoldDb = instR;
               s.rHoldUntil = now + HOLD_MS;
             }
+            if (instMax > s.sessionPeakDb) {
+              s.sessionPeakDb = instMax;
+            }
           }
         }
 
         if (!gotAudio) {
-          const decay = (isPlayingRef.current ? 1.15 : 2.2) * dtFrames;
+          const decay = 1.15 * dtFrames;
           s.lDb = Math.max(METER_FLOOR_DB, s.lDb - decay);
           s.rDb = Math.max(METER_FLOOR_DB, s.rDb - decay);
         }
@@ -419,61 +698,67 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
           s.rHoldDb = Math.max(METER_FLOOR_DB, s.rHoldDb - holdFall);
         }
 
+        // Sample 8s dynamics envelope strictly inside rAF (zero setInterval)
+        if (!reducedMotion) {
+          pushDynamicsSample(dynamicsRef.current, now, Math.max(s.lDb, s.rDb));
+        }
+
         paint();
 
-        // Throttle DOM numeric readout updates (~10 Hz, zero React re-renders)
-        if (readoutRef.current && now - s.lastTextAt >= 95) {
+        // Throttle DOM numeric readout updates (~10 Hz, zero React re-renders per frame)
+        if (now - s.lastTextAt >= 95) {
           s.lastTextAt = now;
-          const peakNow = Math.max(s.lDb, s.rDb);
-          if (peakNow <= METER_FLOOR_DB + 0.5) {
-            readoutRef.current.textContent = '−∞ dB';
-            readoutRef.current.classList.remove('is-hot', 'is-clip');
-          } else {
-            readoutRef.current.textContent = `${peakNow.toFixed(1)} dB`;
-            readoutRef.current.classList.toggle('is-clip', peakNow >= -0.15);
-            readoutRef.current.classList.toggle('is-hot', peakNow >= -6 && peakNow < -0.15);
-          }
+          syncDomReadouts(false);
         }
 
-        if (!isCurrentlySettledIdle()) {
-          rafId = requestAnimationFrame(tick);
-        } else {
-          s.lastTickAt = null;
-          rafId = null;
-          if (readoutRef.current) {
-            readoutRef.current.textContent = '−∞ dB';
-            readoutRef.current.classList.remove('is-hot', 'is-clip');
+        // Stop rAF after sustained silence when bars & holds have completely settled
+        if (!gotAudio && isFullyQuiet()) {
+          if (s.silenceSince === null) {
+            s.silenceSince = now;
+          } else if (now - s.silenceSince >= SILENCE_SETTLE_MS) {
+            syncDomReadouts(false);
+            stopLoop(false);
+            return;
           }
+        } else {
+          s.silenceSince = null;
         }
+
+        rafId = requestAnimationFrame(tick);
       };
 
       const startLoop = () => {
-        if (!alive || rafId !== null || document.hidden) return;
+        if (!alive || rafId !== null || document.hidden || !isPlayingRef.current) return;
+        if (!hasTrackRef.current) return;
+        // Reset reference timestamps on resume to prevent dt jumps
+        stateRef.current.lastTickAt = null;
+        stateRef.current.silenceSince = null;
+        dynamicsRef.current.lastSampleAt = null;
         rafId = requestAnimationFrame(tick);
       };
       startLoopRef.current = startLoop;
 
       const onVisibilityChange = () => {
         if (document.hidden) {
-          if (rafId !== null) {
-            cancelAnimationFrame(rafId);
-            rafId = null;
-          }
-        } else if (isPlayingRef.current || !isCurrentlySettledIdle()) {
+          stopLoop(true);
+        } else if (isPlayingRef.current && hasTrackRef.current) {
           startLoop();
         }
       };
       document.addEventListener('visibilitychange', onVisibilityChange);
 
-      if (isPlayingRef.current && !document.hidden) {
+      if (isPlayingRef.current && hasTrackRef.current && !document.hidden) {
         startLoop();
       }
 
       return () => {
         alive = false;
         startLoopRef.current = null;
+        stopLoopRef.current = null;
+        paintRef.current = null;
         pcmStreamRef.current = null;
         document.removeEventListener('visibilitychange', onVisibilityChange);
+        mql?.removeEventListener?.('change', onMotionChange);
         ro?.disconnect();
         if (rafId !== null) cancelAnimationFrame(rafId);
         offFormat();
@@ -483,9 +768,9 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
       };
     }, []);
 
-    // Wake animation loop whenever playback starts; report null post-DSP format immediately on pause
+    // Wake rAF when playback starts; freeze trace immediately and report null format on pause
     useEffect(() => {
-      if (isPlaying) {
+      if (isPlaying && trackId) {
         startLoopRef.current?.();
         const stream = pcmStreamRef.current;
         if (stream && !stream.ended && stream.format) {
@@ -495,39 +780,31 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
           }
         }
       } else {
+        stopLoopRef.current?.(true);
         emitPostDspFormat(null);
       }
-    }, [isPlaying]);
+    }, [isPlaying, trackId]);
 
     return (
-      <div className="signal-meter-wrap">
+      <section className="signal-meter-wrap" aria-label="Post-DSP Level (Pre-RG / Pre-Vol)">
         <div className="signal-meter-head">
-          <div className="signal-meter-title">Post-DSP Level (Pre-RG / Pre-Vol)</div>
-        </div>
-        <div className="signal-meter" aria-label="Post-DSP Level (Pre-RG / Pre-Vol)">
-          <div className="signal-meter-channels" aria-hidden="true">
-            <span>L</span>
-            <span>R</span>
+          <span className="signal-meter-title">Post-DSP Level (Pre-RG / Pre-Vol)</span>
+          <div className="signal-meter-metrics">
+            <span className="signal-meter-peak-group">
+              <span className="signal-meter-peak-label">PEAK</span>
+              <span ref={peakReadoutRef} className="signal-meter-peak">
+                −∞ dB
+              </span>
+            </span>
+            <span ref={readoutRef} className="signal-meter-readout">
+              −∞ dB
+            </span>
           </div>
-          <div className="signal-meter-track">
-            <canvas ref={canvasRef} className="signal-meter-canvas" />
-            <div className="signal-meter-scale" aria-hidden="true">
-              {METER_SCALE_LABELS.map((tick) => (
-                <span
-                  key={tick.db}
-                  className={`signal-meter-scale-mark ${tick.db === 0 ? 'is-zero' : ''}`}
-                  style={{ left: `${dbToNorm(tick.db) * 100}%` }}
-                >
-                  {tick.label}
-                </span>
-              ))}
-            </div>
-          </div>
-          <span ref={readoutRef} className="signal-meter-readout">
-            −∞ dB
-          </span>
         </div>
-      </div>
+        <div className="signal-meter">
+          <canvas ref={canvasRef} className="signal-meter-canvas" aria-hidden="true" />
+        </div>
+      </section>
     );
   },
 );

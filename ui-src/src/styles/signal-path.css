@@ -232,156 +232,167 @@
   color: #ffffff;
 }
 
-/* Signal Path Precision Hi-Fi Schematic (Strictly scoped inside .signal-pane) */
+/* Signal Path OLED DAC Instrument Schematic (Strictly scoped inside .signal-pane) */
 .signal-pane {
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: clamp(14px, 1.9vh, 22px) clamp(20px, 1.6vw, 28px) clamp(14px, 1.8vh, 22px);
+  justify-content: flex-start;
+  gap: clamp(14px, 2.2vh, 26px);
+  padding: clamp(16px, 2.2vh, 24px) clamp(18px, 1.5vw, 26px) clamp(16px, 2vh, 24px);
 }
 
-.signal-pane .signal-hero {
+/* Zone 1: OLED DAC Display */
+.signal-pane .signal-dac-display {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding-bottom: clamp(12px, 1.6vh, 18px);
-  border-bottom: 1px solid var(--border-floating-subtle);
-}
-
-.signal-pane .signal-hero-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.signal-pane .signal-kicker {
-  display: inline-flex;
-  align-items: center;
   gap: 6px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.11em;
-  text-transform: uppercase;
-  color: color-mix(in srgb, var(--text-primary) 52%, transparent);
-}
-
-.signal-pane .signal-kicker-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: currentColor;
+  padding-bottom: clamp(12px, 1.8vh, 18px);
+  border-bottom: 1px solid var(--border-floating-subtle);
   flex-shrink: 0;
 }
 
-.signal-pane .signal-kicker.is-bit-perfect {
-  color: color-mix(in srgb, var(--bitperfect) 82%, transparent);
-}
-
-.signal-pane .signal-kicker.is-hires .signal-kicker-glyph {
-  color: var(--tone-gold);
-}
-
-.signal-pane .signal-kicker.is-enhanced {
-  color: var(--tone-gold);
-}
-
-.signal-pane .signal-kicker.is-os-mixer,
-.signal-pane .signal-kicker.is-bit-truncated {
-  color: var(--tone-warn);
-}
-
-.signal-pane .signal-kicker.is-lossy,
-.signal-pane .signal-kicker.is-idle {
-  color: color-mix(in srgb, var(--text-primary) 42%, transparent);
-}
-
-.signal-pane .signal-kicker-glyph {
-  flex-shrink: 0;
-}
-
-.signal-pane .signal-hero-title {
-  margin: 3px 0 0;
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--text-primary);
-  letter-spacing: -0.028em;
-  line-height: 1.18;
-  padding-bottom: 0.06em;
-}
-
-.signal-pane .signal-hero-sub {
-  margin: 0;
-  font-size: 12px;
-  color: color-mix(in srgb, var(--text-primary) 56%, transparent);
-  line-height: 1.42;
-}
-
-/* Instrument Plate 4-Column Telemetry Strip (Zero Boxes · Hairline Dividers) */
-.signal-pane .signal-dac-strip {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  margin: clamp(10px, 1.3vh, 14px) 0 0;
-  padding-top: clamp(9px, 1.2vh, 12px);
-  border-top: 1px solid var(--border-hairline);
-}
-
-.signal-pane .signal-dac-cell {
+.signal-pane .signal-verdict-row {
   display: flex;
-  flex-direction: column;
-  gap: 3px;
+  align-items: center;
+  gap: 7px;
   min-width: 0;
-  padding: 0 10px;
 }
 
-.signal-pane .signal-dac-cell:first-child {
-  padding-left: 0;
+.signal-pane .signal-verdict-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
 }
 
-.signal-pane .signal-dac-cell:last-child {
-  padding-right: 0;
+.signal-pane .signal-verdict-dot.is-solid.is-bit-perfect {
+  background: var(--bitperfect);
 }
 
-.signal-pane .signal-dac-cell:not(:first-child) {
-  border-left: 1px solid var(--border-hairline);
+.signal-pane .signal-verdict-dot.is-hollow {
+  background: transparent;
+  border: 1.5px solid color-mix(in srgb, var(--text-primary) 58%, transparent);
 }
 
-.signal-pane .signal-dac-label {
+.signal-pane .signal-verdict-dot.is-hollow.is-warn {
+  border-color: var(--tone-warn);
+}
+
+.signal-pane .signal-verdict-dot.is-hollow.is-enhanced {
+  border-color: var(--bitperfect);
+}
+
+.signal-pane .signal-verdict-dot.is-hollow.is-calm {
+  border-color: color-mix(in srgb, var(--text-primary) 52%, transparent);
+}
+
+.signal-pane .signal-verdict-title {
   margin: 0;
-  font-size: 9.5px;
+  font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: color-mix(in srgb, var(--text-primary) 46%, transparent);
   line-height: 1.2;
+  color: color-mix(in srgb, var(--text-primary) 86%, transparent);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.signal-pane .signal-dac-value {
-  margin: 0;
-  font-size: 12px;
+.signal-pane .signal-verdict-title.is-bit-perfect {
+  color: var(--bitperfect);
+}
+
+.signal-pane .signal-verdict-title.is-os-mixer,
+.signal-pane .signal-verdict-title.is-bit-truncated {
+  color: var(--tone-warn);
+}
+
+.signal-pane .signal-verdict-title.is-enhanced {
+  color: var(--text-primary);
+}
+
+.signal-pane .signal-verdict-title.is-lossy,
+.signal-pane .signal-verdict-title.is-idle {
+  color: color-mix(in srgb, var(--text-primary) 62%, transparent);
+}
+
+.signal-pane .signal-rate-hero {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-top: 2px;
+}
+
+.signal-pane .signal-rate-readout {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+}
+
+.signal-pane .signal-rate-value {
+  font-size: clamp(28px, 2.5vw, 34px);
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  color: var(--text-primary);
+}
+
+.signal-pane.is-idle .signal-rate-value {
+  color: color-mix(in srgb, var(--text-primary) 54%, transparent);
+}
+
+.signal-pane .signal-rate-unit {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-primary) 66%, transparent);
+}
+
+.signal-pane .signal-format-spec {
+  font-size: 12.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: color-mix(in srgb, var(--text-primary) 92%, transparent);
-  line-height: 1.25;
+  letter-spacing: 0.01em;
+  color: color-mix(in srgb, var(--text-primary) 88%, transparent);
+  white-space: nowrap;
+}
+
+.signal-pane .signal-format-spec.is-warn {
+  color: var(--tone-warn);
+}
+
+.signal-pane .signal-micro-meta {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--text-primary) 58%, transparent);
+  line-height: 1.35;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.signal-pane .signal-dac-value.is-hires {
-  color: var(--tone-gold);
+.signal-pane .signal-verdict-sub {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  line-height: 1.38;
+  color: color-mix(in srgb, var(--text-primary) 64%, transparent);
 }
 
-.signal-pane .signal-dac-value.is-warn {
+.signal-pane .signal-verdict-sub.is-os-mixer,
+.signal-pane .signal-verdict-sub.is-bit-truncated {
   color: var(--tone-warn);
 }
 
 .signal-pane .signal-pure-link {
-  margin-top: 10px;
+  margin-top: 8px;
   padding: 8px 0 0;
   border-top: 1px solid var(--border-hairline);
   transition: opacity var(--motion-fast) var(--ease-silky);
@@ -391,303 +402,327 @@
   opacity: 0.88;
 }
 
-/* Precision Static Vertical Bus Diagram (2px conductor · Zero boxes · No continuous animations) */
-.signal-pane .signal-rows {
+/* Zone 2: Static Spine + 2x2 Cross Matrix + Output Hardware */
+.signal-pane .signal-schematic {
   display: flex;
   flex-direction: column;
-  padding: clamp(8px, 1.3vh, 14px) 0 0;
-}
-
-.signal-pane.is-idle .signal-rows {
-  padding-top: clamp(14px, 2vh, 22px);
+  align-items: stretch;
+  flex: 0 0 auto;
 }
 
 .signal-pane .signal-idle-note {
-  padding: 18px 0;
+  padding: 16px 0;
   text-align: left;
   font-size: 12.5px;
-  color: color-mix(in srgb, var(--text-primary) 48%, transparent);
+  color: color-mix(in srgb, var(--text-primary) 58%, transparent);
 }
 
-.signal-pane .signal-row {
+/* Static vertical spine conductor (1.5px–2px, zero continuous animations) */
+.signal-pane .signal-spine {
   position: relative;
+  align-self: center;
+  width: 2px;
+  height: clamp(14px, 1.9vh, 22px);
+  flex-shrink: 0;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--bitperfect) 52%, transparent);
+}
+
+.signal-pane .signal-spine.tone-pure {
+  background: color-mix(in srgb, var(--bitperfect) 64%, transparent);
+}
+
+.signal-pane .signal-spine.tone-enhanced {
+  background: var(--bitperfect);
+}
+
+.signal-pane .signal-spine.tone-warn {
+  background: var(--tone-warn);
+}
+
+.signal-pane .signal-spine.tone-muted {
+  background: color-mix(in srgb, var(--text-primary) 32%, transparent);
+}
+
+/* Source & Output nodes centered along the architectural axis */
+.signal-pane .signal-node {
+  position: relative;
+  isolation: isolate;
   display: flex;
-  align-items: center;
-  gap: 13px;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
   margin: 0 -10px;
-  padding: clamp(8px, 1.15vh, 12px) 10px;
-  border-radius: 8px;
+  border-radius: 6px;
 }
 
-.signal-pane .signal-row.is-bypassed {
-  padding: clamp(4px, 0.62vh, 7px) 10px;
-}
-
-.signal-pane .signal-row.is-interactive {
+.signal-pane .signal-node.is-interactive {
   cursor: pointer;
 }
 
-.signal-pane .signal-row.is-interactive:hover {
-  background: var(--bg-hover);
-}
-
-.signal-pane .signal-row.is-interactive:active {
-  opacity: 0.88;
-}
-
-.signal-pane .signal-row.is-interactive:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--text-primary) 72%, transparent);
-  outline-offset: -2px;
-}
-
-.signal-pane .signal-rail-col {
-  position: relative;
-  align-self: stretch;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  flex-shrink: 0;
-}
-
-/* Static 2px semantic conductor stubs — aligned symmetrically on exact rail center */
-.signal-pane .signal-bus-seg {
+.signal-pane .signal-node.is-interactive::before {
+  content: '';
   position: absolute;
-  left: 50%;
-  width: 2px;
-  transform: translateX(-50%);
+  inset: 0;
+  z-index: -1;
   pointer-events: none;
-  background: color-mix(in srgb, var(--bitperfect) 34%, transparent);
-}
-
-.signal-pane .signal-bus-seg.is-top {
-  top: calc(-1 * clamp(8px, 1.15vh, 12px));
-  bottom: calc(50% + 12px);
-}
-
-.signal-pane .signal-bus-seg.is-bottom {
-  top: calc(50% + 12px);
-  bottom: calc(-1 * clamp(8px, 1.15vh, 12px));
-}
-
-.signal-pane .signal-row.is-bypassed .signal-bus-seg.is-top {
-  top: calc(-1 * clamp(4px, 0.62vh, 7px));
-  bottom: calc(50% + 10px);
-}
-
-.signal-pane .signal-row.is-bypassed .signal-bus-seg.is-bottom {
-  top: calc(50% + 10px);
-  bottom: calc(-1 * clamp(4px, 0.62vh, 7px));
-}
-
-.signal-pane .signal-row.signal-output-endpoint .signal-bus-seg.is-top {
-  top: -8px;
-  bottom: calc(50% + 12px);
-}
-
-.signal-pane .signal-bus-seg.tone-pure {
-  background: color-mix(in srgb, var(--bitperfect) 34%, transparent);
-}
-
-.signal-pane .signal-bus-seg.tone-enhanced {
-  background: color-mix(in srgb, var(--tone-gold) 70%, transparent);
-}
-
-.signal-pane .signal-bus-seg.tone-warn {
-  background: color-mix(in srgb, var(--tone-warn) 78%, transparent);
-}
-
-.signal-pane .signal-bus-seg.tone-muted {
-  background: color-mix(in srgb, var(--text-primary) 20%, transparent);
-}
-
-.signal-pane .signal-bus-seg.is-dashed.tone-pure {
-  background: repeating-linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--bitperfect) 24%, transparent) 0 3px,
-    transparent 3px 6px
-  );
-}
-
-.signal-pane .signal-bus-seg.is-dashed.tone-enhanced {
-  background: repeating-linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--tone-gold) 44%, transparent) 0 3px,
-    transparent 3px 6px
-  );
-}
-
-.signal-pane .signal-bus-seg.is-dashed.tone-warn {
-  background: repeating-linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--tone-warn) 50%, transparent) 0 3px,
-    transparent 3px 6px
-  );
-}
-
-.signal-pane .signal-bus-seg.is-dashed.tone-muted {
-  background: repeating-linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--text-primary) 16%, transparent) 0 3px,
-    transparent 3px 6px
-  );
-}
-
-.signal-pane .signal-stage-glyph {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  color: color-mix(in srgb, var(--text-primary) 86%, transparent);
+  border-radius: 6px;
+  background: var(--bg-hover);
+  opacity: 0;
   transition: opacity var(--motion-fast) var(--ease-silky);
 }
 
-/* Precision circular node ring reserved strictly for breakpoint & hardware terminal */
-.signal-pane .signal-stage-glyph.is-node-ring,
-.signal-pane .signal-stage-glyph.is-terminal {
-  border: 1px solid color-mix(in srgb, currentColor 34%, transparent);
-}
-
-.signal-pane .signal-stage-glyph.is-node-ring.tone-enhanced {
-  border-color: color-mix(in srgb, var(--tone-gold) 48%, transparent);
-  background: color-mix(in srgb, var(--tone-gold) 10%, transparent);
-}
-
-.signal-pane .signal-stage-glyph.is-node-ring.tone-warn {
-  border-color: color-mix(in srgb, var(--tone-warn) 52%, transparent);
-  background: color-mix(in srgb, var(--tone-warn) 10%, transparent);
-}
-
-.signal-pane .signal-stage-glyph.is-terminal.tone-pure {
-  border-color: color-mix(in srgb, var(--bitperfect) 34%, transparent);
-}
-
-.signal-pane .signal-stage-glyph.is-terminal.tone-enhanced {
-  border-color: color-mix(in srgb, var(--tone-gold) 48%, transparent);
-}
-
-.signal-pane .signal-stage-glyph.is-terminal.tone-warn {
-  border-color: color-mix(in srgb, var(--tone-warn) 52%, transparent);
-}
-
-.signal-pane .signal-stage-glyph.tone-pure {
-  color: color-mix(in srgb, var(--bitperfect) 88%, transparent);
-}
-
-.signal-pane .signal-stage-glyph.tone-enhanced,
-.signal-pane .signal-stage-glyph.tone-hires {
-  color: var(--tone-gold);
-}
-
-.signal-pane .signal-stage-glyph.tone-warn {
-  color: var(--tone-warn);
-}
-
-.signal-pane .signal-stage-glyph.tone-muted {
-  color: color-mix(in srgb, var(--text-primary) 34%, transparent);
-}
-
-.signal-pane .signal-row.is-interactive:hover .signal-stage-glyph {
+.signal-pane .signal-node.is-interactive:hover::before {
   opacity: 1;
 }
 
-.signal-pane .signal-row-main {
-  flex: 1;
-  min-width: 0;
+.signal-pane .signal-node.is-interactive:active {
+  opacity: 0.88;
 }
 
-.signal-pane .signal-row-label {
-  font-size: 13px;
-  font-weight: 600;
-  color: color-mix(in srgb, var(--text-primary) 94%, transparent);
-  line-height: 1.26;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.signal-pane .signal-node.is-interactive:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--text-primary) 78%, transparent);
+  outline-offset: -2px;
 }
 
-.signal-pane .signal-row.is-bypassed .signal-row-label {
-  font-size: 11.5px;
-  font-weight: 500;
-  color: color-mix(in srgb, var(--text-primary) 46%, transparent);
+.signal-pane .signal-node-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
-.signal-pane .signal-row.is-breakpoint .signal-row-label {
-  color: var(--text-primary);
-}
-
-.signal-pane .signal-row-sub {
-  margin-top: 2px;
-  font-size: 11px;
-  color: color-mix(in srgb, var(--text-primary) 50%, transparent);
-  line-height: 1.32;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.signal-pane .signal-row-right {
+.signal-pane .signal-node-head-right {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
-.signal-pane .signal-row-status {
+.signal-pane .signal-node-kicker {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-primary) 56%, transparent);
+}
+
+.signal-pane .signal-node-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.signal-pane .signal-node-sub {
   font-size: 11px;
+  color: color-mix(in srgb, var(--text-primary) 58%, transparent);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.signal-pane .signal-node-badge {
+  font-size: 10.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.01em;
   white-space: nowrap;
   color: color-mix(in srgb, var(--text-primary) 88%, transparent);
 }
 
-.signal-pane .signal-row-status.tone-enhanced,
-.signal-pane .signal-row-status.tone-hires {
-  color: var(--tone-gold);
+.signal-pane .signal-node-badge.tone-pure {
+  color: var(--bitperfect);
 }
 
-.signal-pane .signal-row-status.tone-warn {
+.signal-pane .signal-node-badge.tone-enhanced {
+  color: var(--bitperfect);
+}
+
+.signal-pane .signal-node-badge.tone-warn {
   color: var(--tone-warn);
 }
 
-.signal-pane .signal-row-status.tone-muted {
-  color: color-mix(in srgb, var(--text-primary) 40%, transparent);
-  font-weight: 500;
+.signal-pane .signal-node-badge.tone-muted {
+  color: color-mix(in srgb, var(--text-primary) 56%, transparent);
 }
 
-.signal-pane .signal-row-chevron-slot {
-  width: 13px;
-  display: inline-flex;
+/* 2x2 Processing Matrix — ONLY two internal 1px hairline cross dividers (zero outer box) */
+.signal-pane .signal-matrix {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-top: none;
+  border-right: none;
+  border-bottom: none;
+  border-left: none;
+}
+
+.signal-pane .signal-matrix-cell {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  min-width: 0;
+  min-height: 62px;
+  padding: 10px 12px;
+}
+
+.signal-pane .signal-matrix-cell:nth-child(odd) {
+  padding-left: 0;
+  border-right: 1px solid var(--border-strong);
+}
+
+.signal-pane .signal-matrix-cell:nth-child(even) {
+  padding-right: 0;
+}
+
+.signal-pane .signal-matrix-cell:nth-child(-n + 2) {
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.signal-pane .signal-matrix-cell.is-interactive {
+  cursor: pointer;
+}
+
+.signal-pane .signal-matrix-cell.is-interactive::before {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: 4px;
+  background: var(--bg-hover);
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-silky);
+}
+
+.signal-pane .signal-matrix-cell.is-interactive:hover::before {
+  opacity: 1;
+}
+
+.signal-pane .signal-matrix-cell.is-interactive:active {
+  opacity: 0.88;
+}
+
+.signal-pane .signal-matrix-cell.is-interactive:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--text-primary) 78%, transparent);
+  outline-offset: -2px;
+}
+
+.signal-pane .signal-matrix-head {
+  display: flex;
   align-items: center;
-  justify-content: flex-end;
-  flex-shrink: 0;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
 }
 
-.signal-pane .signal-row-chevron {
-  opacity: 0.32;
+.signal-pane .signal-matrix-label {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* WCAG AA contrast (>= 4.5:1) even on bypassed quadrants */
+  color: color-mix(in srgb, var(--text-primary) 62%, transparent);
+}
+
+.signal-pane .signal-matrix-cell.is-active .signal-matrix-label {
   color: var(--text-primary);
+}
+
+.signal-pane .signal-matrix-cell.is-warn .signal-matrix-label {
+  color: var(--tone-warn);
+}
+
+.signal-pane .signal-matrix-chevron {
+  flex-shrink: 0;
+  color: color-mix(in srgb, var(--text-primary) 58%, transparent);
+  opacity: 0.72;
   transition:
     opacity var(--motion-fast) var(--ease-silky),
     transform var(--motion-fast) var(--ease-silky);
 }
 
-.signal-pane .signal-row.is-interactive:hover .signal-row-chevron {
-  opacity: 0.78;
+.signal-pane .signal-matrix-cell.is-interactive:hover .signal-matrix-chevron,
+.signal-pane .signal-node.is-interactive:hover .signal-matrix-chevron,
+.signal-pane .signal-hardware-node.is-interactive:hover .signal-matrix-chevron,
+.signal-pane .signal-extra-row.is-interactive:hover .signal-matrix-chevron {
+  opacity: 1;
   transform: translate3d(2px, 0, 0);
 }
 
+.signal-pane .signal-matrix-value-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 18px;
+}
+
+.signal-pane .signal-matrix-value {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: color-mix(in srgb, var(--text-primary) 88%, transparent);
+}
+
+.signal-pane .signal-matrix-value.tone-pure {
+  color: color-mix(in srgb, var(--bitperfect) 90%, transparent);
+}
+
+.signal-pane .signal-matrix-value.tone-enhanced {
+  color: var(--bitperfect);
+}
+
+.signal-pane .signal-matrix-value.tone-warn {
+  color: var(--tone-warn);
+}
+
+.signal-pane .signal-matrix-value.tone-muted {
+  color: color-mix(in srgb, var(--text-primary) 58%, transparent);
+  font-weight: 500;
+}
+
+.signal-pane .signal-matrix-sub {
+  font-size: 10.5px;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* WCAG AA contrast (>= 4.5:1) preserved for bypassed subtitles */
+  color: color-mix(in srgb, var(--text-primary) 54%, transparent);
+}
+
+.signal-pane .signal-matrix-cell.is-active .signal-matrix-sub {
+  color: color-mix(in srgb, var(--text-primary) 78%, transparent);
+}
+
+.signal-pane .signal-matrix-cell.is-warn .signal-matrix-sub {
+  color: var(--tone-warn);
+}
+
 .signal-pane .signal-lock-link {
-  padding: 2px 4px;
+  padding: 0;
   border: none;
   background: transparent;
-  color: var(--tone-gold);
-  font-size: 11px;
+  color: var(--bitperfect);
+  font-size: 12.5px;
   font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--bitperfect) 42%, transparent);
+  text-underline-offset: 2px;
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
@@ -695,122 +730,202 @@
 }
 
 .signal-pane .signal-lock-link:hover:not(:disabled) {
-  opacity: 0.8;
+  opacity: 0.78;
 }
 
-/* Hardware Endpoint Closing Dock (Directly connected to bus — zero dead gap) */
-.signal-pane .signal-output-dock {
-  margin-top: 0;
-  padding-top: 0;
-  border-top: none;
+/* Subordinate fallback list for stages outside the 4 base matrix quadrants */
+.signal-pane .signal-extra-stages {
   display: flex;
   flex-direction: column;
-  gap: 0;
+  margin-top: 6px;
+  border-top: 1px solid var(--border-hairline);
 }
 
-.signal-pane .signal-output-head {
+.signal-pane .signal-extra-row {
   position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
-  min-height: 26px;
-  padding: 8px 0 4px 35px;
+  min-height: 44px;
+  padding: 7px 6px;
+  margin: 0 -6px;
+  border-bottom: 1px solid var(--border-hairline);
 }
 
-.signal-pane .signal-bus-bridge {
+.signal-pane .signal-extra-row.is-interactive {
+  cursor: pointer;
+}
+
+.signal-pane .signal-extra-row.is-interactive::before {
+  content: '';
   position: absolute;
-  left: 11px;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  transform: translateX(-50%);
+  inset: 0;
+  z-index: -1;
   pointer-events: none;
-  background: color-mix(in srgb, var(--bitperfect) 34%, transparent);
+  border-radius: 4px;
+  background: var(--bg-hover);
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-silky);
 }
 
-.signal-pane .signal-bus-bridge.tone-pure {
-  background: color-mix(in srgb, var(--bitperfect) 34%, transparent);
+.signal-pane .signal-extra-row.is-interactive:hover::before {
+  opacity: 1;
 }
 
-.signal-pane .signal-bus-bridge.tone-enhanced {
-  background: color-mix(in srgb, var(--tone-gold) 70%, transparent);
+.signal-pane .signal-extra-row.is-interactive:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--text-primary) 78%, transparent);
+  outline-offset: -2px;
 }
 
-.signal-pane .signal-bus-bridge.tone-warn {
-  background: color-mix(in srgb, var(--tone-warn) 78%, transparent);
+.signal-pane .signal-extra-main {
+  flex: 1;
+  min-width: 0;
 }
 
-.signal-pane .signal-bus-bridge.tone-muted {
-  background: color-mix(in srgb, var(--text-primary) 20%, transparent);
-}
-
-.signal-pane .signal-bus-bridge.is-dashed.tone-pure {
-  background: repeating-linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--bitperfect) 24%, transparent) 0 3px,
-    transparent 3px 6px
-  );
-}
-
-.signal-pane .signal-bus-bridge.is-dashed.tone-enhanced {
-  background: repeating-linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--tone-gold) 44%, transparent) 0 3px,
-    transparent 3px 6px
-  );
-}
-
-.signal-pane .signal-bus-bridge.is-dashed.tone-warn {
-  background: repeating-linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--tone-warn) 50%, transparent) 0 3px,
-    transparent 3px 6px
-  );
-}
-
-.signal-pane .signal-bus-bridge.is-dashed.tone-muted {
-  background: repeating-linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--text-primary) 16%, transparent) 0 3px,
-    transparent 3px 6px
-  );
-}
-
-.signal-pane .signal-output-head-label {
-  font-size: 9.5px;
+.signal-pane .signal-extra-label {
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: color-mix(in srgb, var(--text-primary) 46%, transparent);
+  color: var(--text-primary);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.signal-pane .signal-extra-row.is-bypassed .signal-extra-label {
+  color: color-mix(in srgb, var(--text-primary) 62%, transparent);
+}
+
+.signal-pane .signal-extra-sub {
+  font-size: 10.5px;
+  color: color-mix(in srgb, var(--text-primary) 54%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.signal-pane .signal-extra-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   flex-shrink: 0;
 }
 
-.signal-pane .signal-output-head-rule {
+/* Terminal Node: Output Hardware */
+.signal-pane .signal-hardware-node {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 9px 10px;
+  margin: 0 -10px;
+  border-radius: 6px;
+}
+
+.signal-pane .signal-hardware-node.is-interactive {
+  cursor: pointer;
+}
+
+.signal-pane .signal-hardware-node.is-interactive::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: 6px;
+  background: var(--bg-hover);
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-silky);
+}
+
+.signal-pane .signal-hardware-node.is-interactive:hover::before {
+  opacity: 1;
+}
+
+.signal-pane .signal-hardware-node.is-interactive:active {
+  opacity: 0.88;
+}
+
+.signal-pane .signal-hardware-node.is-interactive:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--text-primary) 78%, transparent);
+  outline-offset: -2px;
+}
+
+.signal-pane .signal-hardware-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 1px solid var(--border-strong);
+  color: var(--bitperfect);
+}
+
+.signal-pane .signal-hardware-node.tone-warn .signal-hardware-icon {
+  border-color: color-mix(in srgb, var(--tone-warn) 56%, transparent);
+  color: var(--tone-warn);
+}
+
+.signal-pane .signal-hardware-main {
   flex: 1;
-  height: 1px;
-  background: var(--border-hairline);
+  min-width: 0;
 }
 
-.signal-pane .signal-output-endpoint {
-  padding: 8px 10px 10px;
+.signal-pane .signal-hardware-kicker {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-primary) 54%, transparent);
 }
 
-/* Mastering Console Post-DSP Stereo L/R Level Meter */
+.signal-pane .signal-hardware-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.signal-pane .signal-hardware-sub {
+  font-size: 10.5px;
+  color: color-mix(in srgb, var(--text-primary) 56%, transparent);
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.signal-pane .signal-hardware-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+/* Zone 3: Post-DSP Stereo Monitor + 8s Dynamics Trace (controlled elastic spacing) */
 .signal-pane .signal-meter-wrap {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  margin-top: 8px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border-hairline);
+  gap: 8px;
+  margin-top: clamp(6px, 1.4vh, 18px);
+  padding-top: clamp(12px, 1.6vh, 16px);
+  border-top: 1px solid var(--border-floating-subtle);
+  flex-shrink: 0;
 }
 
 .signal-pane .signal-meter-head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 10px;
 }
 
 .signal-pane .signal-meter-title {
@@ -818,103 +933,95 @@
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: color-mix(in srgb, var(--text-primary) 46%, transparent);
+  color: color-mix(in srgb, var(--text-primary) 56%, transparent);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.signal-pane .signal-meter {
-  display: flex;
-  align-items: flex-start;
-  gap: 13px;
+.signal-pane .signal-meter-metrics {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
 }
 
-.signal-pane .signal-meter-channels {
-  width: 22px;
-  height: 22px;
-  padding: 1px 0;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: space-between;
+.signal-pane .signal-meter-peak-group {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.signal-pane .signal-meter-peak-label {
   font-size: 9px;
   font-weight: 600;
-  line-height: 1;
-  color: color-mix(in srgb, var(--text-primary) 44%, transparent);
+  letter-spacing: 0.08em;
+  color: color-mix(in srgb, var(--text-primary) 52%, transparent);
 }
 
-.signal-pane .signal-meter-track {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.signal-pane .signal-meter-canvas {
-  width: 100%;
-  height: 22px;
-  display: block;
-}
-
-.signal-pane .signal-meter-scale {
-  position: relative;
-  height: 10px;
-  width: 100%;
-}
-
-.signal-pane .signal-meter-scale-mark {
-  position: absolute;
-  top: 0;
-  transform: translateX(-50%);
-  font-size: 8.5px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-  color: color-mix(in srgb, var(--text-primary) 34%, transparent);
-  white-space: nowrap;
-}
-
-.signal-pane .signal-meter-scale-mark.is-zero {
-  transform: translateX(-100%);
-  color: color-mix(in srgb, var(--tone-gold) 64%, transparent);
-}
-
-.signal-pane .signal-meter-readout {
-  min-width: 50px;
-  height: 22px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
+.signal-pane .signal-meter-peak {
+  min-width: 44px;
   text-align: right;
   font-size: 10.5px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: color-mix(in srgb, var(--text-primary) 54%, transparent);
+  font-weight: 500;
+  color: color-mix(in srgb, var(--text-primary) 68%, transparent);
   white-space: nowrap;
-  flex-shrink: 0;
 }
 
-.signal-pane .signal-meter-readout.is-hot {
-  color: var(--tone-gold);
+.signal-pane .signal-meter-peak.is-warn {
+  color: var(--tone-warn);
 }
 
-.signal-pane .signal-meter-readout.is-clip {
+.signal-pane .signal-meter-peak.is-clip {
   color: var(--accent-bright);
   font-weight: 600;
 }
 
+.signal-pane .signal-meter-readout {
+  min-width: 48px;
+  text-align: right;
+  font-size: 11px;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--text-primary) 86%, transparent);
+  white-space: nowrap;
+}
+
+.signal-pane .signal-meter-readout.is-hot {
+  color: var(--tone-warn);
+}
+
+.signal-pane .signal-meter-readout.is-clip {
+  color: var(--accent-bright);
+  font-weight: 700;
+}
+
+.signal-pane .signal-meter {
+  width: 100%;
+  display: block;
+}
+
+.signal-pane .signal-meter-canvas {
+  width: 100%;
+  height: 104px;
+  display: block;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .signal-pane .signal-pure-link,
-  .signal-pane .signal-stage-glyph,
-  .signal-pane .signal-row-chevron,
-  .signal-pane .signal-lock-link {
+  .signal-pane .signal-matrix-chevron,
+  .signal-pane .signal-lock-link,
+  .signal-pane .signal-matrix-cell.is-interactive::before,
+  .signal-pane .signal-node.is-interactive::before,
+  .signal-pane .signal-hardware-node.is-interactive::before,
+  .signal-pane .signal-extra-row.is-interactive::before {
     transition: none;
   }
 
-  .signal-pane .signal-row.is-interactive:hover .signal-row-chevron {
+  .signal-pane .signal-matrix-cell.is-interactive:hover .signal-matrix-chevron,
+  .signal-pane .signal-node.is-interactive:hover .signal-matrix-chevron,
+  .signal-pane .signal-hardware-node.is-interactive:hover .signal-matrix-chevron,
+  .signal-pane .signal-extra-row.is-interactive:hover .signal-matrix-chevron {
     transform: none;
   }
 }
