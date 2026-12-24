@@ -218,28 +218,7 @@
   min-width: 0;
   min-height: 40px;
   padding: 6px 8px 0;
-}
-
-.lyrics-tools-footer::before {
-  content: '';
-  position: absolute;
-  inset: -28px 0 0;
-  z-index: -1;
-  pointer-events: none;
-  background: linear-gradient(
-    180deg,
-    transparent 0%,
-    color-mix(in srgb, var(--bg-base) 58%, transparent) 52%,
-    color-mix(in srgb, var(--bg-base) 82%, transparent) 100%
-  );
-  opacity: 0;
-  transition: opacity var(--motion-base) var(--ease-silky);
-}
-
-.lyrics-tools-footer:hover::before,
-.lyrics-tools-footer:focus-within::before,
-.lyrics-tools-footer.is-pinned::before {
-  opacity: 1;
+  background: transparent;
 }
 
 .lyrics-floating-tools {
@@ -426,7 +405,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .lyrics-tools-footer::before,
   .lyrics-floating-tools,
   .lyrics-offset-group button,
   .lyrics-offset-group button::before,

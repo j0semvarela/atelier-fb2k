@@ -13,6 +13,7 @@ interface SignalOutputMeterProps {
 }
 
 export const METER_FLOOR_DB = -60;
+export const CLIP_PEAK_DB = -0.1;
 export const DYNAMICS_WINDOW_MS = 8000;
 export const DYNAMICS_SAMPLE_INTERVAL_MS = 50;
 export const DYNAMICS_CAPACITY = Math.round(DYNAMICS_WINDOW_MS / DYNAMICS_SAMPLE_INTERVAL_MS);
@@ -22,33 +23,50 @@ const REF_DT_SEC = 1 / 60;
 const MAX_DT_SEC = 0.1;
 const MAX_DRAIN_CHUNKS = 32;
 const SILENCE_SETTLE_MS = 1500;
-const WARN_PEAK_DB = -0.5;
-const CLIP_PEAK_DB = -0.15;
 
 export const METER_SCALE_TICKS = [-48, -36, -24, -12, -6, -3, 0] as const;
-const METER_MAJOR_TICKS = new Set<number>([-48, -24, -12, -6, -3, 0]);
+const METER_MAJOR_TICKS = new Set<number>([-48, -24, -12, -6, 0]);
 export const METER_SCALE_LABELS = [
   { db: -48, label: '-48' },
   { db: -24, label: '-24' },
   { db: -12, label: '-12' },
   { db: -6, label: '-6' },
-  { db: -3, label: '-3' },
   { db: 0, label: '0' },
 ] as const;
 
-export interface DynamicsRing {
-  buffer: Float32Array;
+export interface StereoDynamicsRing {
+  left: Float32Array;
+  right: Float32Array;
   head: number;
   count: number;
   lastSampleAt: number | null;
 }
 
-/** Projects a dBFS reading in [METER_FLOOR_DB, 0] to normalized [0, 1]. */
+/** Projects a dBFS reading in [METER_FLOOR_DB, 0] to linear bar scale [0, 1]. */
 export function dbToMeterNorm(db: number): number {
   if (!Number.isFinite(db) || db <= METER_FLOOR_DB) return 0;
   if (db >= 0) return 1;
   return (db - METER_FLOOR_DB) / -METER_FLOOR_DB;
 }
+
+/**
+ * Perceptual projection for the symmetrical L/R dynamics oscilloscope.
+ * Compresses the quiet floor (-60..-36 dB -> 0..0.14) and expands the musical
+ * upper range (-36..0 dB -> 0.14..1.0 with power curve) so transients, drums,
+ * vocals, and quiet passages retain clear relief even on hot modern masters.
+ */
+export function dbToDynamicsHeight(db: number): number {
+  if (!Number.isFinite(db) || db <= METER_FLOOR_DB) return 0;
+  if (db >= 0) return 1;
+  if (db < -36) {
+    const t = (db - METER_FLOOR_DB) / (-36 - METER_FLOOR_DB);
+    return 0.14 * Math.pow(t, 1.2);
+  }
+  const t = (db + 36) / 36;
+  return 0.14 + 0.86 * Math.pow(t, 1.5);
+}
+
+const CLIP_DYNAMICS_NORM = dbToDynamicsHeight(CLIP_PEAK_DB);
 
 /** Clamps frame delta time (ms) into safe seconds `(0, MAX_DT_SEC]`. */
 export function clampMeterDtSec(rawDtMs: number): number {
@@ -57,29 +75,36 @@ export function clampMeterDtSec(rawDtMs: number): number {
   return Math.min(sec, MAX_DT_SEC);
 }
 
-/** Creates a preallocated fixed-size ring buffer for the 8s dynamics envelope. */
-export function createDynamicsRing(capacity = DYNAMICS_CAPACITY): DynamicsRing {
+/** Creates preallocated fixed-size stereo L/R ring buffers for the 8s dynamics scope. */
+export function createDynamicsRing(capacity = DYNAMICS_CAPACITY): StereoDynamicsRing {
   return {
-    buffer: new Float32Array(capacity),
+    left: new Float32Array(capacity),
+    right: new Float32Array(capacity),
     head: 0,
     count: 0,
     lastSampleAt: null,
   };
 }
 
-/** Clears the 8s dynamics ring buffer without reallocating. */
-export function resetDynamicsRing(ring: DynamicsRing): void {
-  ring.buffer.fill(0);
+/** Clears both stereo L/R dynamics ring buffers without reallocating. */
+export function resetDynamicsRing(ring: StereoDynamicsRing): void {
+  ring.left.fill(0);
+  ring.right.fill(0);
   ring.head = 0;
   ring.count = 0;
   ring.lastSampleAt = null;
 }
 
 /**
- * Timestamp-driven sampler for the 8s dynamics envelope ring buffer.
+ * Timestamp-driven stereo sampler for the 8s dynamics ring buffers.
  * Zero allocations; writes at most once per `DYNAMICS_SAMPLE_INTERVAL_MS`.
  */
-export function pushDynamicsSample(ring: DynamicsRing, nowMs: number, peakDb: number): boolean {
+export function pushDynamicsSample(
+  ring: StereoDynamicsRing,
+  nowMs: number,
+  leftDb: number,
+  rightDb = leftDb,
+): boolean {
   if (!Number.isFinite(nowMs)) return false;
   if (
     ring.lastSampleAt !== null &&
@@ -88,23 +113,32 @@ export function pushDynamicsSample(ring: DynamicsRing, nowMs: number, peakDb: nu
   ) {
     return false;
   }
-  const norm = dbToMeterNorm(peakDb);
-  ring.buffer[ring.head] = norm;
-  ring.head = (ring.head + 1) % ring.buffer.length;
-  if (ring.count < ring.buffer.length) {
+  ring.left[ring.head] = dbToDynamicsHeight(leftDb);
+  ring.right[ring.head] = dbToDynamicsHeight(rightDb);
+  ring.head = (ring.head + 1) % ring.left.length;
+  if (ring.count < ring.left.length) {
     ring.count += 1;
   }
   ring.lastSampleAt = nowMs;
   return true;
 }
 
-/** Copies ring buffer samples chronologically (oldest -> newest) into `out`. */
-export function getDynamicsChronological(ring: DynamicsRing, out: Float32Array): number {
-  const n = Math.min(ring.count, out.length);
-  const cap = ring.buffer.length;
+/** Copies stereo ring buffer samples chronologically (oldest -> newest) into preallocated outputs. */
+export function getDynamicsChronological(
+  ring: StereoDynamicsRing,
+  outLeft: Float32Array,
+  outRight?: Float32Array,
+): number {
+  const cap = ring.left.length;
+  const maxOut = outRight ? Math.min(outLeft.length, outRight.length) : outLeft.length;
+  const n = Math.min(ring.count, maxOut);
   const start = (ring.head - n + cap) % cap;
   for (let i = 0; i < n; i++) {
-    out[i] = ring.buffer[(start + i) % cap];
+    const idx = (start + i) % cap;
+    outLeft[i] = ring.left[idx];
+    if (outRight) {
+      outRight[i] = ring.right[idx];
+    }
   }
   return n;
 }
@@ -197,25 +231,21 @@ function drawTrackBar(
   ctx.fillStyle = palette.pure;
   fillRoundedOrRect(ctx, xOffset, y, w, h, r);
 
-  // Active level fill (strictly monochrome; warning token only near clipping >= -0.5 dB)
+  // Active level fill (monochrome white for healthy levels; clip alert strictly >= -0.1 dB)
   if (levelNorm > 0.004) {
     const fillW = Math.max(h, levelNorm * w);
-    ctx.globalAlpha = levelDb >= WARN_PEAK_DB ? 0.96 : 0.88;
-    ctx.fillStyle =
-      levelDb >= CLIP_PEAK_DB
-        ? palette.clip
-        : levelDb >= WARN_PEAK_DB
-          ? palette.warn
-          : palette.pure;
+    const isClip = levelDb >= CLIP_PEAK_DB;
+    ctx.globalAlpha = isClip ? 0.98 : 0.88;
+    ctx.fillStyle = isClip ? palette.clip : palette.pure;
     fillRoundedOrRect(ctx, xOffset, y, fillW, h, r);
   }
 
   // Peak-hold precision micro tick
   if (holdNorm > 0.02) {
     const hx = xOffset + Math.min(w - 1.5, Math.max(0, holdNorm * w - 1.5));
-    ctx.globalAlpha = holdDb >= WARN_PEAK_DB ? 1 : 0.9;
-    ctx.fillStyle =
-      holdDb >= CLIP_PEAK_DB ? palette.clip : holdDb >= WARN_PEAK_DB ? palette.warn : palette.pure;
+    const isClip = holdDb >= CLIP_PEAK_DB;
+    ctx.globalAlpha = isClip ? 1 : 0.92;
+    ctx.fillStyle = isClip ? palette.clip : palette.pure;
     ctx.fillRect(hx, y - 1, 1.5, h + 2);
   }
   ctx.restore();
@@ -279,6 +309,7 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
   ({ isPlaying, sampleRate, trackPath, trackSubsong, onPostDspFormatChange }) => {
     const trackId = canonicalTrackId(trackPath, trackSubsong);
     const prevTrackIdRef = useRef<string>(trackId);
+    const hostRef = useRef<HTMLDivElement>(null);
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const readoutRef = useRef<HTMLSpanElement>(null);
     const peakReadoutRef = useRef<HTMLSpanElement>(null);
@@ -296,8 +327,10 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
     const stopLoopRef = useRef<((freeze?: boolean) => void) | null>(null);
     const paintRef = useRef<(() => void) | null>(null);
 
-    const dynamicsRef = useRef<DynamicsRing>(createDynamicsRing());
-    const scratchTraceRef = useRef<Float32Array>(new Float32Array(DYNAMICS_CAPACITY));
+    // Preallocated stereo circular buffers + scratch readouts (zero allocations inside rAF)
+    const dynamicsRef = useRef<StereoDynamicsRing>(createDynamicsRing());
+    const scratchLeftRef = useRef<Float32Array>(new Float32Array(DYNAMICS_CAPACITY));
+    const scratchRightRef = useRef<Float32Array>(new Float32Array(DYNAMICS_CAPACITY));
 
     const emitPostDspFormat = (next: PostDspFormat | null) => {
       const prev = lastReportedFmtRef.current;
@@ -317,6 +350,8 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
       lHoldDb: METER_FLOOR_DB,
       rHoldDb: METER_FLOOR_DB,
       sessionPeakDb: METER_FLOOR_DB,
+      dynPeakL: METER_FLOOR_DB,
+      dynPeakR: METER_FLOOR_DB,
       lHoldUntil: 0,
       rHoldUntil: 0,
       lastTextAt: 0,
@@ -330,20 +365,16 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
         const peakNow = forcePeakZero ? METER_FLOOR_DB : Math.max(s.lDb, s.rDb);
         readoutRef.current.textContent = formatDbText(peakNow);
         readoutRef.current.classList.toggle('is-clip', peakNow >= CLIP_PEAK_DB);
-        readoutRef.current.classList.toggle(
-          'is-hot',
-          peakNow >= WARN_PEAK_DB && peakNow < CLIP_PEAK_DB,
-        );
       }
       if (peakReadoutRef.current) {
         const held = forcePeakZero ? METER_FLOOR_DB : s.sessionPeakDb;
         peakReadoutRef.current.textContent = formatDbText(held);
-        peakReadoutRef.current.classList.toggle('is-warn', held >= WARN_PEAK_DB);
+        // Strictly monochrome white for healthy peaks (including -0.4 dB); alert ONLY on >= -0.1 dB
         peakReadoutRef.current.classList.toggle('is-clip', held >= CLIP_PEAK_DB);
       }
     };
 
-    // Reset peaks, ring buffer, and drain any stale backlog on idle or track/subsong change
+    // Reset peaks, stereo ring buffers, and drain stale backlog on idle or track/subsong change
     useEffect(() => {
       if (prevTrackIdRef.current !== trackId) {
         prevTrackIdRef.current = trackId;
@@ -355,6 +386,8 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
       s.lHoldDb = METER_FLOOR_DB;
       s.rHoldDb = METER_FLOOR_DB;
       s.sessionPeakDb = METER_FLOOR_DB;
+      s.dynPeakL = METER_FLOOR_DB;
+      s.dynPeakR = METER_FLOOR_DB;
       s.lHoldUntil = 0;
       s.rHoldUntil = 0;
       s.lastTickAt = null;
@@ -368,21 +401,22 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
     }, [trackId]);
 
     useEffect(() => {
+      const host = hostRef.current;
       const canvas = canvasRef.current;
-      if (!canvas) return;
+      if (!host || !canvas) return;
 
       let alive = true;
       let rafId: number | null = null;
       let widthCss = 0;
-      let heightCss = 104;
+      let heightCss = 128;
       let reducedMotion = isReducedMotionPreferred();
       // Cached palette resolved strictly outside the rAF loop
       let palette = resolveMeterPalette(canvas);
 
       const syncCanvasSize = () => {
-        const rect = canvas.getBoundingClientRect();
+        const rect = host.getBoundingClientRect();
         widthCss = Math.max(80, Math.round(rect.width || 240));
-        heightCss = Math.max(92, Math.round(rect.height || 104));
+        heightCss = Math.max(112, Math.round(rect.height || 128));
         const rawDpr = window.devicePixelRatio;
         const dpr = Number.isFinite(rawDpr) && rawDpr > 0 ? Math.min(rawDpr, 2) : 1;
         const pw = Math.round(widthCss * dpr);
@@ -409,9 +443,13 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
         const lY = 4;
         const rY = 14;
         const tickLineY = 23;
-        const labelY = 33;
-        const traceTop = 48;
-        const traceH = Math.max(36, heightCss - traceTop - 4);
+        const labelY = 34;
+        const scopeLabelY = 50;
+        const scopeTop = 58;
+        const scopeBottom = heightCss - 6;
+        const scopeH = Math.max(44, scopeBottom - scopeTop);
+        const midY = Math.round(scopeTop + scopeH / 2);
+        const halfH = Math.max(18, Math.floor(scopeH / 2) - 2);
 
         // Compact L / R indicators aligned on exact bar rows
         ctx.fillStyle = palette.fg;
@@ -448,24 +486,24 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
           palette,
         );
 
-        // Mathematically aligned dB scale ticks using exact same dbToMeterNorm projection
+        // Mathematically aligned dB scale ticks (includes subtle unlabeled hairline at -3 dB)
         for (const tickDb of METER_SCALE_TICKS) {
           const isMajor = METER_MAJOR_TICKS.has(tickDb);
           const tx =
             gutter + Math.min(barW - 1, Math.max(0, Math.round(dbToMeterNorm(tickDb) * barW)));
           ctx.fillStyle = tickDb === 0 ? palette.warn : palette.fg;
-          ctx.globalAlpha = tickDb === 0 ? 0.58 : isMajor ? 0.28 : 0.14;
+          ctx.globalAlpha = tickDb === 0 ? 0.54 : isMajor ? 0.28 : 0.16;
           ctx.fillRect(tx, tickLineY, 1, isMajor ? 3 : 2);
         }
 
-        // Pixel-exact dB labels positioned with the exact same dbToMeterNorm projection
+        // Collision-free dB labels (-48, -24, -12, -6, 0) aligned with dbToMeterNorm
         ctx.font = '500 8.5px "Segoe UI Variable", Inter, sans-serif';
         ctx.textBaseline = 'alphabetic';
         for (const item of METER_SCALE_LABELS) {
           const norm = dbToMeterNorm(item.db);
           const lx = gutter + norm * barW;
           ctx.fillStyle = item.db === 0 ? palette.warn : palette.fg;
-          ctx.globalAlpha = item.db === 0 ? 0.72 : 0.5;
+          ctx.globalAlpha = item.db === 0 ? 0.68 : 0.52;
           if (norm <= 0.02) {
             ctx.textAlign = 'left';
           } else if (norm >= 0.98) {
@@ -476,65 +514,69 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
           ctx.fillText(item.label, lx, labelY);
         }
 
-        // Subtle baseline & label for integrated 8s dynamics envelope
-        ctx.globalAlpha = 0.48;
+        // Oscilloscope micro header (zero box, directly on obsidian surface)
         ctx.fillStyle = palette.fg;
+        ctx.globalAlpha = 0.5;
         ctx.font = '600 8.5px "Segoe UI Variable", Inter, sans-serif';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'alphabetic';
-        ctx.fillText(reducedMotion ? 'DYNAMICS · STATIC' : 'DYNAMICS · 8S', 0, traceTop - 4);
+        ctx.fillText(reducedMotion ? 'DYNAMICS · STATIC' : 'DYNAMICS · 8S', 0, scopeLabelY);
 
-        const baseLineY = traceTop + traceH;
-        ctx.globalAlpha = 0.12;
+        ctx.globalAlpha = 0.42;
+        ctx.textAlign = 'right';
+        ctx.fillText('L / R', widthCss, scopeLabelY);
+
+        // Central 1px hairline axis (L projects upward, R projects downward)
+        ctx.globalAlpha = 0.14;
         ctx.fillStyle = palette.fg;
-        ctx.fillRect(0, baseLineY, widthCss, 1);
+        ctx.fillRect(0, midY, widthCss, 1);
 
-        // Mid-scale -24 dB subtle guide inside dynamics scope
-        const midY = traceTop + traceH * (1 - dbToMeterNorm(-24));
-        ctx.globalAlpha = 0.06;
-        ctx.fillRect(0, Math.round(midY), widthCss, 1);
-
-        // Monochrome 8s dynamics envelope trace (frozen on pause, static calm render in reduced motion)
         const ring = dynamicsRef.current;
-        const scratch = scratchTraceRef.current;
-        const sampleCount = getDynamicsChronological(ring, scratch);
+        const scratchL = scratchLeftRef.current;
+        const scratchR = scratchRightRef.current;
+        const sampleCount = getDynamicsChronological(ring, scratchL, scratchR);
 
-        if (sampleCount > 1 && !reducedMotion) {
-          const stepX = widthCss / Math.max(1, ring.buffer.length - 1);
+        if (sampleCount > 0 && !reducedMotion) {
+          const cap = ring.left.length;
+          const stepX = widthCss / Math.max(1, cap - 1);
           const startX = widthCss - (sampleCount - 1) * stepX;
+          const strokeW = Math.max(1, Math.min(1.5, stepX * 0.52));
 
-          ctx.beginPath();
-          ctx.moveTo(startX, baseLineY);
           for (let i = 0; i < sampleCount; i++) {
             const px = startX + i * stepX;
-            const py = baseLineY - scratch[i] * traceH;
-            ctx.lineTo(px, py);
-          }
-          ctx.lineTo(startX + (sampleCount - 1) * stepX, baseLineY);
-          ctx.closePath();
-          ctx.globalAlpha = 0.09;
-          ctx.fillStyle = palette.pure;
-          ctx.fill();
+            const ageFrac = sampleCount > 1 ? i / (sampleCount - 1) : 1;
 
-          ctx.beginPath();
-          for (let i = 0; i < sampleCount; i++) {
-            const px = startX + i * stepX;
-            const py = baseLineY - scratch[i] * traceH;
-            if (i === 0) ctx.moveTo(px, py);
-            else ctx.lineTo(px, py);
+            const lVal = scratchL[i];
+            if (lVal > 0.008) {
+              const lLen = Math.max(1.5, lVal * halfH);
+              const lClip = lVal >= CLIP_DYNAMICS_NORM;
+              ctx.fillStyle = lClip ? palette.clip : palette.pure;
+              ctx.globalAlpha = lClip ? 0.95 : 0.22 + ageFrac * 0.64;
+              ctx.fillRect(px - strokeW / 2, midY - lLen, strokeW, lLen);
+            }
+
+            const rVal = scratchR[i];
+            if (rVal > 0.008) {
+              const rLen = Math.max(1.5, rVal * halfH);
+              const rClip = rVal >= CLIP_DYNAMICS_NORM;
+              ctx.fillStyle = rClip ? palette.clip : palette.pure;
+              ctx.globalAlpha = rClip ? 0.9 : 0.18 + ageFrac * 0.56;
+              ctx.fillRect(px - strokeW / 2, midY + 1, strokeW, rLen);
+            }
           }
-          ctx.globalAlpha = 0.78;
-          ctx.strokeStyle = palette.pure;
-          ctx.lineWidth = 1.25;
-          ctx.lineJoin = 'round';
-          ctx.stroke();
         } else if (reducedMotion) {
-          // Under prefers-reduced-motion, keep bars & PEAK fully live and show a calm static level marker
-          const instNorm = dbToMeterNorm(Math.max(s.lDb, s.rDb));
-          const levelY = baseLineY - instNorm * traceH;
-          ctx.globalAlpha = 0.42;
+          // Under prefers-reduced-motion: keep bars, dB & PEAK 100% live and render a calm static L/R level band
+          const lStatic = dbToDynamicsHeight(s.lDb) * halfH;
+          const rStatic = dbToDynamicsHeight(s.rDb) * halfH;
           ctx.fillStyle = palette.pure;
-          ctx.fillRect(0, Math.round(levelY), widthCss, 1);
+          if (lStatic > 1) {
+            ctx.globalAlpha = 0.36;
+            ctx.fillRect(0, Math.round(midY - lStatic), widthCss, 1);
+          }
+          if (rStatic > 1) {
+            ctx.globalAlpha = 0.32;
+            ctx.fillRect(0, Math.round(midY + 1 + rStatic), widthCss, 1);
+          }
         }
 
         ctx.restore();
@@ -544,6 +586,7 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
       syncCanvasSize();
       paint();
 
+      // Observe dedicated host container (never canvas) to prevent flex resize loops
       const ro =
         typeof ResizeObserver !== 'undefined'
           ? new ResizeObserver(() => {
@@ -552,7 +595,7 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
               paint();
             })
           : null;
-      ro?.observe(canvas);
+      ro?.observe(host);
 
       const mql =
         typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -698,9 +741,17 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
           s.rHoldDb = Math.max(METER_FLOOR_DB, s.rHoldDb - holdFall);
         }
 
-        // Sample 8s dynamics envelope strictly inside rAF (zero setInterval)
-        if (!reducedMotion) {
-          pushDynamicsSample(dynamicsRef.current, now, Math.max(s.lDb, s.rDb));
+        // Track window peak between 50 ms samples so short L/R transients keep full vertical relief
+        if (s.lDb > s.dynPeakL) s.dynPeakL = s.lDb;
+        if (s.rDb > s.dynPeakR) s.dynPeakR = s.rDb;
+
+        // Sample stereo L/R dynamics strictly inside rAF (zero setInterval)
+        if (
+          !reducedMotion &&
+          pushDynamicsSample(dynamicsRef.current, now, s.dynPeakL, s.dynPeakR)
+        ) {
+          s.dynPeakL = s.lDb;
+          s.dynPeakR = s.rDb;
         }
 
         paint();
@@ -788,7 +839,9 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
     return (
       <section className="signal-meter-wrap" aria-label="Post-DSP Level (Pre-RG / Pre-Vol)">
         <div className="signal-meter-head">
-          <span className="signal-meter-title">Post-DSP Level (Pre-RG / Pre-Vol)</span>
+          <span className="signal-meter-title" title="Post-DSP Level (Pre-RG / Pre-Vol)">
+            Post-DSP Level
+          </span>
           <div className="signal-meter-metrics">
             <span className="signal-meter-peak-group">
               <span className="signal-meter-peak-label">PEAK</span>
@@ -801,7 +854,7 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
             </span>
           </div>
         </div>
-        <div className="signal-meter">
+        <div ref={hostRef} className="signal-meter">
           <canvas ref={canvasRef} className="signal-meter-canvas" aria-hidden="true" />
         </div>
       </section>

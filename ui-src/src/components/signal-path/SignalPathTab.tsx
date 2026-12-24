@@ -24,14 +24,35 @@ import {
 
 export type SignalBusTone = 'pure' | 'enhanced' | 'warn' | 'muted' | 'idle';
 
-export type SignalMatrixKey = 'replayGain' | 'dsp' | 'volume' | 'bitDepth';
+export type SignalBusNodeKey = 'src' | 'rg' | 'dsp' | 'vol' | 'out' | 'dac';
 
-export interface SignalMatrixQuadrant {
-  key: SignalMatrixKey;
+export type SignalBusNodeState = 'intact' | 'bypass' | 'active' | 'warn' | 'idle';
+
+export interface SignalBusNode {
+  key: SignalBusNodeKey;
+  label: string;
+  name: string;
+  state: SignalBusNodeState;
+  stateLabel: string;
+  glyph: '●' | '·' | '◈' | '○';
+}
+
+export interface SignalBusLink {
+  from: SignalBusNodeKey;
+  to: SignalBusNodeKey;
+  state: SignalBusNodeState;
+  dashed: boolean;
+}
+
+export type SignalGridKey = 'source' | 'engine' | 'replayGain' | 'dsp' | 'volume' | 'bitDepth';
+
+export interface SignalGridModule {
+  index: string;
+  key: SignalGridKey;
   stageId: string;
   label: string;
-  subtitle: string;
-  badge: string;
+  value: string;
+  detail: string;
   tone: SignalBusTone;
   isActive: boolean;
   isBypassed: boolean;
@@ -41,27 +62,60 @@ export interface SignalMatrixQuadrant {
   detailTitle?: string;
 }
 
-export interface SignalSpineSegments {
-  sourceToMatrix: SignalBusTone | null;
-  matrixToOutput: SignalBusTone | null;
-  outputToHardware: SignalBusTone | null;
-}
-
 export interface SignalSchematic {
   state: 'idle' | 'active';
   isBitPerfect: boolean;
   source: SignalPathStage | null;
   decoder: SignalPathStage | null;
-  matrix: SignalMatrixQuadrant[];
+  grid: SignalGridModule[];
   extraStages: SignalPathStage[];
   output: SignalPathStage | null;
   hardware: SignalPathStage | null;
+  busNodes: SignalBusNode[];
+  busLinks: SignalBusLink[];
+  busSummary: string;
   sourceTone: SignalBusTone;
-  matrixTone: SignalBusTone;
+  processingTone: SignalBusTone;
   outputTone: SignalBusTone;
   hardwareTone: SignalBusTone;
   outputIsBreakPoint: boolean;
-  spineSegments: SignalSpineSegments;
+}
+
+const BUS_NODE_META: ReadonlyArray<{ key: SignalBusNodeKey; label: string; name: string }> = [
+  { key: 'src', label: 'SRC', name: 'Source' },
+  { key: 'rg', label: 'RG', name: 'ReplayGain' },
+  { key: 'dsp', label: 'DSP', name: 'DSP' },
+  { key: 'vol', label: 'VOL', name: 'Volume' },
+  { key: 'out', label: 'OUT', name: 'Output' },
+  { key: 'dac', label: 'DAC', name: 'DAC' },
+];
+
+function nodeStateToGlyph(state: SignalBusNodeState): '●' | '·' | '◈' | '○' {
+  switch (state) {
+    case 'intact':
+      return '●';
+    case 'active':
+      return '◈';
+    case 'warn':
+      return '○';
+    default:
+      return '·';
+  }
+}
+
+function nodeStateToLabel(state: SignalBusNodeState): string {
+  switch (state) {
+    case 'intact':
+      return 'intact';
+    case 'active':
+      return 'active';
+    case 'warn':
+      return 'warning';
+    case 'bypass':
+      return 'bypassed';
+    default:
+      return 'idle';
+  }
 }
 
 function stageToneToBusTone(tone: SignalPathStage['tone'] | undefined): SignalBusTone {
@@ -69,6 +123,13 @@ function stageToneToBusTone(tone: SignalPathStage['tone'] | undefined): SignalBu
   if (tone === 'enhanced') return 'enhanced';
   if (tone === 'muted') return 'muted';
   return 'pure';
+}
+
+function stageToneToNodeState(tone: SignalPathStage['tone'] | undefined): SignalBusNodeState {
+  if (tone === 'warn') return 'warn';
+  if (tone === 'enhanced') return 'active';
+  if (tone === 'muted') return 'bypass';
+  return 'intact';
 }
 
 function consolidateDspStages(dspStages: SignalPathStage[]): SignalPathStage | null {
@@ -94,37 +155,142 @@ function consolidateDspStages(dspStages: SignalPathStage[]): SignalPathStage | n
   };
 }
 
+function formatSourceDetail(stage: SignalPathStage | null): string {
+  if (!stage) return '';
+  const codecName = stage.label.replace(/^Source\s*·\s*/i, '').trim();
+  const parts = stage.subtitle
+    .split(/\s*·\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const channelPart = parts[0] || '';
+  if (channelPart && codecName && !channelPart.toLowerCase().includes(codecName.toLowerCase())) {
+    return `${channelPart} · ${codecName}`;
+  }
+  return channelPart || codecName;
+}
+
+function formatEngineValue(decoder: SignalPathStage | null): string {
+  if (!decoder) return 'Core';
+  if (decoder.badge === 'DSD') return 'DSD Decoder';
+  if (/64-bit/i.test(decoder.badge)) return '64-bit Core';
+  if (/32-bit/i.test(decoder.badge)) return '32-bit Core';
+  return decoder.badge === 'Engine' ? 'Core Engine' : decoder.badge;
+}
+
+function formatEngineDetail(decoder: SignalPathStage | null): string {
+  if (!decoder) return '';
+  const parts = decoder.subtitle
+    .split(/\s*·\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const hostPart = parts.find((p) => /foobar2000/i.test(p));
+  if (hostPart) {
+    return hostPart.replace(/\s+Audio Engine$/i, '').trim() || 'foobar2000';
+  }
+  return parts[0] || '';
+}
+
+function formatReplayGainDetail(stage: SignalPathStage | null): string {
+  if (!stage) return '';
+  const sub = stage.subtitle.trim();
+  if (!sub || /^Disabled\s*·\s*No gain scaling$/i.test(sub)) return '';
+  return sub;
+}
+
+function formatDspDetail(
+  stage: SignalPathStage | null,
+  rawDspStages: readonly SignalPathStage[],
+): string {
+  if (!stage) return '';
+  const sub = stage.subtitle.trim();
+  if (!sub || /^No active processors$/i.test(sub)) return '';
+  if (rawDspStages.length === 1 && rawDspStages[0].id !== 'dsp') {
+    const single = rawDspStages[0];
+    if (/^Verified post-DSP:/i.test(single.subtitle)) {
+      return `${single.label} · ${single.subtitle.replace(/^Verified post-DSP:\s*/i, '')}`;
+    }
+    return single.label;
+  }
+  return sub;
+}
+
+function formatVolumeDetail(stage: SignalPathStage | null): string {
+  if (!stage) return '';
+  const sub = stage.subtitle.trim();
+  if (/^Unity gain\s*·\s*Fades off$/i.test(sub)) return 'Unity';
+  if (/^Unity gain\s*·\s*Output fades on$/i.test(sub)) return 'Unity · Fades on';
+  if (/^Output muted$/i.test(sub)) return '';
+  if (/^Software scaling\s*·\s*Fades off$/i.test(sub)) return '';
+  if (/^Software scaling\s*·\s*Fades on$/i.test(sub)) return 'Fades on';
+  return sub;
+}
+
+function formatBitDepthDetail(stage: SignalPathStage | null): string {
+  if (!stage) return '';
+  const sub = stage.subtitle.trim();
+  if (!sub) return '';
+  const cleaned = sub
+    .replace(/^\d+(?:→\d+)?-bit\s+/i, '')
+    .replace(/\s*·\s*Dither off$/i, '')
+    .replace(/\s*\(alters LSB\)/i, '')
+    .replace(/^Format managed by output module$/i, 'Output module')
+    .replace(/^Output bit-depth not configured$/i, 'Auto config')
+    .replace(/^DSD source\s*·\s*/i, 'DSD · ')
+    .trim();
+  if (!cleaned) return '';
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
+
+function buildIdleBus(): {
+  busNodes: SignalBusNode[];
+  busLinks: SignalBusLink[];
+  busSummary: string;
+} {
+  const busNodes: SignalBusNode[] = BUS_NODE_META.map((m) => ({
+    key: m.key,
+    label: m.label,
+    name: m.name,
+    state: 'idle',
+    stateLabel: 'idle',
+    glyph: '·',
+  }));
+  const busLinks: SignalBusLink[] = [];
+  for (let i = 0; i < BUS_NODE_META.length - 1; i++) {
+    busLinks.push({
+      from: BUS_NODE_META[i].key,
+      to: BUS_NODE_META[i + 1].key,
+      state: 'idle',
+      dashed: false,
+    });
+  }
+  return { busNodes, busLinks, busSummary: 'Signal chain: Idle' };
+}
+
 /**
  * Pure deterministic evaluator that transforms `SignalPathReport` into the
- * OLED DAC architectural schematic model:
- * - Zone 1 (DAC Display): absorbs `decoder` into the technical micro-line.
- * - Zone 2 (Static spine + 2x2 cross matrix + fallback extras): maps
- *   `replaygain`, `dsp`/`dsp-*`, `volume`, and `dither` into 4 fixed quadrants;
- *   any unexpected stage emitted in `report.stages` is preserved verbatim in
- *   `extraStages` so no stage or interactive action is ever dropped.
- * - `idle` / stopped returns zero connectors and empty matrix/hardware nodes.
+ * Swiss DAC faceplate model:
+ * - Zone 1 (DAC Display + Horizontal 6-node bus SRC -> RG -> DSP -> VOL -> OUT -> DAC)
+ * - Zone 2 (01–06 Swiss 2x3 grid + 07 OUTPUT + 08 HARDWARE + fallback extraStages)
+ * - `idle` / stopped returns clean resting bus states with zero dangling rows.
  */
 export function deriveSignalSchematic(report: SignalPathReport | null): SignalSchematic {
   if (!report || report.verdict === 'idle' || report.stages.length === 0) {
+    const idleBus = buildIdleBus();
     return {
       state: 'idle',
       isBitPerfect: false,
       source: null,
       decoder: null,
-      matrix: [],
+      grid: [],
       extraStages: [],
       output: null,
       hardware: null,
+      ...idleBus,
       sourceTone: 'idle',
-      matrixTone: 'idle',
+      processingTone: 'idle',
       outputTone: 'idle',
       hardwareTone: 'idle',
       outputIsBreakPoint: false,
-      spineSegments: {
-        sourceToMatrix: null,
-        matrixToOutput: null,
-        outputToHardware: null,
-      },
     };
   }
 
@@ -162,71 +328,119 @@ export function deriveSignalSchematic(report: SignalPathReport | null): SignalSc
 
   const dspConsolidated = consolidateDspStages(dspStages);
 
-  const buildQuadrant = (
-    key: SignalMatrixKey,
-    stage: SignalPathStage | null,
-    fallbackLabel: string,
-    fallbackIcon: StageIconKind,
-  ): SignalMatrixQuadrant => {
-    if (!stage) {
-      return {
-        key,
-        stageId: key === 'bitDepth' ? 'dither' : key === 'replayGain' ? 'replaygain' : key,
-        label: fallbackLabel,
-        subtitle: 'Inactive',
-        badge: 'Off',
-        tone: 'muted',
-        isActive: false,
-        isBypassed: true,
-        icon: fallbackIcon,
-      };
-    }
+  const sourceTone: SignalBusTone = source ? stageToneToBusTone(source.tone) : 'muted';
+  const decoderTone: SignalBusTone = decoder ? stageToneToBusTone(decoder.tone) : 'pure';
+  const rgTone: SignalBusTone = rgStage ? stageToneToBusTone(rgStage.tone) : 'muted';
+  const dspTone: SignalBusTone = dspConsolidated
+    ? stageToneToBusTone(dspConsolidated.tone)
+    : 'muted';
+  const volTone: SignalBusTone = volumeStage ? stageToneToBusTone(volumeStage.tone) : 'pure';
+  const bitDepthTone: SignalBusTone = bitDepthStage
+    ? stageToneToBusTone(bitDepthStage.tone)
+    : 'pure';
 
-    const busTone = stageToneToBusTone(stage.tone);
-    const isBypassed = stage.tone === 'muted';
-    const isActive = stage.tone === 'enhanced' || stage.tone === 'warn';
-
-    return {
-      key,
-      stageId: stage.id,
-      label: fallbackLabel,
-      subtitle: stage.subtitle,
-      badge: stage.badge,
-      tone: busTone,
-      isActive,
-      isBypassed,
-      target: stage.target,
-      action: stage.action,
-      icon: stage.icon,
+  const grid: SignalGridModule[] = [
+    {
+      index: '01',
+      key: 'source',
+      stageId: source?.id ?? 'source',
+      label: 'Source',
+      value: source?.badge ?? '—',
+      detail: formatSourceDetail(source),
+      tone: sourceTone,
+      isActive: sourceTone === 'pure',
+      isBypassed: sourceTone === 'muted',
+      icon: 'source',
+      detailTitle: source?.subtitle,
+    },
+    {
+      index: '02',
+      key: 'engine',
+      stageId: decoder?.id ?? 'decoder',
+      label: 'Engine',
+      value: formatEngineValue(decoder),
+      detail: formatEngineDetail(decoder),
+      tone: decoderTone,
+      isActive: decoderTone === 'pure' || decoderTone === 'enhanced',
+      isBypassed: decoderTone === 'muted',
+      icon: 'decoder',
+      detailTitle: decoder?.subtitle,
+    },
+    {
+      index: '03',
+      key: 'replayGain',
+      stageId: rgStage?.id ?? 'replaygain',
+      label: 'ReplayGain',
+      value: rgStage?.badge ?? 'Off',
+      detail: formatReplayGainDetail(rgStage),
+      tone: rgTone,
+      isActive: rgTone === 'enhanced' || rgTone === 'warn',
+      isBypassed: rgTone === 'muted',
+      target: rgStage?.target,
+      icon: 'replaygain',
+      detailTitle: rgStage?.subtitle,
+    },
+    {
+      index: '04',
+      key: 'dsp',
+      stageId: dspConsolidated?.id ?? 'dsp',
+      label: 'DSP Chain',
+      value: dspConsolidated?.badge ?? 'Bypassed',
+      detail: formatDspDetail(dspConsolidated, dspStages),
+      tone: dspTone,
+      isActive: dspTone === 'enhanced' || dspTone === 'warn',
+      isBypassed: dspTone === 'muted',
+      target: dspConsolidated?.target,
+      icon: 'dsp',
       detailTitle:
-        key === 'dsp' && dspStages.length > 0
+        dspStages.length > 0
           ? dspStages.map((d) => `${d.label}: ${d.subtitle}`).join(' | ')
-          : stage.subtitle,
-    };
-  };
-
-  const matrix: SignalMatrixQuadrant[] = [
-    buildQuadrant('replayGain', rgStage, 'ReplayGain', 'replaygain'),
-    buildQuadrant('dsp', dspConsolidated, 'DSP Chain', 'dsp'),
-    buildQuadrant('volume', volumeStage, 'Volume & Fades', 'volume'),
-    buildQuadrant('bitDepth', bitDepthStage, 'Bit-Depth & Dither', 'dither'),
+          : dspConsolidated?.subtitle,
+    },
+    {
+      index: '05',
+      key: 'volume',
+      stageId: volumeStage?.id ?? 'volume',
+      label: 'Volume',
+      value: volumeStage?.badge ?? '0.00 dB',
+      detail: formatVolumeDetail(volumeStage),
+      tone: volTone,
+      isActive: volTone === 'enhanced' || volTone === 'warn',
+      isBypassed: volTone === 'muted',
+      action: volumeStage?.action,
+      icon: 'volume',
+      detailTitle: volumeStage?.subtitle,
+    },
+    {
+      index: '06',
+      key: 'bitDepth',
+      stageId: bitDepthStage?.id ?? 'dither',
+      label: 'Bit-Depth',
+      value: bitDepthStage?.badge ?? 'Auto',
+      detail: formatBitDepthDetail(bitDepthStage),
+      tone: bitDepthTone,
+      isActive: bitDepthTone === 'enhanced' || bitDepthTone === 'warn',
+      isBypassed: bitDepthTone === 'muted',
+      icon: 'dither',
+      detailTitle: bitDepthStage?.subtitle,
+    },
   ];
 
-  // Propagate signal purity tone down the static spine
-  const sourceTone: SignalBusTone = source?.tone === 'muted' ? 'muted' : 'pure';
+  // Propagate signal purity tone across processing stages, output transport, and hardware
   let runningTone: SignalBusTone = sourceTone;
-
-  const processingItems: Array<{ tone: SignalBusTone }> = [
-    ...matrix.map((q) => ({ tone: q.tone })),
-    ...extraStages.map((s) => ({ tone: stageToneToBusTone(s.tone) })),
+  const processingTones: SignalBusTone[] = [
+    rgTone,
+    dspTone,
+    volTone,
+    bitDepthTone,
+    ...extraStages.map((s) => stageToneToBusTone(s.tone)),
   ];
-
-  if (processingItems.some((p) => p.tone === 'warn')) {
+  if (processingTones.includes('warn')) {
     runningTone = 'warn';
-  } else if (processingItems.some((p) => p.tone === 'enhanced')) {
+  } else if (processingTones.includes('enhanced')) {
     runningTone = 'enhanced';
   }
-  const matrixTone = runningTone;
+  const processingTone = runningTone;
 
   let outputTone: SignalBusTone = runningTone;
   let outputIsBreakPoint = false;
@@ -241,34 +455,119 @@ export function deriveSignalSchematic(report: SignalPathReport | null): SignalSc
       runningTone = outputTone;
     }
   }
+  if (bitDepthTone === 'warn') {
+    outputTone = 'warn';
+    runningTone = 'warn';
+  }
 
   let hardwareTone: SignalBusTone = runningTone;
   if (hardware?.tone === 'warn') {
     hardwareTone = 'warn';
   }
 
-  const hasMatrix = matrix.length > 0 || extraStages.length > 0;
-  const spineSegments: SignalSpineSegments = {
-    sourceToMatrix: source && (hasMatrix || output || hardware) ? sourceTone : null,
-    matrixToOutput: hasMatrix && (output || hardware) ? matrixTone : null,
-    outputToHardware: output && hardware ? outputTone : null,
+  // Horizontal 6-node schematic bus (SRC -> RG -> DSP -> VOL -> OUT -> DAC)
+  const srcNodeState: SignalBusNodeState = source ? stageToneToNodeState(source.tone) : 'bypass';
+  const rgNodeState: SignalBusNodeState = rgStage ? stageToneToNodeState(rgStage.tone) : 'bypass';
+  const dspNodeState: SignalBusNodeState = dspConsolidated
+    ? stageToneToNodeState(dspConsolidated.tone)
+    : 'bypass';
+  const volNodeState: SignalBusNodeState = volumeStage
+    ? stageToneToNodeState(volumeStage.tone)
+    : 'intact';
+
+  const extraHasWarn = extraStages.some((s) => s.tone === 'warn');
+  const outBroken =
+    output?.tone === 'warn' ||
+    bitDepthStage?.tone === 'warn' ||
+    report.verdict === 'os-mixer' ||
+    report.verdict === 'bit-truncated';
+  const outNodeState: SignalBusNodeState = outBroken
+    ? 'warn'
+    : output?.tone === 'enhanced' || bitDepthStage?.tone === 'enhanced'
+      ? 'active'
+      : 'intact';
+  const dacNodeState: SignalBusNodeState =
+    outBroken || hardware?.tone === 'warn' || extraHasWarn
+      ? 'warn'
+      : report.verdict === 'bit-perfect'
+        ? 'intact'
+        : sourceTone === 'muted'
+          ? 'bypass'
+          : 'intact';
+
+  const nodeStates: Record<SignalBusNodeKey, SignalBusNodeState> = {
+    src: srcNodeState,
+    rg: rgNodeState,
+    dsp: dspNodeState,
+    vol: volNodeState,
+    out: outNodeState,
+    dac: dacNodeState,
   };
+
+  const busNodes: SignalBusNode[] = BUS_NODE_META.map((m) => {
+    const st = nodeStates[m.key];
+    return {
+      key: m.key,
+      label: m.label,
+      name: m.name,
+      state: st,
+      stateLabel: nodeStateToLabel(st),
+      glyph: nodeStateToGlyph(st),
+    };
+  });
+
+  // Link propagation along the horizontal bus; OUT -> DAC becomes static dashed warn on OS Mixer / truncation
+  const propagateLinkState = (
+    prev: SignalBusNodeState,
+    next: SignalBusNodeState,
+  ): SignalBusNodeState => {
+    if (prev === 'warn' || next === 'warn') return 'warn';
+    if (prev === 'active' || next === 'active') return 'active';
+    if (prev === 'bypass' && next === 'bypass') return 'bypass';
+    return 'intact';
+  };
+
+  const busLinks: SignalBusLink[] = [];
+  let runningLinkState: SignalBusNodeState = srcNodeState;
+  for (let i = 0; i < busNodes.length - 1; i++) {
+    const fromNode = busNodes[i];
+    const toNode = busNodes[i + 1];
+    if (fromNode.state === 'warn') runningLinkState = 'warn';
+    else if (fromNode.state === 'active' && runningLinkState !== 'warn') {
+      runningLinkState = 'active';
+    }
+    const isOutToDac = fromNode.key === 'out' && toNode.key === 'dac';
+    const dashed = isOutToDac && (outBroken || dacNodeState === 'warn');
+    const linkState: SignalBusNodeState = dashed
+      ? 'warn'
+      : propagateLinkState(runningLinkState, fromNode.state);
+    busLinks.push({
+      from: fromNode.key,
+      to: toNode.key,
+      state: linkState,
+      dashed,
+    });
+  }
+
+  const busSummary = `Signal chain: ${busNodes.map((n) => `${n.name} ${n.stateLabel}`).join(', ')}`;
 
   return {
     state: 'active',
     isBitPerfect: report.verdict === 'bit-perfect',
     source,
     decoder,
-    matrix,
+    grid,
     extraStages,
     output,
     hardware,
+    busNodes,
+    busLinks,
+    busSummary,
     sourceTone,
-    matrixTone,
+    processingTone,
     outputTone,
     hardwareTone,
     outputIsBreakPoint,
-    spineSegments,
   };
 }
 
@@ -364,12 +663,16 @@ function splitRateAndUnit(sampleRate: number): { value: string; unit: string } {
   return { value: formatted, unit: '' };
 }
 
-function buildEngineMicroLabel(decoder: SignalPathStage | null, isDsd: boolean): string {
+function formatArchBadge(decoder: SignalPathStage | null, isDsd: boolean): string {
   if (!decoder) return '';
-  if (isDsd) return 'DSD engine';
-  if (/64-bit/i.test(decoder.badge)) return '64-bit engine';
-  if (/32-bit/i.test(decoder.badge)) return '32-bit engine';
-  return decoder.badge ? `${decoder.badge} engine` : 'Core engine';
+  if (isDsd) return 'DSD';
+  if (/64-bit/i.test(decoder.badge)) return '64-BIT';
+  if (/32-bit/i.test(decoder.badge)) return '32-BIT';
+  return '';
+}
+
+function formatOutputMeta(output: SignalPathStage): string {
+  return output.subtitle.replace(/\s+buffer\b/i, '').trim();
 }
 
 export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
@@ -426,18 +729,14 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
 
     const drChip = report?.telemetryChips.find((c) => /^DR\d+$/i.test(c.label));
     const hasWarnChip = Boolean(report?.telemetryChips.some((c) => c.warn));
-    const nyquistKhz = !isDsd && sr > 0 ? `Nyquist ${(sr / 2000).toFixed(1)} kHz` : '';
-    const engineMicro = buildEngineMicroLabel(schematic.decoder, isDsd);
-
-    const microMetaParts: Array<{ key: string; text: string }> = [];
+    const bitrateParts: Array<{ key: string; text: string }> = [];
     if (track) {
-      if (bitrate > 0) microMetaParts.push({ key: 'bitrate', text: formatBitrate(bitrate) });
-      if (drChip) microMetaParts.push({ key: 'dr', text: drChip.label });
-      if (nyquistKhz) microMetaParts.push({ key: 'nyquist', text: nyquistKhz });
-      else if (channels > 0 && !isDsd)
-        microMetaParts.push({ key: 'channels', text: formatChannels(channels) });
-      if (engineMicro) microMetaParts.push({ key: 'engine', text: engineMicro });
+      if (bitrate > 0) bitrateParts.push({ key: 'bitrate', text: formatBitrate(bitrate) });
+      else if (channels > 0) bitrateParts.push({ key: 'channels', text: formatChannels(channels) });
+      if (drChip) bitrateParts.push({ key: 'dr', text: drChip.label });
     }
+
+    const archBadge = track ? formatArchBadge(schematic.decoder, isDsd) : '';
 
     const verdictDotClass =
       verdict === 'bit-perfect'
@@ -469,46 +768,88 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
         data-bus-state={schematic.state}
         data-verdict={verdict}
       >
-        {/* Zone 1: OLED DAC Display */}
+        {/* Zone 1: Modular DAC Display + Horizontal Schematic Bus (SRC -> DAC) */}
         <header className="signal-dac-display">
-          <div className="signal-verdict-row">
-            <span className={`signal-verdict-dot ${verdictDotClass}`} aria-hidden="true" />
-            <h2
-              className={`signal-verdict-title is-${verdict}`}
-              data-lossless={isLossless ? 'true' : 'false'}
-            >
-              {verdictTitle}
-            </h2>
+          <div className="signal-dac-topbar">
+            <div className="signal-verdict-row">
+              <span className={`signal-verdict-dot ${verdictDotClass}`} aria-hidden="true" />
+              <h2
+                className={`signal-verdict-title is-${verdict}`}
+                data-lossless={isLossless ? 'true' : 'false'}
+              >
+                {verdictTitle}
+              </h2>
+            </div>
+            {archBadge && <span className="signal-arch-tag">{archBadge}</span>}
           </div>
 
           <div className="signal-rate-hero">
-            <div className="signal-rate-readout" aria-label={`Sample rate ${formatSampleRate(sr)}`}>
+            <div
+              className="signal-rate-readout"
+              aria-label={track ? `Sample rate ${formatSampleRate(sr)}` : 'Sample rate idle'}
+            >
               <span className="signal-rate-value">{rateDisplay.value}</span>
               {rateDisplay.unit && <span className="signal-rate-unit">{rateDisplay.unit}</span>}
             </div>
-            {formatLine && (
-              <span className={`signal-format-spec ${hasWarnChip ? 'is-warn' : ''}`}>
-                {formatLine}
-              </span>
+            {(formatLine || bitrateParts.length > 0) && (
+              <div className="signal-format-stack">
+                {formatLine && (
+                  <span className={`signal-format-spec ${hasWarnChip ? 'is-warn' : ''}`}>
+                    {formatLine}
+                  </span>
+                )}
+                {bitrateParts.length > 0 && (
+                  <span className="signal-bitrate-spec">
+                    {bitrateParts.map((part, idx) => (
+                      <React.Fragment key={part.key}>
+                        {idx > 0 && <span aria-hidden="true">{' · '}</span>}
+                        <span>{part.text}</span>
+                      </React.Fragment>
+                    ))}
+                  </span>
+                )}
+              </div>
             )}
           </div>
 
-          {microMetaParts.length > 0 && (
-            <p className="signal-micro-meta" title={schematic.decoder?.subtitle}>
-              {microMetaParts.map((part, idx) => (
-                <React.Fragment key={part.key}>
-                  {idx > 0 && (
-                    <span className="signal-micro-sep" aria-hidden="true">
-                      {' · '}
-                    </span>
+          {/* Static 6-node Horizontal Bus (SRC -- RG -- DSP -- VOL -- OUT -- DAC) */}
+          <div
+            className={`signal-bus is-${schematic.state}`}
+            role="group"
+            aria-label={schematic.busSummary}
+            data-bus-summary={schematic.busSummary}
+          >
+            {schematic.busNodes.map((node, idx) => {
+              const link = idx > 0 ? schematic.busLinks[idx - 1] : null;
+              return (
+                <React.Fragment key={node.key}>
+                  {link && (
+                    <span
+                      className={`signal-bus-link is-${link.state}${link.dashed ? ' is-dashed' : ''}`}
+                      data-bus-link={`${link.from}-${link.to}`}
+                      data-dashed={link.dashed ? 'true' : 'false'}
+                      aria-hidden="true"
+                    />
                   )}
-                  <span>{part.text}</span>
+                  <span
+                    className={`signal-bus-node is-${node.state}`}
+                    data-bus-node={node.key}
+                    data-node-state={node.state}
+                    title={`${node.name}: ${node.stateLabel}`}
+                  >
+                    <span className="signal-bus-glyph" aria-hidden="true">
+                      {node.glyph}
+                    </span>
+                    <span className="signal-bus-label" aria-hidden="true">
+                      {node.label}
+                    </span>
+                  </span>
                 </React.Fragment>
-              ))}
-            </p>
-          )}
+              );
+            })}
+          </div>
 
-          {report?.verdictSubtitle && verdict !== 'bit-perfect' && (
+          {report?.verdictSubtitle && verdict !== 'bit-perfect' && verdict !== 'idle' && (
             <p className={`signal-verdict-sub is-${verdict}`}>{report.verdictSubtitle}</p>
           )}
 
@@ -557,7 +898,7 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
           )}
         </header>
 
-        {/* Zone 2: Architectural Flow + 2x2 Cross Matrix + Output Hardware */}
+        {/* Zone 2: Swiss Architectural Technical Grid 01–08 (hairline dividers only, zero boxes) */}
         <section className="signal-schematic" aria-label="Signal path architecture">
           {refreshError && report && schematic.state === 'active' && (
             <div className="signal-refresh-error output-empty" role="alert">
@@ -580,67 +921,40 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
             </div>
           ) : (
             <>
-              {/* SOURCE node */}
-              {schematic.source && (
-                <div
-                  className="signal-node signal-node-source"
-                  data-stage-id="source"
-                  data-bus-tone={schematic.sourceTone}
-                >
-                  <div className="signal-node-head">
-                    <span className="signal-node-kicker">Source</span>
-                    <span className={`signal-node-badge tone-${schematic.sourceTone}`}>
-                      {schematic.source.badge}
-                    </span>
-                  </div>
-                  <div className="signal-node-title" title={schematic.source.label}>
-                    {schematic.source.label}
-                  </div>
-                  <div className="signal-node-sub" title={schematic.source.subtitle}>
-                    {schematic.source.subtitle}
-                  </div>
-                </div>
-              )}
-
-              {/* Static central spine: SOURCE -> MATRIX */}
-              {schematic.spineSegments.sourceToMatrix && (
-                <div
-                  className={`signal-spine signal-bus-seg tone-${schematic.spineSegments.sourceToMatrix}`}
-                  aria-hidden="true"
-                />
-              )}
-
-              {/* 2x2 Processing Cross Matrix (zero outer border, internal hairline cross only) */}
-              <div className="signal-matrix" role="group" aria-label="Processing stages">
-                {schematic.matrix.map((quad) => {
-                  const isInteractive = Boolean(
-                    quad.target === 'engine' || (quad.target === 'output' && onOpenOutputDevice),
-                  );
-                  const hasLockAction = quad.action === 'lock-volume';
+              {/* Modules 01–06 in 2x3 Swiss Grid */}
+              <div className="signal-grid" role="group" aria-label="Signal processing modules">
+                {schematic.grid.map((mod) => {
+                  const hasLockAction = mod.action === 'lock-volume';
+                  // Strict rule: non-button container whenever Lock 0 dB is present (zero nested buttons)
+                  const isInteractive =
+                    !hasLockAction &&
+                    Boolean(
+                      mod.target === 'engine' || (mod.target === 'output' && onOpenOutputDevice),
+                    );
                   const openHandler = isInteractive
-                    ? () => handleStageAction(quad.target)
+                    ? () => handleStageAction(mod.target)
                     : undefined;
 
                   return (
                     <div
-                      key={quad.key}
+                      key={mod.key}
                       role={isInteractive ? 'button' : undefined}
                       tabIndex={isInteractive ? 0 : undefined}
                       className={[
-                        'signal-matrix-cell',
-                        `is-quad-${quad.key}`,
+                        'signal-grid-cell',
+                        `is-mod-${mod.key}`,
                         isInteractive ? 'is-interactive' : '',
-                        quad.isActive ? 'is-active' : '',
-                        quad.isBypassed ? 'is-bypassed' : '',
-                        quad.tone === 'warn' ? 'is-warn' : '',
+                        mod.isActive ? 'is-active' : '',
+                        mod.isBypassed ? 'is-bypassed' : '',
+                        mod.tone === 'warn' ? 'is-warn' : '',
                       ]
                         .filter(Boolean)
                         .join(' ')}
-                      data-stage-id={quad.stageId}
-                      data-matrix-key={quad.key}
-                      data-bus-tone={quad.tone}
-                      data-active={quad.isActive ? 'true' : 'false'}
-                      data-bypassed={quad.isBypassed ? 'true' : 'false'}
+                      data-stage-id={mod.stageId}
+                      data-grid-key={mod.key}
+                      data-bus-tone={mod.tone}
+                      data-active={mod.isActive ? 'true' : 'false'}
+                      data-bypassed={mod.isBypassed ? 'true' : 'false'}
                       onClick={openHandler}
                       onKeyDown={
                         openHandler
@@ -654,25 +968,34 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
                           : undefined
                       }
                       title={
-                        quad.detailTitle
-                          ? `${quad.detailTitle}${isInteractive && quad.target === 'engine' ? ' · Configure in Audio Engine' : ''}`
+                        mod.detailTitle
+                          ? `${mod.detailTitle}${isInteractive && mod.target === 'engine' ? ' · Configure in Audio Engine' : ''}`
                           : undefined
                       }
                     >
-                      <div className="signal-matrix-head">
-                        <span className="signal-matrix-label">{quad.label}</span>
+                      <div className="signal-grid-head">
+                        <span className="signal-grid-title-group">
+                          <span className="signal-grid-idx" aria-hidden="true">
+                            {mod.index}
+                          </span>
+                          <span className="signal-grid-label">{mod.label}</span>
+                        </span>
                         {isInteractive && (
                           <ChevronRight
                             size={12}
                             strokeWidth={DEFAULT_ICON_STROKE}
-                            className="signal-matrix-chevron"
+                            className="signal-grid-chevron"
                             aria-hidden="true"
                           />
                         )}
                       </div>
 
-                      <div className="signal-matrix-value-row">
-                        {hasLockAction ? (
+                      <div className="signal-grid-value-row">
+                        <span className={`signal-grid-value tone-${mod.tone}`}>{mod.value}</span>
+                      </div>
+
+                      {hasLockAction ? (
+                        <div className="signal-grid-action-row">
                           <button
                             type="button"
                             className="signal-lock-link"
@@ -686,33 +1009,154 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
                           >
                             Lock 0 dB
                           </button>
-                        ) : (
-                          <span className={`signal-matrix-value tone-${quad.tone}`}>
-                            {quad.badge}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="signal-matrix-sub" title={quad.subtitle}>
-                        {quad.subtitle}
-                      </div>
+                        </div>
+                      ) : mod.detail ? (
+                        <div className="signal-grid-detail" title={mod.detailTitle || mod.detail}>
+                          {mod.detail}
+                        </div>
+                      ) : null}
                     </div>
                   );
                 })}
               </div>
 
-              {/* Fallback extra stages outside the 4 base quadrants */}
+              {/* Module 07: Full-width OUTPUT transport row */}
+              {schematic.output && (
+                <div
+                  role={outputInteractive ? 'button' : undefined}
+                  tabIndex={outputInteractive ? 0 : undefined}
+                  className={`signal-grid-row signal-row-output ${outputInteractive ? 'is-interactive' : ''} ${schematic.outputIsBreakPoint ? 'is-breakpoint' : ''} tone-${schematic.outputTone}`}
+                  data-stage-id="transport"
+                  data-bus-tone={schematic.outputTone}
+                  data-breakpoint={schematic.outputIsBreakPoint ? 'true' : 'false'}
+                  onClick={outputInteractive ? onOpenOutputDevice : undefined}
+                  onKeyDown={
+                    outputInteractive && onOpenOutputDevice
+                      ? (e) => {
+                          if (e.target !== e.currentTarget) return;
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onOpenOutputDevice();
+                          }
+                        }
+                      : undefined
+                  }
+                  title={
+                    outputInteractive
+                      ? `${schematic.output.label} · ${schematic.output.subtitle} · Switch audio output device`
+                      : schematic.output.subtitle
+                  }
+                >
+                  <div className="signal-grid-head">
+                    <span className="signal-grid-title-group">
+                      <span className="signal-grid-idx" aria-hidden="true">
+                        07
+                      </span>
+                      <span className="signal-grid-label">Output</span>
+                    </span>
+                    <span className="signal-row-right">
+                      <span className={`signal-row-badge tone-${schematic.outputTone}`}>
+                        {schematic.output.badge}
+                      </span>
+                      {outputInteractive && (
+                        <ChevronRight
+                          size={12}
+                          strokeWidth={DEFAULT_ICON_STROKE}
+                          className="signal-grid-chevron"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </span>
+                  </div>
+                  <div
+                    className="signal-row-summary"
+                    title={`${schematic.output.label} · ${schematic.output.subtitle}`}
+                  >
+                    <span>{schematic.output.label}</span>
+                    {formatOutputMeta(schematic.output) && (
+                      <>
+                        <span aria-hidden="true">{' · '}</span>
+                        <span>{formatOutputMeta(schematic.output)}</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Module 08: Full-width HARDWARE endpoint row (bare 24x24 icon, zero box/border) */}
+              {schematic.hardware && (
+                <div
+                  role={hardwareInteractive ? 'button' : undefined}
+                  tabIndex={hardwareInteractive ? 0 : undefined}
+                  className={`signal-grid-row signal-row-hardware ${hardwareInteractive ? 'is-interactive' : ''} tone-${schematic.hardwareTone}`}
+                  data-stage-id="output"
+                  data-bus-tone={schematic.hardwareTone}
+                  onClick={hardwareInteractive ? onOpenOutputDevice : undefined}
+                  onKeyDown={
+                    hardwareInteractive && onOpenOutputDevice
+                      ? (e) => {
+                          if (e.target !== e.currentTarget) return;
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onOpenOutputDevice();
+                          }
+                        }
+                      : undefined
+                  }
+                  title={
+                    hardwareInteractive
+                      ? `${schematic.hardware.label} · Switch audio output device`
+                      : schematic.hardware.label
+                  }
+                >
+                  <div className="signal-grid-head">
+                    <span className="signal-grid-title-group">
+                      <span className="signal-grid-idx" aria-hidden="true">
+                        08
+                      </span>
+                      <span className="signal-grid-label">Hardware</span>
+                    </span>
+                    <span className="signal-row-right">
+                      <span className={`signal-row-badge tone-${schematic.hardwareTone}`}>
+                        {schematic.hardware.badge}
+                      </span>
+                      {hardwareInteractive && (
+                        <ChevronRight
+                          size={12}
+                          strokeWidth={DEFAULT_ICON_STROKE}
+                          className="signal-grid-chevron"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </span>
+                  </div>
+                  <div className="signal-hardware-line">
+                    <span className="signal-hardware-icon" data-device-kind={deviceKind}>
+                      {renderOutputHardwareIcon(deviceKind, 18)}
+                    </span>
+                    <span className="signal-hardware-name" title={schematic.hardware.label}>
+                      {schematic.hardware.label}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Fallback numbered rows (09+) if report.stages emits extra stages */}
               {schematic.extraStages.length > 0 && (
                 <div className="signal-extra-stages" role="group" aria-label="Additional stages">
-                  {schematic.extraStages.map((stage) => {
-                    const isInteractive = Boolean(
-                      stage.target === 'engine' ||
-                      (stage.target === 'output' && onOpenOutputDevice),
-                    );
+                  {schematic.extraStages.map((stage, idx) => {
+                    const hasLockAction = stage.action === 'lock-volume';
+                    const isInteractive =
+                      !hasLockAction &&
+                      Boolean(
+                        stage.target === 'engine' ||
+                        (stage.target === 'output' && onOpenOutputDevice),
+                      );
                     const openHandler = isInteractive
                       ? () => handleStageAction(stage.target)
                       : undefined;
                     const busTone = stageToneToBusTone(stage.tone);
+                    const rowIndex = String(9 + idx).padStart(2, '0');
 
                     return (
                       <div
@@ -720,6 +1164,7 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
                         role={isInteractive ? 'button' : undefined}
                         tabIndex={isInteractive ? 0 : undefined}
                         className={[
+                          'signal-grid-row',
                           'signal-extra-row',
                           isInteractive ? 'is-interactive' : '',
                           stage.tone === 'muted' ? 'is-bypassed' : '',
@@ -741,171 +1186,60 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
                             : undefined
                         }
                       >
-                        <div className="signal-extra-main">
-                          <div className="signal-extra-label" title={stage.label}>
-                            {stage.label}
-                          </div>
-                          <div className="signal-extra-sub" title={stage.subtitle}>
+                        <div className="signal-grid-head">
+                          <span className="signal-grid-title-group">
+                            <span className="signal-grid-idx" aria-hidden="true">
+                              {rowIndex}
+                            </span>
+                            <span className="signal-grid-label" title={stage.label}>
+                              {stage.label}
+                            </span>
+                          </span>
+                          <span className="signal-row-right">
+                            {hasLockAction ? (
+                              <button
+                                type="button"
+                                className="signal-lock-link"
+                                disabled={mutating}
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  void onLockVolume();
+                                }}
+                                title="Set volume to 0.00 dB (Bit-Perfect)"
+                              >
+                                Lock 0 dB
+                              </button>
+                            ) : (
+                              <span className={`signal-row-badge tone-${busTone}`}>
+                                {stage.badge}
+                              </span>
+                            )}
+                            {isInteractive && (
+                              <ChevronRight
+                                size={12}
+                                strokeWidth={DEFAULT_ICON_STROKE}
+                                className="signal-grid-chevron"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </span>
+                        </div>
+                        {stage.subtitle && (
+                          <div className="signal-row-summary" title={stage.subtitle}>
                             {stage.subtitle}
                           </div>
-                        </div>
-                        <div className="signal-extra-right">
-                          {stage.action === 'lock-volume' ? (
-                            <button
-                              type="button"
-                              className="signal-lock-link"
-                              disabled={mutating}
-                              onMouseDown={(e) => e.preventDefault()}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void onLockVolume();
-                              }}
-                              title="Set volume to 0.00 dB (Bit-Perfect)"
-                            >
-                              Lock 0 dB
-                            </button>
-                          ) : (
-                            <span className={`signal-node-badge tone-${busTone}`}>
-                              {stage.badge}
-                            </span>
-                          )}
-                          {isInteractive && (
-                            <ChevronRight
-                              size={12}
-                              strokeWidth={DEFAULT_ICON_STROKE}
-                              className="signal-matrix-chevron"
-                              aria-hidden="true"
-                            />
-                          )}
-                        </div>
+                        )}
                       </div>
                     );
                   })}
-                </div>
-              )}
-
-              {/* Static central spine: MATRIX -> OUTPUT */}
-              {schematic.spineSegments.matrixToOutput && (
-                <div
-                  className={`signal-spine signal-bus-seg tone-${schematic.spineSegments.matrixToOutput}`}
-                  aria-hidden="true"
-                />
-              )}
-
-              {/* OUTPUT transport node */}
-              {schematic.output && (
-                <div
-                  role={outputInteractive ? 'button' : undefined}
-                  tabIndex={outputInteractive ? 0 : undefined}
-                  className={`signal-node signal-node-output ${outputInteractive ? 'is-interactive' : ''} ${schematic.outputIsBreakPoint ? 'is-breakpoint' : ''}`}
-                  data-stage-id="transport"
-                  data-bus-tone={schematic.outputTone}
-                  data-bus-top={schematic.spineSegments.matrixToOutput ?? 'none'}
-                  data-bus-bottom={schematic.spineSegments.outputToHardware ?? 'none'}
-                  data-breakpoint={schematic.outputIsBreakPoint ? 'true' : 'false'}
-                  onClick={outputInteractive ? onOpenOutputDevice : undefined}
-                  onKeyDown={
-                    outputInteractive && onOpenOutputDevice
-                      ? (e) => {
-                          if (e.target !== e.currentTarget) return;
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            onOpenOutputDevice();
-                          }
-                        }
-                      : undefined
-                  }
-                  title={outputInteractive ? 'Switch audio output device' : undefined}
-                >
-                  <div className="signal-node-head">
-                    <span className="signal-node-kicker">Output</span>
-                    <span className="signal-node-head-right">
-                      <span className={`signal-node-badge tone-${schematic.outputTone}`}>
-                        {schematic.output.badge}
-                      </span>
-                      {outputInteractive && (
-                        <ChevronRight
-                          size={12}
-                          strokeWidth={DEFAULT_ICON_STROKE}
-                          className="signal-matrix-chevron"
-                          aria-hidden="true"
-                        />
-                      )}
-                    </span>
-                  </div>
-                  <div className="signal-node-title" title={schematic.output.label}>
-                    {schematic.output.label}
-                  </div>
-                  <div className="signal-node-sub" title={schematic.output.subtitle}>
-                    {schematic.output.subtitle}
-                  </div>
-                </div>
-              )}
-
-              {/* Static central spine bridge: OUTPUT -> HARDWARE */}
-              {schematic.spineSegments.outputToHardware && (
-                <div
-                  className={`signal-spine signal-bus-bridge tone-${schematic.spineSegments.outputToHardware}`}
-                  aria-hidden="true"
-                />
-              )}
-
-              {/* Terminal Node: Output Hardware */}
-              {schematic.hardware && (
-                <div
-                  role={hardwareInteractive ? 'button' : undefined}
-                  tabIndex={hardwareInteractive ? 0 : undefined}
-                  className={`signal-hardware-node ${hardwareInteractive ? 'is-interactive' : ''} tone-${schematic.hardwareTone}`}
-                  data-stage-id="output"
-                  data-bus-tone={schematic.hardwareTone}
-                  data-bus-top={schematic.spineSegments.outputToHardware ?? 'none'}
-                  data-bus-bottom="none"
-                  onClick={hardwareInteractive ? onOpenOutputDevice : undefined}
-                  onKeyDown={
-                    hardwareInteractive && onOpenOutputDevice
-                      ? (e) => {
-                          if (e.target !== e.currentTarget) return;
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            onOpenOutputDevice();
-                          }
-                        }
-                      : undefined
-                  }
-                  title={hardwareInteractive ? 'Switch audio output device' : undefined}
-                >
-                  <span className="signal-hardware-icon" data-device-kind={deviceKind}>
-                    {renderOutputHardwareIcon(deviceKind, 15)}
-                  </span>
-                  <div className="signal-hardware-main">
-                    <div className="signal-hardware-kicker">Output Hardware</div>
-                    <div className="signal-hardware-label" title={schematic.hardware.label}>
-                      {schematic.hardware.label}
-                    </div>
-                    <div className="signal-hardware-sub" title={schematic.hardware.subtitle}>
-                      {schematic.hardware.subtitle}
-                    </div>
-                  </div>
-                  <div className="signal-hardware-right">
-                    <span className={`signal-node-badge tone-${schematic.hardwareTone}`}>
-                      {schematic.hardware.badge}
-                    </span>
-                    {hardwareInteractive && (
-                      <ChevronRight
-                        size={12}
-                        strokeWidth={DEFAULT_ICON_STROKE}
-                        className="signal-matrix-chevron"
-                        aria-hidden="true"
-                      />
-                    )}
-                  </div>
                 </div>
               )}
             </>
           )}
         </section>
 
-        {/* Zone 3: Post-DSP Stereo Monitor + 8s Dynamics Trace (elastic gap, no unbounded margin-top: auto) */}
+        {/* Zone 3: Elastic Post-DSP Stereo Monitor + Symmetrical L/R Dynamics Oscilloscope */}
         {schematic.state === 'active' && schematic.hardware && (
           <SignalOutputMeter
             isPlaying={playback.state === 'playing'}

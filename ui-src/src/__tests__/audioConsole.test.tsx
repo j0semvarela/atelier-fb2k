@@ -1219,7 +1219,7 @@ describe('AudioConsole', () => {
       'is-bit-perfect',
     );
     expect(container.querySelector('.signal-format-spec')?.textContent).toBe('1-bit · DSD');
-    expect(container.querySelector('.signal-micro-meta')?.textContent).not.toMatch(/Nyquist/i);
+    expect(container.querySelector('.signal-dac-display')?.textContent).not.toMatch(/Nyquist/i);
   });
 
   it('never renders LosslessWaveGlyph on lossy tracks and never shows is-bit-perfect without verified DSP + RG + Output snapshot in SignalPathPopover', async () => {
@@ -2560,7 +2560,7 @@ describe('AudioConsole', () => {
     );
 
     const rgRowLabel = await screen.findByText('ReplayGain');
-    const rgRow = rgRowLabel.closest('.signal-matrix-cell')!;
+    const rgRow = rgRowLabel.closest('.signal-grid-cell')!;
     expect(rgRow).toHaveAttribute('role', 'button');
     expect(rgRow).toHaveAttribute('tabindex', '0');
     fireEvent.keyDown(rgRow, { key: 'Enter' });
@@ -3114,29 +3114,18 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
     expect(setBitPerfectVolume).toHaveBeenCalledTimes(1);
   });
 
-  it('derives Signal Path OLED DAC schematic with 2x2 matrix and extra-stage fallback across idle, Bit-Perfect, enhanced, OS mixer, and lossy states', () => {
-    // 1) Idle / stopped -> zero nodes, zero spine segments, empty matrix
+  it('derives Swiss DAC schematic with 6-node horizontal bus, 01–06 grid, and extra-stage fallback across idle, Bit-Perfect, enhanced, OS mixer, bit-truncated, and lossy states', () => {
+    // 1) Idle / stopped -> 6 idle bus nodes, zero dashed links, empty grid, no hardware
     const idleLayout = deriveSignalSchematic(null);
-    expect(idleLayout).toEqual({
-      state: 'idle',
-      isBitPerfect: false,
-      source: null,
-      decoder: null,
-      matrix: [],
-      extraStages: [],
-      output: null,
-      hardware: null,
-      sourceTone: 'idle',
-      matrixTone: 'idle',
-      outputTone: 'idle',
-      hardwareTone: 'idle',
-      outputIsBreakPoint: false,
-      spineSegments: {
-        sourceToMatrix: null,
-        matrixToOutput: null,
-        outputToHardware: null,
-      },
-    });
+    expect(idleLayout.state).toBe('idle');
+    expect(idleLayout.isBitPerfect).toBe(false);
+    expect(idleLayout.grid).toHaveLength(0);
+    expect(idleLayout.hardware).toBeNull();
+    expect(idleLayout.busNodes).toHaveLength(6);
+    expect(idleLayout.busNodes.every((n) => n.state === 'idle' && n.glyph === '·')).toBe(true);
+    expect(idleLayout.busLinks).toHaveLength(5);
+    expect(idleLayout.busLinks.every((l) => l.state === 'idle' && !l.dashed)).toBe(true);
+    expect(idleLayout.busSummary).toBe('Signal chain: Idle');
 
     const stoppedReport = buildSignalPathReport(
       makePlayback({ state: 'stopped', track: null, tech: null }),
@@ -3145,44 +3134,78 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
     const stoppedSchematic = deriveSignalSchematic(stoppedReport);
     expect(stoppedSchematic.state).toBe('idle');
     expect(stoppedSchematic.hardware).toBeNull();
-    expect(stoppedSchematic.matrix).toHaveLength(0);
+    expect(stoppedSchematic.grid).toHaveLength(0);
 
-    // 2) Bit-Perfect: decoder absorbed, 4 matrix quadrants, clean pure spine straight to Output Hardware
+    // 2) Bit-Perfect: 6 grid modules 01–06, SRC/VOL/OUT/DAC intact (●), RG/DSP bypassed (·), zero redundant copy
     const bpReport = buildSignalPathReport(makePlayback(), makeOutput());
     expect(bpReport.verdict).toBe('bit-perfect');
     const bp = deriveSignalSchematic(bpReport);
     expect(bp.state).toBe('active');
     expect(bp.isBitPerfect).toBe(true);
     expect(bp.decoder?.id).toBe('decoder');
-    expect(bp.matrix.map((q) => q.key)).toEqual(['replayGain', 'dsp', 'volume', 'bitDepth']);
+    expect(bp.grid.map((m) => `${m.index}:${m.key}`)).toEqual([
+      '01:source',
+      '02:engine',
+      '03:replayGain',
+      '04:dsp',
+      '05:volume',
+      '06:bitDepth',
+    ]);
     expect(bp.extraStages).toHaveLength(0);
-    expect(bp.matrix.find((q) => q.key === 'replayGain')?.isBypassed).toBe(true);
-    expect(bp.matrix.find((q) => q.key === 'dsp')?.isBypassed).toBe(true);
+    expect(bp.grid.find((m) => m.key === 'replayGain')?.isBypassed).toBe(true);
+    expect(bp.grid.find((m) => m.key === 'replayGain')?.detail).toBe('');
+    expect(bp.grid.find((m) => m.key === 'dsp')?.isBypassed).toBe(true);
+    expect(bp.grid.find((m) => m.key === 'dsp')?.detail).toBe('');
     expect(bp.outputIsBreakPoint).toBe(false);
-    expect(bp.spineSegments).toEqual({
-      sourceToMatrix: 'pure',
-      matrixToOutput: 'pure',
-      outputToHardware: 'pure',
-    });
+    expect(bp.busNodes.map((n) => `${n.label}:${n.state}:${n.glyph}`)).toEqual([
+      'SRC:intact:●',
+      'RG:bypass:·',
+      'DSP:bypass:·',
+      'VOL:intact:●',
+      'OUT:intact:●',
+      'DAC:intact:●',
+    ]);
+    expect(bp.busLinks.every((l) => !l.dashed)).toBe(true);
+    expect(bp.busSummary).toBe(
+      'Signal chain: Source intact, ReplayGain bypassed, DSP bypassed, Volume intact, Output intact, DAC intact',
+    );
 
-    // 3) Volume attenuation (-6 dB enhanced) illuminates Volume quadrant and propagates down spine
+    // 3) Active RG + DSP + attenuated Volume lights up RG, DSP, and VOL nodes with ◈
     const enhReport = buildSignalPathReport(
       makePlayback({ volume: 75, volumeDb: -6 }),
       makeOutput(),
-      undefined,
+      {
+        dsps: [{ index: 0, guid: '{eq}', name: 'Parametric EQ' }],
+        dspPreset: 'Studio',
+        rgSourceMode: 'album',
+        rgProcMode: 'gain_and_peak',
+        rgPreampWith: 0,
+        rgPreampWithout: 0,
+        rgTrackInfo: {
+          path: 'C:\\Music\\Test\\01 Track.flac',
+          success: true,
+          hasReplayGain: true,
+          albumGainRaw: -4.2,
+          trackPeakRaw: 0.9,
+        },
+        dynamicRange: 'DR12',
+      },
       { volume: 75, volumeDb: -6, isMuted: false },
     );
     const enh = deriveSignalSchematic(enhReport);
-    expect(enh.matrix.find((q) => q.key === 'volume')?.isActive).toBe(true);
-    expect(enh.matrix.find((q) => q.key === 'volume')?.tone).toBe('enhanced');
-    expect(enh.matrixTone).toBe('enhanced');
-    expect(enh.spineSegments).toEqual({
-      sourceToMatrix: 'pure',
-      matrixToOutput: 'enhanced',
-      outputToHardware: 'enhanced',
+    expect(enh.busNodes.find((n) => n.key === 'rg')).toMatchObject({ state: 'active', glyph: '◈' });
+    expect(enh.busNodes.find((n) => n.key === 'dsp')).toMatchObject({
+      state: 'active',
+      glyph: '◈',
     });
+    expect(enh.busNodes.find((n) => n.key === 'vol')).toMatchObject({
+      state: 'active',
+      glyph: '◈',
+    });
+    expect(enh.grid.find((m) => m.key === 'volume')?.action).toBe('lock-volume');
+    expect(enh.processingTone).toBe('enhanced');
 
-    // 4) Windows Shared Mixer breaks Bit-Perfect precisely at Output node and propagates warn to Hardware
+    // 4) Windows Shared Mixer breaks Bit-Perfect at OUT -> DAC with warn ○ and static dashed link
     const sharedReport = buildSignalPathReport(
       makePlayback(),
       makeOutput({
@@ -3193,14 +3216,39 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
     );
     const shared = deriveSignalSchematic(sharedReport);
     expect(shared.outputIsBreakPoint).toBe(true);
-    expect(shared.spineSegments).toEqual({
-      sourceToMatrix: 'pure',
-      matrixToOutput: 'pure',
-      outputToHardware: 'warn',
-    });
     expect(shared.hardwareTone).toBe('warn');
+    expect(shared.busNodes.find((n) => n.key === 'out')).toMatchObject({
+      state: 'warn',
+      glyph: '○',
+    });
+    expect(shared.busNodes.find((n) => n.key === 'dac')).toMatchObject({
+      state: 'warn',
+      glyph: '○',
+    });
+    const outToDac = shared.busLinks.find((l) => l.from === 'out' && l.to === 'dac');
+    expect(outToDac).toEqual({ from: 'out', to: 'dac', state: 'warn', dashed: true });
 
-    // 5) Lossy source starts muted (never falsely pure)
+    // 5) Bit-depth truncation also triggers warn ○ and static dashed link to DAC
+    const truncReport = buildSignalPathReport(
+      makePlayback({
+        tech: {
+          codec: 'FLAC',
+          bitDepth: 24,
+          sampleRate: 96000,
+          bitrate: 2900,
+          channels: 2,
+          encoding: 'lossless',
+          profile: '',
+        },
+      }),
+      makeOutput({ bitDepth: 16 }),
+    );
+    const trunc = deriveSignalSchematic(truncReport);
+    expect(trunc.busNodes.find((n) => n.key === 'out')?.state).toBe('warn');
+    expect(trunc.busNodes.find((n) => n.key === 'dac')?.state).toBe('warn');
+    expect(trunc.busLinks.find((l) => l.from === 'out' && l.to === 'dac')?.dashed).toBe(true);
+
+    // 6) Lossy source starts bypassed/muted (never falsely intact)
     const lossyReport = buildSignalPathReport(
       makePlayback({
         track: makeTrack({ codec: 'MP3', bitrate: 320 }),
@@ -3218,9 +3266,12 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
     );
     const lossy = deriveSignalSchematic(lossyReport);
     expect(lossy.sourceTone).toBe('muted');
-    expect(lossy.spineSegments.sourceToMatrix).toBe('muted');
+    expect(lossy.busNodes.find((n) => n.key === 'src')).toMatchObject({
+      state: 'bypass',
+      glyph: '·',
+    });
 
-    // 6) Fallback preserves unexpected extra stages outside the 4 base quadrants
+    // 7) Fallback preserves unexpected extra stages outside 01–08
     const customReport = {
       ...bpReport,
       stages: [
@@ -3239,10 +3290,10 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
     const withExtra = deriveSignalSchematic(customReport);
     expect(withExtra.extraStages).toHaveLength(1);
     expect(withExtra.extraStages[0].id).toBe('room-correction');
-    expect(withExtra.matrixTone).toBe('enhanced');
+    expect(withExtra.processingTone).toBe('enhanced');
   });
 
-  it('renders OLED DAC Display, 2x2 cross matrix, extra stage fallback, idle state, OS Mixer breakpoint, and 24x24 hardware SVG', async () => {
+  it('renders Modular DAC Display (incl. 176.4/384 kHz + 9216 KBPS), static horizontal bus with ARIA summary, Swiss grid 01–08 with zero nested buttons, bare hardware icon, and extra stage fallback', async () => {
     const { container, rerender } = render(
       <AudioConsole
         isOpen
@@ -3259,12 +3310,24 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
     expect(await screen.findByText('No Active Stream')).toBeInTheDocument();
     const idlePane = container.querySelector('.signal-pane')!;
     expect(idlePane).toHaveAttribute('data-bus-state', 'idle');
-    expect(container.querySelector('.signal-kicker')).toBeNull();
+    expect(container.querySelector('.signal-rate-value')?.textContent).toBe('—');
     expect(container.querySelectorAll('.signal-spine')).toHaveLength(0);
-    expect(container.querySelectorAll('.signal-matrix-cell')).toHaveLength(0);
-    expect(container.querySelector('.signal-hardware-node')).toBeNull();
+    expect(container.querySelectorAll('.signal-grid-cell')).toHaveLength(0);
+    expect(container.querySelector('.signal-row-hardware')).toBeNull();
+    const idleBus = container.querySelector('.signal-bus')!;
+    expect(idleBus).toHaveAttribute('role', 'group');
+    expect(idleBus).toHaveAttribute('aria-label', 'Signal chain: Idle');
+    expect(idleBus.querySelectorAll('.signal-bus-link.is-dashed')).toHaveLength(0);
 
-    // Switch to active Windows Shared Mixer chain -> verify hollow warn dot, 2x2 matrix, spine breakpoint, hardware SVG
+    // Switch to active Windows Shared Mixer + Hi-Res 176.4 kHz / 9216 KBPS + 64-bit host
+    fbMock.config.getVersionInfo.mockResolvedValue({
+      success: true,
+      version: '2.24.3',
+      foobar2000: 'foobar2000 v2.24.3',
+      versionFull: 'foobar2000 v2.24.3 x64',
+      is64bit: true,
+      isPortable: true,
+    });
     fbMock.config.getOutputConfig.mockResolvedValue({
       success: true,
       outputId: '{wasapi-shared}',
@@ -3272,19 +3335,31 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
       outputName: 'Default',
       deviceName: 'Topping E30 II',
       bitDepth: 24,
-      bufferLength: 250,
+      bufferLength: 1000,
       useDither: false,
       useFades: false,
     });
 
     const onOpenOutputDevice = vi.fn();
+    const hiResPlayback = makePlayback({
+      track: makeTrack({ sampleRate: 176400, bitrate: 9216, codec: 'FLAC' }),
+      tech: {
+        codec: 'FLAC',
+        bitDepth: 24,
+        sampleRate: 176400,
+        bitrate: 9216,
+        channels: 2,
+        encoding: 'lossless',
+        profile: '',
+      },
+    });
     rerender(
       <AudioConsole
         isOpen
         variant="docked"
         activeTab="signal"
         onTabChange={vi.fn()}
-        playback={makePlayback()}
+        playback={hiResPlayback}
         outputState={makeOutput({
           currentOutputModule: 'Default',
           currentOutputName: 'Default',
@@ -3299,38 +3374,98 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
     expect(await screen.findByText('OS Mixer Active')).toBeInTheDocument();
     expect(container.querySelector('.signal-pane')).toHaveAttribute('data-bus-state', 'active');
     expect(container.querySelector('.signal-verdict-dot')).toHaveClass('is-hollow', 'is-warn');
+    expect(container.querySelector('.signal-rate-value')?.textContent).toBe('176.4');
+    expect(container.querySelector('.signal-rate-unit')?.textContent).toBe('kHz');
+    expect(container.querySelector('.signal-format-spec')?.textContent).toBe('24-bit · FLAC');
+    expect(container.querySelector('.signal-bitrate-spec')?.textContent).toMatch(/9216\s*kbps/i);
 
-    const matrixCells = container.querySelectorAll('.signal-matrix-cell');
-    expect(matrixCells).toHaveLength(4);
+    // Horizontal bus: all glyphs & connectors aria-hidden="true", single accessible summary, OUT->DAC dashed warn
+    const activeBus = container.querySelector('.signal-bus')!;
+    expect(activeBus).toHaveAttribute('role', 'group');
+    expect(activeBus.getAttribute('aria-label')).toMatch(
+      /Signal chain:.*Output warning, DAC warning/,
+    );
+    const busGlyphs = activeBus.querySelectorAll('.signal-bus-glyph');
+    expect(busGlyphs).toHaveLength(6);
+    busGlyphs.forEach((g) => expect(g).toHaveAttribute('aria-hidden', 'true'));
+    const busLinks = activeBus.querySelectorAll('.signal-bus-link');
+    expect(busLinks).toHaveLength(5);
+    busLinks.forEach((l) => expect(l).toHaveAttribute('aria-hidden', 'true'));
+    expect(activeBus.querySelector('[data-bus-link="out-dac"]')).toHaveClass(
+      'is-warn',
+      'is-dashed',
+    );
 
-    const rgCell = container.querySelector('[data-matrix-key="replayGain"]')!;
+    // Zero vertical sticks; Swiss 2x3 grid 01–06 + full-width 07 OUTPUT & 08 HARDWARE
+    expect(container.querySelectorAll('.signal-spine')).toHaveLength(0);
+    const gridCells = container.querySelectorAll('.signal-grid-cell');
+    expect(gridCells).toHaveLength(6);
+
+    // Redundant subtitles eliminated
+    expect(container.textContent).not.toContain('Source · FLAC');
+    expect(container.textContent).not.toContain('Disabled · No gain scaling');
+    expect(container.textContent).not.toContain('No active processors');
+    expect(container.textContent).not.toContain('Direct hardware endpoint');
+
+    const rgCell = container.querySelector('[data-grid-key="replayGain"]')!;
     expect(rgCell).toHaveAttribute('data-bypassed', 'true');
 
-    const transportNode = container.querySelector('[data-stage-id="transport"]')!;
-    expect(transportNode).toHaveAttribute('data-breakpoint', 'true');
-    expect(transportNode).toHaveAttribute('data-bus-top', 'pure');
-    expect(transportNode).toHaveAttribute('data-bus-bottom', 'warn');
+    const transportRow = container.querySelector('[data-stage-id="transport"]')!;
+    expect(transportRow).toHaveAttribute('data-breakpoint', 'true');
+    expect(transportRow).toHaveAttribute('data-bus-tone', 'warn');
 
-    const bridge = container.querySelector('.signal-bus-bridge');
-    expect(bridge).not.toBeNull();
-    expect(bridge).toHaveClass('tone-warn');
-
-    const outputNode = container.querySelector('[data-stage-id="output"]')!;
-    expect(outputNode).toHaveAttribute('data-bus-top', 'warn');
-    expect(outputNode).toHaveAttribute('data-bus-bottom', 'none');
-    expect(outputNode).toHaveAttribute('role', 'button');
-    fireEvent.click(outputNode);
+    const hardwareRow = container.querySelector('[data-stage-id="output"]')!;
+    expect(hardwareRow).toHaveAttribute('data-bus-tone', 'warn');
+    expect(hardwareRow).toHaveAttribute('role', 'button');
+    fireEvent.click(hardwareRow);
     expect(onOpenOutputDevice).toHaveBeenCalledTimes(1);
 
-    // Hardware terminal SVG obeys 24x24, strokeWidth=1.8, aria-hidden="true"
+    // Hardware SVG obeys 24x24, strokeWidth=1.8, aria-hidden="true"
     const hwSvg = container.querySelector('.signal-hardware-icon svg')!;
     expect(hwSvg).toHaveAttribute('viewBox', '0 0 24 24');
     expect(hwSvg).toHaveAttribute('stroke-width', '1.8');
     expect(hwSvg).toHaveAttribute('aria-hidden', 'true');
 
-    // Direct render of SignalPathTab with unexpected extra stage preserves fallback row and action
+    // Direct render of SignalPathTab with 384 kHz, Lock 0 dB in 05 VOLUME (non-button container, zero nested buttons), and extra stage 09
     const onOpenEngine = vi.fn();
-    const baseReport = buildSignalPathReport(makePlayback(), makeOutput());
+    const onLockVol = vi.fn(async () => {});
+    const playback384 = makePlayback({
+      volume: 74,
+      volumeDb: -6.5,
+      track: makeTrack({ sampleRate: 384000, bitrate: 9216, codec: 'FLAC' }),
+      tech: {
+        codec: 'FLAC',
+        bitDepth: 24,
+        sampleRate: 384000,
+        bitrate: 9216,
+        channels: 2,
+        encoding: 'lossless',
+        profile: '',
+      },
+    });
+    const baseReport = buildSignalPathReport(
+      playback384,
+      makeOutput(),
+      {
+        dsps: [],
+        dspPreset: null,
+        rgSourceMode: 'none',
+        rgProcMode: 'none',
+        rgPreampWith: 0,
+        rgPreampWithout: 0,
+        rgTrackInfo: null,
+        dynamicRange: '',
+        versionInfo: {
+          version: '2.24.3',
+          foobar2000: 'foobar2000 v2.24.3',
+          versionFull: 'foobar2000 v2.24.3 x64',
+          is64bit: true,
+          isPortable: true,
+          plugin: { name: 'foo_ui_webview2', version: '1.4.2' },
+        },
+      },
+      { volume: 74, volumeDb: -6.5, isMuted: false },
+    );
     const reportWithExtra = {
       ...baseReport,
       stages: [
@@ -3349,7 +3484,7 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
     const { container: extraContainer } = render(
       <SignalPathTab
         report={reportWithExtra}
-        playback={makePlayback()}
+        playback={playback384}
         outputState={makeOutput()}
         quickTone="enhanced"
         loading={false}
@@ -3358,28 +3493,39 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
         onPureBitPerfect={vi.fn()}
         onOpenEngineTab={onOpenEngine}
         onOpenOutputDevice={onOpenOutputDevice}
-        onLockVolume={vi.fn(async () => {})}
+        onLockVolume={onLockVol}
       />,
     );
+
+    expect(extraContainer.querySelector('.signal-rate-value')?.textContent).toBe('384');
+    expect(extraContainer.querySelector('.signal-arch-tag')?.textContent).toBe('64-BIT');
+
+    // 05 VOLUME is strictly a non-button container with Lock 0 dB inside (zero nested buttons)
+    const volCell = extraContainer.querySelector('[data-grid-key="volume"]')!;
+    expect(volCell.tagName).toBe('DIV');
+    expect(volCell.getAttribute('role')).toBeNull();
+    expect(extraContainer.querySelectorAll('button button')).toHaveLength(0);
+    expect(extraContainer.querySelectorAll('[role="button"] button')).toHaveLength(0);
+    fireEvent.click(within(volCell as HTMLElement).getByRole('button', { name: 'Lock 0 dB' }));
+    expect(onLockVol).toHaveBeenCalledTimes(1);
+
+    // Extra stage rendered as row 09 with full click & keyboard support
     const extraRow = extraContainer.querySelector('[data-stage-id="crossfeed-custom"]')!;
     expect(extraRow).not.toBeNull();
+    expect(within(extraRow as HTMLElement).getByText('09')).toBeInTheDocument();
     expect(within(extraRow as HTMLElement).getByText('Custom Crossfeed')).toBeInTheDocument();
     fireEvent.click(extraRow);
     expect(onOpenEngine).toHaveBeenCalledTimes(1);
-    // Core Audio Engine absorbed into micro-meta line
-    expect(extraContainer.querySelector('.signal-micro-meta')?.textContent).toMatch(/engine/i);
-
-    // Keyboard activation on extra stage, Output transport node, and Output Hardware node
     fireEvent.keyDown(extraRow, { key: 'Enter' });
     expect(onOpenEngine).toHaveBeenCalledTimes(2);
+
     const extraTransport = extraContainer.querySelector('[data-stage-id="transport"]')!;
     fireEvent.keyDown(extraTransport, { key: 'Enter' });
     const extraHardware = extraContainer.querySelector('[data-stage-id="output"]')!;
     fireEvent.keyDown(extraHardware, { key: ' ' });
     expect(onOpenOutputDevice).toHaveBeenCalledTimes(3);
 
-    // Consolidates multiple active DSP stages into single DSP Chain quadrant + lock-volume extra stage
-    const onLockVol = vi.fn(async () => {});
+    // Consolidates multiple active DSP stages into 04 DSP CHAIN + lock-volume extra stage
     const onConfirmClear = vi.fn();
     const onCancelClear = vi.fn();
     const multiDspReport = buildSignalPathReport(makePlayback(), makeOutput(), {
@@ -3433,12 +3579,13 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
     expect(
       multiContainer.querySelector('.signal-hardware-icon')?.getAttribute('data-device-kind'),
     ).toBe('headphones');
+    expect(multiContainer.querySelectorAll('button button')).toHaveLength(0);
     fireEvent.click(within(multiContainer).getByRole('button', { name: 'Clear DSP & Continue' }));
     expect(onConfirmClear).toHaveBeenCalledTimes(1);
     fireEvent.click(within(multiContainer).getByRole('button', { name: 'Cancel' }));
     expect(onCancelClear).toHaveBeenCalledTimes(1);
     fireEvent.click(within(multiContainer).getByRole('button', { name: 'Lock 0 dB' }));
-    expect(onLockVol).toHaveBeenCalledTimes(1);
+    expect(onLockVol).toHaveBeenCalledTimes(2);
 
     // Cycle remaining hardware icon kinds (tv, virtual, speaker)
     for (const [devName, expectedKind] of [
@@ -3470,23 +3617,26 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
     }
   });
 
-  it('verifies real SignalOutputMeter math helpers, 8s dynamics ring buffer, canvas guard, visibilitychange cleanup, pause freeze, resume dt clamp, and reduced-motion live telemetry', async () => {
+  it('verifies SignalOutputMeter perceptual dynamics curve, stereo L/R rings, honest PEAK threshold (-0.4 dB white vs >= -0.1 dB clip), collision-free scale, decoupled host RO, and reduced-motion live telemetry', async () => {
     const actual = await vi.importActual<
       typeof import('@/components/signal-path/SignalOutputMeter')
     >('@/components/signal-path/SignalOutputMeter');
     const {
       SignalOutputMeter: RealSignalOutputMeter,
       dbToMeterNorm,
+      dbToDynamicsHeight,
       clampMeterDtSec,
       createDynamicsRing,
       pushDynamicsSample,
       resetDynamicsRing,
       getDynamicsChronological,
+      METER_SCALE_LABELS,
+      CLIP_PEAK_DB,
       DYNAMICS_SAMPLE_INTERVAL_MS,
       DYNAMICS_CAPACITY,
     } = actual;
 
-    // 1) Pure math & 8s dynamics ring buffer
+    // 1) Pure linear meter norm & perceptual dynamics height curve (-36..0 dB expanded)
     expect(dbToMeterNorm(-60)).toBe(0);
     expect(dbToMeterNorm(-100)).toBe(0);
     expect(dbToMeterNorm(Number.NaN)).toBe(0);
@@ -3495,36 +3645,67 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
     expect(dbToMeterNorm(-30)).toBeCloseTo(0.5, 5);
     expect(dbToMeterNorm(-6)).toBeCloseTo(0.9, 5);
 
+    expect(dbToDynamicsHeight(-60)).toBe(0);
+    expect(dbToDynamicsHeight(-90)).toBe(0);
+    expect(dbToDynamicsHeight(Number.NaN)).toBe(0);
+    expect(dbToDynamicsHeight(0)).toBe(1);
+    expect(dbToDynamicsHeight(3)).toBe(1);
+    // Upper range -36..0 dB occupies 86% of vertical travel, giving strong transient relief in -12..0 dB
+    expect(dbToDynamicsHeight(-36)).toBeCloseTo(0.14, 3);
+    expect(dbToDynamicsHeight(-24)).toBeGreaterThan(dbToDynamicsHeight(-36));
+    expect(dbToDynamicsHeight(-12)).toBeGreaterThan(0.55);
+    expect(dbToDynamicsHeight(-6)).toBeGreaterThan(0.75);
+    expect(1 - dbToDynamicsHeight(-12)).toBeGreaterThan(1 - dbToMeterNorm(-12));
+
+    // Collision-free scale labels: no overlapping '-3' label
+    expect(METER_SCALE_LABELS.map((x) => x.label)).toEqual(['-48', '-24', '-12', '-6', '0']);
+    expect(CLIP_PEAK_DB).toBe(-0.1);
+
     expect(clampMeterDtSec(16)).toBeCloseTo(0.016, 5);
     expect(clampMeterDtSec(5000)).toBe(0.1);
     expect(clampMeterDtSec(0)).toBeGreaterThan(0);
 
+    // Independent stereo L/R ring buffers
     const ring = createDynamicsRing(4);
-    expect(pushDynamicsSample(ring, 1000, -30)).toBe(true);
-    expect(pushDynamicsSample(ring, 1000 + DYNAMICS_SAMPLE_INTERVAL_MS - 10, -12)).toBe(false);
-    expect(pushDynamicsSample(ring, 1000 + DYNAMICS_SAMPLE_INTERVAL_MS, -12)).toBe(true);
-    expect(pushDynamicsSample(ring, 1000 + DYNAMICS_SAMPLE_INTERVAL_MS * 2, -6)).toBe(true);
-    expect(pushDynamicsSample(ring, 1000 + DYNAMICS_SAMPLE_INTERVAL_MS * 3, 0)).toBe(true);
-    expect(pushDynamicsSample(ring, 1000 + DYNAMICS_SAMPLE_INTERVAL_MS * 4, -24)).toBe(true);
+    expect(pushDynamicsSample(ring, 1000, -30, -18)).toBe(true);
+    expect(pushDynamicsSample(ring, 1000 + DYNAMICS_SAMPLE_INTERVAL_MS - 10, -12, -6)).toBe(false);
+    expect(pushDynamicsSample(ring, 1000 + DYNAMICS_SAMPLE_INTERVAL_MS, -12, -24)).toBe(true);
+    expect(pushDynamicsSample(ring, 1000 + DYNAMICS_SAMPLE_INTERVAL_MS * 2, -6, -3)).toBe(true);
+    expect(pushDynamicsSample(ring, 1000 + DYNAMICS_SAMPLE_INTERVAL_MS * 3, 0, -12)).toBe(true);
+    expect(pushDynamicsSample(ring, 1000 + DYNAMICS_SAMPLE_INTERVAL_MS * 4, -24, -6)).toBe(true);
 
-    const out = new Float32Array(4);
-    const count = getDynamicsChronological(ring, out);
+    const outL = new Float32Array(4);
+    const outR = new Float32Array(4);
+    const count = getDynamicsChronological(ring, outL, outR);
     expect(count).toBe(4);
-    expect(out[0]).toBeCloseTo(dbToMeterNorm(-12), 5);
-    expect(out[3]).toBeCloseTo(dbToMeterNorm(-24), 5);
+    expect(outL[0]).toBeCloseTo(dbToDynamicsHeight(-12), 5);
+    expect(outR[0]).toBeCloseTo(dbToDynamicsHeight(-24), 5);
+    expect(outL[3]).toBeCloseTo(dbToDynamicsHeight(-24), 5);
+    expect(outR[3]).toBeCloseTo(dbToDynamicsHeight(-6), 5);
 
     resetDynamicsRing(ring);
     expect(ring.count).toBe(0);
     expect(ring.lastSampleAt).toBeNull();
     expect(DYNAMICS_CAPACITY).toBe(160);
 
-    // 2) Canvas aria-hidden="true", null getContext('2d') guard, empty getComputedStyle fallback,
-    // visibilitychange listener pairing, pause freeze, resume dt clamp, and reduced-motion live telemetry
+    // 2) Canvas aria-hidden="true", null getContext('2d') guard, host ResizeObserver,
+    // honest PEAK (-0.4 dB monochrome vs >= -0.1 dB clip), visibilitychange pairing, pause freeze, reduced motion
     const origGetContext = HTMLCanvasElement.prototype.getContext;
     const origGetComputedStyle = window.getComputedStyle;
     const origMatchMedia = window.matchMedia;
+    const origRO = globalThis.ResizeObserver;
     const addListenerSpy = vi.spyOn(document, 'addEventListener');
     const removeListenerSpy = vi.spyOn(document, 'removeEventListener');
+
+    const observedTargets: Element[] = [];
+    class SpyResizeObserver {
+      observe(target: Element) {
+        observedTargets.push(target);
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', SpyResizeObserver);
 
     let nextRafId = 1;
     const rafQueue = new Map<number, FrameRequestCallback>();
@@ -3553,29 +3734,34 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
         />,
       );
       expect(container.querySelector('canvas')).toHaveAttribute('aria-hidden', 'true');
+      // ResizeObserver observes the .signal-meter host container, never the canvas itself
+      expect(observedTargets).toContain(container.querySelector('.signal-meter'));
+      expect(observedTargets).not.toContain(container.querySelector('canvas'));
       unmount();
     } finally {
       HTMLCanvasElement.prototype.getContext = origGetContext;
     }
 
-    // 2b) Full Canvas lifecycle with empty getComputedStyle + prefers-reduced-motion: reduce
-    let sendHot = true;
-    const hot = new Float32Array(128).fill(0.5);
-    const mockStream = {
-      subscriptionId: 'stream-real-meter',
-      ready: Promise.resolve({ ok: true as const, subscriptionId: 'stream-real-meter' }),
+    // 2b) Normal motion: honest PEAK threshold (-0.4 dB stays monochrome; 0.0 dB triggers .is-clip) + symmetrical L/R trace
+    let peakAmpL = Math.pow(10, -0.4 / 20); // -0.4 dB (healthy peak)
+    let peakAmpR = Math.pow(10, -3.0 / 20); // -3.0 dB (asymmetric stereo)
+    const normalStream = {
+      subscriptionId: 'stream-normal-meter',
+      ready: Promise.resolve({ ok: true as const, subscriptionId: 'stream-normal-meter' }),
       format: { sampleRate: 48000, channels: 2, capacityFrames: 16384, epoch: 1 },
       ended: false,
       onFormat: vi.fn(() => () => {}),
       onEnded: vi.fn(() => () => {}),
-      read: vi.fn(() =>
-        sendHot
-          ? { frames: 128, planes: [hot, hot], dropped: 0, hostTimeMs: 50, segments: [] }
-          : null,
-      ),
+      read: vi.fn(() => ({
+        frames: 64,
+        planes: [new Float32Array(64).fill(peakAmpL), new Float32Array(64).fill(peakAmpR)],
+        dropped: 0,
+        hostTimeMs: 50,
+        segments: [],
+      })),
       unsubscribe: vi.fn(),
     };
-    fbMock.audio.subscribeStream.mockReturnValueOnce(mockStream);
+    fbMock.audio.subscribeStream.mockReturnValueOnce(normalStream);
 
     const fakeCtx = {
       save: vi.fn(),
@@ -3607,7 +3793,7 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
       () => ({ getPropertyValue: () => '' }) as unknown as CSSStyleDeclaration,
     );
     window.matchMedia = vi.fn((query: string) => ({
-      matches: query.includes('prefers-reduced-motion'),
+      matches: false,
       media: query,
       onchange: null,
       addEventListener: vi.fn(),
@@ -3618,7 +3804,84 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
     }));
 
     try {
-      const { container, rerender, unmount } = render(
+      const { container, unmount } = render(
+        <RealSignalOutputMeter
+          isPlaying={true}
+          sampleRate={48000}
+          trackPath="C:\\Music\\PeakCheck.flac"
+        />,
+      );
+      await act(async () => {
+        await normalStream.ready;
+      });
+      act(() => {
+        flushFrame(100);
+        flushFrame(155);
+        flushFrame(210);
+      });
+      const peakEl = container.querySelector('.signal-meter-peak')!;
+      const readoutEl = container.querySelector('.signal-meter-readout')!;
+      expect(peakEl.textContent).toBe('-0.4 dB');
+      expect(peakEl).not.toHaveClass('is-clip');
+      expect(peakEl).not.toHaveClass('is-warn');
+      expect(readoutEl).not.toHaveClass('is-clip');
+      expect(fakeCtx.fillText).toHaveBeenCalledWith('DYNAMICS · 8S', 0, expect.any(Number));
+      // Zero overlapping '-3' text label drawn
+      expect(fakeCtx.fillText).not.toHaveBeenCalledWith(
+        '-3',
+        expect.any(Number),
+        expect.any(Number),
+      );
+
+      // Now inject real clipping (>= -0.1 dB) -> .is-clip activates honestly
+      peakAmpL = 1.0;
+      peakAmpR = 1.0;
+      act(() => {
+        flushFrame(320);
+        flushFrame(375);
+        flushFrame(430);
+      });
+      expect(peakEl.textContent).toBe('0.0 dB');
+      expect(peakEl).toHaveClass('is-clip');
+      unmount();
+
+      // 2c) prefers-reduced-motion: reduce + pause freeze + resume dt clamp + idle reset + visibilitychange cleanup
+      let sendHot = true;
+      const hot = new Float32Array(128).fill(0.5);
+      const mockStream = {
+        subscriptionId: 'stream-real-meter',
+        ready: Promise.resolve({ ok: true as const, subscriptionId: 'stream-real-meter' }),
+        format: { sampleRate: 48000, channels: 2, capacityFrames: 16384, epoch: 1 },
+        ended: false,
+        onFormat: vi.fn(() => () => {}),
+        onEnded: vi.fn(() => () => {}),
+        read: vi.fn(() =>
+          sendHot
+            ? { frames: 128, planes: [hot, hot], dropped: 0, hostTimeMs: 50, segments: [] }
+            : null,
+        ),
+        unsubscribe: vi.fn(),
+      };
+      fbMock.audio.subscribeStream.mockReturnValueOnce(mockStream);
+      fakeCtx.fillText.mockClear();
+      addListenerSpy.mockClear();
+      removeListenerSpy.mockClear();
+      window.matchMedia = vi.fn((query: string) => ({
+        matches: query.includes('prefers-reduced-motion'),
+        media: query,
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }));
+
+      const {
+        container: rmContainer,
+        rerender: rmRerender,
+        unmount: rmUnmount,
+      } = render(
         <RealSignalOutputMeter
           isPlaying={true}
           sampleRate={48000}
@@ -3629,30 +3892,25 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
         await mockStream.ready;
       });
 
-      // Fallback monochrome color applied when CSS custom properties return empty
       expect(fakeCtx.fillStyle).toBe('white');
-
-      // visibilitychange listener registered
       const visAddCall = addListenerSpy.mock.calls.find(([evt]) => evt === 'visibilitychange');
       expect(visAddCall).toBeDefined();
 
-      // Advance frames under prefers-reduced-motion: reduce -> live L/R & PEAK telemetry MUST stay updated
       act(() => {
         flushFrame(100);
         flushFrame(150);
         flushFrame(210);
         flushFrame(270);
       });
-      const readoutEl = container.querySelector('.signal-meter-readout')!;
-      const peakEl = container.querySelector('.signal-meter-peak')!;
-      expect(readoutEl.textContent).toMatch(/^-?\d+\.\d+\s*dB$/);
-      expect(peakEl.textContent).toMatch(/^-?\d+\.\d+\s*dB$/);
-      // Reduced motion renders static label instead of scrolling 8S sweep
+      const rmReadout = rmContainer.querySelector('.signal-meter-readout')!;
+      const rmPeak = rmContainer.querySelector('.signal-meter-peak')!;
+      expect(rmReadout.textContent).toMatch(/^-?\d+\.\d+\s*dB$/);
+      expect(rmPeak.textContent).toMatch(/^-?\d+\.\d+\s*dB$/);
       expect(fakeCtx.fillText).toHaveBeenCalledWith('DYNAMICS · STATIC', 0, expect.any(Number));
 
       // Pause cancels rAF and freezes readouts/trace (does NOT wipe PEAK)
-      const peakBeforePause = peakEl.textContent;
-      rerender(
+      const peakBeforePause = rmPeak.textContent;
+      rmRerender(
         <RealSignalOutputMeter
           isPlaying={false}
           sampleRate={48000}
@@ -3661,11 +3919,11 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
       );
       expect(cancelRafSpy).toHaveBeenCalled();
       expect(rafQueue.size).toBe(0);
-      expect(peakEl.textContent).toBe(peakBeforePause);
+      expect(rmPeak.textContent).toBe(peakBeforePause);
 
       // Resume after long gap (+10,000 ms) clamps dt without collapsing readout to -∞ dB
       sendHot = false;
-      rerender(
+      rmRerender(
         <RealSignalOutputMeter
           isPlaying={true}
           sampleRate={48000}
@@ -3675,23 +3933,24 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
       act(() => {
         flushFrame(10270);
       });
-      expect(readoutEl.textContent).toMatch(/^-?\d+\.\d+\s*dB$/);
+      expect(rmReadout.textContent).toMatch(/^-?\d+\.\d+\s*dB$/);
 
-      // Switching to idle (no trackPath) resets PEAK & readout cleanly and stops rAF
-      rerender(<RealSignalOutputMeter isPlaying={false} sampleRate={48000} trackPath="" />);
-      expect(peakEl.textContent).toBe('−∞ dB');
-      expect(readoutEl.textContent).toBe('−∞ dB');
+      // Switching to idle resets PEAK & readout cleanly and stops rAF
+      rmRerender(<RealSignalOutputMeter isPlaying={false} sampleRate={48000} trackPath="" />);
+      expect(rmPeak.textContent).toBe('−∞ dB');
+      expect(rmReadout.textContent).toBe('−∞ dB');
       expect(rafQueue.size).toBe(0);
 
       // Unmount removes exact same visibilitychange handler
       const registeredHandler = visAddCall![1];
-      unmount();
+      rmUnmount();
       expect(removeListenerSpy).toHaveBeenCalledWith('visibilitychange', registeredHandler);
       expect(mockStream.unsubscribe).toHaveBeenCalledTimes(1);
     } finally {
       HTMLCanvasElement.prototype.getContext = origGetContext;
       window.getComputedStyle = origGetComputedStyle;
       window.matchMedia = origMatchMedia;
+      vi.stubGlobal('ResizeObserver', origRO);
       Object.defineProperty(document, 'hidden', { configurable: true, value: false });
     }
   });

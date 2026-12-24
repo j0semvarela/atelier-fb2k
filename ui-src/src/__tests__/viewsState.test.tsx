@@ -928,7 +928,7 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       />,
     );
 
-    expect(screen.getByText('Post-DSP Level (Pre-RG / Pre-Vol)')).toBeInTheDocument();
+    expect(screen.getByText('Post-DSP Level')).toBeInTheDocument();
     expect(screen.getByLabelText('Post-DSP Level (Pre-RG / Pre-Vol)')).toBeInTheDocument();
     expect(fbMock.audio.subscribeStream).toHaveBeenCalledTimes(1);
     expect(observed[observed.length - 1]).toEqual({ sampleRate: 96000, channels: 2 });
