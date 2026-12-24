@@ -1,23 +1,8 @@
 import React from 'react';
-import {
-  Binary,
-  Cable,
-  ChevronRight,
-  Cpu,
-  Disc3,
-  Gauge,
-  Headphones,
-  Layers,
-  Radio,
-  ShieldCheck,
-  Speaker,
-  Tv,
-  Volume1,
-  Volume2,
-  VolumeOff,
-  VolumeX,
-} from 'lucide-react';
+import { ChevronRight, ShieldCheck } from 'lucide-react';
 import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
+import { classifyAudioDeviceKind, type AudioDeviceKind } from '@/components/OutputDevicePopover';
+import { DEFAULT_ICON_STROKE } from '@/components/PlaybackIcons';
 import { SignalOutputMeter } from '@/components/signal-path/SignalOutputMeter';
 import type { HostOutputEntry, PlaybackSnapshot, VolumeSnapshot } from '@/types/models';
 import type { OutputDeviceState } from '@/hooks/usePlayback';
@@ -30,7 +15,6 @@ import {
   type SignalVerdictKind,
   type StageIconKind,
 } from '@/services/signalPath';
-import { classifyOutputDeviceIcon } from '@/utils/outputDevices';
 import {
   formatBitrate,
   formatChannels,
@@ -38,6 +22,148 @@ import {
   isDsdCodec,
   isLosslessCodec,
 } from '@/utils/format';
+
+export type SignalBusTone = 'pure' | 'enhanced' | 'warn' | 'muted' | 'idle';
+
+export interface SignalBusSegment {
+  tone: SignalBusTone;
+  dashed: boolean;
+}
+
+export interface SignalBusNodeState {
+  id: string;
+  nodeTone: SignalBusTone;
+  isBypassed: boolean;
+  isBreakPoint: boolean;
+  topSegment: SignalBusSegment | null;
+  bottomSegment: SignalBusSegment | null;
+}
+
+export interface SignalBusLayout {
+  state: 'idle' | 'active';
+  isBitPerfect: boolean;
+  hasOutputEndpoint: boolean;
+  nodes: SignalBusNodeState[];
+  outputBridgeSegment: SignalBusSegment | null;
+  outputNode: SignalBusNodeState | null;
+}
+
+/**
+ * Pure deterministic evaluator that derives the static vertical bus semantics
+ * strictly from the already-computed `SignalPathReport` snapshot.
+ *
+ * Rules:
+ * - Idle / stopped (no report, `verdict === 'idle'`, or empty stages): returns zero nodes
+ *   and zero connectors so no dangling rails render.
+ * - Lossless origin starts `pure`; lossy origin starts `muted`.
+ * - Bypassed stages (`tone === 'muted'` after origin) attenuate visually with static dashed
+ *   pass-through rails and do NOT alter the running signal purity tone.
+ * - The bus shifts tone (`enhanced` or `warn`) starting at the exact breakpoint node where
+ *   active processing or OS mixer / bit-depth truncation occurs, carrying that tone down
+ *   to `Output Hardware`.
+ * - On `Bit-Perfect`, the conductor runs cleanly from origin straight into `Output Hardware`.
+ */
+export function deriveSignalBusLayout(report: SignalPathReport | null): SignalBusLayout {
+  if (!report || report.verdict === 'idle' || report.stages.length === 0) {
+    return {
+      state: 'idle',
+      isBitPerfect: false,
+      hasOutputEndpoint: false,
+      nodes: [],
+      outputBridgeSegment: null,
+      outputNode: null,
+    };
+  }
+
+  const pipelineStages = report.stages.filter((s) => s.id !== 'output');
+  const outputStage = report.stages.find((s) => s.id === 'output') ?? null;
+  const allStages = outputStage ? [...pipelineStages, outputStage] : pipelineStages;
+
+  if (allStages.length === 0) {
+    return {
+      state: 'idle',
+      isBitPerfect: false,
+      hasOutputEndpoint: false,
+      nodes: [],
+      outputBridgeSegment: null,
+      outputNode: null,
+    };
+  }
+
+  let runningTone: SignalBusTone = 'pure';
+  const built: SignalBusNodeState[] = [];
+
+  for (let i = 0; i < allStages.length; i++) {
+    const stage = allStages[i];
+    const isFirst = i === 0;
+    const isLast = i === allStages.length - 1;
+    const isOutput = stage.id === 'output';
+    const isBypassed = !isFirst && !isOutput && stage.tone === 'muted';
+
+    let incomingTone: SignalBusTone = runningTone;
+    let nodeTone: SignalBusTone;
+    let nextTone: SignalBusTone;
+    let isBreakPoint = false;
+
+    if (isFirst) {
+      incomingTone = stage.tone === 'muted' ? 'muted' : 'pure';
+      nodeTone = incomingTone;
+      nextTone = incomingTone;
+    } else if (stage.tone === 'warn') {
+      isBreakPoint = runningTone !== 'warn';
+      nodeTone = 'warn';
+      nextTone = 'warn';
+    } else if (stage.tone === 'enhanced') {
+      isBreakPoint = runningTone === 'pure' || runningTone === 'muted';
+      nodeTone = 'enhanced';
+      nextTone = runningTone === 'warn' ? 'warn' : 'enhanced';
+    } else if (isBypassed) {
+      nodeTone = 'muted';
+      nextTone = runningTone;
+    } else {
+      nodeTone = runningTone;
+      nextTone = runningTone;
+    }
+
+    const topSegment: SignalBusSegment | null = isFirst
+      ? null
+      : { tone: incomingTone, dashed: isBypassed };
+    const bottomSegment: SignalBusSegment | null = isLast
+      ? null
+      : { tone: nextTone, dashed: isBypassed };
+
+    built.push({
+      id: stage.id,
+      nodeTone,
+      isBypassed,
+      isBreakPoint,
+      topSegment,
+      bottomSegment,
+    });
+
+    runningTone = nextTone;
+  }
+
+  const nodes = outputStage ? built.slice(0, -1) : built;
+  const outputNode = outputStage ? built[built.length - 1] : null;
+  const lastPipelineNode = nodes.length > 0 ? nodes[nodes.length - 1] : null;
+  const outputBridgeSegment: SignalBusSegment | null =
+    outputNode && lastPipelineNode
+      ? {
+          tone: outputNode.topSegment?.tone ?? lastPipelineNode.bottomSegment?.tone ?? runningTone,
+          dashed: Boolean(lastPipelineNode.bottomSegment?.dashed),
+        }
+      : null;
+
+  return {
+    state: 'active',
+    isBitPerfect: report.verdict === 'bit-perfect',
+    hasOutputEndpoint: Boolean(outputNode),
+    nodes,
+    outputBridgeSegment,
+    outputNode,
+  };
+}
 
 interface SignalPathTabProps {
   report: SignalPathReport | null;
@@ -60,47 +186,175 @@ interface SignalPathTabProps {
   onPostDspFormatChange?: (fmt: PostDspFormat | null) => void;
 }
 
+function renderOutputHardwareIcon(deviceKind: AudioDeviceKind, size: number) {
+  const common = {
+    width: size,
+    height: size,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: DEFAULT_ICON_STROKE,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true as const,
+    focusable: false as const,
+  };
+
+  switch (deviceKind) {
+    case 'virtual':
+      return (
+        <svg {...common}>
+          <circle cx="6.5" cy="17.5" r="2.5" />
+          <circle cx="17.5" cy="6.5" r="2.5" />
+          <path d="M9 17.5H12.2A2.5 2.5 0 0 0 14.7 15V9A2.5 2.5 0 0 1 17.2 6.5" />
+        </svg>
+      );
+    case 'headphones':
+      return (
+        <svg {...common}>
+          <path d="M4.5 14V12A7.5 7.5 0 0 1 19.5 12V14" />
+          <rect x="3.5" y="13.5" width="3.6" height="6" rx="1.6" />
+          <rect x="16.9" y="13.5" width="3.6" height="6" rx="1.6" />
+        </svg>
+      );
+    case 'dac':
+      return (
+        <svg {...common}>
+          <rect x="3" y="7.5" width="18" height="9" rx="2.2" />
+          <circle cx="15.8" cy="12" r="2" />
+          <path d="M6.8 10.6H10.6" />
+          <path d="M6.8 13.4H9.4" />
+        </svg>
+      );
+    case 'tv':
+      return (
+        <svg {...common}>
+          <rect x="3" y="4.5" width="18" height="12" rx="2" />
+          <path d="M8.5 20H15.5" />
+          <path d="M12 16.5V20" />
+        </svg>
+      );
+    default:
+      return (
+        <svg {...common}>
+          <rect x="5.5" y="3.2" width="13" height="17.6" rx="2.2" />
+          <circle cx="12" cy="8.2" r="1.15" />
+          <circle cx="12" cy="14.6" r="2.8" />
+        </svg>
+      );
+  }
+}
+
 function renderStageGlyph(
   kind: StageIconKind,
   volume: Pick<VolumeSnapshot, 'isMuted' | 'volume'>,
   outputName: string,
+  outputModule: string,
   backendKind: OutputBackendKind,
+  compact: boolean,
 ) {
+  const size = compact ? 13 : kind === 'output' ? 14 : 15;
+  const common = {
+    width: size,
+    height: size,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: DEFAULT_ICON_STROKE,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+    'aria-hidden': true as const,
+    focusable: false as const,
+  };
+
   switch (kind) {
     case 'source':
-      return <Disc3 size={15} strokeWidth={1.65} />;
+      return (
+        <svg {...common}>
+          <circle cx="12" cy="12" r="8.5" />
+          <circle cx="12" cy="12" r="2.2" />
+          <path d="M8.4 8.4A5.1 5.1 0 0 1 12 6.9" />
+        </svg>
+      );
     case 'decoder':
-      return <Binary size={15} strokeWidth={1.65} />;
+      return (
+        <svg {...common}>
+          <rect x="6.5" y="6.5" width="11" height="11" rx="2" />
+          <rect x="10" y="10" width="4" height="4" rx="0.8" />
+          <path d="M9.5 3.5V6.5" />
+          <path d="M14.5 3.5V6.5" />
+          <path d="M9.5 17.5V20.5" />
+          <path d="M14.5 17.5V20.5" />
+          <path d="M3.5 9.5H6.5" />
+          <path d="M3.5 14.5H6.5" />
+          <path d="M17.5 9.5H20.5" />
+          <path d="M17.5 14.5H20.5" />
+        </svg>
+      );
     case 'replaygain':
-      return <Gauge size={15} strokeWidth={1.65} />;
+      return (
+        <svg {...common}>
+          <path d="M5 15.8A7.2 7.2 0 1 1 19 15.8" />
+          <path d="M12 15.8L15.4 10.6" />
+          <circle cx="12" cy="15.8" r="1.2" />
+        </svg>
+      );
     case 'dsp':
-      return <Cpu size={15} strokeWidth={1.65} />;
+      return (
+        <svg {...common}>
+          <path d="M8.5 5V7.7" />
+          <path d="M8.5 11.3V19" />
+          <circle cx="8.5" cy="9.5" r="1.8" />
+          <path d="M15.5 5V12.7" />
+          <path d="M15.5 16.3V19" />
+          <circle cx="15.5" cy="14.5" r="1.8" />
+        </svg>
+      );
     case 'volume':
       if (volume.isMuted || volume.volume === 0) {
-        return <VolumeX size={15} strokeWidth={1.65} />;
+        return (
+          <svg {...common}>
+            <path d="M11 6.5L7.2 9.5H4.2V14.5H7.2L11 17.5Z" />
+            <path d="M15.5 9.8L20 14.2" />
+            <path d="M20 9.8L15.5 14.2" />
+          </svg>
+        );
       }
       if (volume.volume < 50) {
-        return <Volume1 size={15} strokeWidth={1.65} />;
+        return (
+          <svg {...common}>
+            <path d="M11 6.5L7.2 9.5H4.2V14.5H7.2L11 17.5Z" />
+            <path d="M14.8 9.2A4 4 0 0 1 14.8 14.8" />
+          </svg>
+        );
       }
-      return <Volume2 size={15} strokeWidth={1.65} />;
+      return (
+        <svg {...common}>
+          <path d="M11 6.5L7.2 9.5H4.2V14.5H7.2L11 17.5Z" />
+          <path d="M14.8 9.2A4 4 0 0 1 14.8 14.8" />
+          <path d="M17.6 6.8A7.4 7.4 0 0 1 17.6 17.2" />
+        </svg>
+      );
     case 'dither':
-      return <Layers size={15} strokeWidth={1.65} />;
+      return (
+        <svg {...common}>
+          <path d="M12 4.5L20 8.5L12 12.5L4 8.5Z" />
+          <path d="M4 12.2L12 16.2L20 12.2" />
+          <path d="M4 15.8L12 19.8L20 15.8" />
+        </svg>
+      );
     case 'transport':
-      return <Cable size={15} strokeWidth={1.65} />;
+      return (
+        <svg {...common}>
+          <path d="M9 15L15 9" />
+          <path d="M11.2 7.2L12.6 5.8A3.2 3.2 0 0 1 17.2 10.4L15.8 11.8" />
+          <path d="M12.8 16.8L11.4 18.2A3.2 3.2 0 0 1 6.8 13.6L8.2 12.2" />
+        </svg>
+      );
     case 'output': {
-      const iconKind = classifyOutputDeviceIcon(outputName, backendKind);
-      switch (iconKind) {
-        case 'headphones':
-          return <Headphones size={15} strokeWidth={1.65} />;
-        case 'tv':
-          return <Tv size={15} strokeWidth={1.65} />;
-        case 'dac':
-          return <Radio size={15} strokeWidth={1.65} />;
-        case 'null':
-          return <VolumeOff size={15} strokeWidth={1.65} />;
-        default:
-          return <Speaker size={15} strokeWidth={1.65} />;
-      }
+      const hint = backendKind === 'null' ? 'virtual' : outputModule;
+      const deviceKind = classifyAudioDeviceKind(outputName, hint);
+      return renderOutputHardwareIcon(deviceKind, size);
     }
   }
 }
@@ -133,6 +387,13 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
     const pipelineStages = report ? report.stages.filter((s) => s.id !== 'output') : [];
     const isHiResSource = sourceStage?.badge === 'Hi-Res' || sourceStage?.badge === 'DSD';
 
+    const busLayout = deriveSignalBusLayout(report);
+    const busNodeById = new Map<string, SignalBusNodeState>();
+    for (const node of busLayout.nodes) {
+      busNodeById.set(node.id, node);
+    }
+    const outputBusNode = busLayout.outputNode;
+
     const track = playback.track;
     const tech = playback.tech;
     const codec = (tech?.codec || track?.codec || '').toUpperCase();
@@ -144,9 +405,10 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
     const isDsd = isDsdCodec(codec);
     const isLossless = Boolean(track && isLosslessCodec(codec, encoding));
 
+    const outputDeviceLabel = outputState.currentDeviceName || outputState.currentOutputName;
     const backendKind = classifyOutputBackend(
       outputState.currentOutputModule,
-      outputState.currentDeviceName || outputState.currentOutputName,
+      outputDeviceLabel,
       activeOutputEntry,
     );
     const drChip = report?.telemetryChips.find((c) => /^DR\d+$/i.test(c.label));
@@ -181,13 +443,20 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
     }
 
     return (
-      <div className="signal-pane">
+      <div
+        className={`signal-pane ${busLayout.state === 'idle' ? 'is-idle' : 'is-active'}`}
+        data-bus-state={busLayout.state}
+        data-verdict={verdict}
+      >
         <div className="signal-hero">
-          <div className={`signal-kicker is-${verdict} ${isHiResSource ? 'is-hires' : ''}`}>
-            {isLossless && (
-              <LosslessWaveGlyph className="signal-kicker-glyph" width={18} height={11} />
-            )}
-            <span>Signal Path</span>
+          <div className="signal-hero-head">
+            <div className={`signal-kicker is-${verdict} ${isHiResSource ? 'is-hires' : ''}`}>
+              <span className="signal-kicker-dot" aria-hidden="true" />
+              {isLossless && (
+                <LosslessWaveGlyph className="signal-kicker-glyph" width={17} height={10} />
+              )}
+              <span>Signal Path</span>
+            </div>
           </div>
 
           <h2 className="signal-hero-title">
@@ -222,7 +491,7 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={onPureBitPerfect}
               >
-                <ShieldCheck size={13} strokeWidth={2} />
+                <ShieldCheck size={13} strokeWidth={DEFAULT_ICON_STROKE} aria-hidden="true" />
                 <span>Restore Bit-Perfect</span>
                 <span className="signal-pure-hint">{pendingPureSteps.join(' · ')}</span>
               </button>
@@ -264,8 +533,11 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
               {refreshError}
             </div>
           )}
-          {!report || pipelineStages.length === 0 ? (
-            <div className="output-empty" role={refreshError ? 'alert' : undefined}>
+          {!report || busLayout.state === 'idle' || pipelineStages.length === 0 ? (
+            <div
+              className="output-empty signal-idle-note"
+              role={refreshError ? 'alert' : undefined}
+            >
               {loading
                 ? 'Analyzing audio pipeline…'
                 : refreshError
@@ -280,8 +552,10 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
               const opensOutput = stage.target === 'output' && Boolean(onOpenOutputDevice);
               const isInteractive = opensEngine || opensOutput;
               const isFirst = idx === 0;
-              const isLast = idx === pipelineStages.length - 1;
-              const isBypassed = stage.tone === 'muted' && stage.id !== 'source';
+              const isLastPipeline = idx === pipelineStages.length - 1;
+              const busNode = busNodeById.get(stage.id);
+              const isBypassed = busNode ? busNode.isBypassed : stage.tone === 'muted' && idx > 0;
+              const isBreakPoint = Boolean(busNode?.isBreakPoint);
               const handleRowClick = opensEngine
                 ? onOpenEngineTab
                 : opensOutput
@@ -291,13 +565,31 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
               const isSourceHiRes =
                 stage.id === 'source' && (stage.badge === 'Hi-Res' || stage.badge === 'DSD');
               const stageToneClass = isSourceHiRes ? 'tone-hires' : `tone-${stage.tone}`;
+              const topSeg = busNode?.topSegment;
+              const botSeg = busNode?.bottomSegment;
 
               return (
                 <div
                   key={stage.id}
                   role={isInteractive ? 'button' : undefined}
                   tabIndex={isInteractive ? 0 : undefined}
-                  className={`signal-row ${isInteractive ? 'is-interactive' : ''} ${isBypassed ? 'is-bypassed' : ''} ${isFirst ? 'is-first' : ''} ${isLast ? 'is-last' : ''}`}
+                  className={[
+                    'signal-row',
+                    isInteractive ? 'is-interactive' : '',
+                    isBypassed ? 'is-bypassed' : '',
+                    isBreakPoint ? 'is-breakpoint' : '',
+                    isFirst ? 'is-first' : '',
+                    isLastPipeline && !outputBusNode ? 'is-last' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  data-stage-id={stage.id}
+                  data-bus-tone={busNode?.nodeTone ?? stage.tone}
+                  data-bus-top={topSeg ? topSeg.tone : 'none'}
+                  data-bus-bottom={botSeg ? botSeg.tone : 'none'}
+                  data-bus-dashed={botSeg?.dashed || topSeg?.dashed ? 'true' : 'false'}
+                  data-breakpoint={isBreakPoint ? 'true' : 'false'}
+                  data-bypassed={isBypassed ? 'true' : 'false'}
                   onClick={handleRowClick}
                   onKeyDown={
                     handleRowClick
@@ -321,14 +613,28 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
                   }
                 >
                   <div className="signal-rail-col" aria-hidden="true">
-                    <span className={`signal-stage-glyph ${stageToneClass}`}>
+                    {topSeg && (
+                      <span
+                        className={`signal-bus-seg is-top tone-${topSeg.tone} ${topSeg.dashed ? 'is-dashed' : ''}`}
+                      />
+                    )}
+                    <span
+                      className={`signal-stage-glyph ${stageToneClass} ${isBreakPoint ? 'is-node-ring' : ''}`}
+                    >
                       {renderStageGlyph(
                         stage.icon,
                         effectiveVolume,
-                        outputState.currentDeviceName || outputState.currentOutputName,
+                        outputDeviceLabel,
+                        outputState.currentOutputModule,
                         backendKind,
+                        isBypassed,
                       )}
                     </span>
+                    {botSeg && (
+                      <span
+                        className={`signal-bus-seg is-bottom tone-${botSeg.tone} ${botSeg.dashed ? 'is-dashed' : ''}`}
+                      />
+                    )}
                   </div>
 
                   <div className="signal-row-main">
@@ -359,7 +665,13 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
                       <span className={`signal-row-status ${stageToneClass}`}>{stage.badge}</span>
                     )}
                     <span className="signal-row-chevron-slot" aria-hidden="true">
-                      {isInteractive && <ChevronRight size={13} className="signal-row-chevron" />}
+                      {isInteractive && (
+                        <ChevronRight
+                          size={13}
+                          strokeWidth={DEFAULT_ICON_STROKE}
+                          className="signal-row-chevron"
+                        />
+                      )}
                     </span>
                   </div>
                 </div>
@@ -369,13 +681,27 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
         </div>
 
         {/* Hardware Endpoint Closing Dock + Live Stereo Output Level */}
-        {outputStage && (
+        {outputStage && outputBusNode && busLayout.state === 'active' && (
           <div className="signal-output-dock">
-            <div className="signal-output-head">Output Hardware</div>
+            <div className="signal-output-head">
+              {busLayout.outputBridgeSegment && (
+                <span
+                  className={`signal-bus-bridge tone-${busLayout.outputBridgeSegment.tone} ${busLayout.outputBridgeSegment.dashed ? 'is-dashed' : ''}`}
+                  aria-hidden="true"
+                />
+              )}
+              <span className="signal-output-head-label">Output Hardware</span>
+              <span className="signal-output-head-rule" aria-hidden="true" />
+            </div>
             <div
               role={onOpenOutputDevice ? 'button' : undefined}
               tabIndex={onOpenOutputDevice ? 0 : undefined}
-              className={`signal-row signal-output-endpoint is-first is-last ${onOpenOutputDevice ? 'is-interactive' : ''}`}
+              className={`signal-row signal-output-endpoint is-last ${outputBusNode.isBreakPoint ? 'is-breakpoint' : ''} ${onOpenOutputDevice ? 'is-interactive' : ''}`}
+              data-stage-id="output"
+              data-bus-tone={outputBusNode.nodeTone}
+              data-bus-top={outputBusNode.topSegment?.tone ?? 'none'}
+              data-bus-bottom="none"
+              data-breakpoint={outputBusNode.isBreakPoint ? 'true' : 'false'}
               onClick={onOpenOutputDevice}
               onKeyDown={
                 onOpenOutputDevice
@@ -390,12 +716,19 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
               title={onOpenOutputDevice ? 'Switch audio output device' : undefined}
             >
               <div className="signal-rail-col" aria-hidden="true">
-                <span className={`signal-stage-glyph tone-${outputStage.tone}`}>
+                {outputBusNode.topSegment && (
+                  <span
+                    className={`signal-bus-seg is-top tone-${outputBusNode.topSegment.tone} ${outputBusNode.topSegment.dashed ? 'is-dashed' : ''}`}
+                  />
+                )}
+                <span className={`signal-stage-glyph is-terminal tone-${outputBusNode.nodeTone}`}>
                   {renderStageGlyph(
                     'output',
                     effectiveVolume,
-                    outputState.currentDeviceName || outputState.currentOutputName,
+                    outputDeviceLabel,
+                    outputState.currentOutputModule,
                     backendKind,
+                    false,
                   )}
                 </span>
               </div>
@@ -414,7 +747,13 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
                   {outputStage.badge}
                 </span>
                 <span className="signal-row-chevron-slot" aria-hidden="true">
-                  {onOpenOutputDevice && <ChevronRight size={13} className="signal-row-chevron" />}
+                  {onOpenOutputDevice && (
+                    <ChevronRight
+                      size={13}
+                      strokeWidth={DEFAULT_ICON_STROKE}
+                      className="signal-row-chevron"
+                    />
+                  )}
                 </span>
               </div>
             </div>

@@ -41,6 +41,16 @@ function dbToNorm(db: number): number {
   return (db - METER_FLOOR_DB) / -METER_FLOOR_DB;
 }
 
+const METER_SCALE_TICKS = [-48, -36, -24, -12, -6, -3, 0] as const;
+const METER_MAJOR_TICKS = new Set<number>([-48, -24, -12, -6, 0]);
+const METER_SCALE_LABELS = [
+  { db: -48, label: '-48' },
+  { db: -24, label: '-24' },
+  { db: -12, label: '-12' },
+  { db: -6, label: '-6' },
+  { db: 0, label: '0' },
+] as const;
+
 function drawTrackBar(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -50,15 +60,15 @@ function drawTrackBar(
   holdNorm: number,
   fillGrad: CanvasGradient,
 ): void {
-  const r = h / 2;
+  const r = Math.min(1, h / 2);
 
-  // Base whisper-fine resting rail
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+  // Base whisper-fine resting instrument rail
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.085)';
   ctx.beginPath();
   ctx.roundRect(0, y, w, h, r);
   ctx.fill();
 
-  // Active level fill (pre-cached width-keyed gradient)
+  // Active level fill (pre-cached width-keyed gradient, zero DOM layout churn)
   if (levelNorm > 0.004) {
     const fillW = Math.max(h, levelNorm * w);
     ctx.fillStyle = fillGrad;
@@ -67,16 +77,16 @@ function drawTrackBar(
     ctx.fill();
   }
 
-  // Peak-hold micro tick
+  // Peak-hold precision micro tick
   if (holdNorm > 0.02) {
     const hx = Math.min(w - 1.5, Math.max(0, holdNorm * w - 1.5));
     ctx.fillStyle =
       holdNorm >= 0.995
         ? '#ff6b6b'
         : holdNorm >= 0.88
-          ? 'rgba(246, 224, 174, 0.95)'
-          : 'rgba(255, 255, 255, 0.72)';
-    ctx.fillRect(hx, y - 0.5, 1.5, h + 1);
+          ? 'rgba(246, 224, 174, 0.96)'
+          : 'rgba(255, 255, 255, 0.82)';
+    ctx.fillRect(hx, y - 1, 1.5, h + 2);
   }
 }
 
@@ -240,16 +250,23 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
         ctx.clearRect(0, 0, widthCss, heightCss);
 
         const s = stateRef.current;
-        const barH = 2;
-        const topY = Math.round(heightCss * 0.28) - 1;
-        const botY = Math.round(heightCss * 0.72) - 1;
+        const barH = 3;
+        const topY = Math.round(heightCss * 0.25) - 1;
+        const botY = Math.round(heightCss * 0.75) - 2;
 
-        // Subtle reference ticks (-24, -12, -6 dB) in center gap
+        // Subtle mastering console reference ticks in center gap
         const midY = Math.round((topY + barH + botY) / 2);
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
-        for (const tickDb of [-24, -12, -6]) {
-          const tx = Math.round(dbToNorm(tickDb) * widthCss);
-          ctx.fillRect(tx, midY, 1, 1.5);
+        for (const tickDb of METER_SCALE_TICKS) {
+          const isMajor = METER_MAJOR_TICKS.has(tickDb);
+          const rawX = Math.round(dbToNorm(tickDb) * widthCss);
+          const tx = Math.min(widthCss - 1, Math.max(0, rawX));
+          ctx.fillStyle =
+            tickDb === 0
+              ? 'rgba(246, 224, 174, 0.36)'
+              : isMajor
+                ? 'rgba(255, 255, 255, 0.2)'
+                : 'rgba(255, 255, 255, 0.1)';
+          ctx.fillRect(tx, isMajor ? midY - 1 : midY, 1, isMajor ? 2.5 : 1.5);
         }
 
         drawTrackBar(
@@ -484,13 +501,28 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
 
     return (
       <div className="signal-meter-wrap">
-        <div className="signal-meter-title">Post-DSP Level (Pre-RG / Pre-Vol)</div>
+        <div className="signal-meter-head">
+          <div className="signal-meter-title">Post-DSP Level (Pre-RG / Pre-Vol)</div>
+        </div>
         <div className="signal-meter" aria-label="Post-DSP Level (Pre-RG / Pre-Vol)">
           <div className="signal-meter-channels" aria-hidden="true">
             <span>L</span>
             <span>R</span>
           </div>
-          <canvas ref={canvasRef} className="signal-meter-canvas" />
+          <div className="signal-meter-track">
+            <canvas ref={canvasRef} className="signal-meter-canvas" />
+            <div className="signal-meter-scale" aria-hidden="true">
+              {METER_SCALE_LABELS.map((tick) => (
+                <span
+                  key={tick.db}
+                  className={`signal-meter-scale-mark ${tick.db === 0 ? 'is-zero' : ''}`}
+                  style={{ left: `${dbToNorm(tick.db) * 100}%` }}
+                >
+                  {tick.label}
+                </span>
+              ))}
+            </div>
+          </div>
           <span ref={readoutRef} className="signal-meter-readout">
             −∞ dB
           </span>

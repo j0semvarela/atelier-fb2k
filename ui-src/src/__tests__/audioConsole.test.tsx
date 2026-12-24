@@ -32,12 +32,14 @@ vi.mock('@/components/SpectrumAnalyzer', () => ({
 }));
 
 import { AudioConsole, type AudioConsoleTab } from '@/components/AudioConsole';
+import { deriveSignalBusLayout } from '@/components/signal-path/SignalPathTab';
 import { classifyAudioDeviceKind, OutputDevicePopover } from '@/components/OutputDevicePopover';
 import { SignalPathPopover } from '@/components/SignalPathPopover';
 import { VolumePopoverContent } from '@/components/VolumeControls';
 import type { PlaybackHookResult } from '@/hooks/usePlayback';
 import { clearHostRuntimeCapabilitiesCache } from '@/services/audioEngine';
 import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
+import { buildSignalPathReport } from '@/services/signalPath';
 import { resetVolumeState, syncVolumeState } from '@/services/volumeStore';
 import { DEFAULT_PALETTE } from '@/utils/colorExtract';
 
@@ -2870,5 +2872,195 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
     const dbBtn = screen.getByRole('button', { name: '-6.5 dB' });
     await user.click(dbBtn);
     expect(setBitPerfectVolume).toHaveBeenCalledTimes(1);
+  });
+
+  it('derives static Signal Path bus semantics across idle, Bit-Perfect, bypassed, enhanced, OS mixer, and lossy states', () => {
+    // 1) Idle / stopped -> zero nodes, zero bridge, zero dangling connectors
+    const idleLayout = deriveSignalBusLayout(null);
+    expect(idleLayout).toEqual({
+      state: 'idle',
+      isBitPerfect: false,
+      hasOutputEndpoint: false,
+      nodes: [],
+      outputBridgeSegment: null,
+      outputNode: null,
+    });
+
+    const stoppedReport = buildSignalPathReport(
+      makePlayback({ state: 'stopped', track: null, tech: null }),
+      makeOutput(),
+    );
+    expect(deriveSignalBusLayout(stoppedReport).state).toBe('idle');
+    expect(deriveSignalBusLayout(stoppedReport).outputNode).toBeNull();
+
+    // 2) Bit-Perfect continuous chain with bypassed ReplayGain & DSP
+    const bpReport = buildSignalPathReport(makePlayback(), makeOutput());
+    expect(bpReport.verdict).toBe('bit-perfect');
+    const bpBus = deriveSignalBusLayout(bpReport);
+    expect(bpBus.state).toBe('active');
+    expect(bpBus.isBitPerfect).toBe(true);
+    expect(bpBus.nodes[0].topSegment).toBeNull();
+    expect(bpBus.nodes[0].nodeTone).toBe('pure');
+    expect(bpBus.nodes[0].bottomSegment).toEqual({ tone: 'pure', dashed: false });
+
+    const bpRg = bpBus.nodes.find((n) => n.id === 'replaygain')!;
+    const bpDsp = bpBus.nodes.find((n) => n.id === 'dsp')!;
+    expect(bpRg.isBypassed).toBe(true);
+    expect(bpRg.isBreakPoint).toBe(false);
+    expect(bpRg.topSegment).toEqual({ tone: 'pure', dashed: true });
+    expect(bpRg.bottomSegment).toEqual({ tone: 'pure', dashed: true });
+    expect(bpDsp.isBypassed).toBe(true);
+    expect(bpDsp.topSegment).toEqual({ tone: 'pure', dashed: true });
+    expect(bpDsp.bottomSegment).toEqual({ tone: 'pure', dashed: true });
+
+    expect(bpBus.nodes.every((n) => !n.isBreakPoint)).toBe(true);
+    expect(bpBus.outputBridgeSegment).toEqual({ tone: 'pure', dashed: false });
+    expect(bpBus.outputNode?.nodeTone).toBe('pure');
+    expect(bpBus.outputNode?.topSegment).toEqual({ tone: 'pure', dashed: false });
+    expect(bpBus.outputNode?.bottomSegment).toBeNull();
+
+    // 3) Breakpoint at Volume (-6 dB enhanced) propagates enhanced tone downstream to Output Hardware
+    const enhReport = buildSignalPathReport(
+      makePlayback({ volume: 75, volumeDb: -6 }),
+      makeOutput(),
+      undefined,
+      { volume: 75, volumeDb: -6, isMuted: false },
+    );
+    const enhBus = deriveSignalBusLayout(enhReport);
+    const enhVol = enhBus.nodes.find((n) => n.id === 'volume')!;
+    expect(enhVol.isBreakPoint).toBe(true);
+    expect(enhVol.topSegment).toEqual({ tone: 'pure', dashed: false });
+    expect(enhVol.nodeTone).toBe('enhanced');
+    expect(enhVol.bottomSegment).toEqual({ tone: 'enhanced', dashed: false });
+    expect(enhBus.outputBridgeSegment).toEqual({ tone: 'enhanced', dashed: false });
+    expect(enhBus.outputNode?.topSegment).toEqual({ tone: 'enhanced', dashed: false });
+    expect(enhBus.outputNode?.nodeTone).toBe('enhanced');
+
+    // 4) Breakpoint at Windows Shared Mixer (warn) shifts exactly at transport and flows to Output Hardware
+    const sharedReport = buildSignalPathReport(
+      makePlayback(),
+      makeOutput({
+        currentOutputModule: 'Default',
+        currentOutputName: 'Default',
+        currentDeviceName: 'Speakers (Realtek Audio)',
+      }),
+    );
+    const sharedBus = deriveSignalBusLayout(sharedReport);
+    const transportNode = sharedBus.nodes.find((n) => n.id === 'transport')!;
+    expect(transportNode.isBreakPoint).toBe(true);
+    expect(transportNode.topSegment).toEqual({ tone: 'pure', dashed: false });
+    expect(transportNode.nodeTone).toBe('warn');
+    expect(transportNode.bottomSegment).toEqual({ tone: 'warn', dashed: false });
+    expect(sharedBus.outputBridgeSegment).toEqual({ tone: 'warn', dashed: false });
+    expect(sharedBus.outputNode?.topSegment).toEqual({ tone: 'warn', dashed: false });
+    expect(sharedBus.outputNode?.nodeTone).toBe('warn');
+    expect(sharedBus.outputNode?.bottomSegment).toBeNull();
+
+    // 5) Lossy source starts muted (never falsely pure)
+    const lossyReport = buildSignalPathReport(
+      makePlayback({
+        track: makeTrack({ codec: 'MP3', bitrate: 320 }),
+        tech: {
+          codec: 'MP3',
+          bitDepth: 0,
+          sampleRate: 44100,
+          bitrate: 320,
+          channels: 2,
+          encoding: 'lossy',
+          profile: '',
+        },
+      }),
+      makeOutput(),
+    );
+    const lossyBus = deriveSignalBusLayout(lossyReport);
+    expect(lossyBus.nodes[0].nodeTone).toBe('muted');
+    expect(lossyBus.nodes[0].bottomSegment).toEqual({ tone: 'muted', dashed: false });
+  });
+
+  it('renders zero dangling bus connectors in idle state and bridges continuously into Output Hardware with accessible 24x24 icons when active', async () => {
+    const { container, rerender } = render(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="signal"
+        onTabChange={vi.fn()}
+        playback={makePlayback({ state: 'stopped', track: null, tech: null })}
+        outputState={makeOutput()}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+      />,
+    );
+
+    expect(await screen.findByText('No Active Stream')).toBeInTheDocument();
+    const idlePane = container.querySelector('.signal-pane')!;
+    expect(idlePane).toHaveAttribute('data-bus-state', 'idle');
+    expect(container.querySelectorAll('.signal-bus-seg')).toHaveLength(0);
+    expect(container.querySelectorAll('.signal-bus-bridge')).toHaveLength(0);
+    expect(container.querySelector('.signal-output-dock')).toBeNull();
+
+    // Switch to active Windows Shared Mixer chain -> verify breakpoint, bridge & accessible SVGs
+    fbMock.config.getOutputConfig.mockResolvedValue({
+      success: true,
+      outputId: '{wasapi-shared}',
+      deviceId: '{spk-1}',
+      outputName: 'Default',
+      deviceName: 'Topping E30 II',
+      bitDepth: 24,
+      bufferLength: 250,
+      useDither: false,
+      useFades: false,
+    });
+
+    const onOpenOutputDevice = vi.fn();
+    rerender(
+      <AudioConsole
+        isOpen
+        variant="docked"
+        activeTab="signal"
+        onTabChange={vi.fn()}
+        playback={makePlayback()}
+        outputState={makeOutput({
+          currentOutputModule: 'Default',
+          currentOutputName: 'Default',
+          currentDeviceName: 'Topping E30 II',
+        })}
+        onClose={vi.fn()}
+        onLockBitPerfectVolume={vi.fn(async () => true)}
+        onOpenOutputDevice={onOpenOutputDevice}
+      />,
+    );
+
+    expect(await screen.findByText('OS Mixer Active')).toBeInTheDocument();
+    expect(container.querySelector('.signal-pane')).toHaveAttribute('data-bus-state', 'active');
+
+    const transportRow = container.querySelector('[data-stage-id="transport"]')!;
+    expect(transportRow).toHaveAttribute('data-breakpoint', 'true');
+    expect(transportRow).toHaveAttribute('data-bus-top', 'pure');
+    expect(transportRow).toHaveAttribute('data-bus-bottom', 'warn');
+
+    const bridge = container.querySelector('.signal-bus-bridge');
+    expect(bridge).not.toBeNull();
+    expect(bridge).toHaveClass('tone-warn');
+
+    const outputRow = container.querySelector('[data-stage-id="output"]')!;
+    expect(outputRow).toHaveAttribute('data-bus-top', 'warn');
+    expect(outputRow).toHaveAttribute('data-bus-bottom', 'none');
+    expect(outputRow).toHaveAttribute('role', 'button');
+    fireEvent.click(outputRow);
+    expect(onOpenOutputDevice).toHaveBeenCalledTimes(1);
+
+    // Bypassed ReplayGain row stays compact & dashed
+    const rgRow = container.querySelector('[data-stage-id="replaygain"]')!;
+    expect(rgRow).toHaveAttribute('data-bypassed', 'true');
+    expect(rgRow).toHaveAttribute('data-bus-dashed', 'true');
+
+    // All stage & output glyphs are geometric 24x24, strokeWidth=1.8, aria-hidden="true"
+    const stageSvgs = Array.from(container.querySelectorAll('.signal-stage-glyph svg'));
+    expect(stageSvgs.length).toBeGreaterThanOrEqual(7);
+    for (const svg of stageSvgs) {
+      expect(svg).toHaveAttribute('viewBox', '0 0 24 24');
+      expect(svg).toHaveAttribute('stroke-width', '1.8');
+      expect(svg).toHaveAttribute('aria-hidden', 'true');
+    }
   });
 });
