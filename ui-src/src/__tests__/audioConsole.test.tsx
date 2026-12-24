@@ -33,7 +33,12 @@ vi.mock('@/components/SpectrumAnalyzer', () => ({
 
 import { AudioConsole, type AudioConsoleTab } from '@/components/AudioConsole';
 import { deriveSignalBusLayout } from '@/components/signal-path/SignalPathTab';
-import { classifyAudioDeviceKind, OutputDevicePopover } from '@/components/OutputDevicePopover';
+import {
+  classifyAudioDeviceKind,
+  groupOutputDevicesByMode,
+  OutputDevicePopover,
+} from '@/components/OutputDevicePopover';
+import type { OutputDeviceGroup } from '@/utils/outputDevices';
 import { SignalPathPopover } from '@/components/SignalPathPopover';
 import { VolumePopoverContent } from '@/components/VolumeControls';
 import type { PlaybackHookResult } from '@/hooks/usePlayback';
@@ -1357,9 +1362,13 @@ describe('AudioConsole', () => {
     );
 
     await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
+    const tablist = await screen.findByRole('tablist', { name: 'Output mode' });
+    expect(within(tablist).getByRole('tab', { name: 'Exclusive' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(screen.getByText('Direct hardware path · Bit-Perfect')).toBeInTheDocument();
     const listbox = await screen.findByRole('listbox', { name: 'Available output devices' });
-    expect(within(listbox).getByText('WASAPI Exclusive')).toBeInTheDocument();
-    expect(within(listbox).getByText('Bit-Perfect')).toBeInTheDocument();
     const option = within(listbox).getByRole('option', { name: /Chord Qutest DAC/i });
     expect(option).toHaveAttribute('aria-selected', 'true');
     expect(option.classList.contains('is-exclusive')).toBe(true);
@@ -1445,10 +1454,24 @@ describe('AudioConsole', () => {
     );
 
     await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
-    expect(await screen.findByText('WASAPI Exclusive')).toBeInTheDocument();
-    expect(screen.getByText('System Shared')).toBeInTheDocument();
+    const tablist = await screen.findByRole('tablist', { name: 'Output mode' });
+    expect(within(tablist).getByRole('tab', { name: 'Shared' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(within(tablist).getByRole('tab', { name: 'Exclusive' })).toHaveAttribute(
+      'aria-selected',
+      'false',
+    );
     expect(container.querySelector('.output-popover-sub')).toBeNull();
     expect(screen.queryByText(/Windows Shared Mixer/i)).toBeNull();
+    // Switching to Exclusive reveals the generic "Default" WASAPI Exclusive entry
+    await user.click(within(tablist).getByRole('tab', { name: 'Exclusive' }));
+    expect(screen.getByText('Direct hardware path · Bit-Perfect')).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /Speakers/i })).toHaveAttribute(
+      'aria-selected',
+      'false',
+    );
   });
 
   it('resolves generic "Default" WASAPI Exclusive as Bit-Perfect in Signal Path and readable Active Output in Engine tab', async () => {
@@ -2768,7 +2791,12 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
       />,
     );
 
-    await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
+    // Now Playing trigger reflects exclusive mode with crisp monochrome dot
+    const trigger = screen.getByRole('button', { name: 'Audio Output Device' });
+    expect(trigger.classList.contains('is-exclusive')).toBe(true);
+    expect(trigger.querySelector('.exclusive-dot')).toHaveAttribute('aria-hidden', 'true');
+
+    await user.click(trigger);
 
     // Editorial header: title + Refresh only, zero technical subtitle
     expect(screen.getByText('Audio Output')).toBeInTheDocument();
@@ -2776,29 +2804,234 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
     expect(screen.getByRole('button', { name: 'Refresh audio devices' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Output Preferences/i })).toBeInTheDocument();
 
-    // Section header consolidates Bit-Perfect once; rows under WASAPI Exclusive do NOT repeat "Exclusive"
+    // Mode tabs replace redundant stacked list; Virtual tab omitted when no virtual/null group exists
+    const tablist = screen.getByRole('tablist', { name: 'Output mode' });
+    const tabs = within(tablist).getAllByRole('tab');
+    expect(tabs.map((t) => t.textContent)).toEqual(['Exclusive', 'Shared']);
+    expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
+    expect(tabs[1]).toHaveAttribute('aria-selected', 'false');
+
+    // Exclusive mode note consolidated once; rows under Exclusive do NOT repeat "Exclusive"
+    expect(screen.getByText('Direct hardware path · Bit-Perfect')).toBeInTheDocument();
     const listbox = screen.getByRole('listbox', { name: 'Available output devices' });
-    expect(within(listbox).getByText('WASAPI Exclusive')).toBeInTheDocument();
-    expect(within(listbox).getByText('Bit-Perfect')).toBeInTheDocument();
     expect(within(listbox).queryAllByText('Exclusive')).toHaveLength(0);
 
     // Direct · Bit-Perfect still shows ASIO tag
     const asioRow = within(listbox).getByRole('option', { name: /Topping E30 II/i });
     expect(within(asioRow).getByText('ASIO')).toBeInTheDocument();
 
-    // Device icon classification & unified SVG geometry (viewBox 0 0 24 24, strokeWidth 1.8, aria-hidden)
-    const iconKinds = Array.from(container.querySelectorAll('.output-device-icon')).map((el) =>
+    // Exclusive tab device icons & unified SVG geometry (viewBox 0 0 24 24, strokeWidth 1.8, aria-hidden)
+    const exclIconKinds = Array.from(container.querySelectorAll('.output-device-icon')).map((el) =>
       el.getAttribute('data-device-kind'),
     );
-    expect(iconKinds).toEqual(['dac', 'dac', 'speaker', 'headphones', 'tv', 'virtual']);
+    expect(exclIconKinds).toEqual(['dac', 'dac', 'speaker']);
+    const exclSvgs = Array.from(container.querySelectorAll('.output-device-icon svg'));
+    expect(exclSvgs.length).toBe(3);
 
-    const deviceSvgs = container.querySelectorAll('.output-device-icon svg');
-    expect(deviceSvgs.length).toBe(6);
-    deviceSvgs.forEach((svg) => {
+    // Switch to Shared tab: verifies non-duplicated Shared devices & icons
+    await user.click(tabs[1]);
+    expect(screen.queryByText('Direct hardware path · Bit-Perfect')).toBeNull();
+    const sharedIconKinds = Array.from(container.querySelectorAll('.output-device-icon')).map(
+      (el) => el.getAttribute('data-device-kind'),
+    );
+    expect(sharedIconKinds).toEqual(['headphones', 'tv', 'virtual']);
+    const sharedSvgs = Array.from(container.querySelectorAll('.output-device-icon svg'));
+    expect(sharedSvgs.length).toBe(3);
+
+    [...exclSvgs, ...sharedSvgs].forEach((svg) => {
       expect(svg.getAttribute('viewBox')).toBe('0 0 24 24');
       expect(svg.getAttribute('stroke-width')).toBe('1.8');
       expect(svg.getAttribute('aria-hidden')).toBe('true');
     });
+  });
+
+  it('partitions output devices exhaustively with fallback of unknown groups to Shared and conditional Virtual tab', () => {
+    const baseDevice = (id: string, name: string, isCurrent: boolean) => ({
+      device: { id, outputId: id, deviceId: '1', name, isCurrent },
+      backend: 'shared' as const,
+      isExclusive: false,
+      isNull: false,
+      iconKind: 'speaker' as const,
+      primaryLabel: name,
+      secondaryLabel: '',
+      modeTag: '',
+      moduleName: null,
+      deviceName: name,
+      entryCapabilities: null,
+    });
+
+    // Without virtual group: Virtual tab omitted; active unexpected group falls back to Shared
+    const unexpectedGroup = {
+      id: 'experimental-output' as unknown as OutputDeviceGroup['id'],
+      label: 'Experimental',
+      items: [baseDevice('exp:1', 'Mystery Endpoint', true)],
+    };
+    const withoutVirtual = groupOutputDevicesByMode([
+      {
+        id: 'wasapi-exclusive',
+        label: 'WASAPI Exclusive',
+        items: [{ ...baseDevice('excl:1', 'DAC', false), isExclusive: true }],
+      },
+      {
+        id: 'shared',
+        label: 'System Shared',
+        items: [baseDevice('shared:1', 'Speakers', false)],
+      },
+      unexpectedGroup,
+    ]);
+    expect(withoutVirtual.tabs.map((t) => t.id)).toEqual(['exclusive', 'shared']);
+    expect(withoutVirtual.shared.map((e) => e.item.primaryLabel)).toEqual([
+      'Speakers',
+      'Mystery Endpoint',
+    ]);
+    expect(withoutVirtual.initialTab).toBe('shared');
+    expect(withoutVirtual.activeTab).toBe('shared');
+
+    // With virtual group: Virtual tab exposed
+    const withVirtual = groupOutputDevicesByMode([
+      {
+        id: 'virtual',
+        label: 'Virtual',
+        items: [{ ...baseDevice('null:1', 'Null Output', true), isNull: true, backend: 'null' }],
+      },
+    ]);
+    expect(withVirtual.tabs.map((t) => t.id)).toEqual(['exclusive', 'shared', 'virtual']);
+    expect(withVirtual.initialTab).toBe('virtual');
+  });
+
+  it('re-syncs active mode tab on reopen after external output changes while honoring manual tab selection', async () => {
+    const user = userEvent.setup();
+    const selectOutputDevice = vi.fn(async () => true);
+
+    const makeDevices = (active: 'excl' | 'shared') => [
+      {
+        id: 'excl:1',
+        outputId: 'excl',
+        deviceId: '1',
+        name: 'FiiO K7 USB Audio [exclusive]',
+        isCurrent: active === 'excl',
+      },
+      {
+        id: 'shared:1',
+        outputId: 'shared',
+        deviceId: '1',
+        name: 'Sony WH-1000XM5 (Bluetooth A2DP)',
+        isCurrent: active === 'shared',
+      },
+    ];
+
+    let externalSwitch: ((mode: 'excl' | 'shared') => void) | null = null;
+    const Harness = () => {
+      const [active, setActive] = useState<'excl' | 'shared'>('excl');
+      const [open, setOpen] = useState(false);
+      externalSwitch = setActive;
+      return (
+        <OutputDevicePopover
+          variant="bar"
+          isOpen={open}
+          onOpenChange={setOpen}
+          outputState={makeOutput({
+            currentOutputModule: active === 'excl' ? 'WASAPI (exclusive)' : 'WASAPI (shared)',
+            currentDeviceName: active === 'excl' ? 'FiiO K7 USB Audio' : 'Sony WH-1000XM5',
+            devices: makeDevices(active),
+          })}
+          refreshOutputDevices={vi.fn(async () => {})}
+          selectOutputDevice={selectOutputDevice}
+        />
+      );
+    };
+
+    render(<Harness />);
+
+    // 1) Open -> auto-selects Exclusive
+    await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
+    expect(screen.getByRole('tab', { name: 'Exclusive' })).toHaveAttribute('aria-selected', 'true');
+
+    // 2) Keyboard navigation ArrowRight -> Shared; ArrowLeft -> Exclusive -> ArrowRight -> Shared
+    const exclTab = screen.getByRole('tab', { name: 'Exclusive' });
+    exclTab.focus();
+    fireEvent.keyDown(exclTab, { key: 'ArrowRight' });
+    const sharedTab = screen.getByRole('tab', { name: 'Shared' });
+    expect(sharedTab).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(sharedTab);
+    fireEvent.keyDown(sharedTab, { key: 'ArrowLeft' });
+    expect(exclTab).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(exclTab);
+    fireEvent.keyDown(exclTab, { key: 'ArrowRight' });
+    expect(sharedTab).toHaveAttribute('aria-selected', 'true');
+    expect(document.activeElement).toBe(sharedTab);
+
+    // 3) While open, external update must NOT clobber user's manual tab selection
+    act(() => {
+      externalSwitch?.('shared');
+    });
+    act(() => {
+      externalSwitch?.('excl');
+    });
+    expect(screen.getByRole('tab', { name: 'Shared' })).toHaveAttribute('aria-selected', 'true');
+
+    // 4) Clicking an option in the manually chosen Shared tab picks that device
+    await user.click(screen.getByRole('option', { name: /Sony WH-1000XM5/i }));
+    expect(selectOutputDevice).toHaveBeenCalledWith('shared', '1');
+
+    // 5) Popover closed -> external switch to Shared while mounted -> reopen syncs to Shared!
+    act(() => {
+      externalSwitch?.('shared');
+    });
+    await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
+    expect(screen.getByRole('tab', { name: 'Shared' })).toHaveAttribute('aria-selected', 'true');
+
+    // 6) Close -> external switch back to Exclusive -> reopen syncs back to Exclusive!
+    fireEvent.keyDown(window, { key: 'Escape' });
+    act(() => {
+      externalSwitch?.('excl');
+    });
+    await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
+    expect(screen.getByRole('tab', { name: 'Exclusive' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('handles lists without exclusive devices and exposes Virtual tab when Null Output exists', async () => {
+    const user = userEvent.setup();
+    render(
+      <OutputDevicePopover
+        variant="bar"
+        outputState={makeOutput({
+          currentOutputModule: 'WASAPI (shared)',
+          currentDeviceName: 'Desk Speakers',
+          devices: [
+            {
+              id: 'shared:1',
+              outputId: 'shared',
+              deviceId: '1',
+              name: 'Desk Speakers',
+              isCurrent: true,
+            },
+            {
+              id: 'null:1',
+              outputId: 'null',
+              deviceId: '1',
+              name: 'Null Output',
+              isCurrent: false,
+            },
+          ],
+        })}
+        refreshOutputDevices={vi.fn(async () => {})}
+        selectOutputDevice={vi.fn(async () => true)}
+      />,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs.map((t) => t.textContent)).toEqual(['Exclusive', 'Shared', 'Virtual']);
+    expect(tabs[1]).toHaveAttribute('aria-selected', 'true');
+
+    // Empty Exclusive tab shows sober empty state
+    await user.click(tabs[0]);
+    expect(screen.getByText('No exclusive output devices reported')).toBeInTheDocument();
+
+    // Virtual tab displays Null Output
+    await user.click(tabs[2]);
+    expect(screen.getByRole('option', { name: /Null Output/i })).toBeInTheDocument();
   });
 
   it('preserves mute button, ARIA slider, and clean unity gain 0.00 dB readout without bitperfect-dot in VolumePopoverContent', async () => {

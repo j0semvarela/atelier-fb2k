@@ -758,12 +758,17 @@
 
 .np-util-btn.is-active {
   color: var(--text-primary);
-  background: var(--bg-hover);
+  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
   box-shadow: none;
 }
 
 .np-util-btn.is-exclusive {
-  color: var(--text-primary);
+  color: var(--bitperfect);
+}
+
+.np-util-btn .exclusive-dot {
+  top: 6px;
+  right: 6px;
 }
 
 .np-util-dot {
@@ -789,6 +794,17 @@
   transform: translate3d(-50%, 0, 0);
   bottom: calc(100% + 10px);
   animation: fadeInFast var(--motion-fast) var(--ease-silky);
+}
+
+@media (max-width: 520px) {
+  .np-output-popover {
+    position: fixed;
+    left: 50%;
+    right: auto;
+    bottom: 72px;
+    width: min(336px, calc(100vw - 24px));
+    transform: translate3d(-50%, 0, 0);
+  }
 }
 
 .np-meta.empty {

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Check, ChevronRight, Settings } from 'lucide-react';
 import type { OutputDeviceState } from '@/hooks/usePlayback';
 import { AudioOutputIcon, DEFAULT_ICON_STROKE } from '@/components/PlaybackIcons';
@@ -11,9 +11,101 @@ import {
   findMatchingOutputEntry,
   isExclusiveBackend,
 } from '@/services/signalPath';
-import { groupOutputDevices, type OutputDeviceLookupContext } from '@/utils/outputDevices';
+import {
+  groupOutputDevices,
+  type OutputDeviceGroup,
+  type OutputDeviceLookupContext,
+  type ParsedOutputDevice,
+} from '@/utils/outputDevices';
 
 export type AudioDeviceKind = 'virtual' | 'headphones' | 'dac' | 'tv' | 'speaker';
+export type OutputModeTabId = 'exclusive' | 'shared' | 'virtual';
+
+export interface OutputModeEntry {
+  item: ParsedOutputDevice;
+  groupId: OutputDeviceGroup['id'] | string;
+  groupLabel: string;
+}
+
+export interface OutputModeTab {
+  id: OutputModeTabId;
+  label: string;
+  entries: OutputModeEntry[];
+}
+
+export interface OutputModePartition {
+  tabs: OutputModeTab[];
+  exclusive: OutputModeEntry[];
+  shared: OutputModeEntry[];
+  virtual: OutputModeEntry[];
+  initialTab: OutputModeTabId;
+  activeTab: OutputModeTabId | null;
+}
+
+/**
+ * Pure deterministic partitioner that maps outputDevices.ts groups into mode tabs
+ * without duplicating or hiding any device.
+ * - `direct` & `wasapi-exclusive` -> `exclusive`
+ * - `virtual` -> `virtual` (tab exposed only when non-empty)
+ * - `shared` and any unexpected/unknown group -> `shared` (exhaustive fallback)
+ */
+export function groupOutputDevicesByMode(
+  groups: readonly OutputDeviceGroup[],
+): OutputModePartition {
+  const exclusive: OutputModeEntry[] = [];
+  const shared: OutputModeEntry[] = [];
+  const virtual: OutputModeEntry[] = [];
+  let activeTab: OutputModeTabId | null = null;
+
+  for (const group of groups) {
+    let target: OutputModeTabId;
+    switch (group.id) {
+      case 'direct':
+      case 'wasapi-exclusive':
+        target = 'exclusive';
+        break;
+      case 'virtual':
+        target = 'virtual';
+        break;
+      case 'shared':
+      default:
+        target = 'shared';
+        break;
+    }
+
+    const bucket = target === 'exclusive' ? exclusive : target === 'virtual' ? virtual : shared;
+    for (const item of group.items) {
+      bucket.push({ item, groupId: group.id, groupLabel: group.label });
+      if (activeTab === null && item.device.isCurrent) {
+        activeTab = target;
+      }
+    }
+  }
+
+  const tabs: OutputModeTab[] = [
+    { id: 'exclusive', label: 'Exclusive', entries: exclusive },
+    { id: 'shared', label: 'Shared', entries: shared },
+  ];
+  if (virtual.length > 0) {
+    tabs.push({ id: 'virtual', label: 'Virtual', entries: virtual });
+  }
+
+  let initialTab: OutputModeTabId;
+  if (activeTab && tabs.some((tab) => tab.id === activeTab)) {
+    initialTab = activeTab;
+  } else {
+    initialTab = tabs.find((tab) => tab.entries.length > 0)?.id ?? 'exclusive';
+  }
+
+  return {
+    tabs,
+    exclusive,
+    shared,
+    virtual,
+    initialTab,
+    activeTab,
+  };
+}
 
 const VIRTUAL_DEVICE_RE = /\b(?:virtual|vb-?cable|voicemeeter|cable|null)\b/i;
 const HEADPHONES_BT_RE =
@@ -60,8 +152,8 @@ interface OutputDevicePopoverProps {
 
 const OutputRefreshIcon: React.FC<{ className?: string }> = React.memo(({ className }) => (
   <svg
-    width={14}
-    height={14}
+    width={15}
+    height={15}
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
@@ -82,8 +174,8 @@ OutputRefreshIcon.displayName = 'OutputRefreshIcon';
 
 function renderDeviceIcon(kind: AudioDeviceKind) {
   const common = {
-    width: 15,
-    height: 15,
+    width: 19,
+    height: 19,
     viewBox: '0 0 24 24',
     fill: 'none',
     stroke: 'currentColor',
@@ -155,9 +247,11 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
     const [outputLookup, setOutputLookup] = useState<OutputDeviceLookupContext | undefined>(
       undefined,
     );
+    const tabIdPrefix = useId();
     const popoverRef = useRef<HTMLDivElement>(null);
     const triggerRef = useRef<HTMLButtonElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
+    const tabRefs = useRef<Partial<Record<OutputModeTabId, HTMLButtonElement | null>>>({});
     const mountedRef = useRef(true);
     const lookupSeqRef = useRef(0);
     const switchingRef = useRef(false);
@@ -202,6 +296,32 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
       () => groupOutputDevices(outputState.devices, outputLookup),
       [outputState.devices, outputLookup],
     );
+
+    const modePartition = useMemo(() => groupOutputDevicesByMode(groups), [groups]);
+
+    const [selectedTab, setSelectedTab] = useState<OutputModeTabId>(() => modePartition.initialTab);
+    const [prevOpen, setPrevOpen] = useState(open);
+
+    // Sync selected mode tab immediately on every closed -> open transition (even after external
+    // device changes while mounted), while respecting manual tab switches while open.
+    if (open !== prevOpen) {
+      setPrevOpen(open);
+      if (open) {
+        setSelectedTab(modePartition.initialTab);
+      }
+    }
+
+    const activeTabObj = useMemo(() => {
+      const exact = modePartition.tabs.find((tab) => tab.id === selectedTab);
+      if (exact) return exact;
+      return (
+        modePartition.tabs.find((tab) => tab.entries.length > 0) ??
+        modePartition.tabs[0] ?? { id: 'exclusive' as const, label: 'Exclusive', entries: [] }
+      );
+    }, [modePartition.tabs, selectedTab]);
+
+    const resolvedTab = activeTabObj.id;
+    const visibleEntries = activeTabObj.entries;
 
     const loadOutputLookup = useCallback(async (forceRefresh = false) => {
       const seq = ++lookupSeqRef.current;
@@ -316,6 +436,30 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
       }
     };
 
+    const handleTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+      const tabs = modePartition.tabs;
+      if (tabs.length === 0) return;
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') {
+        return;
+      }
+      e.preventDefault();
+      const idx = tabs.findIndex((tab) => tab.id === resolvedTab);
+      let nextIdx: number;
+      if (e.key === 'Home') {
+        nextIdx = 0;
+      } else if (e.key === 'End') {
+        nextIdx = tabs.length - 1;
+      } else if (e.key === 'ArrowRight') {
+        nextIdx = idx < 0 ? 0 : (idx + 1) % tabs.length;
+      } else {
+        nextIdx = idx <= 0 ? tabs.length - 1 : idx - 1;
+      }
+      const nextTab = tabs[nextIdx];
+      if (!nextTab) return;
+      setSelectedTab(nextTab.id);
+      tabRefs.current[nextTab.id]?.focus();
+    };
+
     const handleListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') {
         return;
@@ -342,6 +486,12 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
     };
 
     const title = `Audio Output: ${outputState.currentDeviceName || outputState.currentOutputName}`;
+    const emptyModeLabel =
+      resolvedTab === 'exclusive'
+        ? 'No exclusive output devices reported'
+        : resolvedTab === 'virtual'
+          ? 'No virtual output devices reported'
+          : 'No shared output devices reported';
 
     return (
       <div className="pb-popover-wrap" ref={popoverRef}>
@@ -356,6 +506,7 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
             aria-label="Audio Output Device"
           >
             <AudioOutputIcon size={18} />
+            {isExclusiveOut && <span className="exclusive-dot" aria-hidden="true" />}
           </button>
         ) : (
           <button
@@ -367,17 +518,17 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
             aria-label="Audio Output Device"
           >
             <AudioOutputIcon size={15} />
-            {isExclusiveOut && <span className="exclusive-dot" />}
+            {isExclusiveOut && <span className="exclusive-dot" aria-hidden="true" />}
           </button>
         )}
 
         {open && (
           <div
-            className={`output-popover ${variant === 'now-playing' ? 'np-output-popover' : ''}`}
+            className={`output-popover audio-output-popover ${variant === 'now-playing' ? 'np-output-popover' : ''}`}
             role="dialog"
             aria-label="Audio output devices"
           >
-            <div className="output-popover-header">
+            <div className="output-popover-header audio-output-header">
               <div className="output-popover-title">Audio Output</div>
               <button
                 type="button"
@@ -392,101 +543,129 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
               </button>
             </div>
 
-            <div
-              ref={listRef}
-              className="output-device-list"
-              role="listbox"
-              tabIndex={-1}
-              aria-label="Available output devices"
-              onKeyDown={handleListKeyDown}
-            >
-              {groups.length === 0 ? (
-                <div className="output-empty">
-                  {!isHostAvailable()
-                    ? 'Open in foobar2000 to switch audio devices'
-                    : 'No audio output devices reported by foobar2000'}
-                </div>
-              ) : (
-                groups.map((group) => {
-                  const isExclusiveGroup = group.id === 'wasapi-exclusive' || group.id === 'direct';
+            {modePartition.tabs.length > 0 && (
+              <div
+                className="output-mode-tabs"
+                role="tablist"
+                aria-label="Output mode"
+                onKeyDown={handleTabKeyDown}
+              >
+                {modePartition.tabs.map((tab) => {
+                  const isSelected = tab.id === resolvedTab;
                   return (
-                    <div
-                      key={group.id}
-                      className={`output-group ${group.id === 'virtual' ? 'is-virtual' : ''}`}
+                    <button
+                      key={tab.id}
+                      ref={(el) => {
+                        tabRefs.current[tab.id] = el;
+                      }}
+                      id={`${tabIdPrefix}-tab-${tab.id}`}
+                      type="button"
+                      role="tab"
+                      aria-selected={isSelected}
+                      aria-controls={`${tabIdPrefix}-panel`}
+                      tabIndex={isSelected ? 0 : -1}
+                      className={`output-mode-tab ${isSelected ? 'is-selected' : ''}`}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => setSelectedTab(tab.id)}
                     >
-                      <div
-                        className={`output-group-header ${isExclusiveGroup ? 'is-exclusive-group' : ''}`}
-                      >
-                        <span className="output-group-label">{group.label}</span>
-                        {group.id === 'wasapi-exclusive' && (
-                          <span className="output-group-meta">Bit-Perfect</span>
-                        )}
-                      </div>
-                      {group.items.map((item) => {
-                        const { device } = item;
-                        const toastLabel = item.secondaryLabel
-                          ? `${item.primaryLabel} (${item.secondaryLabel})`
-                          : item.primaryLabel;
-                        const deviceKind = classifyAudioDeviceKind(
-                          item.primaryLabel,
-                          [item.secondaryLabel, item.backend === 'asio' ? 'ASIO' : '', group.label]
-                            .filter(Boolean)
-                            .join(' '),
-                        );
-                        const showRowModeTag = group.id === 'direct' && Boolean(item.modeTag);
-                        return (
-                          <button
-                            key={`${device.outputId}:${device.deviceId}`}
-                            type="button"
-                            role="option"
-                            aria-selected={device.isCurrent}
-                            disabled={switchingOutput}
-                            className={`output-device-row ${device.isCurrent ? 'is-current' : ''} ${item.isExclusive ? 'is-exclusive' : ''}`}
-                            onMouseDown={(e) => e.preventDefault()}
-                            onClick={() =>
-                              void handleDevicePick(
-                                device.outputId,
-                                device.deviceId,
-                                toastLabel,
-                                device.isCurrent,
-                              )
-                            }
-                          >
-                            <span
-                              className="output-device-icon"
-                              data-device-kind={deviceKind}
-                              aria-hidden="true"
-                            >
-                              {renderDeviceIcon(deviceKind)}
-                            </span>
-                            <span className="output-device-copy">
-                              <span className="output-device-primary">{item.primaryLabel}</span>
-                              {item.secondaryLabel && (
-                                <span className="output-device-secondary">
-                                  {item.secondaryLabel}
-                                </span>
-                              )}
-                            </span>
-                            <span className="output-device-tail">
-                              {showRowModeTag && (
-                                <span className="output-mode-tag">{item.modeTag}</span>
-                              )}
-                              {device.isCurrent && (
-                                <Check
-                                  size={14}
-                                  strokeWidth={DEFAULT_ICON_STROKE}
-                                  className="output-active-check"
-                                  aria-hidden="true"
-                                />
-                              )}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
+                      {tab.label}
+                    </button>
                   );
-                })
+                })}
+              </div>
+            )}
+
+            <div
+              role="tabpanel"
+              id={`${tabIdPrefix}-panel`}
+              aria-labelledby={`${tabIdPrefix}-tab-${resolvedTab}`}
+              className="audio-output-tabpanel"
+            >
+              {resolvedTab === 'exclusive' && visibleEntries.length > 0 && (
+                <div className="output-mode-note">Direct hardware path · Bit-Perfect</div>
               )}
+
+              <div
+                ref={listRef}
+                className="output-device-list audio-output-device-list"
+                role="listbox"
+                tabIndex={-1}
+                aria-label="Available output devices"
+                onKeyDown={handleListKeyDown}
+              >
+                {outputState.devices.length === 0 ? (
+                  <div className="output-empty">
+                    {!isHostAvailable()
+                      ? 'Open in foobar2000 to switch audio devices'
+                      : 'No audio output devices reported by foobar2000'}
+                  </div>
+                ) : visibleEntries.length === 0 ? (
+                  <div className="output-empty">{emptyModeLabel}</div>
+                ) : (
+                  visibleEntries.map(({ item, groupId, groupLabel }) => {
+                    const { device } = item;
+                    const toastLabel = item.secondaryLabel
+                      ? `${item.primaryLabel} (${item.secondaryLabel})`
+                      : item.primaryLabel;
+                    const deviceKind = classifyAudioDeviceKind(
+                      item.primaryLabel,
+                      [item.secondaryLabel, item.backend === 'asio' ? 'ASIO' : '', groupLabel]
+                        .filter(Boolean)
+                        .join(' '),
+                    );
+                    const showRowModeTag =
+                      groupId === 'direct' &&
+                      (item.backend === 'asio' || item.backend === 'ks') &&
+                      Boolean(item.modeTag);
+                    return (
+                      <button
+                        key={`${device.outputId}:${device.deviceId}`}
+                        type="button"
+                        role="option"
+                        aria-selected={device.isCurrent}
+                        disabled={switchingOutput}
+                        className={`output-device-row ${device.isCurrent ? 'is-current' : ''} ${item.isExclusive ? 'is-exclusive' : ''}`}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() =>
+                          void handleDevicePick(
+                            device.outputId,
+                            device.deviceId,
+                            toastLabel,
+                            device.isCurrent,
+                          )
+                        }
+                      >
+                        <span
+                          className="output-device-icon"
+                          data-device-kind={deviceKind}
+                          aria-hidden="true"
+                        >
+                          {renderDeviceIcon(deviceKind)}
+                        </span>
+                        <span className="output-device-copy">
+                          <span className="output-device-primary">{item.primaryLabel}</span>
+                          {item.secondaryLabel && (
+                            <span className="output-device-secondary">{item.secondaryLabel}</span>
+                          )}
+                        </span>
+                        <span className="output-device-tail">
+                          {showRowModeTag && (
+                            <span className="output-mode-tag">{item.modeTag}</span>
+                          )}
+                          {device.isCurrent && (
+                            <Check
+                              size={15}
+                              strokeWidth={DEFAULT_ICON_STROKE}
+                              className="output-active-check"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
             </div>
 
             <div className="output-popover-footer">

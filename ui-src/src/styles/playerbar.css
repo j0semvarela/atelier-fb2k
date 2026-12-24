@@ -379,22 +379,23 @@
 
 .pb-output-btn:hover,
 .pb-output-btn.is-open {
-  background: var(--bg-hover);
+  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
   color: var(--text-primary);
 }
 
 .pb-output-btn.is-exclusive {
-  color: rgba(255, 255, 255, 0.92);
+  color: var(--bitperfect);
 }
 
 .exclusive-dot {
   position: absolute;
   top: 4px;
   right: 4px;
-  width: 5px;
-  height: 5px;
+  width: 4px;
+  height: 4px;
   border-radius: 50%;
-  background: var(--tone-gold);
+  background: var(--bitperfect);
+  pointer-events: none;
 }
 
 .queue-count-dot {
@@ -696,6 +697,333 @@
 
 .output-device-row.is-current.is-exclusive .output-active-check {
   color: var(--tone-gold);
+}
+
+.audio-output-popover {
+  width: min(336px, calc(100vw - 24px));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bg-base) 80%, var(--surface-popover));
+  border: 1px solid var(--border-floating-subtle);
+  box-shadow: var(--shadow-popover);
+}
+
+.audio-output-header {
+  padding: 14px 12px 10px 16px;
+  border-bottom: none;
+}
+
+.audio-output-header .output-popover-title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.012em;
+  color: var(--bitperfect);
+}
+
+.audio-output-popover .output-refresh-btn {
+  width: 28px;
+  height: 28px;
+  color: color-mix(in srgb, var(--text-primary) 54%, transparent);
+  position: relative;
+  isolation: isolate;
+  transition: transform var(--motion-press) var(--ease-silky);
+}
+
+.audio-output-popover .output-refresh-btn::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--bg-hover);
+  opacity: 0;
+  z-index: -1;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-silky);
+}
+
+.audio-output-popover .output-refresh-btn:hover:not(:disabled) {
+  background: transparent;
+  color: var(--bitperfect);
+}
+
+.audio-output-popover .output-refresh-btn:hover:not(:disabled)::before {
+  opacity: 1;
+}
+
+.audio-output-popover .output-refresh-btn:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.output-mode-tabs {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  margin: 0 12px 10px;
+  padding: 3px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--surface-control-track) 88%, transparent);
+}
+
+.output-mode-tab {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: color-mix(in srgb, var(--text-primary) 56%, transparent);
+  font-size: 11.5px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform var(--motion-press) var(--ease-silky);
+}
+
+.output-mode-tab::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--text-primary) 11%, var(--surface-control-active));
+  opacity: 0;
+  z-index: -1;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-silky);
+}
+
+.output-mode-tab:hover:not(.is-selected) {
+  color: var(--text-primary);
+}
+
+.output-mode-tab:hover:not(.is-selected)::before {
+  opacity: 0.36;
+}
+
+.output-mode-tab:active {
+  transform: scale(0.98);
+}
+
+.output-mode-tab.is-selected {
+  color: var(--bitperfect);
+  font-weight: 600;
+}
+
+.output-mode-tab.is-selected::before {
+  opacity: 1;
+}
+
+.output-mode-tab:focus-visible {
+  outline-offset: -1px;
+}
+
+.audio-output-tabpanel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.output-mode-note {
+  padding: 0 16px 6px;
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.015em;
+  color: color-mix(in srgb, var(--text-primary) 52%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.audio-output-device-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: min(296px, calc(100vh - 196px));
+  overflow-y: auto;
+  padding: 2px 10px 10px;
+}
+
+.audio-output-popover .output-empty {
+  padding: 20px 14px;
+  color: color-mix(in srgb, var(--text-primary) 54%, transparent);
+  font-size: 12px;
+  text-align: center;
+}
+
+.audio-output-popover .output-device-row {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: color-mix(in srgb, var(--text-primary) 72%, transparent);
+  text-align: left;
+  cursor: pointer;
+  transition: transform var(--motion-press) var(--ease-silky);
+}
+
+.audio-output-popover .output-device-row::after {
+  content: none;
+  display: none;
+}
+
+.audio-output-popover .output-device-row::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text-primary) 6.5%, transparent);
+  opacity: 0;
+  z-index: -1;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-silky);
+}
+
+.audio-output-popover .output-device-row:hover:not(:disabled) {
+  background: transparent;
+  color: var(--bitperfect);
+}
+
+.audio-output-popover .output-device-row:hover:not(:disabled)::before {
+  opacity: 1;
+}
+
+.audio-output-popover .output-device-row:active:not(:disabled) {
+  transform: scale(0.99);
+}
+
+.audio-output-popover .output-device-row.is-current {
+  background: transparent;
+  color: var(--bitperfect);
+}
+
+.audio-output-popover .output-device-row.is-current::before {
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: auto;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  opacity: 1;
+}
+
+.audio-output-popover .output-device-row.is-current.is-exclusive::before {
+  background: color-mix(in srgb, var(--text-primary) 11%, transparent);
+}
+
+.audio-output-popover .output-device-row:focus-visible {
+  outline-offset: -1px;
+}
+
+.audio-output-popover .output-device-icon {
+  width: 24px;
+  height: 24px;
+  color: color-mix(in srgb, var(--text-primary) 54%, transparent);
+}
+
+.audio-output-popover .output-device-row:hover:not(:disabled) .output-device-icon,
+.audio-output-popover .output-device-row.is-current .output-device-icon,
+.audio-output-popover .output-device-row.is-current.is-exclusive .output-device-icon {
+  color: var(--bitperfect);
+}
+
+.audio-output-popover .output-device-primary {
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.28;
+  color: color-mix(in srgb, var(--text-primary) 86%, transparent);
+}
+
+.audio-output-popover .output-device-row:hover:not(:disabled) .output-device-primary,
+.audio-output-popover .output-device-row.is-current .output-device-primary {
+  color: var(--bitperfect);
+}
+
+.audio-output-popover .output-device-row.is-current .output-device-primary {
+  font-weight: 600;
+}
+
+.audio-output-popover .output-device-secondary {
+  font-size: 11px;
+  line-height: 1.28;
+  color: color-mix(in srgb, var(--text-primary) 54%, transparent);
+}
+
+.audio-output-popover .output-device-row.is-current .output-device-secondary {
+  color: color-mix(in srgb, var(--text-primary) 64%, transparent);
+}
+
+.audio-output-popover .output-mode-tag {
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  color: color-mix(in srgb, var(--text-primary) 78%, transparent);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.audio-output-popover .output-device-row.is-current .output-mode-tag {
+  color: var(--bitperfect);
+  background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+}
+
+.audio-output-popover .output-active-check,
+.audio-output-popover .output-device-row.is-current.is-exclusive .output-active-check {
+  color: var(--bitperfect);
+}
+
+.audio-output-popover .output-popover-footer {
+  padding: 6px 10px 8px;
+  border-top: 1px solid var(--border-floating-subtle);
+}
+
+.audio-output-popover .output-prefs-link {
+  position: relative;
+  isolation: isolate;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: transparent;
+  color: color-mix(in srgb, var(--text-primary) 66%, transparent);
+  transition: transform var(--motion-press) var(--ease-silky);
+}
+
+.audio-output-popover .output-prefs-link::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  opacity: 0;
+  z-index: -1;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-silky);
+}
+
+.audio-output-popover .output-prefs-link:hover {
+  background: transparent;
+  color: var(--bitperfect);
+}
+
+.audio-output-popover .output-prefs-link:hover::before {
+  opacity: 1;
+}
+
+.audio-output-popover .output-prefs-link:hover .output-prefs-chevron {
+  color: var(--bitperfect);
+  transform: translate3d(2px, 0, 0);
 }
 
 .output-popover-footer {
@@ -1025,22 +1353,53 @@
   animation: fadeInFast var(--motion-base) var(--ease-silky);
 }
 
+@media (max-width: 520px) {
+  .audio-output-popover:not(.np-output-popover) {
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: calc(var(--playerbar-h) + 8px);
+    width: auto;
+    max-width: 340px;
+    margin-inline: auto;
+  }
+}
+
+@media (max-height: 600px) {
+  .audio-output-device-list {
+    max-height: min(210px, calc(100vh - 188px));
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pb-volume-popover,
-  .output-popover {
+  .output-popover,
+  .audio-output-popover {
     animation: none;
   }
 
   .vol-precision-slider .thin-slider-rail,
   .vol-precision-slider .thin-slider-thumb,
-  .output-prefs-chevron {
+  .output-prefs-chevron,
+  .audio-output-popover .output-refresh-btn,
+  .audio-output-popover .output-refresh-btn::before,
+  .audio-output-popover .output-mode-tab,
+  .audio-output-popover .output-mode-tab::before,
+  .audio-output-popover .output-device-row,
+  .audio-output-popover .output-device-row::before,
+  .audio-output-popover .output-prefs-link,
+  .audio-output-popover .output-prefs-link::before {
     transition: none;
   }
 
   .vol-precision-slider:hover .thin-slider-rail,
   .vol-precision-slider.is-dragging .thin-slider-rail,
   .vol-precision-slider:focus-visible .thin-slider-rail,
-  .output-prefs-link:hover .output-prefs-chevron {
+  .output-prefs-link:hover .output-prefs-chevron,
+  .audio-output-popover .output-refresh-btn:active:not(:disabled),
+  .audio-output-popover .output-mode-tab:active,
+  .audio-output-popover .output-device-row:active:not(:disabled),
+  .audio-output-popover .output-prefs-link:hover .output-prefs-chevron {
     transform: none;
   }
 }
