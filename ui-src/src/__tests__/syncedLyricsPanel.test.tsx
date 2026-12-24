@@ -1024,4 +1024,107 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
     );
     expect(container.querySelector('.lyrics-subtle-origin')).toHaveTextContent('Sidecar File');
   });
+
+  it('auto-hides LRCLIB bar after offset changes and fetch, pinning only during active transient states', async () => {
+    const user = userEvent.setup();
+    const track = makeTrack({
+      path: 'C:\\Music\\AutoHide\\01.flac',
+      title: 'Auto Hide Track',
+      artist: 'Artist',
+      album: 'Album',
+      duration: 180,
+    });
+
+    // 1) Synced lyrics: adjusting offset must NOT pin the bar
+    const { container, rerender } = render(
+      <SyncedLyricsPanel
+        track={track}
+        lyricsText={'[00:01.00]First line\n[00:05.00]Second line'}
+        sourceLabel="Embedded"
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+    const bar = () => container.querySelector('.lyrics-floating-tools');
+    expect(bar()).not.toHaveClass('is-pinned');
+
+    await user.click(screen.getByRole('button', { name: 'Advance lyrics by 100ms' }));
+    expect(screen.getByText('+0.1s')).toBeInTheDocument();
+    expect(bar()).not.toHaveClass('is-pinned');
+
+    // 2) Plain lyrics -> Find Synced: pins while fetchingOnline, unpins once fetchedOnline is true
+    let resolveSearch!: (val: { success: boolean; status: number; body: string }) => void;
+    fbMock.http.get.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSearch = resolve;
+        }),
+    );
+
+    rerender(
+      <SyncedLyricsPanel
+        track={track}
+        lyricsText={'Plain lyric line'}
+        sourceLabel="Embedded"
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+    expect(bar()).not.toHaveClass('is-pinned');
+
+    await user.click(screen.getByRole('button', { name: 'Find Synced' }));
+    expect(bar()).toHaveClass('is-pinned');
+
+    await act(async () => {
+      resolveSearch({
+        success: true,
+        status: 200,
+        body: JSON.stringify({
+          syncedLyrics: '[00:01.00]Fetched line',
+        }),
+      });
+    });
+
+    await waitFor(() => {
+      expect(bar()).not.toHaveClass('is-pinned');
+    });
+
+    // Rerender with fetched lyricsText (fetchedOnline remains true): still NOT pinned
+    rerender(
+      <SyncedLyricsPanel
+        track={track}
+        lyricsText={'[00:01.00]Fetched line'}
+        sourceLabel="LRCLIB · Synced"
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Save .lrc' })).toBeInTheDocument();
+    expect(bar()).not.toHaveClass('is-pinned');
+
+    // 3) Transient overwrite confirmation MUST pin the bar
+    fbMock.lyrics.exists.mockResolvedValueOnce({
+      success: true,
+      exists: true,
+      sources: ['file:01.lrc'],
+    });
+    await user.click(screen.getByRole('button', { name: 'Save .lrc' }));
+    expect(await screen.findByRole('button', { name: 'Overwrite' })).toBeInTheDocument();
+    expect(bar()).toHaveClass('is-pinned');
+
+    // 4) Transient save in progress MUST pin the bar, then unpin after completion
+    let resolveSave!: (val: { success: boolean }) => void;
+    fbMock.lyrics.save.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Overwrite' }));
+    expect(bar()).toHaveClass('is-pinned');
+
+    await act(async () => {
+      resolveSave({ success: true });
+    });
+    await waitFor(() => {
+      expect(bar()).not.toHaveClass('is-pinned');
+    });
+  });
 });

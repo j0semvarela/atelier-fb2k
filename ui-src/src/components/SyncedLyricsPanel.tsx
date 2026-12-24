@@ -563,8 +563,7 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
     }
 
     const hasTools = parsed.synced || fetchedOnline || (Boolean(track) && hostAvailable);
-    const pinTools =
-      offsetSec !== 0 || fetchedOnline || confirmOverwrite !== null || savingLrc || fetchingOnline;
+    const pinTools = confirmOverwrite !== null || savingLrc || fetchingOnline;
     const originLabel = formatLyricsOriginLabel(sourceLabel, parsed.synced, parsed.enhanced);
     const showSaveBtn = fetchedOnline && confirmOverwrite === null;
     const showOverwriteDialog = fetchedOnline && confirmOverwrite !== null;
