@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { Track } from 'foo-webview-sdk';
-import { ListOrdered, Play, Settings, Trash2, X } from 'lucide-react';
+import { Settings, Trash2, X } from 'lucide-react';
+import { PlayIcon, QueueIcon } from '@/components/PlaybackIcons';
 import type { PlaybackHookResult } from '@/hooks/usePlayback';
 import { useDismissable } from '@/hooks/useDismissable';
 import { useQueueData } from '@/hooks/useQueueData';
@@ -209,7 +210,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
               aria-haspopup="dialog"
               aria-expanded={queueOpen}
             >
-              <ListOrdered size={15} />
+              <QueueIcon size={15} />
               {queueItems.length > 0 && (
                 <span className="queue-count-dot">
                   {queueItems.length > 9 ? '9+' : queueItems.length}
@@ -301,7 +302,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
                               iconSize={13}
                             />
                             <span className="queue-thumb-overlay" aria-hidden="true">
-                              <Play size={11} fill="currentColor" />
+                              <PlayIcon size={11} />
                             </span>
                           </button>
                           <div className="queue-pop-meta">
@@ -365,7 +366,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
                                 iconSize={13}
                               />
                               <span className="queue-thumb-overlay" aria-hidden="true">
-                                <Play size={11} fill="currentColor" />
+                                <PlayIcon size={11} />
                               </span>
                             </button>
                             <div className="queue-pop-meta">

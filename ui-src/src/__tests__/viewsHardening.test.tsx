@@ -1468,7 +1468,42 @@ describe('Bloque 5 hardening regressions', () => {
 
       const alert = await screen.findByRole('alert');
       expect(alert).toHaveTextContent(/track|date/i);
+      expect(trackNum).toHaveAttribute('aria-invalid', 'true');
+      expect(dateInput).toHaveAttribute('aria-invalid', 'true');
       expect(fbMock.metadata.write).not.toHaveBeenCalled();
+    });
+
+    it('uses full-width layout for Composer/Comment, inline footer discard confirm, explicit field ids, and non-save Write Tags glyph', async () => {
+      const user = userEvent.setup();
+      const onClose = vi.fn();
+      const tr = makeTrack({ path: 'C:\\Music\\Editorial.flac', title: 'Editorial' });
+      fbMock.metadata.read.mockResolvedValueOnce({
+        success: true,
+        tags: { TITLE: 'Editorial', COMPOSER: 'Johann Sebastian Bach', COMMENT: 'Remaster' },
+        info: { codec: 'FLAC', sampleRate: 96000, channels: 2, duration: 180, bitrate: 2400 },
+      });
+
+      render(<MetadataModal isOpen track={tr} onClose={onClose} onToast={vi.fn()} />);
+
+      const composerInput = await screen.findByLabelText('Composer');
+      const commentInput = screen.getByLabelText('Comment');
+      expect(composerInput.id).toBeTruthy();
+      expect(composerInput.closest('label')).toHaveAttribute('for', composerInput.id);
+      expect(composerInput.closest('.metadata-field')).toHaveClass('is-full');
+      expect(commentInput.closest('.metadata-field')).toHaveClass('is-full');
+
+      const writeBtn = screen.getByRole('button', { name: 'Write Tags' });
+      const writeSvg = writeBtn.querySelector('svg');
+      expect(writeSvg).toHaveAttribute('aria-hidden', 'true');
+      expect(writeSvg).not.toHaveClass('lucide-save');
+
+      await user.type(composerInput, ' (arr.)');
+      await user.click(screen.getByRole('button', { name: 'Cancel' }));
+      const confirmDialog = await screen.findByRole('alertdialog', { name: /Discard unsaved/i });
+      expect(confirmDialog.closest('footer.metadata-footer')).not.toBeNull();
+      expect(confirmDialog).not.toHaveClass('engine-confirm-bar');
+      await user.click(screen.getByRole('button', { name: 'Discard' }));
+      expect(onClose).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -3537,7 +3572,7 @@ describe('Phase 4 surgical hardening regressions (C1)', () => {
     expect(metadataInputRule![1]).not.toMatch(/outline\s*:\s*none/);
     expect(
       getCssDeclaration(getCssRuleBody(modalsCss, '.metadata-input:focus-visible'), 'outline'),
-    ).toBe('2px solid rgba(255, 255, 255, 0.72)');
+    ).toBe('2px solid color-mix(in srgb, var(--text-primary) 82%, transparent)');
   });
 });
 

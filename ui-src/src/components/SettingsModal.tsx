@@ -270,7 +270,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => setTab('interface')}
         >
-          <Palette size={13} strokeWidth={1.85} />
+          <Palette size={13} strokeWidth={1.8} aria-hidden="true" />
           <span>Interface</span>
         </button>
         <button
@@ -281,7 +281,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => setTab('tools')}
         >
-          <Wrench size={13} strokeWidth={1.85} />
+          <Wrench size={13} strokeWidth={1.8} aria-hidden="true" />
           <span>Tools &amp; System</span>
         </button>
         <button
@@ -292,7 +292,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => setTab('shortcuts')}
         >
-          <Keyboard size={13} strokeWidth={1.85} />
+          <Keyboard size={13} strokeWidth={1.8} aria-hidden="true" />
           <span>Shortcuts</span>
         </button>
       </nav>
@@ -304,7 +304,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
         onClose={onClose}
         ariaLabel="Atelier Preferences"
         cardClassName="settings-modal-card"
-        kickerIcon={<Sliders size={12} />}
+        kickerIcon={<Sliders size={12} strokeWidth={1.8} aria-hidden="true" />}
         kickerText="Preferences"
         title="Atelier Settings"
         subheader={tabBar}
@@ -331,9 +331,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => setThemeMode(opt.value)}
                       >
-                        <span className={`theme-swatch ${opt.swatchClass}`} aria-hidden="true">
-                          <span className="theme-swatch-bar" />
-                        </span>
+                        <span className={`theme-swatch ${opt.swatchClass}`} aria-hidden="true" />
                         <span className="theme-card-copy">
                           <span className="theme-card-label">{opt.label}</span>
                           <span className="theme-card-caption">{opt.caption}</span>
@@ -341,7 +339,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                         {selected && (
                           <Check
                             size={13}
-                            strokeWidth={2.2}
+                            strokeWidth={1.8}
                             className="theme-card-check"
                             aria-hidden="true"
                           />
@@ -426,7 +424,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                   onClick={() => void handleOpenMiniPlayer()}
                 >
                   <span className="settings-tool-icon" aria-hidden="true">
-                    <PictureInPicture2 size={15} strokeWidth={1.75} />
+                    <PictureInPicture2 size={15} strokeWidth={1.8} aria-hidden="true" />
                   </span>
                   <span className="settings-tool-copy">
                     <span className="settings-row-title">Floating Mini Player</span>
@@ -436,7 +434,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                         : 'Connect to foobar2000 to open the Floating Mini Player'}
                     </span>
                   </span>
-                  <ChevronRight size={14} className="settings-tool-chevron" />
+                  <ChevronRight
+                    size={14}
+                    strokeWidth={1.8}
+                    className="settings-tool-chevron"
+                    aria-hidden="true"
+                  />
                 </button>
 
                 <button
@@ -450,7 +453,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                   }}
                 >
                   <span className="settings-tool-icon" aria-hidden="true">
-                    <Tag size={15} strokeWidth={1.75} />
+                    <Tag size={15} strokeWidth={1.8} aria-hidden="true" />
                   </span>
                   <span className="settings-tool-copy">
                     <span className="settings-row-title">Track Tag Editor</span>
@@ -460,7 +463,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                         : 'Play a track first to edit its file tags'}
                     </span>
                   </span>
-                  <ChevronRight size={14} className="settings-tool-chevron" />
+                  <ChevronRight
+                    size={14}
+                    strokeWidth={1.8}
+                    className="settings-tool-chevron"
+                    aria-hidden="true"
+                  />
                 </button>
 
                 <button
@@ -472,7 +480,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                   onClick={() => void handleClearCache()}
                 >
                   <span className="settings-tool-icon" aria-hidden="true">
-                    <Trash2 size={15} strokeWidth={1.75} />
+                    <Trash2 size={15} strokeWidth={1.8} aria-hidden="true" />
                   </span>
                   <span className="settings-tool-copy">
                     <span className="settings-row-title">Clear Local Caches</span>
@@ -482,11 +490,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                   </span>
                   {cacheCleared ? (
                     <span className="settings-tool-done">
-                      <Check size={13} strokeWidth={2.2} />
+                      <Check size={13} strokeWidth={1.8} aria-hidden="true" />
                       <span>Cleared</span>
                     </span>
                   ) : (
-                    <ChevronRight size={14} className="settings-tool-chevron" />
+                    <ChevronRight
+                      size={14}
+                      strokeWidth={1.8}
+                      className="settings-tool-chevron"
+                      aria-hidden="true"
+                    />
                   )}
                 </button>
 
@@ -497,7 +510,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                   onClick={() => void handleCopyDiagLog()}
                 >
                   <span className="settings-tool-icon" aria-hidden="true">
-                    <FileText size={15} strokeWidth={1.75} />
+                    <FileText size={15} strokeWidth={1.8} aria-hidden="true" />
                   </span>
                   <span className="settings-tool-copy">
                     <span className="settings-row-title">Copy Diagnostic Log</span>
@@ -509,11 +522,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                   </span>
                   {diagCopied ? (
                     <span className="settings-tool-done">
-                      <Check size={13} strokeWidth={2.2} />
+                      <Check size={13} strokeWidth={1.8} aria-hidden="true" />
                       <span>Copied</span>
                     </span>
                   ) : (
-                    <ChevronRight size={14} className="settings-tool-chevron" />
+                    <ChevronRight
+                      size={14}
+                      strokeWidth={1.8}
+                      className="settings-tool-chevron"
+                      aria-hidden="true"
+                    />
                   )}
                 </button>
 
@@ -524,7 +542,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                   onClick={() => window.location.reload()}
                 >
                   <span className="settings-tool-icon" aria-hidden="true">
-                    <RotateCw size={15} strokeWidth={1.75} />
+                    <RotateCw size={15} strokeWidth={1.8} aria-hidden="true" />
                   </span>
                   <span className="settings-tool-copy">
                     <span className="settings-row-title">Reload Interface</span>
@@ -532,7 +550,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                       Refresh WebView2 without restarting foobar2000
                     </span>
                   </span>
-                  <ChevronRight size={14} className="settings-tool-chevron" />
+                  <ChevronRight
+                    size={14}
+                    strokeWidth={1.8}
+                    className="settings-tool-chevron"
+                    aria-hidden="true"
+                  />
                 </button>
 
                 <button
@@ -543,7 +566,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                   onClick={() => void handleOpenPreferences()}
                 >
                   <span className="settings-tool-icon" aria-hidden="true">
-                    <Settings size={15} strokeWidth={1.75} />
+                    <Settings size={15} strokeWidth={1.8} aria-hidden="true" />
                   </span>
                   <span className="settings-tool-copy">
                     <span className="settings-row-title">foobar2000 Native Preferences</span>
@@ -553,7 +576,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                         : 'Connect to foobar2000 to open native preferences'}
                     </span>
                   </span>
-                  <ChevronRight size={14} className="settings-tool-chevron" />
+                  <ChevronRight
+                    size={14}
+                    strokeWidth={1.8}
+                    className="settings-tool-chevron"
+                    aria-hidden="true"
+                  />
                 </button>
               </div>
 

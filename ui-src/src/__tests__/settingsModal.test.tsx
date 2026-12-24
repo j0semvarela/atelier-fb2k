@@ -641,6 +641,8 @@ describe('SettingsModal (TM-012)', () => {
         'aria-checked',
         'true',
       );
+      expect(document.querySelectorAll('.theme-swatch-bar')).toHaveLength(0);
+      expect(document.querySelectorAll('.theme-swatch')).toHaveLength(3);
 
       fireEvent.click(screen.getByRole('radio', { name: 'Playlists' }));
       fireEvent.click(screen.getByRole('radio', { name: 'Waveform' }));
@@ -650,8 +652,15 @@ describe('SettingsModal (TM-012)', () => {
       fireEvent.click(screen.getByRole('tab', { name: /Shortcuts/i }));
       expect(screen.getByText('Play / Pause')).toBeInTheDocument();
       expect(screen.getByText('Ctrl + Shift + M')).toBeInTheDocument();
+      expect(screen.getByText('Ctrl + Shift + M').tagName).toBe('KBD');
 
       openToolsTab();
+      const toolIcons = document.querySelectorAll('.settings-tool-row svg');
+      expect(toolIcons.length).toBeGreaterThan(0);
+      for (const svg of toolIcons) {
+        expect(svg).toHaveAttribute('aria-hidden', 'true');
+        expect(svg).toHaveAttribute('stroke-width', '1.8');
+      }
       fireEvent.click(screen.getByRole('button', { name: /Track Tag Editor/i }));
       expect(onClose).toHaveBeenCalledTimes(1);
       expect(onOpenMetadata).toHaveBeenCalledTimes(1);
