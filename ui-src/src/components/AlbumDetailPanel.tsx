@@ -7,15 +7,13 @@ import {
   ListMusic,
   ListPlus,
   ListStart,
-  MoreHorizontal,
-  Play,
   Plus,
-  Shuffle,
   Star,
 } from 'lucide-react';
 import type { AlbumExtraMeta, AlbumGroup, DynamicPalette, Track } from '@/types/models';
 import { CoverArt } from '@/components/CoverArt';
 import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
+import { MoreIcon, PlayIcon, ShuffleIcon } from '@/components/PlaybackIcons';
 
 const ArtworkLightbox = lazy(() =>
   import('@/components/ArtworkLightbox').then((m) => ({ default: m.ArtworkLightbox })),
@@ -425,7 +423,7 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
                 title={`Play ${album.title}`}
                 aria-label={`Play ${album.title}`}
               >
-                <Play size={12} fill="currentColor" style={{ marginLeft: 1 }} />
+                <PlayIcon size={12} />
                 <span>Play</span>
               </button>
             </div>
@@ -462,7 +460,7 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
               title="foobar2000 native menu (Convert, Properties…)"
               aria-label="Album options"
             >
-              <MoreHorizontal size={17} />
+              <MoreIcon size={17} />
             </button>
 
             {plMenuOpen && (
@@ -618,7 +616,7 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => void playAlbumTracks(album.tracks, 0)}
                   >
-                    <Play size={15} fill="currentColor" style={{ marginLeft: 1 }} />
+                    <PlayIcon size={15} />
                     <span>Play</span>
                   </button>
                   <button
@@ -629,7 +627,7 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
                     title="Shuffle Album"
                     aria-label="Shuffle Album"
                   >
-                    <Shuffle size={16} />
+                    <ShuffleIcon size={16} />
                   </button>
                   <button
                     type="button"
@@ -728,7 +726,7 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
                                 title={`Play ${track.title || 'track'}`}
                                 aria-label={`Play ${track.title || 'track'}`}
                               >
-                                <Play size={13} fill="currentColor" style={{ marginLeft: 1 }} />
+                                <PlayIcon size={13} />
                               </button>
                             </>
                           )}
@@ -802,7 +800,7 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
                             void showNativeContextMenu([track]);
                           }}
                         >
-                          <MoreHorizontal size={16} />
+                          <MoreIcon size={16} />
                         </button>
                       </div>
                     );

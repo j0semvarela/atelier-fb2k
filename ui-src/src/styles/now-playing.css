@@ -252,6 +252,46 @@
   height: min(46vh, 30vw, 520px, max(160px, calc(100vh - 390px)));
 }
 
+/* Optically center metadata block along the cover & controls axis in split mode */
+.np-content.has-side .np-track-header {
+  justify-content: center;
+}
+
+.np-content.has-side .np-track-headings {
+  width: 100%;
+  max-width: 100%;
+  align-items: center;
+  text-align: center;
+}
+
+.np-content.has-side .np-album-kicker {
+  justify-content: center;
+  text-align: center;
+}
+
+.np-content.has-side .np-album-kicker-name {
+  padding-bottom: 0.08em;
+  margin-bottom: -0.08em;
+}
+
+.np-content.has-side .np-title-line {
+  width: 100%;
+  text-align: center;
+}
+
+.np-content.has-side .np-title {
+  text-align: center;
+}
+
+.np-content.has-side .np-artist-row {
+  display: flex;
+  justify-content: center;
+}
+
+.np-content.has-side .np-artist.np-link-btn {
+  text-align: center;
+}
+
 @media (min-width: 1520px) {
   .np-content.is-centered .np-trans-main svg {
     width: 30px;

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CloudDownload, Minus, Plus, RefreshCw, Save } from 'lucide-react';
+import { CloudDownload, Minus, Plus, RefreshCw } from 'lucide-react';
 import type { Track } from '@/types/models';
 import {
   checkTrackLyricsExists,
@@ -94,6 +94,25 @@ function buildCanonicalTrackKey(track: Pick<Track, 'path' | 'subsong'> | null): 
   if (!track?.path) return '';
   if (/\|subsong:\d+$/i.test(track.path)) return track.path;
   return track.subsong && track.subsong > 0 ? `${track.path}|subsong:${track.subsong}` : track.path;
+}
+
+function formatLyricsOriginLabel(
+  sourceLabel: string | undefined,
+  synced: boolean,
+  enhanced: boolean,
+): string {
+  const raw = sourceLabel?.trim() ?? '';
+  if (!raw) return '';
+  if (enhanced) {
+    if (/\b(?:karaoke|enhanced)\b/i.test(raw)) return raw;
+    const base = raw.replace(/\s*·\s*synced$/i, '');
+    return `${base} · Karaoke`;
+  }
+  if (synced) {
+    if (/\bsynced\b/i.test(raw)) return raw;
+    return `${raw} · Synced`;
+  }
+  return raw;
 }
 
 interface LrcLineRowProps {
@@ -544,103 +563,129 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
     }
 
     const hasTools = parsed.synced || fetchedOnline || (Boolean(track) && hostAvailable);
-    const pinTools = offsetSec !== 0 || fetchedOnline || confirmOverwrite !== null;
+    const pinTools =
+      offsetSec !== 0 || fetchedOnline || confirmOverwrite !== null || savingLrc || fetchingOnline;
+    const originLabel = formatLyricsOriginLabel(sourceLabel, parsed.synced, parsed.enhanced);
+    const showSaveBtn = fetchedOnline && confirmOverwrite === null;
+    const showOverwriteDialog = fetchedOnline && confirmOverwrite !== null;
+    const showFindSyncedBtn = !parsed.synced && Boolean(track) && hostAvailable;
 
     const floatingTools = hasTools ? (
-      <div className={`lyrics-floating-tools ${pinTools ? 'is-pinned' : ''}`}>
-        {sourceLabel && (
-          <span className="lyrics-subtle-origin">
-            {sourceLabel}
-            {parsed.enhanced ? ' · Karaoke' : parsed.synced ? ' · Synced' : ''}
-          </span>
-        )}
+      <div className="lyrics-tools-footer">
+        <div className={`lyrics-floating-tools ${pinTools ? 'is-pinned' : ''}`}>
+          {originLabel && <span className="lyrics-subtle-origin">{originLabel}</span>}
 
-        {parsed.synced && (
-          <div className="lyrics-offset-pill" title="Adjust lyrics sync offset">
-            <button
-              type="button"
-              onClick={() => adjustOffset(offsetSec - 0.1)}
-              aria-label="Delay lyrics by 100ms"
-            >
-              <Minus size={10} />
-            </button>
-            <button
-              type="button"
-              className="lyrics-offset-val"
-              onClick={() => adjustOffset(0)}
-              title="Reset sync offset to 0.0s"
-            >
-              {offsetSec > 0 ? `+${offsetSec.toFixed(1)}s` : `${offsetSec.toFixed(1)}s`}
-            </button>
-            <button
-              type="button"
-              onClick={() => adjustOffset(offsetSec + 0.1)}
-              aria-label="Advance lyrics by 100ms"
-            >
-              <Plus size={10} />
-            </button>
-          </div>
-        )}
+          {originLabel &&
+            (parsed.synced || showSaveBtn || showOverwriteDialog || showFindSyncedBtn) && (
+              <span className="lyrics-tool-divider" aria-hidden="true" />
+            )}
 
-        {fetchedOnline && confirmOverwrite === null && (
-          <button
-            type="button"
-            className="lyrics-mini-btn is-accent"
-            disabled={savingLrc}
-            onClick={() => void handleSaveSidecar(false)}
-            title="Save fetched lyrics as sidecar .lrc file"
-          >
-            <Save size={11} />
-            <span>Save .lrc</span>
-          </button>
-        )}
+          {parsed.synced && (
+            <div className="lyrics-offset-group" title="Adjust lyrics sync offset">
+              <button
+                type="button"
+                onClick={() => adjustOffset(offsetSec - 0.1)}
+                aria-label="Delay lyrics by 100ms"
+              >
+                <Minus size={11} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="lyrics-offset-val"
+                onClick={() => adjustOffset(0)}
+                title="Reset sync offset to 0.0s"
+              >
+                {offsetSec > 0 ? `+${offsetSec.toFixed(1)}s` : `${offsetSec.toFixed(1)}s`}
+              </button>
+              <button
+                type="button"
+                onClick={() => adjustOffset(offsetSec + 0.1)}
+                aria-label="Advance lyrics by 100ms"
+              >
+                <Plus size={11} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+            </div>
+          )}
 
-        {fetchedOnline && confirmOverwrite !== null && (
-          <div
-            role="alertdialog"
-            aria-label="Confirm overwrite sidecar lyrics"
-            className="lyrics-offset-pill"
-          >
-            <span className="lyrics-subtle-origin">
-              {confirmOverwrite === 'exists'
-                ? 'Existing .lrc — overwrite?'
-                : 'Cannot verify .lrc — overwrite?'}
-            </span>
+          {parsed.synced && (showSaveBtn || showOverwriteDialog || showFindSyncedBtn) && (
+            <span className="lyrics-tool-divider" aria-hidden="true" />
+          )}
+
+          {showSaveBtn && (
             <button
               type="button"
               className="lyrics-mini-btn is-accent"
               disabled={savingLrc}
-              onClick={() => void handleSaveSidecar(true)}
+              onClick={() => void handleSaveSidecar(false)}
+              title="Save fetched lyrics as sidecar .lrc file"
             >
-              Overwrite
+              <svg
+                width={12}
+                height={12}
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={1.8}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <path d="M12 4.5V14.5" />
+                <path d="M8 10.5L12 14.5L16 10.5" />
+                <path d="M5 18.5H19" />
+              </svg>
+              <span>Save .lrc</span>
             </button>
+          )}
+
+          {showOverwriteDialog && (
+            <div
+              role="alertdialog"
+              aria-label="Confirm overwrite sidecar lyrics"
+              className="lyrics-overwrite-group"
+            >
+              <span className="lyrics-subtle-origin">
+                {confirmOverwrite === 'exists'
+                  ? 'Existing .lrc — overwrite?'
+                  : 'Cannot verify .lrc — overwrite?'}
+              </span>
+              <button
+                type="button"
+                className="lyrics-mini-btn is-accent"
+                disabled={savingLrc}
+                onClick={() => void handleSaveSidecar(true)}
+              >
+                Overwrite
+              </button>
+              <button
+                type="button"
+                className="lyrics-mini-btn"
+                disabled={savingLrc}
+                onClick={() => setConfirmOverwrite(null)}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+
+          {showFindSyncedBtn && (
             <button
               type="button"
               className="lyrics-mini-btn"
-              disabled={savingLrc}
-              onClick={() => setConfirmOverwrite(null)}
+              disabled={fetchingOnline}
+              onClick={() => void handleFetchLrclib()}
+              title="Search synced lyrics on LRCLIB"
             >
-              Cancel
+              {fetchingOnline ? (
+                <RefreshCw size={11} strokeWidth={1.8} className="spin-icon" aria-hidden="true" />
+              ) : (
+                <CloudDownload size={11} strokeWidth={1.8} aria-hidden="true" />
+              )}
+              <span>Find Synced</span>
             </button>
-          </div>
-        )}
-
-        {!parsed.synced && track && hostAvailable && (
-          <button
-            type="button"
-            className="lyrics-mini-btn"
-            disabled={fetchingOnline}
-            onClick={() => void handleFetchLrclib()}
-            title="Search synced lyrics on LRCLIB"
-          >
-            {fetchingOnline ? (
-              <RefreshCw size={11} className="spin-icon" />
-            ) : (
-              <CloudDownload size={11} />
-            )}
-            <span>Find Synced</span>
-          </button>
-        )}
+          )}
+        </div>
       </div>
     ) : null;
 

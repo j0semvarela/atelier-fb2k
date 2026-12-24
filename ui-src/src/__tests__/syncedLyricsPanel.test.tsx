@@ -971,4 +971,57 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
       expect(vi.getTimerCount()).toBe(0);
     }
   });
+
+  it('deduplicates Synced label and mounts tools in a dedicated footer outside .np-lyrics-body', () => {
+    const track = makeTrack({ path: 'C:\\Music\\Origin\\01.flac', title: 'Origin Song' });
+
+    const { container, rerender } = render(
+      <SyncedLyricsPanel
+        track={track}
+        lyricsText={'[00:01.00]First line\n[00:05.00]Second line'}
+        sourceLabel="LRCLIB · Synced"
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+
+    const origin = container.querySelector('.lyrics-subtle-origin');
+    expect(origin).toHaveTextContent('LRCLIB · Synced');
+    expect(origin?.textContent).not.toMatch(/Synced\s*·\s*Synced/i);
+
+    const body = container.querySelector('.np-lyrics-body');
+    const footer = container.querySelector('.lyrics-tools-footer');
+    expect(body).not.toBeNull();
+    expect(footer).not.toBeNull();
+    expect(body?.contains(footer)).toBe(false);
+
+    rerender(
+      <SyncedLyricsPanel
+        track={track}
+        lyricsText={'[00:01.00]<00:01.00>Hello <00:01.50>world\n[00:05.00]<00:05.00>Again'}
+        sourceLabel="LRCLIB · Synced"
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+    expect(container.querySelector('.lyrics-subtle-origin')).toHaveTextContent('LRCLIB · Karaoke');
+
+    rerender(
+      <SyncedLyricsPanel
+        track={track}
+        lyricsText={'[00:01.00]First line\n[00:05.00]Second line'}
+        sourceLabel="Embedded"
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+    expect(container.querySelector('.lyrics-subtle-origin')).toHaveTextContent('Embedded · Synced');
+
+    rerender(
+      <SyncedLyricsPanel
+        track={track}
+        lyricsText={'Plain lyric line'}
+        sourceLabel="Sidecar File"
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+    expect(container.querySelector('.lyrics-subtle-origin')).toHaveTextContent('Sidecar File');
+  });
 });

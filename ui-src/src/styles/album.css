@@ -292,10 +292,6 @@
   color: rgba(255, 255, 255, 0.78);
 }
 
-.album-hero-artist:hover {
-  color: #ffffff;
-}
-
 .album-hero-sub {
   margin-top: 12px;
   display: flex;
