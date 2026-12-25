@@ -8,7 +8,6 @@ import {
   PictureInPicture2,
   RotateCw,
   Settings,
-  Sliders,
   Tag,
   Trash2,
   Wrench,
@@ -40,6 +39,8 @@ interface SettingsModalProps {
 }
 
 type SettingsTab = 'interface' | 'tools' | 'shortcuts';
+
+const SETTINGS_TAB_ORDER: readonly SettingsTab[] = ['interface', 'tools', 'shortcuts'];
 
 const STARTUP_VIEW_OPTIONS: ReadonlyArray<{ value: StartupView; label: string }> = [
   { value: 'library', label: 'Library' },
@@ -100,6 +101,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
     const clearingCachesRef = useRef(false);
     const miniPlayerOpeningRef = useRef(false);
     const openingPreferencesRef = useRef(false);
+    const tabRefs = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
 
     useEffect(() => {
       mountedRef.current = true;
@@ -232,9 +234,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
       }
     };
 
+    const handleTabKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') {
+        return;
+      }
+      e.preventDefault();
+      const idx = SETTINGS_TAB_ORDER.indexOf(tab);
+      let nextIdx: number;
+      if (e.key === 'Home') {
+        nextIdx = 0;
+      } else if (e.key === 'End') {
+        nextIdx = SETTINGS_TAB_ORDER.length - 1;
+      } else if (e.key === 'ArrowRight') {
+        nextIdx = (idx + 1) % SETTINGS_TAB_ORDER.length;
+      } else {
+        nextIdx = (idx - 1 + SETTINGS_TAB_ORDER.length) % SETTINGS_TAB_ORDER.length;
+      }
+      const nextTab = SETTINGS_TAB_ORDER[nextIdx];
+      setTab(nextTab);
+      tabRefs.current[nextTab]?.focus();
+    };
+
     const tabBar = (
-      <nav className="modal-tabs" role="tablist" aria-label="Preference sections">
+      <nav
+        className="modal-tabs"
+        role="tablist"
+        aria-label="Settings sections"
+        onKeyDown={handleTabKeyDown}
+      >
         <button
+          ref={(el) => {
+            tabRefs.current.interface = el;
+          }}
           type="button"
           role="tab"
           aria-selected={tab === 'interface'}
@@ -246,6 +277,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
           <span>Interface</span>
         </button>
         <button
+          ref={(el) => {
+            tabRefs.current.tools = el;
+          }}
           type="button"
           role="tab"
           aria-selected={tab === 'tools'}
@@ -257,6 +291,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
           <span>Tools &amp; System</span>
         </button>
         <button
+          ref={(el) => {
+            tabRefs.current.shortcuts = el;
+          }}
           type="button"
           role="tab"
           aria-selected={tab === 'shortcuts'}
@@ -274,12 +311,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
       <ModalShell
         isOpen={isOpen}
         onClose={onClose}
-        ariaLabel="Atelier Preferences"
+        ariaLabel="Atelier Settings"
         cardClassName="settings-modal-card"
-        kickerIcon={<Sliders size={12} strokeWidth={1.8} aria-hidden="true" />}
-        kickerText="Preferences"
-        title="Atelier Settings"
-        subheader={tabBar}
+        headerContent={tabBar}
+        glassSurface
         closeAriaLabel="Close Settings"
       >
         <div className="settings-modal-body">

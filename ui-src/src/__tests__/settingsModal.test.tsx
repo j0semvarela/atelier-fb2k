@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDeferred, settleAsync } from '@/__tests__/helpers/asyncTestUtils';
@@ -28,6 +30,8 @@ vi.mock('foo-webview-sdk', async () => {
 });
 vi.mock('@/services/artworkDb', () => idbMock);
 
+import { MetadataModal } from '@/components/MetadataModal';
+import { ModalShell } from '@/components/ModalShell';
 import { SettingsModal } from '@/components/SettingsModal';
 import { useLibrary } from '@/hooks/useLibrary';
 import { useLibraryDerived } from '@/hooks/useLibraryDerived';
@@ -664,6 +668,192 @@ describe('SettingsModal (TM-012)', () => {
       fireEvent.click(screen.getByRole('button', { name: /Track Tag Editor/i }));
       expect(onClose).toHaveBeenCalledTimes(1);
       expect(onOpenMetadata).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('Bloque 15 — Smoked glass modals & streamlined Settings header', () => {
+    function extractRuleBlocks(css: string): Array<{ selector: string; body: string }> {
+      const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '');
+      const blocks: Array<{ selector: string; body: string }> = [];
+      const re = /([^{}@]+)\{([^{}]+)\}/g;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(stripped)) !== null) {
+        blocks.push({
+          selector: m[1].trim().replace(/\s+/g, ' '),
+          body: m[2].trim(),
+        });
+      }
+      return blocks;
+    }
+
+    it('removes visible Preferences and Atelier Settings header text, keeps accessible dialog name, places close button as external sibling of tablist, and supports keyboard nav & Escape', () => {
+      const onClose = vi.fn();
+
+      render(
+        <SettingsModal
+          isOpen
+          hasActiveTrack
+          onClose={onClose}
+          onOpenMetadata={vi.fn()}
+          onToast={vi.fn()}
+        />,
+      );
+
+      const dialog = screen.getByRole('dialog', { name: 'Atelier Settings' });
+      expect(dialog).toHaveAttribute('aria-modal', 'true');
+      expect(dialog).toHaveAttribute('aria-label', 'Atelier Settings');
+      expect(dialog).not.toHaveAttribute('aria-labelledby');
+      expect(dialog).toHaveClass('modal-backdrop--glass');
+      expect(dialog.querySelector('.modal-glass-scrim')).not.toBeNull();
+
+      // Visible kicker "Preferences" and heading "Atelier Settings" are removed
+      expect(screen.queryByText('Preferences')).not.toBeInTheDocument();
+      expect(screen.queryByText('Atelier Settings')).not.toBeInTheDocument();
+      expect(dialog.querySelector('.modal-kicker')).toBeNull();
+      expect(dialog.querySelector('.modal-title')).toBeNull();
+
+      // Single compact top header row: role="tablist" + external sibling close button
+      const header = dialog.querySelector('header.modal-header.modal-header--compact');
+      expect(header).not.toBeNull();
+      const tablist = screen.getByRole('tablist', { name: 'Settings sections' });
+      const closeBtn = screen.getByRole('button', { name: 'Close Settings' });
+      expect(tablist.parentElement).toBe(header);
+      expect(closeBtn.parentElement).toBe(header);
+      expect(tablist.contains(closeBtn)).toBe(false);
+      expect(closeBtn.closest('[role="tablist"]')).toBeNull();
+
+      // ArrowRight / ArrowLeft / Home / End keyboard navigation across all 3 tabs
+      const interfaceTab = screen.getByRole('tab', { name: /Interface/i });
+      const toolsTab = screen.getByRole('tab', { name: /Tools & System/i });
+      const shortcutsTab = screen.getByRole('tab', { name: /Shortcuts/i });
+
+      interfaceTab.focus();
+      expect(interfaceTab).toHaveAttribute('aria-selected', 'true');
+
+      fireEvent.keyDown(tablist, { key: 'ArrowRight' });
+      expect(toolsTab).toHaveAttribute('aria-selected', 'true');
+      expect(document.activeElement).toBe(toolsTab);
+
+      fireEvent.keyDown(tablist, { key: 'End' });
+      expect(shortcutsTab).toHaveAttribute('aria-selected', 'true');
+      expect(document.activeElement).toBe(shortcutsTab);
+
+      fireEvent.keyDown(tablist, { key: 'ArrowLeft' });
+      expect(toolsTab).toHaveAttribute('aria-selected', 'true');
+      expect(document.activeElement).toBe(toolsTab);
+
+      fireEvent.keyDown(tablist, { key: 'Home' });
+      expect(interfaceTab).toHaveAttribute('aria-selected', 'true');
+      expect(document.activeElement).toBe(interfaceTab);
+
+      // Close via × button and Escape
+      fireEvent.click(closeBtn);
+      expect(onClose).toHaveBeenCalledTimes(1);
+
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(onClose).toHaveBeenCalledTimes(2);
+    });
+
+    it('opts Track Tag Editor into glassSurface without altering its header while keeping default ModalShell untouched', () => {
+      const tr = makeTrack({
+        path: 'C:\\Music\\Test\\01.flac',
+        title: 'Midnight Echo',
+        artist: 'Test Artist',
+      });
+
+      const metaRender = render(
+        <MetadataModal isOpen track={tr} onClose={vi.fn()} onToast={vi.fn()} />,
+      );
+      const metaDialog = screen.getByRole('dialog', { name: 'Track Metadata Inspector' });
+      expect(metaDialog).toHaveClass('modal-backdrop--glass');
+      expect(metaDialog.querySelector('.modal-glass-scrim')).not.toBeNull();
+      expect(screen.getByText('Track Tag Editor')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Midnight Echo' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Explorer/i })).toBeInTheDocument();
+      metaRender.unmount();
+
+      // Default ModalShell (without glassSurface or headerContent) keeps standard matte markup
+      const defaultRender = render(
+        <ModalShell
+          isOpen
+          onClose={vi.fn()}
+          ariaLabel="Generic Modal"
+          cardClassName="generic-modal-card"
+          kickerIcon={<span />}
+          kickerText="Generic"
+          title="Default Modal"
+        >
+          <div>Body</div>
+        </ModalShell>,
+      );
+      const genericDialog = screen.getByRole('dialog', { name: 'Generic Modal' });
+      expect(genericDialog).not.toHaveClass('modal-backdrop--glass');
+      expect(genericDialog.querySelector('.modal-glass-scrim')).toBeNull();
+      expect(genericDialog.querySelector('.modal-header--compact')).toBeNull();
+      expect(screen.getByText('Generic')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Default Modal' })).toBeInTheDocument();
+      defaultRender.unmount();
+    });
+
+    it('strictly scopes smoked-glass rules, decoupled scrim, and focus-visible protection in modals.css to Settings and Track Tag Editor only', () => {
+      const modalsCss = readFileSync(path.resolve(__dirname, '../styles/modals.css'), 'utf8');
+      const blocks = extractRuleBlocks(modalsCss);
+
+      // 1. backdrop-filter allowlist: strictly .settings-modal-card, .metadata-modal-card only
+      const backdropBlocks = blocks.filter((b) => /(?:-webkit-)?backdrop-filter\s*:/i.test(b.body));
+      expect(backdropBlocks.map((b) => b.selector)).toEqual([
+        '.settings-modal-card, .metadata-modal-card',
+      ]);
+
+      const glassCardRule = backdropBlocks[0];
+      expect(glassCardRule.body).toContain('overflow: hidden;');
+      expect(glassCardRule.body).toContain('isolation: isolate;');
+      expect(glassCardRule.body).toContain('background: var(--popover-glass-bg);');
+      expect(glassCardRule.body).toContain('backdrop-filter: var(--popover-glass-blur);');
+      expect(glassCardRule.body).toContain('-webkit-backdrop-filter: var(--popover-glass-blur);');
+      expect(glassCardRule.body).toContain('border-color: var(--popover-glass-border);');
+      expect(glassCardRule.body).toContain('box-shadow: var(--popover-glass-shadow);');
+      expect(glassCardRule.body).not.toMatch(/overflow-y\s*:\s*auto/);
+
+      // 2. Generic .modal-backdrop & .modal-card stay untouched (0 impact on shared/other modals)
+      const genericBackdrop = blocks.find((b) => b.selector === '.modal-backdrop');
+      const genericCard = blocks.find((b) => b.selector === '.modal-card');
+      expect(genericBackdrop?.body).not.toMatch(/backdrop-filter|popover-glass/i);
+      expect(genericCard?.body).not.toMatch(/backdrop-filter|popover-glass/i);
+
+      // 3. Decoupled glass scrim has 0 backdrop-filter and keeps ancestor .modal-backdrop--glass at opacity: 1
+      const glassScrimRule = blocks.find(
+        (b) => b.selector === '.modal-backdrop.modal-backdrop--glass .modal-glass-scrim',
+      );
+      expect(glassScrimRule).toBeDefined();
+      expect(glassScrimRule!.body).not.toMatch(/backdrop-filter/i);
+      expect(glassScrimRule!.body).toContain('pointer-events: none;');
+
+      const glassPresenceRule = blocks.find(
+        (b) =>
+          b.selector.includes(".modal-backdrop.modal-backdrop--glass[data-presence='entering']") &&
+          b.selector.includes(".modal-backdrop.modal-backdrop--glass[data-presence='entered']"),
+      );
+      expect(glassPresenceRule).toBeDefined();
+      expect(glassPresenceRule!.body).toContain('opacity: 1;');
+
+      // 4. Scroll lives exclusively in inner bodies with padding/scroll-margin protecting :focus-visible
+      const settingsBody = blocks.find((b) => b.selector === '.settings-modal-body');
+      const metadataForm = blocks.find((b) => b.selector === '.metadata-form');
+      expect(settingsBody?.body).toContain('overflow-y: auto;');
+      expect(settingsBody?.body).not.toMatch(/backdrop-filter/i);
+      expect(metadataForm?.body).toContain('overflow-y: auto;');
+      expect(metadataForm?.body).toContain('scroll-padding-block: 10px;');
+      expect(metadataForm?.body).not.toMatch(/backdrop-filter/i);
+
+      const metadataFooterBtns = blocks.find(
+        (b) => b.selector === '.metadata-footer button, .metadata-confirm-inline button',
+      );
+      expect(metadataFooterBtns?.body).toContain('scroll-margin-block: 10px;');
+
+      // 5. No duplicated @supports not / prefers-reduced-transparency in modals.css (inherited from base.css)
+      expect(modalsCss).not.toMatch(/@supports\s+not/);
+      expect(modalsCss).not.toMatch(/prefers-reduced-transparency/);
     });
   });
 });

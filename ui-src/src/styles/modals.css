@@ -267,32 +267,108 @@
   transform: translateX(16px);
 }
 
-/* ==================== Settings Modal (Strictly Scoped Editorial System) ==================== */
+/* ==================== Settings & Track Tag Editor Smoked-Glass Modals (Strictly Scoped) ==================== */
+
+.modal-backdrop.modal-backdrop--glass {
+  background: transparent;
+}
+
+.modal-backdrop.modal-backdrop--glass[data-presence='entering'],
+.modal-backdrop.modal-backdrop--glass[data-presence='entered'],
+.modal-backdrop.modal-backdrop--glass[data-presence='exiting'] {
+  opacity: 1;
+  transition: none;
+}
+
+.modal-backdrop.modal-backdrop--glass .modal-glass-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  background: color-mix(in srgb, var(--bg-base) 54%, transparent);
+  pointer-events: none;
+}
+
+.modal-backdrop.modal-backdrop--glass[data-presence='entering'] .modal-glass-scrim {
+  opacity: 0;
+}
+
+.modal-backdrop.modal-backdrop--glass[data-presence='entered'] .modal-glass-scrim {
+  opacity: 1;
+  transition: opacity var(--motion-modal-in) var(--ease-spring-in);
+}
+
+.modal-backdrop.modal-backdrop--glass[data-presence='exiting'] .modal-glass-scrim {
+  opacity: 0;
+  transition: opacity var(--motion-modal-out) var(--ease-spring-out);
+}
+
+.modal-backdrop.modal-backdrop--glass[data-presence='entered'] .settings-modal-card,
+.modal-backdrop.modal-backdrop--glass[data-presence='entered'] .metadata-modal-card {
+  transform: none;
+}
 
 .settings-modal-card,
 .metadata-modal-card {
+  position: relative;
+  z-index: 1;
   width: min(580px, calc(100vw - 44px));
   max-height: calc(100vh - 88px);
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--popover-glass-bg);
+  backdrop-filter: var(--popover-glass-blur);
+  -webkit-backdrop-filter: var(--popover-glass-blur);
+  border-color: var(--popover-glass-border);
+  box-shadow: var(--popover-glass-shadow);
+  transition: none;
 }
 
-.settings-modal-card .modal-kicker,
+.settings-modal-card .modal-header--compact {
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 6px 14px 0 22px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.settings-modal-card .modal-header--compact .modal-tabs {
+  flex: 1;
+  min-width: 0;
+  height: 42px;
+  gap: 20px;
+  padding: 0;
+  border-bottom: none;
+}
+
+.settings-modal-card .modal-header--compact .modal-tab {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.settings-modal-card .modal-header--compact .modal-close-btn {
+  flex-shrink: 0;
+  margin-bottom: 6px;
+}
+
+.metadata-modal-card .modal-header {
+  border-bottom-color: var(--border-hairline);
+}
+
 .metadata-modal-card .modal-kicker {
-  color: var(--text-muted);
+  color: color-mix(in srgb, var(--text-primary) 60%, transparent);
 }
 
-.settings-modal-card .modal-title,
 .metadata-modal-card .modal-title {
   color: var(--text-primary);
 }
 
-.settings-modal-card .modal-subtitle,
 .metadata-modal-card .modal-subtitle {
-  color: var(--text-muted);
+  color: color-mix(in srgb, var(--text-primary) 60%, transparent);
 }
 
 .settings-modal-card .modal-close-btn,
 .metadata-modal-card .modal-close-btn {
-  color: var(--text-muted);
+  color: var(--text-secondary);
   transition:
     opacity var(--motion-fast) var(--ease-silky),
     transform var(--motion-fast) var(--ease-silky);
@@ -310,7 +386,7 @@
 }
 
 .settings-modal-card .modal-tab {
-  color: var(--text-muted);
+  color: color-mix(in srgb, var(--text-primary) 58%, transparent);
   transition: opacity var(--motion-fast) var(--ease-silky);
 }
 
@@ -332,7 +408,7 @@
   padding: 3px;
   border: none;
   border-radius: 8px;
-  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  background: color-mix(in srgb, var(--bg-base) 38%, transparent);
 }
 
 .settings-modal-card .floating-seg-opt {
@@ -356,7 +432,7 @@
 }
 
 .settings-modal-card .floating-seg-opt.is-active {
-  background: color-mix(in srgb, var(--text-primary) 13%, transparent);
+  background: color-mix(in srgb, var(--text-primary) 15%, transparent);
   color: var(--text-primary);
   font-weight: 600;
 }
@@ -367,7 +443,7 @@
   padding: 2px;
   border: 1px solid color-mix(in srgb, var(--text-primary) 38%, transparent);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--text-primary) 10%, var(--surface-control-track));
+  background: color-mix(in srgb, var(--bg-base) 42%, transparent);
   transition: opacity var(--motion-fast) var(--ease-silky);
 }
 
@@ -376,7 +452,7 @@
 }
 
 .settings-modal-card .floating-switch.is-checked {
-  background: color-mix(in srgb, var(--text-primary) 72%, var(--surface-control-active));
+  background: color-mix(in srgb, var(--text-primary) 84%, transparent);
   border-color: transparent;
 }
 
@@ -384,7 +460,7 @@
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--text-primary) 72%, transparent);
+  background: color-mix(in srgb, var(--text-primary) 76%, transparent);
   transform: translate3d(0, 0, 0);
   transition: transform var(--motion-fast) var(--ease-silky);
 }
@@ -395,6 +471,8 @@
 }
 
 .settings-modal-body {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -417,14 +495,14 @@
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--text-muted);
+  color: color-mix(in srgb, var(--text-primary) 58%, transparent);
 }
 
 /* Hairline Settings Rows */
 .settings-rows {
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--border-floating-subtle);
+  border-top: 1px solid var(--border-hairline);
 }
 
 .settings-row {
@@ -433,7 +511,7 @@
   justify-content: space-between;
   gap: 14px;
   padding: 12px 2px;
-  border-bottom: 1px solid var(--border-floating-subtle);
+  border-bottom: 1px solid var(--border-hairline);
 }
 
 .settings-row-title {
@@ -446,14 +524,14 @@
 .settings-row-sub {
   margin-top: 2px;
   font-size: 11.5px;
-  color: var(--text-muted);
+  color: color-mix(in srgb, var(--text-primary) 58%, transparent);
 }
 
 /* Tools & System Hairline Action List (zero icon boxes) */
 .settings-tool-list {
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--border-floating-subtle);
+  border-top: 1px solid var(--border-hairline);
 }
 
 .settings-tool-row {
@@ -463,7 +541,7 @@
   width: 100%;
   padding: 12px 4px;
   border: none;
-  border-bottom: 1px solid var(--border-floating-subtle);
+  border-bottom: 1px solid var(--border-hairline);
   border-radius: 0;
   background: transparent;
   text-align: left;
@@ -533,7 +611,7 @@
   gap: 10px;
   padding-top: 2px;
   font-size: 11px;
-  color: var(--text-muted);
+  color: color-mix(in srgb, var(--text-primary) 58%, transparent);
 }
 
 .settings-host-status.is-live {
@@ -558,7 +636,7 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0 24px;
-  border-top: 1px solid var(--border-floating-subtle);
+  border-top: 1px solid var(--border-hairline);
 }
 
 .shortcut-item {
@@ -567,7 +645,7 @@
   justify-content: space-between;
   gap: 10px;
   padding: 8px 2px;
-  border-bottom: 1px solid var(--border-floating-subtle);
+  border-bottom: 1px solid var(--border-hairline);
   font-size: 12px;
 }
 
@@ -581,8 +659,8 @@
 .shortcut-kbd {
   padding: 2px 6px;
   border-radius: 4px;
-  background: transparent;
-  border: 1px solid var(--border-floating);
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--text-primary) 16%, transparent);
   color: var(--text-primary);
   font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
   font-size: 10.5px;
@@ -635,10 +713,12 @@
 }
 
 .metadata-form {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding: 18px 22px 18px;
+  padding: 18px 22px 20px;
   overflow-y: auto;
   scroll-padding-block: 10px;
 }
@@ -678,7 +758,7 @@
 .metadata-label {
   font-size: 10.5px;
   font-weight: 600;
-  color: var(--text-muted);
+  color: color-mix(in srgb, var(--text-primary) 60%, transparent);
   letter-spacing: 0.03em;
   text-transform: uppercase;
 }
@@ -696,7 +776,7 @@
   height: 30px;
   padding: 0 2px;
   border: none;
-  border-bottom: 1px solid color-mix(in srgb, var(--text-primary) 15%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--text-primary) 18%, transparent);
   border-radius: 0;
   background: transparent;
   color: var(--text-primary);
@@ -706,7 +786,7 @@
 }
 
 .metadata-input::placeholder {
-  color: var(--text-muted);
+  color: color-mix(in srgb, var(--text-primary) 48%, transparent);
 }
 
 .metadata-input:hover:not(:disabled):not(:focus) {
@@ -749,13 +829,13 @@
   border-radius: 0;
   background: transparent;
   border: none;
-  border-top: 1px solid var(--border-floating-subtle);
+  border-top: 1px solid var(--border-hairline);
 }
 
 .metadata-path-bar {
   flex: 1;
   min-width: 0;
-  color: var(--text-muted);
+  color: color-mix(in srgb, var(--text-primary) 60%, transparent);
   font-size: 11px;
   font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
   white-space: nowrap;
@@ -773,7 +853,7 @@
   border: none;
   border-radius: 6px;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   cursor: pointer;
   flex-shrink: 0;
   transition:
@@ -800,8 +880,13 @@
   justify-content: space-between;
   gap: 12px;
   min-height: 44px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border-floating-subtle);
+  padding: 10px 0 4px;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.metadata-footer button,
+.metadata-confirm-inline button {
+  scroll-margin-block: 10px;
 }
 
 .metadata-confirm-inline {
@@ -858,7 +943,7 @@
 
 .metadata-dirty-note {
   font-size: 11.5px;
-  color: var(--text-muted);
+  color: color-mix(in srgb, var(--text-primary) 58%, transparent);
 }
 
 .metadata-dirty-note.is-dirty {
@@ -947,7 +1032,7 @@
   border: none;
   border-radius: 7px;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
@@ -971,6 +1056,20 @@
 }
 
 @media (max-width: 560px) {
+  .settings-modal-card .modal-header--compact {
+    gap: 8px;
+    padding: 6px 12px 0 16px;
+  }
+
+  .settings-modal-card .modal-header--compact .modal-tabs {
+    gap: 14px;
+  }
+
+  .settings-modal-card .modal-header--compact .modal-tab {
+    gap: 5px;
+    font-size: 12px;
+  }
+
   .metadata-modal-card .metadata-grid,
   .settings-modal-card .shortcuts-list {
     grid-template-columns: 1fr;
@@ -990,6 +1089,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .modal-backdrop.modal-backdrop--glass[data-presence='entered'] .modal-glass-scrim,
+  .modal-backdrop.modal-backdrop--glass[data-presence='exiting'] .modal-glass-scrim,
   .settings-modal-card .modal-close-btn,
   .metadata-modal-card .modal-close-btn,
   .settings-modal-card .modal-tab,

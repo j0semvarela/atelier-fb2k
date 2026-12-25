@@ -384,6 +384,7 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
         onClose={handleRequestClose}
         ariaLabel="Track Metadata Inspector"
         cardClassName="metadata-modal-card"
+        glassSurface
         kickerIcon={<Tag size={12} strokeWidth={1.8} aria-hidden="true" />}
         kickerText="Track Tag Editor"
         title={track.title || track.path}
