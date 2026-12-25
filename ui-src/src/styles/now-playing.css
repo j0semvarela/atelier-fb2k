@@ -948,6 +948,11 @@
   max-height: var(--np-output-max-h);
   transform-origin: top center;
   transform: translate3d(var(--pop-x), var(--pop-y), 0);
+  background: var(--np-popover-glass-bg);
+  backdrop-filter: var(--np-popover-glass-blur);
+  -webkit-backdrop-filter: var(--np-popover-glass-blur);
+  border-color: var(--np-popover-glass-border);
+  box-shadow: var(--np-popover-glass-shadow);
   animation:
     npOutputPopTransformIn 260ms var(--ease-spring) 1 backwards,
     npOutputPopOpacityIn 160ms var(--ease-silky) 1 backwards;
@@ -958,6 +963,7 @@
   top: auto;
   bottom: calc(100% + var(--np-out-gap));
   transform-origin: bottom center;
+  background: var(--popover-glass-bg);
 }
 
 .audio-output-popover.np-output-popover .audio-output-header,

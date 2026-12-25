@@ -748,11 +748,11 @@
   padding: 0 12px 0 6px;
   border-radius: 999px;
   isolation: isolate;
-  background: var(--popover-glass-bg);
-  backdrop-filter: var(--popover-glass-blur);
-  -webkit-backdrop-filter: var(--popover-glass-blur);
-  border: 1px solid var(--popover-glass-border);
-  box-shadow: var(--popover-glass-shadow);
+  background: var(--np-popover-glass-bg);
+  backdrop-filter: var(--np-popover-glass-blur);
+  -webkit-backdrop-filter: var(--np-popover-glass-blur);
+  border: 1px solid var(--np-popover-glass-border);
+  box-shadow: var(--np-popover-glass-shadow);
   z-index: var(--z-popover);
   animation:
     npVolPopoverTransformIn 260ms var(--ease-spring) 1 backwards,

@@ -2461,9 +2461,10 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       return blocks;
     }
 
-    it('centralizes smoked glass tokens and @supports not / prefers-reduced-transparency fallbacks in :root of base.css', () => {
+    it('centralizes smoked glass tokens (PlayerBar/Sidebar & Now Playing) and @supports not / prefers-reduced-transparency fallbacks in :root of base.css', () => {
       const baseCss = readFileSync(path.resolve(__dirname, '../styles/base.css'), 'utf8');
 
+      // PlayerBar & Sidebar tokens remain intact
       expect(baseCss).toMatch(
         /--popover-glass-bg:\s*color-mix\(in srgb,\s*var\(--bg-base\)\s*84%,\s*transparent\);/,
       );
@@ -2478,15 +2479,31 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
         /--popover-glass-shadow:\s*var\(--shadow-popover\),\s*inset 0 1px 0 color-mix\(in srgb,\s*var\(--text-primary\)\s*9%,\s*transparent\);/s,
       );
 
+      // Now Playing tokens (zero numeric color literals, blur+saturate only without brightness)
       expect(baseCss).toMatch(
-        /@supports not \(\(backdrop-filter: blur\(1px\)\) or \(-webkit-backdrop-filter: blur\(1px\)\)\)\s*\{\s*:root\s*\{[^}]*--popover-glass-bg:\s*var\(--popover-glass-bg-solid\);[^}]*--popover-glass-blur:\s*none;/s,
+        /--np-popover-glass-bg:\s*color-mix\(in srgb,\s*var\(--surface-popover\)\s*68%,\s*transparent\);/,
+      );
+      const npBlurMatch = baseCss.match(/--np-popover-glass-blur:\s*([^;]+);/);
+      expect(npBlurMatch).not.toBeNull();
+      expect(npBlurMatch![1].trim()).toMatch(/^blur\(\d+px\)\s+saturate\(\d+%\)$/);
+      expect(npBlurMatch![1]).not.toMatch(/brightness\s*\(/i);
+      expect(baseCss).toMatch(
+        /--np-popover-glass-border:\s*color-mix\(in srgb,\s*var\(--text-primary\)\s*16%,\s*transparent\);/,
       );
       expect(baseCss).toMatch(
-        /@media \(prefers-reduced-transparency: reduce\)\s*\{\s*:root\s*\{[^}]*--popover-glass-bg:\s*var\(--popover-glass-bg-solid\);[^}]*--popover-glass-blur:\s*none;/s,
+        /--np-popover-glass-shadow:\s*var\(--shadow-popover\),\s*inset 0 1px 0 color-mix\(in srgb,\s*var\(--text-primary\)\s*14%,\s*transparent\);/s,
+      );
+
+      expect(baseCss).toMatch(
+        /@supports not \(\(backdrop-filter: blur\(1px\)\) or \(-webkit-backdrop-filter: blur\(1px\)\)\)\s*\{\s*:root\s*\{[^}]*--popover-glass-bg:\s*var\(--popover-glass-bg-solid\);[^}]*--popover-glass-blur:\s*none;[^}]*--np-popover-glass-bg:\s*var\(--popover-glass-bg-solid\);[^}]*--np-popover-glass-blur:\s*none;/s,
+      );
+      expect(baseCss).toMatch(
+        /@media \(prefers-reduced-transparency: reduce\)\s*\{\s*:root\s*\{[^}]*--popover-glass-bg:\s*var\(--popover-glass-bg-solid\);[^}]*--popover-glass-blur:\s*none;[^}]*--np-popover-glass-bg:\s*var\(--popover-glass-bg-solid\);[^}]*--np-popover-glass-blur:\s*none;/s,
       );
     });
 
-    it('restricts backdrop-filter strictly to allowlisted floating popover roots, keeps scroll & backdrop-filter decoupled, preserves volume rail contrast, and keeps 0 backdrop-filter on docked/root panels', () => {
+    it('restricts backdrop-filter strictly to allowlisted floating popover roots, keeps scroll & backdrop-filter decoupled, calibrates Now Playing popovers without blocking Backdrop Roots, and keeps 0 backdrop-filter on docked/root panels', () => {
+      const baseCss = readFileSync(path.resolve(__dirname, '../styles/base.css'), 'utf8');
       const playerbarCss = readFileSync(path.resolve(__dirname, '../styles/playerbar.css'), 'utf8');
       const desktopExtCss = readFileSync(
         path.resolve(__dirname, '../styles/desktop-extensions.css'),
@@ -2526,21 +2543,67 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
         /(?:-webkit-)?backdrop-filter\s*:/i.test(b.body),
       );
       expect(deBackdropRules.map((b) => b.selector)).toEqual(['.np-vol-popover']);
-      expect(deBackdropRules[0].body).toContain('background: var(--popover-glass-bg);');
-      expect(deBackdropRules[0].body).toContain('backdrop-filter: var(--popover-glass-blur);');
+      expect(deBackdropRules[0].body).toContain('background: var(--np-popover-glass-bg);');
+      expect(deBackdropRules[0].body).toContain('backdrop-filter: var(--np-popover-glass-blur);');
       expect(deBackdropRules[0].body).toContain(
-        '-webkit-backdrop-filter: var(--popover-glass-blur);',
+        '-webkit-backdrop-filter: var(--np-popover-glass-blur);',
       );
-      expect(deBackdropRules[0].body).toContain('border: 1px solid var(--popover-glass-border);');
-      expect(deBackdropRules[0].body).toContain('box-shadow: var(--popover-glass-shadow);');
+      expect(deBackdropRules[0].body).toContain(
+        'border: 1px solid var(--np-popover-glass-border);',
+      );
+      expect(deBackdropRules[0].body).toContain('box-shadow: var(--np-popover-glass-shadow);');
       expect(deBackdropRules[0].body).not.toMatch(/overflow-y\s*:\s*auto/);
+      expect(deBackdropRules[0].body).not.toMatch(/!important/);
 
-      // .np-output-popover inherits surface cleanly from playerbar.css without overriding it
-      const npOutputRule = extractRuleBlocks(nowPlayingCss).find(
-        (b) => b.selector === '.audio-output-popover.np-output-popover',
+      // Allowlisted popover root in now-playing.css (.audio-output-popover.np-output-popover only; 0 on persistent NP surfaces)
+      const npBackdropRules = extractRuleBlocks(nowPlayingCss).filter((b) =>
+        /(?:-webkit-)?backdrop-filter\s*:/i.test(b.body),
       );
-      expect(npOutputRule).toBeDefined();
-      expect(npOutputRule!.body).not.toMatch(/\b(background|border|box-shadow)\s*:/);
+      expect(npBackdropRules.map((b) => b.selector)).toEqual([
+        '.audio-output-popover.np-output-popover',
+      ]);
+      const npOutputRule = npBackdropRules[0];
+      expect(npOutputRule.body).toContain('background: var(--np-popover-glass-bg);');
+      expect(npOutputRule.body).toContain('backdrop-filter: var(--np-popover-glass-blur);');
+      expect(npOutputRule.body).toContain('-webkit-backdrop-filter: var(--np-popover-glass-blur);');
+      expect(npOutputRule.body).toContain('border-color: var(--np-popover-glass-border);');
+      expect(npOutputRule.body).toContain('box-shadow: var(--np-popover-glass-shadow);');
+      expect(npOutputRule.body).not.toMatch(/overflow-y\s*:\s*auto/);
+      expect(npOutputRule.body).not.toMatch(/!important/);
+
+      // Upward fallback (Bloque 12) preserves WCAG AA contrast over bright/white covers without altering geometry
+      const npOutputFlippedRule = extractRuleBlocks(nowPlayingCss).find(
+        (b) => b.selector === '.audio-output-popover.np-output-popover.is-flipped-up',
+      );
+      expect(npOutputFlippedRule).toBeDefined();
+      expect(npOutputFlippedRule!.body).toContain('background: var(--popover-glass-bg);');
+      expect(npOutputFlippedRule!.body).not.toMatch(/!important/);
+
+      // Resting state of useAnimatedPresence & Now Playing ancestor chain leave 0 blocking Chromium Backdrop Roots
+      const npEnteredRule = extractRuleBlocks(baseCss).find(
+        (b) => b.selector === ".now-playing-overlay[data-presence='entered']",
+      );
+      expect(npEnteredRule).toBeDefined();
+      expect(npEnteredRule!.body).toContain('opacity: 1;');
+      expect(npEnteredRule!.body).not.toMatch(/will-change\s*:/i);
+      expect(npEnteredRule!.body).not.toMatch(
+        /\b(?:filter|backdrop-filter|mask-image|clip-path|mix-blend-mode|contain)\s*:/i,
+      );
+
+      for (const ancSel of [
+        '.now-playing-stage',
+        '.np-content',
+        '.np-showcase',
+        '.np-controls-stage',
+        '.np-bottom-strip',
+      ]) {
+        const ancRule = extractRuleBlocks(nowPlayingCss).find((b) => b.selector === ancSel);
+        expect(ancRule, `Expected ancestor rule ${ancSel}`).toBeDefined();
+        expect(ancRule!.body).not.toMatch(
+          /\b(?:opacity|filter|backdrop-filter|mask-image|clip-path|mix-blend-mode|will-change)\s*:/i,
+        );
+        expect(ancRule!.body).not.toMatch(/\bcontain\s*:\s*(?:paint|strict|content)/i);
+      }
 
       // Sidebar dropdown enables smoked obsidian glass exclusively on .sidebar-cat-menu while isolating scroll in .sidebar-cat-menu-scroll
       const sidebarBackdropRules = extractRuleBlocks(sidebarCss).filter((b) =>
@@ -2591,9 +2654,8 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
         'background: color-mix(in srgb, var(--text-primary) 48%, transparent);',
       );
 
-      // Negative verification: 0 backdrop-filter on signal-path.css, now-playing.css, .player-bar root, .sidebar root, and Library surfaces
+      // Negative verification: 0 backdrop-filter on signal-path.css, persistent Now Playing containers, .player-bar root, .sidebar root, and Library surfaces
       expect(signalPathCss).not.toMatch(/backdrop-filter\s*:/i);
-      expect(nowPlayingCss).not.toMatch(/backdrop-filter\s*:/i);
       const pbRoot = extractRuleBlocks(playerbarCss).find((b) => b.selector === '.player-bar');
       expect(pbRoot?.body).not.toMatch(/backdrop-filter/i);
       for (const libSel of ['.library-container', '.library-stage', '.lib-hero-ambient']) {

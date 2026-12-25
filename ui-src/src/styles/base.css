@@ -54,6 +54,13 @@
   --popover-glass-shadow:
     var(--shadow-popover), inset 0 1px 0 color-mix(in srgb, var(--text-primary) 9%, transparent);
 
+  /* Now Playing smoked obsidian glass (calibrated for dark-cinema ambient stage) */
+  --np-popover-glass-bg: color-mix(in srgb, var(--surface-popover) 68%, transparent);
+  --np-popover-glass-blur: blur(20px) saturate(165%);
+  --np-popover-glass-border: color-mix(in srgb, var(--text-primary) 16%, transparent);
+  --np-popover-glass-shadow:
+    var(--shadow-popover), inset 0 1px 0 color-mix(in srgb, var(--text-primary) 14%, transparent);
+
   --titlebar-h: 52px;
   --playerbar-h: 72px;
   --sidebar-w: 256px;
@@ -1183,6 +1190,8 @@ button.pb-ctl.pb-ctl--next .pb-ctl-glyph.is-kicking {
   :root {
     --popover-glass-bg: var(--popover-glass-bg-solid);
     --popover-glass-blur: none;
+    --np-popover-glass-bg: var(--popover-glass-bg-solid);
+    --np-popover-glass-blur: none;
   }
 }
 
@@ -1190,5 +1199,7 @@ button.pb-ctl.pb-ctl--next .pb-ctl-glyph.is-kicking {
   :root {
     --popover-glass-bg: var(--popover-glass-bg-solid);
     --popover-glass-blur: none;
+    --np-popover-glass-bg: var(--popover-glass-bg-solid);
+    --np-popover-glass-blur: none;
   }
 }
