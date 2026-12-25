@@ -30,7 +30,10 @@
 .player-bar::before {
   content: '';
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: -1;
   pointer-events: none;
   background: var(--popover-glass-bg);
@@ -38,6 +41,24 @@
   -webkit-backdrop-filter: var(--popover-glass-blur);
   border-top: none;
   box-shadow: none;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    color-mix(in srgb, black 12%, transparent) 2px,
+    color-mix(in srgb, black 36%, transparent) 4px,
+    color-mix(in srgb, black 66%, transparent) 6px,
+    color-mix(in srgb, black 90%, transparent) 8px,
+    black 10px
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    color-mix(in srgb, black 12%, transparent) 2px,
+    color-mix(in srgb, black 36%, transparent) 4px,
+    color-mix(in srgb, black 66%, transparent) 6px,
+    color-mix(in srgb, black 90%, transparent) 8px,
+    black 10px
+  );
 }
 
 @keyframes playerBarRise {
@@ -1618,5 +1639,13 @@
   .audio-output-popover .output-device-row:active:not(:disabled),
   .audio-output-popover .output-prefs-link:hover .output-prefs-chevron {
     transform: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .player-bar::before {
+    mask-image: none;
+    -webkit-mask-image: none;
+    top: 0;
   }
 }

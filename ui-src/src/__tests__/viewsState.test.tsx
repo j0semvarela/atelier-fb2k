@@ -2550,7 +2550,10 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       const pbGlassLayer = pbBackdropRules[0];
       expect(pbGlassLayer.body).toContain("content: '';");
       expect(pbGlassLayer.body).toContain('position: absolute;');
-      expect(pbGlassLayer.body).toContain('inset: 0;');
+      expect(pbGlassLayer.body).toContain('top: 0;');
+      expect(pbGlassLayer.body).toContain('right: 0;');
+      expect(pbGlassLayer.body).toContain('bottom: 0;');
+      expect(pbGlassLayer.body).toContain('left: 0;');
       expect(pbGlassLayer.body).toContain('z-index: -1;');
       expect(pbGlassLayer.body).toContain('pointer-events: none;');
       expect(pbGlassLayer.body).toContain('background: var(--popover-glass-bg);');
@@ -2558,9 +2561,30 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       expect(pbGlassLayer.body).toContain('-webkit-backdrop-filter: var(--popover-glass-blur);');
       expect(pbGlassLayer.body).toContain('border-top: none;');
       expect(pbGlassLayer.body).toContain('box-shadow: none;');
+      expect(pbGlassLayer.body).toMatch(
+        /(?:^|[\s;])mask-image:\s*linear-gradient\(\s*to bottom,\s*transparent 0,\s*color-mix\(in srgb,\s*black 12%,\s*transparent\) 2px,\s*color-mix\(in srgb,\s*black 36%,\s*transparent\) 4px,\s*color-mix\(in srgb,\s*black 66%,\s*transparent\) 6px,\s*color-mix\(in srgb,\s*black 90%,\s*transparent\) 8px,\s*black 10px\s*\);/s,
+      );
+      expect(pbGlassLayer.body).toMatch(
+        /-webkit-mask-image:\s*linear-gradient\(\s*to bottom,\s*transparent 0,\s*color-mix\(in srgb,\s*black 12%,\s*transparent\) 2px,\s*color-mix\(in srgb,\s*black 36%,\s*transparent\) 4px,\s*color-mix\(in srgb,\s*black 66%,\s*transparent\) 6px,\s*color-mix\(in srgb,\s*black 90%,\s*transparent\) 8px,\s*black 10px\s*\);/s,
+      );
+      expect(pbGlassLayer.body).not.toMatch(/#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\s*\(\s*\d/);
+      expect(pbGlassLayer.body).not.toMatch(/\d(?:\.\d+)?(?:vw|vh|dvh)\b/);
       expect(
         extractRuleBlocks(playerbarCss).find((b) => b.selector === '.player-bar::after'),
       ).toBeUndefined();
+
+      // Reduced-transparency degradation in playerbar.css restores flat flush solid bar (top: 0, no mask)
+      expect(playerbarCss).toMatch(
+        /@media \(prefers-reduced-transparency: reduce\)\s*\{\s*\.player-bar::before\s*\{[^}]*mask-image:\s*none;[^}]*-webkit-mask-image:\s*none;[^}]*top:\s*0;/s,
+      );
+      // Zero orphan --playerbar-glass-* tokens in base.css (unified strictly on --popover-glass-*)
+      expect(baseCss).not.toMatch(/--playerbar-glass-/);
+      // Geometry guard: popovers & docked .signal-footer remain uninvaded above .player-bar (top: 0)
+      expect(playerbarCss).toMatch(/\.pb-volume-popover\s*\{[^}]*bottom:\s*calc\(100% \+ 10px\);/s);
+      expect(playerbarCss).toMatch(/\.output-popover\s*\{[^}]*bottom:\s*44px;/s);
+      expect(signalPathCss).toMatch(
+        /\.audio-console\.is-docked\s*\{[^}]*padding-bottom:\s*var\(--playerbar-offset\);/s,
+      );
 
       for (const rule of pbBackdropRules.slice(1)) {
         expect(rule.body).toContain('background: var(--popover-glass-bg);');
