@@ -312,10 +312,6 @@ svg {
   background: transparent;
 }
 
-.app-shell.has-album-theme .sidebar {
-  background: linear-gradient(180deg, rgba(8, 9, 13, 0.2) 0%, rgba(8, 9, 13, 0.34) 100%);
-}
-
 .app-shell.has-album-theme .player-bar {
   background: linear-gradient(
     180deg,

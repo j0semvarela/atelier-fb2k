@@ -36,7 +36,8 @@ vi.mock('@/services/uiPrefs', async (importOriginal) => {
 });
 
 import type { PlaybackHookResult, OutputDeviceState } from '@/hooks/usePlayback';
-import type { AlbumGroup, PlaybackSnapshot, Track, ViewTab } from '@/types/models';
+import type { AlbumGroup, PlaybackSnapshot, PlaylistInfo, Track, ViewTab } from '@/types/models';
+import { setStartupView } from '@/services/uiPrefs';
 import { DEFAULT_PALETTE } from '@/utils/colorExtract';
 import { artworkCache } from '@/services/artworkCache';
 import { clearDiagLog } from '@/services/diagLog';
@@ -374,7 +375,7 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
     expect(filledCount()).toBe(0);
   });
 
-  it('consumes Sidebar searchOpenRequest only when open, prevents replay on remount, and closes on Escape', async () => {
+  it('consumes Sidebar searchOpenRequest only when open, prevents replay on remount, and clears/blurs on Escape while keeping top search visible', async () => {
     const user = userEvent.setup();
     const album = makeAlbum();
     const onConsume = vi.fn();
@@ -436,12 +437,18 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
     const input = await screen.findByPlaceholderText('Search library…');
     expect(onConsume).toHaveBeenCalledTimes(1);
 
+    await user.type(input, 'Rainbows');
+    expect(input).toHaveValue('Rainbows');
+
     fireEvent.keyDown(input, { key: 'Escape' });
-    expect(screen.queryByPlaceholderText('Search library…')).not.toBeInTheDocument();
+    expect(input).toHaveValue('');
+    expect(document.activeElement).not.toBe(input);
+    expect(screen.getByPlaceholderText('Search library…')).toBeInTheDocument();
     first.unmount();
 
     render(<SidebarHarness initialOpen initialSearchReq={false} />);
-    expect(screen.queryByPlaceholderText('Search library…')).not.toBeInTheDocument();
+    expect(onConsume).toHaveBeenCalledTimes(1);
+    expect(screen.getByPlaceholderText('Search library…')).toBeInTheDocument();
   });
 
   it('surfaces error toast instead of false success when clearing queue fails in PlayerBar', async () => {
@@ -1977,13 +1984,17 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       });
       expect(container.querySelector('.audio-console')).toBeNull();
 
-      // 2) Reopen Audio Console, then enter Now Playing via Sidebar button -> Audio Console closes immediately
+      // 2) Standalone Now Playing button is removed from Sidebar; Now Playing remains accessible from PlayerBar cover and key 3
+      expect(container.querySelector('.sidebar .sidebar-nav-list')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Now Playing' })).toBeNull();
+
+      // Reopen Audio Console, then enter Now Playing via PlayerBar cover again and exit via Back to Library button
       await user.click(screen.getByRole('button', { name: 'Audio Console' }));
       await waitFor(() => {
         expect(container.querySelector('.audio-console')).not.toBeNull();
       });
 
-      await user.click(screen.getByRole('button', { name: 'Now Playing' }));
+      await user.click(screen.getByRole('button', { name: 'Open Now Playing view' }));
       await waitFor(() => {
         expect(container.querySelector('.now-playing-stage')).not.toBeNull();
       });
@@ -2074,6 +2085,362 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
 
       expect(nowPlayingCss).toMatch(
         /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.audio-output-popover\.np-output-popover\s*\{[^}]*animation:\s*none;/s,
+      );
+    });
+  });
+
+  describe('Bloque 13 transparent Sidebar, top search & integrated Playlists dropdown', () => {
+    const makePlaylist = (
+      index: number,
+      guid: string,
+      name: string,
+      trackCount: number,
+      isActive = false,
+    ): PlaylistInfo => ({
+      index,
+      guid,
+      name,
+      trackCount,
+      isActive,
+      isPlaying: false,
+      isLocked: false,
+      isAutoplaylist: false,
+    });
+
+    const withVirtualViewport = (fn: () => Promise<void> | void) => async () => {
+      const origClientHeight = Object.getOwnPropertyDescriptor(
+        HTMLElement.prototype,
+        'clientHeight',
+      );
+      const origOffsetHeight = Object.getOwnPropertyDescriptor(
+        HTMLElement.prototype,
+        'offsetHeight',
+      );
+      Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+        configurable: true,
+        get: () => 600,
+      });
+      Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {
+        configurable: true,
+        get: () => 600,
+      });
+      try {
+        await fn();
+      } finally {
+        if (origClientHeight) {
+          Object.defineProperty(HTMLElement.prototype, 'clientHeight', origClientHeight);
+        } else {
+          delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+        }
+        if (origOffsetHeight) {
+          Object.defineProperty(HTMLElement.prototype, 'offsetHeight', origOffsetHeight);
+        } else {
+          delete (HTMLElement.prototype as { offsetHeight?: number }).offsetHeight;
+        }
+      }
+    };
+
+    it(
+      'removes standalone Now Playing / Playlists buttons and duplicate search toggle, and enforces exact vertical DOM order: top-bar -> search -> dropdown -> list',
+      withVirtualViewport(() => {
+        const album = makeAlbum();
+        const pl = makePlaylist(0, 'pl-1', 'Late Night Jazz', 12, true);
+        const inputRef = { current: null };
+
+        const { container } = render(
+          <Sidebar
+            isOpen
+            activeTab="library"
+            onTabChange={vi.fn()}
+            onToggleSidebar={vi.fn()}
+            mode="albums"
+            onModeChange={vi.fn()}
+            rawAlbums={[album]}
+            albums={[album]}
+            playlists={[pl]}
+            selectedPlaylistKey="pl-1"
+            onSelectPlaylist={vi.fn()}
+            selectedAlbumId={null}
+            activeFilter={null}
+            playingAlbumKey={null}
+            playingArtistKey={null}
+            isPlayingNow={false}
+            cacheVersion={0}
+            searchQuery=""
+            onSearchChange={vi.fn()}
+            searchInputRef={inputRef}
+            searchOpenRequest={false}
+            onConsumeSearchOpenRequest={vi.fn()}
+            onSelectAll={vi.fn()}
+            onSelectAlbum={vi.fn()}
+            onSelectFilter={vi.fn()}
+          />,
+        );
+
+        const sidebar = container.querySelector('aside.sidebar');
+        expect(sidebar).not.toBeNull();
+        expect(container.querySelector('.sidebar-primary-section')).toBeNull();
+        expect(container.querySelector('.sidebar-nav-list')).toBeNull();
+        expect(container.querySelector('.sidebar-search-toggle')).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Now Playing' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Playlists' })).toBeNull();
+
+        const directChildren = Array.from(sidebar!.children).map((el) => el.className);
+        expect(directChildren).toEqual([
+          'sidebar-top-bar',
+          'sidebar-search-wrap',
+          'sidebar-cat-bar',
+          'sidebar-list',
+        ]);
+      }),
+    );
+
+    it(
+      'integrates Playlists inside the dropdown, synchronizes bidirectionally with PlaylistsView, renders only playlists under Playlists, filters coherently, and returns cleanly to Library on Albums',
+      withVirtualViewport(async () => {
+        const user = userEvent.setup();
+        const albumA = makeTrack({
+          path: 'C:\\Music\\Radiohead\\In Rainbows\\01.flac',
+          handle: 'C:\\Music\\Radiohead\\In Rainbows\\01.flac',
+          absolutePath: 'C:\\Music\\Radiohead\\In Rainbows\\01.flac',
+          title: '15 Step',
+          artist: 'Radiohead',
+          album: 'In Rainbows',
+        });
+        const albumB = makeTrack({
+          path: 'C:\\Music\\Miles\\Kind of Blue\\01.flac',
+          handle: 'C:\\Music\\Miles\\Kind of Blue\\01.flac',
+          absolutePath: 'C:\\Music\\Miles\\Kind of Blue\\01.flac',
+          title: 'So What',
+          artist: 'Miles Davis',
+          album: 'Kind of Blue',
+        });
+        const plA = makePlaylist(0, 'pl-a', 'Late Night Jazz', 1, true);
+        const plB = makePlaylist(1, 'pl-b', 'Acoustic Reference', 1, false);
+        let activeGuid = 'pl-a';
+
+        fbMock.library.getStatus.mockResolvedValue({
+          success: true,
+          enabled: true,
+          count: 2,
+        });
+        fbMock.library.getAll.mockResolvedValue({
+          success: true,
+          tracks: [
+            { ...albumA, index: 0 },
+            { ...albumB, index: 1 },
+          ],
+        });
+        fbMock.library.getTracks.mockResolvedValue({
+          success: true,
+          tracks: [albumA, albumB],
+        });
+        fbMock.playlist.getAll.mockImplementation(async () => ({
+          success: true,
+          playlists: [
+            { ...plA, isActive: activeGuid === 'pl-a' },
+            { ...plB, isActive: activeGuid === 'pl-b' },
+          ],
+        }));
+        fbMock.playlist.setActive.mockImplementation(async (target: string | number) => {
+          activeGuid = target === 'pl-b' || target === 1 ? 'pl-b' : 'pl-a';
+          return { success: true };
+        });
+        fbMock.playlist.getCount.mockResolvedValue({ success: true, count: 1 });
+        fbMock.playlist.getTracks.mockImplementation(async (target: string | number) => ({
+          success: true,
+          tracks: [
+            target === 'pl-b' || target === 1
+              ? { ...albumA, index: 0, title: 'Acoustic Study' }
+              : { ...albumB, index: 0, title: 'Midnight Trumpet' },
+          ],
+        }));
+
+        const { container } = render(<App />);
+
+        // Wait for library + playlists to load in Albums mode
+        await waitFor(() => {
+          expect(container.querySelector('.sidebar-cat-label')?.textContent).toBe('Albums');
+          expect(container.querySelector('.sidebar-cat-count')?.textContent).toBe('2');
+        });
+
+        // Search coherently filters albums in Albums mode
+        const searchInput = screen.getByRole('textbox', { name: 'Search library' });
+        await user.type(searchInput, 'Kind');
+        await waitFor(() => {
+          const titles = Array.from(
+            container.querySelectorAll('.sidebar-list .sidebar-item-title'),
+          ).map((el) => el.textContent);
+          expect(titles).toEqual(['Kind of Blue']);
+        });
+        await user.click(screen.getByRole('button', { name: 'Clear search' }));
+        expect(searchInput).toHaveValue('');
+        expect(document.activeElement).toBe(searchInput);
+
+        // Open dropdown via click and verify Playlists option with real count
+        const trigger = container.querySelector<HTMLButtonElement>('.sidebar-cat-trigger')!;
+        await user.click(trigger);
+        const playlistsOption = screen.getByRole('option', { name: /Playlists/i });
+        expect(playlistsOption).toHaveTextContent('2');
+
+        // Select Playlists -> dropdown shows Playlists 2, list below renders ONLY real playlists (never albums)
+        await user.click(playlistsOption);
+        await waitFor(() => {
+          expect(container.querySelector('.sidebar-cat-label')?.textContent).toBe('Playlists');
+          expect(container.querySelector('.sidebar-cat-count')?.textContent).toBe('2');
+          expect(container.querySelector('.playlists-stage')).not.toBeNull();
+        });
+
+        const sidebarTitlesUnderPlaylists = Array.from(
+          container.querySelectorAll('.sidebar-list .sidebar-item-title'),
+        ).map((el) => el.textContent);
+        expect(sidebarTitlesUnderPlaylists).toEqual(['Late Night Jazz', 'Acoustic Reference']);
+        expect(sidebarTitlesUnderPlaylists).not.toContain('In Rainbows');
+        expect(sidebarTitlesUnderPlaylists).not.toContain('Kind of Blue');
+
+        // Click second playlist in Sidebar -> activates it and syncs PlaylistsView
+        const acousticRow = Array.from(
+          container.querySelectorAll<HTMLElement>('.sidebar-list .sidebar-item.is-playlist-row'),
+        ).find((el) => el.textContent?.includes('Acoustic Reference'))!;
+        await user.click(acousticRow);
+        await waitFor(() => {
+          expect(fbMock.playlist.setActive).toHaveBeenCalledWith('pl-b');
+          expect(container.querySelector('.pl-hero-title')?.textContent).toBe('Acoustic Reference');
+        });
+        expect(acousticRow).toHaveClass('is-selected');
+
+        // External activation from PlaylistsView syncs back to Sidebar
+        activeGuid = 'pl-a';
+        act(() => {
+          fbMock.emit('playlist:activated', { index: 0, guid: 'pl-a' });
+        });
+        await waitFor(() => {
+          const jazzRow = Array.from(
+            container.querySelectorAll<HTMLElement>('.sidebar-list .sidebar-item.is-playlist-row'),
+          ).find((el) => el.textContent?.includes('Late Night Jazz'));
+          expect(jazzRow).toHaveClass('is-selected');
+        });
+
+        // Search coherently filters playlists when Playlists mode is active
+        const plSearch = screen.getByRole('textbox', { name: 'Search playlists' });
+        await user.type(plSearch, 'Acoustic');
+        await waitFor(() => {
+          const filtered = Array.from(
+            container.querySelectorAll('.sidebar-list .sidebar-item-title'),
+          ).map((el) => el.textContent);
+          expect(filtered).toEqual(['Acoustic Reference']);
+        });
+        fireEvent.keyDown(plSearch, { key: 'Escape' });
+        expect(plSearch).toHaveValue('');
+
+        // Return to Albums via dropdown -> switches back cleanly to Library showing albums
+        await user.click(container.querySelector<HTMLButtonElement>('.sidebar-cat-trigger')!);
+        await user.click(screen.getByRole('option', { name: /Albums/i }));
+        await waitFor(() => {
+          expect(container.querySelector('.sidebar-cat-label')?.textContent).toBe('Albums');
+          expect(container.querySelector('.stage-pane.is-visible .library-stage')).not.toBeNull();
+        });
+        const returnedAlbums = Array.from(
+          container.querySelectorAll('.sidebar-list .sidebar-item-title'),
+        ).map((el) => el.textContent);
+        expect(returnedAlbums).toContain('In Rainbows');
+        expect(returnedAlbums).toContain('Kind of Blue');
+        expect(returnedAlbums).not.toContain('Late Night Jazz');
+      }),
+    );
+
+    it(
+      'initializes dropdown to Playlists with real playlists list when Startup View is Playlists and preserves Ctrl+F focus shortcut when sidebar is collapsed',
+      withVirtualViewport(async () => {
+        const user = userEvent.setup();
+        setStartupView('playlists');
+        try {
+          const pl = makePlaylist(0, 'pl-boot', 'Startup Showcase', 4, true);
+          fbMock.playlist.getAll.mockResolvedValue({ success: true, playlists: [pl] });
+          fbMock.playlist.getCount.mockResolvedValue({ success: true, count: 0 });
+
+          const { container } = render(<App />);
+
+          await waitFor(() => {
+            expect(container.querySelector('.sidebar-cat-label')?.textContent).toBe('Playlists');
+            expect(container.querySelector('.playlists-stage')).not.toBeNull();
+            expect(container.querySelector('.sidebar-list .sidebar-item-title')?.textContent).toBe(
+              'Startup Showcase',
+            );
+          });
+
+          // Collapse sidebar, then press Ctrl+F -> expands sidebar and focuses top search input
+          await user.click(screen.getByRole('button', { name: 'Hide Sidebar' }));
+          expect(container.querySelector('aside.sidebar')).toBeNull();
+
+          fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
+          const searchInput = await screen.findByRole('textbox', { name: 'Search playlists' });
+          await waitFor(() => {
+            expect(document.activeElement).toBe(searchInput);
+          });
+
+          // Keyboard navigation on dropdown (ArrowDown -> Escape restores trigger focus)
+          const trigger = container.querySelector<HTMLButtonElement>('.sidebar-cat-trigger')!;
+          trigger.focus();
+          fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+          const listbox = await screen.findByRole('listbox', { name: 'Sidebar view' });
+          expect(listbox).toBeInTheDocument();
+          fireEvent.keyDown(listbox, { key: 'Escape' });
+          expect(screen.queryByRole('listbox', { name: 'Sidebar view' })).toBeNull();
+          expect(document.activeElement).toBe(trigger);
+        } finally {
+          setStartupView('library');
+        }
+      }),
+    );
+
+    it('enforces transparent sidebar parity with Audio Console (0 backdrop-filter), ellipsis truncation on names & counts, non-clipped dropdown z-index, and clean base/desktop CSS', () => {
+      const sidebarCss = readFileSync(path.resolve(__dirname, '../styles/sidebar.css'), 'utf8');
+      const signalPathCss = readFileSync(
+        path.resolve(__dirname, '../styles/signal-path.css'),
+        'utf8',
+      );
+      const baseCss = readFileSync(path.resolve(__dirname, '../styles/base.css'), 'utf8');
+      const desktopExtCss = readFileSync(
+        path.resolve(__dirname, '../styles/desktop-extensions.css'),
+        'utf8',
+      );
+
+      // Zero backdrop-filter on both left and right docked panels
+      expect(sidebarCss).not.toMatch(/backdrop-filter\s*:/);
+      expect(signalPathCss).not.toMatch(/\.audio-console\.is-docked\s*\{[^}]*backdrop-filter/s);
+
+      // Transparent parity: 14% default / 10% album-theme + dissolved 1px hairline separator
+      expect(sidebarCss).toMatch(
+        /\.sidebar\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--bg-base\)\s*14%,\s*transparent\);[^}]*border-right:\s*none;/s,
+      );
+      expect(sidebarCss).toMatch(
+        /\.app-shell\.has-album-theme\s+\.sidebar\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--bg-base\)\s*10%,\s*transparent\);/s,
+      );
+      expect(sidebarCss).toMatch(/\.sidebar::after\s*\{[^}]*width:\s*1px;/s);
+
+      // No stale opaque .sidebar override in base.css or desktop-extensions.css
+      expect(baseCss).not.toMatch(/\.sidebar\s*\{/);
+      expect(desktopExtCss).not.toMatch(/\.sidebar\b/);
+
+      // Ellipsis truncation on dropdown label, counts, and list item names/counts
+      for (const selector of [
+        /\.sidebar-cat-label\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s,
+        /\.sidebar-cat-count\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s,
+        /\.sidebar-cat-option-count\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s,
+        /\.sidebar-item-title\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s,
+        /\.sidebar-item-count\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s,
+      ]) {
+        expect(sidebarCss).toMatch(selector);
+      }
+
+      // Non-clipped dropdown container + menu stacking above list + reduced motion coverage
+      expect(sidebarCss).toMatch(
+        /\.sidebar-cat-bar\s*\{[^}]*z-index:\s*20;[^}]*overflow:\s*visible;/s,
+      );
+      expect(sidebarCss).toMatch(/\.sidebar-cat-menu\s*\{[^}]*z-index:\s*50;/s);
+      expect(sidebarCss).toMatch(
+        /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.sidebar-cat-menu\s*\{[^}]*animation:\s*none;/s,
       );
     });
   });

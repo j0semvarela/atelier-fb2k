@@ -1,11 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   AudioLines,
   Check,
   ChevronDown,
   Clock,
-  Disc3,
   LayoutGrid,
   ListMusic,
   Music2,
@@ -15,7 +14,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import type { AlbumGroup, SidebarFilter, SidebarMode, ViewTab } from '@/types/models';
+import type { AlbumGroup, PlaylistInfo, SidebarFilter, SidebarMode, ViewTab } from '@/types/models';
 import { CoverArt } from '@/components/CoverArt';
 import { useDismissable } from '@/hooks/useDismissable';
 import { useSmoothWheelScroll } from '@/hooks/useSmoothWheelScroll';
@@ -24,9 +23,15 @@ import {
   buildAudioFacetSections,
   buildGenreEntries,
 } from '@/utils/sidebarTaxonomy';
-import { playAlbumTracks, showNativeContextMenu } from '@/services/fbActions';
+import { playAlbumTracks, playPlaylistTrack, showNativeContextMenu } from '@/services/fbActions';
 import { startWindowDrag, toggleMaximizeWindow } from '@/services/windowsIntegration';
 import { useShowRatings } from '@/services/uiPrefs';
+
+const EMPTY_PLAYLISTS: PlaylistInfo[] = [];
+
+function getPlaylistKey(pl: PlaylistInfo): string {
+  return pl.guid || `idx:${pl.index}`;
+}
 
 interface SidebarProps {
   isOpen: boolean;
@@ -37,6 +42,9 @@ interface SidebarProps {
   onModeChange: (mode: SidebarMode) => void;
   rawAlbums: AlbumGroup[];
   albums: AlbumGroup[];
+  playlists?: PlaylistInfo[];
+  selectedPlaylistKey?: string | null;
+  onSelectPlaylist?: (playlist: PlaylistInfo) => void;
   selectedAlbumId: string | null;
   activeFilter: SidebarFilter | null;
   playingAlbumKey: string | null;
@@ -57,14 +65,17 @@ interface SidebarProps {
 
 type ArtistEntry = ReturnType<typeof buildArtistEntries>[number];
 type GenreEntry = ReturnType<typeof buildGenreEntries>[number];
+type SidebarListMode = SidebarMode | 'playlists';
 
 interface SidebarVirtualListProps {
-  listMode: SidebarMode;
+  listMode: SidebarListMode;
   scrollElement: HTMLDivElement | null;
   rowHeight: number;
   filteredArtists: ArtistEntry[];
   filteredGenres: GenreEntry[];
   filteredAlbums: AlbumGroup[];
+  filteredPlaylists: PlaylistInfo[];
+  selectedPlaylistKey: string | null;
   activeFilter: SidebarFilter | null;
   playingArtistKey: string | null;
   selectedAlbumId: string | null;
@@ -72,6 +83,7 @@ interface SidebarVirtualListProps {
   cacheVersion: number;
   onSelectFilter: (filter: SidebarFilter | null) => void;
   onSelectAlbum: (album: AlbumGroup) => void;
+  onSelectPlaylist?: (playlist: PlaylistInfo) => void;
 }
 
 const SidebarVirtualList: React.FC<SidebarVirtualListProps> = React.memo(
@@ -82,6 +94,8 @@ const SidebarVirtualList: React.FC<SidebarVirtualListProps> = React.memo(
     filteredArtists,
     filteredGenres,
     filteredAlbums,
+    filteredPlaylists,
+    selectedPlaylistKey,
     activeFilter,
     playingArtistKey,
     selectedAlbumId,
@@ -89,15 +103,18 @@ const SidebarVirtualList: React.FC<SidebarVirtualListProps> = React.memo(
     cacheVersion,
     onSelectFilter,
     onSelectAlbum,
+    onSelectPlaylist,
   }) => {
     const itemCount =
-      listMode === 'artists'
-        ? filteredArtists.length
-        : listMode === 'genres'
-          ? filteredGenres.length
-          : listMode === 'albums'
-            ? filteredAlbums.length
-            : 0;
+      listMode === 'playlists'
+        ? filteredPlaylists.length
+        : listMode === 'artists'
+          ? filteredArtists.length
+          : listMode === 'genres'
+            ? filteredGenres.length
+            : listMode === 'albums'
+              ? filteredAlbums.length
+              : 0;
 
     const rowVirtualizer = useVirtualizer({
       count: itemCount,
@@ -125,6 +142,56 @@ const SidebarVirtualList: React.FC<SidebarVirtualListProps> = React.memo(
         }}
       >
         {rowVirtualizer.getVirtualItems().map((vRow) => {
+          if (listMode === 'playlists') {
+            const playlist = filteredPlaylists[vRow.index];
+            if (!playlist) return null;
+            const key = getPlaylistKey(playlist);
+            const isSelected = selectedPlaylistKey
+              ? selectedPlaylistKey === key
+              : playlist.isActive;
+
+            return (
+              <div
+                key={`pl-${key}`}
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  width: '100%',
+                  height: `${vRow.size}px`,
+                  transform: `translate3d(0, ${vRow.start}px, 0)`,
+                }}
+              >
+                <div
+                  role="button"
+                  tabIndex={0}
+                  className={`sidebar-item is-playlist-row ${isSelected ? 'is-selected' : ''}`}
+                  title={`${playlist.name} · ${playlist.trackCount} ${playlist.trackCount === 1 ? 'track' : 'tracks'}`}
+                  onClick={() => onSelectPlaylist?.(playlist)}
+                  onDoubleClick={() => void playPlaylistTrack(playlist.guid || playlist.index, 0)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onSelectPlaylist?.(playlist);
+                    }
+                  }}
+                >
+                  <ListMusic
+                    size={14}
+                    strokeWidth={1.8}
+                    className="sidebar-playlist-icon"
+                    aria-hidden="true"
+                  />
+                  <div className="sidebar-item-text">
+                    <div className="sidebar-item-title">{playlist.name}</div>
+                  </div>
+                  <span className="sidebar-item-count">{playlist.trackCount}</span>
+                </div>
+              </div>
+            );
+          }
+
           if (listMode === 'artists') {
             const artist = filteredArtists[vRow.index];
             if (!artist) return null;
@@ -310,11 +377,13 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
     onModeChange,
     rawAlbums,
     albums,
+    playlists = EMPTY_PLAYLISTS,
+    selectedPlaylistKey = null,
+    onSelectPlaylist,
     selectedAlbumId,
     activeFilter,
     playingAlbumKey,
     playingArtistKey,
-    nowPlayingTitle,
     cacheVersion,
     searchQuery,
     onSearchChange,
@@ -326,17 +395,19 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
     onSelectAlbum,
     onSelectFilter,
   }) => {
-    const [searchOpen, setSearchOpen] = useState(false);
     const [menuOpen, setMenuOpen] = useState(false);
     const showRatings = useShowRatings();
     const [listParentEl, setListParentEl] = useState<HTMLDivElement | null>(null);
     useSmoothWheelScroll(listParentEl);
     const dropdownRef = useRef<HTMLDivElement>(null);
+    const triggerRef = useRef<HTMLButtonElement>(null);
+    const menuRef = useRef<HTMLDivElement>(null);
     const searchFocusRafRef = useRef<number | null>(null);
+    const menuFocusTargetRef = useRef<'selected' | 'first' | 'last' | null>(null);
+    const menuId = useId();
 
     useEffect(() => {
       if (!isOpen || !searchOpenRequest) return;
-      setSearchOpen(true);
       onConsumeSearchOpenRequest();
       if (searchFocusRafRef.current !== null) {
         window.cancelAnimationFrame(searchFocusRafRef.current);
@@ -358,12 +429,42 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
     }, []);
 
     useEffect(() => {
-      if (searchOpen) {
-        searchInputRef.current?.focus();
+      if (!menuOpen || !menuFocusTargetRef.current) return;
+      const targetMode = menuFocusTargetRef.current;
+      menuFocusTargetRef.current = null;
+      const options = Array.from(
+        menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? [],
+      );
+      if (options.length === 0) return;
+      if (targetMode === 'first') {
+        options[0].focus();
+      } else if (targetMode === 'last') {
+        options[options.length - 1].focus();
+      } else {
+        const selected = options.find((btn) => btn.getAttribute('aria-selected') === 'true');
+        (selected ?? options[0]).focus();
       }
-    }, [searchOpen, searchInputRef]);
+    }, [menuOpen]);
 
-    useDismissable(menuOpen, dropdownRef, () => setMenuOpen(false));
+    useEffect(() => {
+      if (!menuOpen) return;
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key !== 'Escape') return;
+        const focusInMenu = Boolean(
+          menuRef.current &&
+          document.activeElement &&
+          menuRef.current.contains(document.activeElement),
+        );
+        if (focusInMenu) {
+          triggerRef.current?.focus();
+        }
+      };
+      window.addEventListener('keydown', onKeyDown, true);
+      return () => window.removeEventListener('keydown', onKeyDown, true);
+    }, [menuOpen]);
+
+    const closeMenu = useCallback(() => setMenuOpen(false), []);
+    useDismissable(menuOpen, dropdownRef, closeMenu);
 
     // Build artist, genre & audiophile format groups from `rawAlbums` so changing Library sort NEVER rebuilds them
     const artistEntries = useMemo(() => buildArtistEntries(rawAlbums), [rawAlbums]);
@@ -389,6 +490,11 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
       return genreEntries.filter((g) => g.name.toLowerCase().includes(query));
     }, [genreEntries, query]);
 
+    const filteredPlaylists = useMemo(() => {
+      if (!query) return playlists;
+      return playlists.filter((pl) => pl.name.toLowerCase().includes(query));
+    }, [playlists, query]);
+
     const filteredAudioSections = useMemo(() => {
       if (!query) return audioSections;
       return audioSections
@@ -408,24 +514,41 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
     const isRecentActive = isLibraryTab && activeFilter?.type === 'recent';
     const isFavActive = isLibraryTab && activeFilter?.type === 'favorites';
 
-    type DropdownCategory = 'recent' | 'favorites' | SidebarMode;
-    const activeCategory: DropdownCategory = isRecentActive
-      ? 'recent'
-      : isFavActive
-        ? 'favorites'
-        : mode;
+    type DropdownCategory = 'recent' | 'favorites' | SidebarMode | 'playlists';
+    const activeCategory: DropdownCategory = isPlaylistsTab
+      ? 'playlists'
+      : isRecentActive
+        ? 'recent'
+        : isFavActive
+          ? 'favorites'
+          : mode;
 
-    const listMode: SidebarMode =
+    const listMode: SidebarListMode =
       activeCategory === 'recent' || activeCategory === 'favorites' ? 'albums' : activeCategory;
 
-    const rowHeight = listMode === 'genres' ? 34 : listMode === 'artists' ? 40 : 48;
+    const rowHeight =
+      listMode === 'genres' ? 34 : listMode === 'playlists' ? 38 : listMode === 'artists' ? 40 : 48;
 
     if (!isOpen) return null;
 
-    const placeholder = 'Search library…';
+    const searchPlaceholder = isPlaylistsTab ? 'Search playlists…' : 'Search library…';
+    const searchAriaLabel = isPlaylistsTab ? 'Search playlists' : 'Search library';
+    const effectiveMatchBadge = isPlaylistsTab
+      ? query
+        ? `${filteredPlaylists.length}`
+        : undefined
+      : matchBadge;
 
     const handleSelectCategory = (next: DropdownCategory) => {
       setMenuOpen(false);
+
+      if (next === 'playlists') {
+        if (activeTab !== 'playlists') {
+          onTabChange('playlists');
+        }
+        return;
+      }
+
       if (activeTab !== 'library') {
         onTabChange('library');
       }
@@ -450,6 +573,54 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
       }
     };
 
+    const handleTriggerKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        menuFocusTargetRef.current = menuOpen ? 'first' : 'selected';
+        setMenuOpen(true);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        menuFocusTargetRef.current = 'last';
+        setMenuOpen(true);
+      } else if (e.key === 'Escape' && menuOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        setMenuOpen(false);
+      }
+    };
+
+    const handleMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+      const options = Array.from(
+        menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? [],
+      );
+      if (options.length === 0) return;
+      const currentIdx = options.indexOf(document.activeElement as HTMLButtonElement);
+
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        const nextIdx = currentIdx < 0 ? 0 : (currentIdx + 1) % options.length;
+        options[nextIdx].focus();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        const prevIdx =
+          currentIdx < 0 ? options.length - 1 : (currentIdx - 1 + options.length) % options.length;
+        options[prevIdx].focus();
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        options[0].focus();
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        options[options.length - 1].focus();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setMenuOpen(false);
+        triggerRef.current?.focus();
+      } else if (e.key === 'Tab') {
+        setMenuOpen(false);
+      }
+    };
+
     const handleTopDragMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
       if (e.button !== 0) return;
       const target = e.target as HTMLElement;
@@ -469,43 +640,56 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
     > = {
       recent: {
         label: 'Recently Added',
-        icon: <Clock size={14} strokeWidth={1.7} className="sidebar-cat-icon" />,
+        icon: <Clock size={14} strokeWidth={1.8} className="sidebar-cat-icon" aria-hidden="true" />,
       },
       favorites: {
         label: 'Favorites',
-        icon: <Star size={14} strokeWidth={1.7} className="sidebar-cat-icon" />,
+        icon: <Star size={14} strokeWidth={1.8} className="sidebar-cat-icon" aria-hidden="true" />,
       },
       artists: {
         label: 'Artists',
         count: artistEntries.length,
-        icon: <Users size={14} strokeWidth={1.7} className="sidebar-cat-icon" />,
+        icon: <Users size={14} strokeWidth={1.8} className="sidebar-cat-icon" aria-hidden="true" />,
       },
       albums: {
         label: 'Albums',
         count: rawAlbums.length,
-        icon: <LayoutGrid size={14} strokeWidth={1.7} className="sidebar-cat-icon" />,
+        icon: (
+          <LayoutGrid size={14} strokeWidth={1.8} className="sidebar-cat-icon" aria-hidden="true" />
+        ),
       },
       genres: {
         label: 'Genres',
         count: genreEntries.length,
-        icon: <Music2 size={14} strokeWidth={1.7} className="sidebar-cat-icon" />,
+        icon: (
+          <Music2 size={14} strokeWidth={1.8} className="sidebar-cat-icon" aria-hidden="true" />
+        ),
       },
       audio: {
         label: 'Audio Quality',
-        icon: <AudioLines size={14} strokeWidth={1.7} className="sidebar-cat-icon" />,
+        icon: (
+          <AudioLines size={14} strokeWidth={1.8} className="sidebar-cat-icon" aria-hidden="true" />
+        ),
+      },
+      playlists: {
+        label: 'Playlists',
+        count: playlists.length,
+        icon: (
+          <ListMusic size={14} strokeWidth={1.8} className="sidebar-cat-icon" aria-hidden="true" />
+        ),
       },
     };
 
     const dropdownOptions: DropdownCategory[] = showRatings
-      ? ['recent', 'favorites', 'artists', 'albums', 'genres', 'audio']
-      : ['recent', 'artists', 'albums', 'genres', 'audio'];
+      ? ['recent', 'favorites', 'artists', 'albums', 'genres', 'audio', 'playlists']
+      : ['recent', 'artists', 'albums', 'genres', 'audio', 'playlists'];
 
     const currentCat = categoryMeta[activeCategory];
-    const showReset = Boolean(activeFilter && !isRecentActive && !isFavActive);
+    const showReset = Boolean(isLibraryTab && activeFilter && !isRecentActive && !isFavActive);
 
     return (
       <aside className="sidebar" aria-label="Primary navigation sidebar">
-        {/* Full-Height Top Window Header (Preserves Native Window Drag) */}
+        {/* 1. Full-Height Top Window Header (Preserves Native Window Drag) */}
         <div
           className="sidebar-top-bar"
           onMouseDown={handleTopDragMouseDown}
@@ -521,56 +705,86 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
             title="Hide Sidebar"
             aria-label="Hide Sidebar"
           >
-            <PanelLeftClose size={16} strokeWidth={1.75} />
+            <PanelLeftClose size={16} strokeWidth={1.75} aria-hidden="true" />
           </button>
         </div>
 
-        {/* Primary Destinations (Now Playing & Playlists) */}
-        <div className="sidebar-primary-section">
-          <nav className="sidebar-nav-list" aria-label="Primary views">
-            <button
-              type="button"
-              className="sidebar-nav-row is-destination"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => onTabChange('now-playing')}
-              title={nowPlayingTitle ? `Now Playing: ${nowPlayingTitle}` : 'Now Playing (3)'}
-            >
-              <Disc3 size={15} strokeWidth={1.65} className="sidebar-nav-icon" />
-              <span className="sidebar-nav-label">Now Playing</span>
-            </button>
-
-            <button
-              type="button"
-              className={`sidebar-nav-row is-destination ${isPlaylistsTab ? 'is-active' : ''}`}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => onTabChange('playlists')}
-            >
-              <ListMusic size={15} strokeWidth={1.65} className="sidebar-nav-icon" />
-              <span className="sidebar-nav-label">Playlists</span>
-            </button>
-          </nav>
+        {/* 2. Always-Visible Monochrome Top Search */}
+        <div className="sidebar-search-wrap">
+          <div className="sidebar-search">
+            <Search
+              size={13}
+              strokeWidth={1.8}
+              className="sidebar-search-icon"
+              aria-hidden="true"
+            />
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => onSearchChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (searchQuery) {
+                    onSearchChange('');
+                  }
+                  searchInputRef.current?.blur();
+                }
+              }}
+              placeholder={searchPlaceholder}
+              aria-label={searchAriaLabel}
+              spellCheck={false}
+            />
+            {effectiveMatchBadge && searchQuery.trim() && (
+              <span className="sidebar-search-badge">{effectiveMatchBadge}</span>
+            )}
+            {searchQuery && (
+              <button
+                type="button"
+                className="sidebar-search-clear"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  onSearchChange('');
+                  searchInputRef.current?.focus();
+                }}
+                aria-label="Clear search"
+              >
+                <X size={12} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+            )}
+          </div>
         </div>
 
-        {/* Single Library Category Dropdown + Inline Search Toggle (Zero Duplication) */}
+        {/* 3. Unified View & Category Dropdown (Includes Playlists, Zero Duplicate Search Icon) */}
         <div className="sidebar-cat-bar" ref={dropdownRef}>
           <button
+            ref={triggerRef}
             type="button"
             className={`sidebar-cat-trigger ${menuOpen ? 'is-open' : ''}`}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => setMenuOpen((v) => !v)}
+            onKeyDown={handleTriggerKeyDown}
             aria-haspopup="listbox"
             aria-expanded={menuOpen}
+            aria-controls={menuOpen ? menuId : undefined}
           >
             {currentCat.icon}
             <span className="sidebar-cat-label">{currentCat.label}</span>
             {currentCat.count !== undefined && (
               <span className="sidebar-cat-count">{currentCat.count}</span>
             )}
-            <ChevronDown size={13} strokeWidth={1.8} className="sidebar-cat-chevron" />
+            <ChevronDown
+              size={13}
+              strokeWidth={1.8}
+              className="sidebar-cat-chevron"
+              aria-hidden="true"
+            />
           </button>
 
-          <div className="sidebar-dir-actions">
-            {showReset && (
+          {showReset && (
+            <div className="sidebar-dir-actions">
               <button
                 type="button"
                 className="sidebar-reset-link"
@@ -580,31 +794,18 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
               >
                 Reset
               </button>
-            )}
-            <button
-              type="button"
-              className={`sidebar-search-toggle ${searchOpen || searchQuery ? 'is-active' : ''}`}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                if (searchOpen && !searchQuery) {
-                  setSearchOpen(false);
-                } else if (searchOpen && searchQuery) {
-                  onSearchChange('');
-                  setSearchOpen(false);
-                } else {
-                  setSearchOpen(true);
-                }
-              }}
-              title="Search library (Ctrl+F)"
-              aria-label="Search library"
-              aria-expanded={searchOpen || searchQuery.length > 0}
-            >
-              <Search size={13.5} strokeWidth={1.8} />
-            </button>
-          </div>
+            </div>
+          )}
 
           {menuOpen && (
-            <div className="sidebar-cat-menu" role="listbox" aria-label="Library view">
+            <div
+              ref={menuRef}
+              id={menuId}
+              className="sidebar-cat-menu"
+              role="listbox"
+              aria-label="Sidebar view"
+              onKeyDown={handleMenuKeyDown}
+            >
               {dropdownOptions.map((opt) => {
                 const meta = categoryMeta[opt];
                 const isSelected = activeCategory === opt;
@@ -616,14 +817,17 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
                     aria-selected={isSelected}
                     className={`sidebar-cat-option ${isSelected ? 'is-selected' : ''}`}
                     onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => handleSelectCategory(opt)}
+                    onClick={() => {
+                      handleSelectCategory(opt);
+                      triggerRef.current?.focus();
+                    }}
                   >
                     {meta.icon}
                     <span className="sidebar-cat-option-label">{meta.label}</span>
                     {meta.count !== undefined && (
                       <span className="sidebar-cat-option-count">{meta.count}</span>
                     )}
-                    <span className="sidebar-cat-option-check">
+                    <span className="sidebar-cat-option-check" aria-hidden="true">
                       {isSelected && <Check size={13} strokeWidth={2} />}
                     </span>
                   </button>
@@ -633,51 +837,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
           )}
         </div>
 
-        {(searchOpen || searchQuery.length > 0) && (
-          <div className="sidebar-search-wrap">
-            <div className="sidebar-search">
-              <Search size={12.5} className="sidebar-search-icon" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={searchQuery}
-                onChange={(e) => onSearchChange(e.target.value)}
-                onBlur={() => {
-                  if (!searchQuery.trim()) setSearchOpen(false);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    e.stopPropagation();
-                    onSearchChange('');
-                    setSearchOpen(false);
-                  }
-                }}
-                placeholder={placeholder}
-                aria-label="Search library"
-                spellCheck={false}
-              />
-              {matchBadge && searchQuery.trim() && (
-                <span className="sidebar-search-badge">{matchBadge}</span>
-              )}
-              {searchQuery && (
-                <button
-                  type="button"
-                  className="sidebar-search-clear"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    onSearchChange('');
-                    searchInputRef.current?.focus();
-                  }}
-                  aria-label="Clear search"
-                >
-                  <X size={12} />
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Full-Height Clean Directory List */}
+        {/* 4. Full-Height Clean Directory List (Strictly Matches Active Dropdown Mode) */}
         <div ref={setListParentEl} className="sidebar-list">
           {listMode === 'audio' ? (
             <div className="sidebar-audio-groups">
@@ -721,6 +881,10 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
                 </div>
               ))}
             </div>
+          ) : listMode === 'playlists' && filteredPlaylists.length === 0 ? (
+            <div className="sidebar-empty">
+              {query ? 'No playlists match your search.' : 'No playlists yet.'}
+            </div>
           ) : (
             <SidebarVirtualList
               listMode={listMode}
@@ -729,6 +893,8 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
               filteredArtists={filteredArtists}
               filteredGenres={filteredGenres}
               filteredAlbums={filteredAlbums}
+              filteredPlaylists={filteredPlaylists}
+              selectedPlaylistKey={selectedPlaylistKey}
               activeFilter={activeFilter}
               playingArtistKey={playingArtistKey}
               selectedAlbumId={selectedAlbumId}
@@ -736,6 +902,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
               cacheVersion={cacheVersion}
               onSelectFilter={onSelectFilter}
               onSelectAlbum={onSelectAlbum}
+              onSelectPlaylist={onSelectPlaylist}
             />
           )}
         </div>

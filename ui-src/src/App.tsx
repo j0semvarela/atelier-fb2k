@@ -12,6 +12,7 @@ import type {
   AlbumGroup,
   AlbumSortMode,
   DynamicPalette,
+  PlaylistInfo,
   SidebarFilter,
   SidebarMode,
   Track,
@@ -37,6 +38,13 @@ import { AudioConsole, type AudioConsoleTab } from '@/components/AudioConsole';
 import { LibraryView } from '@/components/LibraryView';
 import { AlbumDetailPanel } from '@/components/AlbumDetailPanel';
 import { PlayerBar } from '@/components/PlayerBar';
+import {
+  getAllPlaylists,
+  isHostAvailable,
+  isInternalPlaylist,
+  setActivePlaylist,
+  subscribePlaylistEvents,
+} from '@/services/fbActions';
 import { getInitialStartupView, useUiPrefs } from '@/services/uiPrefs';
 import {
   registerReservedKeysWhenReady,
@@ -86,6 +94,7 @@ const sanitizeSidebarMode = (v: unknown): SidebarMode =>
 const sanitizeSortMode = (v: unknown): AlbumSortMode =>
   SORT_MODES.includes(v as AlbumSortMode) ? (v as AlbumSortMode) : 'album-asc';
 const sanitizeCoverSize = (v: unknown): number => clamp(typeof v === 'number' ? v : 216, 156, 284);
+const getPlaylistKey = (pl: PlaylistInfo): string => pl.guid || `idx:${pl.index}`;
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ViewTab>(() => getInitialStartupView());
@@ -117,10 +126,15 @@ export const App: React.FC = () => {
   const [audioConsoleTab, setAudioConsoleTab] = useState<AudioConsoleTab>('signal');
   const [outputPopoverRequest, setOutputPopoverRequest] = useState<number | null>(null);
   const [sidebarSearchRequest, setSidebarSearchRequest] = useState(false);
+  const [sidebarPlaylists, setSidebarPlaylists] = useState<PlaylistInfo[]>([]);
+  const [selectedPlaylistKey, setSelectedPlaylistKey] = useState<string | null>(null);
+  const [playlistsViewNonce, setPlaylistsViewNonce] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const playlistsSeqRef = useRef(0);
+  const playlistsRefreshTimerRef = useRef<number | null>(null);
   const prevFocusBeforeNpRef = useRef<HTMLElement | null>(null);
   const wasNowPlayingOpenRef = useRef(false);
   const uiPrefs = useUiPrefs();
@@ -145,6 +159,62 @@ export const App: React.FC = () => {
   const library = useLibrary(showToast);
   const player = usePlayback(library.cacheVersion);
   useWindowsIntegration(player.playback, uiPrefs.taskbarProgress);
+
+  const refreshSidebarPlaylists = useCallback(async () => {
+    if (!isHostAvailable()) return;
+    const seq = ++playlistsSeqRef.current;
+    const res = await getAllPlaylists();
+    if (seq !== playlistsSeqRef.current || !res.success) return;
+    const visible = res.playlists.filter((p) => !isInternalPlaylist(p.name));
+    setSidebarPlaylists(visible);
+    const active = visible.find((p) => p.isActive) ?? null;
+    setSelectedPlaylistKey((prev) => {
+      if (active) return getPlaylistKey(active);
+      if (prev && visible.some((p) => getPlaylistKey(p) === prev)) return prev;
+      return visible[0] ? getPlaylistKey(visible[0]) : null;
+    });
+  }, []);
+
+  useEffect(() => {
+    void refreshSidebarPlaylists();
+    if (!isHostAvailable()) return;
+    const scheduleRefresh = () => {
+      if (playlistsRefreshTimerRef.current !== null) {
+        window.clearTimeout(playlistsRefreshTimerRef.current);
+      }
+      playlistsRefreshTimerRef.current = window.setTimeout(() => {
+        playlistsRefreshTimerRef.current = null;
+        void refreshSidebarPlaylists();
+      }, 150);
+    };
+    const handleImmediateRefresh = () => {
+      if (playlistsRefreshTimerRef.current !== null) {
+        window.clearTimeout(playlistsRefreshTimerRef.current);
+        playlistsRefreshTimerRef.current = null;
+      }
+      void refreshSidebarPlaylists();
+    };
+    const unsub = subscribePlaylistEvents({
+      onChange: scheduleRefresh,
+      onActivated: handleImmediateRefresh,
+      onLockChanged: handleImmediateRefresh,
+      onReordered: scheduleRefresh,
+      onAutoplaylistConfigChanged: scheduleRefresh,
+    });
+    return () => {
+      if (playlistsRefreshTimerRef.current !== null) {
+        window.clearTimeout(playlistsRefreshTimerRef.current);
+        playlistsRefreshTimerRef.current = null;
+      }
+      unsub();
+    };
+  }, [refreshSidebarPlaylists]);
+
+  useEffect(() => {
+    if (activeTab === 'playlists') {
+      void refreshSidebarPlaylists();
+    }
+  }, [activeTab, refreshSidebarPlaylists]);
 
   useEffect(() => {
     const id = window.setTimeout(() => setDebouncedQuery(searchInput), 90);
@@ -277,6 +347,23 @@ export const App: React.FC = () => {
     setActiveFilter(filter);
     setSelectedAlbumId(null);
   }, []);
+
+  const handleSidebarPlaylistSelect = useCallback(
+    (playlist: PlaylistInfo) => {
+      const nextKey = getPlaylistKey(playlist);
+      setSelectedPlaylistKey(nextKey);
+      setActiveTab('playlists');
+      void setActivePlaylist(playlist.guid || playlist.index).then((ok) => {
+        if (!ok) {
+          showToast(`Failed to activate playlist “${playlist.name}”`);
+          return;
+        }
+        setPlaylistsViewNonce((n) => n + 1);
+        void refreshSidebarPlaylists();
+      });
+    },
+    [refreshSidebarPlaylists, showToast],
+  );
 
   const handleToggleSidebar = useCallback(() => setSidebarOpen((v) => !v), [setSidebarOpen]);
   const handleClearFilter = useCallback(() => setActiveFilter(null), []);
@@ -466,12 +553,14 @@ export const App: React.FC = () => {
             onModeChange={setSidebarMode}
             rawAlbums={library.albums}
             albums={sortedAllAlbums}
+            playlists={sidebarPlaylists}
+            selectedPlaylistKey={selectedPlaylistKey}
+            onSelectPlaylist={handleSidebarPlaylistSelect}
             selectedAlbumId={selectedAlbumId}
             activeFilter={activeFilter}
             playingAlbumKey={playingAlbumKey}
             playingArtistKey={playingArtistKey}
             isPlayingNow={player.playback.state === 'playing'}
-            nowPlayingTitle={player.playback.track?.title}
             cacheVersion={library.cacheVersion}
             searchQuery={searchInput}
             onSearchChange={setSearchInput}
@@ -554,6 +643,7 @@ export const App: React.FC = () => {
                   <ErrorBoundary label="Playlists" resetKey="playlists">
                     <Suspense fallback={null}>
                       <PlaylistsView
+                        key={playlistsViewNonce}
                         currentTrack={player.playback.track}
                         currentTrackEncoding={player.playback.tech?.encoding}
                         encodingByPath={library.encodingByPath}
