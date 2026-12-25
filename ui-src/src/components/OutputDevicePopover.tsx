@@ -202,7 +202,7 @@ export function resolveNowPlayingPopoverMetrics(
       tier: 'compact',
       gapPx: 6,
       viewportMarginPx,
-      minDownwardHeightPx: 192,
+      minDownwardHeightPx: 160,
       defaultMaxHeightPx: 360,
       popoverWidthPx,
     };
@@ -221,7 +221,7 @@ export function resolveNowPlayingPopoverMetrics(
       tier: 'medium',
       gapPx: 8,
       viewportMarginPx,
-      minDownwardHeightPx: 214,
+      minDownwardHeightPx: 182,
       defaultMaxHeightPx: 400,
       popoverWidthPx,
     };
@@ -233,7 +233,7 @@ export function resolveNowPlayingPopoverMetrics(
     tier: 'base',
     gapPx: 10,
     viewportMarginPx,
-    minDownwardHeightPx: 240,
+    minDownwardHeightPx: 208,
     defaultMaxHeightPx: 460,
     popoverWidthPx,
   };
@@ -715,10 +715,41 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
             data-placement={variant === 'now-playing' ? npPlacement.placement : undefined}
             style={npPopoverStyle}
             role="dialog"
-            aria-label="Audio output devices"
+            aria-label="Audio Output"
           >
-            <div className="output-popover-header audio-output-header">
-              <div className="output-popover-title">Audio Output</div>
+            <div className="audio-output-header">
+              {modePartition.tabs.length > 0 && (
+                <div
+                  className="output-mode-tabs"
+                  role="tablist"
+                  aria-label="Output mode"
+                  onKeyDown={handleTabKeyDown}
+                >
+                  {modePartition.tabs.map((tab) => {
+                    const isSelected = tab.id === resolvedTab;
+                    return (
+                      <button
+                        key={tab.id}
+                        ref={(el) => {
+                          tabRefs.current[tab.id] = el;
+                        }}
+                        id={`${tabIdPrefix}-tab-${tab.id}`}
+                        type="button"
+                        role="tab"
+                        aria-selected={isSelected}
+                        aria-controls={`${tabIdPrefix}-panel`}
+                        tabIndex={isSelected ? 0 : -1}
+                        className={`output-mode-tab ${isSelected ? 'is-selected' : ''}`}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => setSelectedTab(tab.id)}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               <button
                 type="button"
                 className="output-refresh-btn pb-ctl pb-ctl--aux"
@@ -731,38 +762,6 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
                 <OutputRefreshIcon className={refreshing ? 'spin-icon' : undefined} />
               </button>
             </div>
-
-            {modePartition.tabs.length > 0 && (
-              <div
-                className="output-mode-tabs"
-                role="tablist"
-                aria-label="Output mode"
-                onKeyDown={handleTabKeyDown}
-              >
-                {modePartition.tabs.map((tab) => {
-                  const isSelected = tab.id === resolvedTab;
-                  return (
-                    <button
-                      key={tab.id}
-                      ref={(el) => {
-                        tabRefs.current[tab.id] = el;
-                      }}
-                      id={`${tabIdPrefix}-tab-${tab.id}`}
-                      type="button"
-                      role="tab"
-                      aria-selected={isSelected}
-                      aria-controls={`${tabIdPrefix}-panel`}
-                      tabIndex={isSelected ? 0 : -1}
-                      className={`output-mode-tab ${isSelected ? 'is-selected' : ''}`}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => setSelectedTab(tab.id)}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
 
             <div
               role="tabpanel"

@@ -475,7 +475,7 @@
   align-items: flex-start;
 }
 
-/* Album Context Line above Track Title (blends softly into ambient backdrop) */
+/* Album Context Line above Track Title (shared full brightness across centered & split modes) */
 .np-album-kicker {
   display: inline-flex;
   align-items: baseline;
@@ -490,13 +490,14 @@
   font-weight: 500;
   line-height: 1.35;
   letter-spacing: -0.005em;
-  color: rgba(255, 255, 255, 0.48);
+  color: color-mix(in srgb, var(--text-primary) 72%, transparent);
+  opacity: 1;
+  text-shadow: 0 1px 8px color-mix(in srgb, var(--bg-base) 32%, transparent);
   cursor: pointer;
-  transition: color 0.16s ease;
 }
 
 .np-album-kicker:hover {
-  color: rgba(255, 255, 255, 0.88);
+  color: var(--bitperfect);
 }
 
 .np-album-kicker-name {
@@ -508,7 +509,7 @@
 
 .np-album-kicker-year {
   flex-shrink: 0;
-  opacity: 0.68;
+  opacity: 0.85;
 }
 
 .np-title-line {
@@ -524,8 +525,9 @@
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.28;
-  color: rgba(255, 255, 255, 0.94);
-  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.14);
+  color: var(--bitperfect);
+  opacity: 1;
+  text-shadow: 0 1px 12px color-mix(in srgb, var(--bg-base) 36%, transparent);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -540,6 +542,9 @@
   margin-left: 10px;
   position: relative;
   top: -0.06em;
+  background: color-mix(in srgb, var(--bitperfect) 82%, transparent);
+  color: var(--bg-base);
+  opacity: 1;
 }
 
 .np-artist-row {
@@ -558,10 +563,16 @@
   font-weight: 500;
   letter-spacing: -0.01em;
   line-height: 1.42;
-  color: rgba(255, 255, 255, 0.66);
+  color: color-mix(in srgb, var(--text-primary) 82%, transparent);
+  opacity: 1;
+  text-shadow: 0 1px 10px color-mix(in srgb, var(--bg-base) 32%, transparent);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.np-artist.np-link-btn {
+  padding-bottom: 0.14em;
 }
 
 /* Full-Width Scrubber */
@@ -898,16 +909,14 @@
   --np-out-width: min(336px, calc(100vw - 24px));
   --np-out-gap: 10px;
   --np-out-radius: 14px;
-  --np-out-header-pad: 14px 12px 10px 16px;
-  --np-out-header-gap: 10px;
-  --np-out-title-size: 13px;
+  --np-out-header-pad: 10px 10px 8px;
+  --np-out-header-gap: 8px;
   --np-out-refresh-size: 28px;
   --np-out-refresh-icon: 15px;
-  --np-out-tabs-margin: 0 12px 10px;
   --np-out-tabs-pad: 3px;
   --np-out-tabs-radius: 9px;
   --np-out-tab-h: 28px;
-  --np-out-tab-pad-x: 10px;
+  --np-out-tab-pad-x: 8px;
   --np-out-tab-radius: 7px;
   --np-out-tab-size: 11.5px;
   --np-out-note-pad: 0 16px 6px;
@@ -967,7 +976,6 @@
 }
 
 .audio-output-popover.np-output-popover .audio-output-header,
-.audio-output-popover.np-output-popover .output-mode-tabs,
 .audio-output-popover.np-output-popover .output-mode-note,
 .audio-output-popover.np-output-popover .output-popover-footer {
   flex-shrink: 0;
@@ -976,10 +984,6 @@
 .audio-output-popover.np-output-popover .audio-output-header {
   gap: var(--np-out-header-gap);
   padding: var(--np-out-header-pad);
-}
-
-.audio-output-popover.np-output-popover .output-popover-title {
-  font-size: var(--np-out-title-size);
 }
 
 .audio-output-popover.np-output-popover .output-refresh-btn {
@@ -993,7 +997,6 @@
 }
 
 .audio-output-popover.np-output-popover .output-mode-tabs {
-  margin: var(--np-out-tabs-margin);
   padding: var(--np-out-tabs-pad);
   border-radius: var(--np-out-tabs-radius);
 }
@@ -1095,15 +1098,13 @@
     --np-out-width: min(clamp(276px, 27vw, 298px), calc(100vw - 20px));
     --np-out-gap: 8px;
     --np-out-radius: 13px;
-    --np-out-header-pad: 11px 10px 8px 13px;
-    --np-out-header-gap: 8px;
-    --np-out-title-size: 12px;
+    --np-out-header-pad: 8px 8px 7px;
+    --np-out-header-gap: 6px;
     --np-out-refresh-size: 26px;
     --np-out-refresh-icon: 14px;
-    --np-out-tabs-margin: 0 10px 7px;
     --np-out-tabs-pad: 2px;
     --np-out-tabs-radius: 8px;
-    --np-out-tab-pad-x: 8px;
+    --np-out-tab-pad-x: 6px;
     --np-out-tab-radius: 6.5px;
     --np-out-tab-size: 11px;
     --np-out-note-pad: 0 13px 5px;
@@ -1138,15 +1139,13 @@
     --np-out-width: min(clamp(248px, 34vw, 274px), calc(100vw - 20px));
     --np-out-gap: 6px;
     --np-out-radius: 12px;
-    --np-out-header-pad: 9px 9px 6px 12px;
+    --np-out-header-pad: 7px 8px 6px;
     --np-out-header-gap: 6px;
-    --np-out-title-size: 11.5px;
     --np-out-refresh-size: 24px;
     --np-out-refresh-icon: 13px;
-    --np-out-tabs-margin: 0 8px 6px;
     --np-out-tabs-pad: 2px;
     --np-out-tabs-radius: 7.5px;
-    --np-out-tab-pad-x: 6px;
+    --np-out-tab-pad-x: 5px;
     --np-out-tab-radius: 6px;
     --np-out-tab-size: 11px;
     --np-out-note-pad: 0 12px 4px;

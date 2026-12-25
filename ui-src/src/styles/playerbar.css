@@ -889,20 +889,18 @@
 }
 
 .audio-output-header {
-  padding: 14px 12px 10px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 10px 8px;
   border-bottom: none;
-}
-
-.audio-output-header .output-popover-title {
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: -0.012em;
-  color: var(--bitperfect);
 }
 
 .audio-output-popover .output-refresh-btn {
   width: 28px;
   height: 28px;
+  flex-shrink: 0;
   color: color-mix(in srgb, var(--text-primary) 54%, transparent);
   position: relative;
   isolation: isolate;
@@ -935,11 +933,12 @@
 }
 
 .output-mode-tabs {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
   gap: 2px;
-  margin: 0 12px 10px;
+  margin: 0;
   padding: 3px;
   border-radius: 9px;
   background: color-mix(in srgb, var(--bg-base) 38%, transparent);
@@ -948,11 +947,13 @@
 .output-mode-tab {
   position: relative;
   isolation: isolate;
+  flex: 1 1 auto;
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   height: 28px;
-  padding: 0 10px;
+  padding: 0 8px;
   border: none;
   border-radius: 7px;
   background: transparent;
@@ -961,6 +962,8 @@
   font-weight: 500;
   letter-spacing: -0.005em;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   cursor: pointer;
   transition: transform var(--motion-press) var(--ease-silky);
 }

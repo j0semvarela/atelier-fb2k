@@ -2059,8 +2059,7 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       // Local proportional variables must be consumed explicitly in scoped descendant selectors
       for (const selectorPattern of [
         /\.audio-output-popover\.np-output-popover\s+\.audio-output-header\s*\{[^}]*var\(--np-out-header-pad\)/s,
-        /\.audio-output-popover\.np-output-popover\s+\.output-popover-title\s*\{[^}]*var\(--np-out-title-size\)/s,
-        /\.audio-output-popover\.np-output-popover\s+\.output-mode-tabs\s*\{[^}]*var\(--np-out-tabs-margin\)/s,
+        /\.audio-output-popover\.np-output-popover\s+\.output-mode-tabs\s*\{[^}]*var\(--np-out-tabs-pad\)/s,
         /\.audio-output-popover\.np-output-popover\s+\.output-mode-tab\s*\{[^}]*var\(--np-out-tab-h\)/s,
         /\.audio-output-popover\.np-output-popover\s+\.output-mode-note\s*\{[^}]*var\(--np-out-note-size\)/s,
         /\.audio-output-popover\.np-output-popover\s+\.output-device-row\s*\{[^}]*var\(--np-out-row-pad\)/s,
@@ -2077,11 +2076,27 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       const popoverSliceEnd = nowPlayingCss.indexOf('.np-meta.empty {');
       const popoverSlice = nowPlayingCss.slice(popoverSliceStart, popoverSliceEnd);
       expect(popoverSlice).not.toContain('!important');
+      expect(popoverSlice).not.toContain('output-popover-title');
+      expect(popoverSlice).not.toContain('--np-out-title-size');
+      expect(popoverSlice).not.toContain('--np-out-tabs-margin');
       expect(popoverSlice).not.toMatch(/\bzoom\s*:/);
       expect(popoverSlice).not.toMatch(/transform\s*:\s*scale\(/);
 
       // PlayerBar stylesheet remains untouched and decoupled from Now Playing scaling tokens
       expect(playerbarCss).not.toContain('--np-out-');
+      expect(playerbarCss).not.toContain('.audio-output-header .output-popover-title');
+      expect(playerbarCss).toMatch(
+        /\.audio-output-header\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*center;/s,
+      );
+      expect(playerbarCss).toMatch(
+        /\.output-mode-tabs\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-width:\s*0;[^}]*display:\s*flex;/s,
+      );
+      expect(playerbarCss).toMatch(
+        /\.output-mode-tab\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-width:\s*0;[^}]*white-space:\s*nowrap;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/s,
+      );
+      expect(playerbarCss).toMatch(
+        /\.audio-output-popover\s+\.output-refresh-btn\s*\{[^}]*flex-shrink:\s*0;/s,
+      );
 
       expect(nowPlayingCss).toMatch(
         /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.audio-output-popover\.np-output-popover\s*\{[^}]*animation:\s*none;/s,
@@ -2789,6 +2804,158 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       fireEvent.keyDown(listboxForEsc, { key: 'Escape' });
       expect(container.querySelector('.sidebar-cat-menu')).toBeNull();
       expect(document.activeElement).toBe(trigger);
+    });
+  });
+
+  describe('Bloque 15 Now Playing split metadata brightness parity', () => {
+    it('enforces full token-based metadata luminance parity between normal and split (Lyrics & Queue) modes in now-playing.css without opacity dimming or ellipsis/descender regressions', () => {
+      const nowPlayingCss = readFileSync(
+        path.resolve(__dirname, '../styles/now-playing.css'),
+        'utf8',
+      );
+      const stripped = nowPlayingCss.replace(/\/\*[\s\S]*?\*\//g, '');
+      const blocks: Array<{ selector: string; body: string }> = [];
+      const re = /([^{}@]+)\{([^{}]+)\}/g;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(stripped)) !== null) {
+        blocks.push({
+          selector: m[1].trim().replace(/\s+/g, ' '),
+          body: m[2].trim(),
+        });
+      }
+
+      const findRule = (sel: string) => blocks.find((b) => b.selector === sel);
+
+      // Shared base metadata rules use base.css tokens (zero numeric color literals, zero non-GPU color transitions, opacity: 1)
+      const kickerRule = findRule('.np-album-kicker');
+      const kickerHoverRule = findRule('.np-album-kicker:hover');
+      const kickerYearRule = findRule('.np-album-kicker-year');
+      const titleRule = findRule('.np-title');
+      const explicitRule = findRule('.np-explicit');
+      const artistRule = findRule('.np-artist');
+      const artistLinkRule = findRule('.np-artist.np-link-btn');
+
+      expect(kickerRule).toBeDefined();
+      expect(kickerHoverRule).toBeDefined();
+      expect(kickerYearRule).toBeDefined();
+      expect(titleRule).toBeDefined();
+      expect(explicitRule).toBeDefined();
+      expect(artistRule).toBeDefined();
+      expect(artistLinkRule).toBeDefined();
+
+      expect(kickerRule!.body).toContain(
+        'color: color-mix(in srgb, var(--text-primary) 72%, transparent);',
+      );
+      expect(kickerRule!.body).toContain('opacity: 1;');
+      expect(kickerRule!.body).not.toMatch(/transition\s*:\s*color/i);
+      expect(kickerHoverRule!.body).toContain('color: var(--bitperfect);');
+      expect(kickerYearRule!.body).toContain('opacity: 0.85;');
+
+      expect(titleRule!.body).toContain('color: var(--bitperfect);');
+      expect(titleRule!.body).toContain('opacity: 1;');
+      expect(titleRule!.body).toContain('padding-bottom: 0.18em;');
+      expect(titleRule!.body).toContain('line-height: 1.28;');
+
+      expect(explicitRule!.body).toContain(
+        'background: color-mix(in srgb, var(--bitperfect) 82%, transparent);',
+      );
+      expect(explicitRule!.body).toContain('color: var(--bg-base);');
+      expect(explicitRule!.body).toContain('opacity: 1;');
+
+      expect(artistRule!.body).toContain(
+        'color: color-mix(in srgb, var(--text-primary) 82%, transparent);',
+      );
+      expect(artistRule!.body).toContain('opacity: 1;');
+      expect(artistRule!.body).toContain('text-overflow: ellipsis;');
+      expect(artistRule!.body).toContain('padding-bottom: 0.14em;');
+      expect(artistLinkRule!.body).toContain('padding-bottom: 0.14em;');
+
+      for (const rule of [kickerRule!, kickerHoverRule!, titleRule!, explicitRule!, artistRule!]) {
+        expect(rule.body).not.toMatch(/#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\s*\(\s*\d/);
+        expect(rule.body).not.toContain('!important');
+      }
+
+      // Split mode (.np-content.has-side) never dims metadata via color or opacity overrides, while preserving optical centering
+      const hasSideMetaRules = blocks.filter((b) => /\.np-content\.has-side\b/.test(b.selector));
+      expect(hasSideMetaRules.length).toBeGreaterThan(0);
+      for (const rule of hasSideMetaRules) {
+        expect(rule.body).not.toMatch(/\bcolor\s*:/i);
+        expect(rule.body).not.toMatch(/\bopacity\s*:/i);
+      }
+      expect(findRule('.np-content.has-side .np-track-headings')?.body).toContain(
+        'text-align: center;',
+      );
+      expect(findRule('.np-content.has-side .np-album-kicker-name')?.body).toContain(
+        'padding-bottom: 0.08em;',
+      );
+    });
+
+    it('renders identical metadata elements without inline brightness dimming across centered, Lyrics, and Queue NowPlayingView states', async () => {
+      const user = userEvent.setup();
+      fbMock.titleformat.eval.mockResolvedValue({
+        success: true,
+        result: '1',
+      });
+      fbMock.lyrics.get.mockResolvedValue({ success: true, lyrics: '[00:01.00] Hello world' });
+
+      const player = makePlayer({
+        track: makeTrack({
+          title: 'Pyramids & Gypsies',
+          artist: 'Jiggy Artist',
+          album: 'Typography Play',
+          date: '2024',
+        }),
+      });
+
+      const { container } = render(
+        <NowPlayingView
+          player={player}
+          cacheVersion={0}
+          audioConsoleOpen={false}
+          onToggleAudioConsole={vi.fn()}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={vi.fn()}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(container.querySelector('.explicit-badge.np-explicit')).not.toBeNull();
+      });
+
+      const assertFullMetadata = (expectedModeClass: 'is-centered' | 'has-side') => {
+        const content = container.querySelector('.np-content')!;
+        expect(content).toHaveClass(expectedModeClass);
+        for (const sel of [
+          '.np-album-kicker',
+          '.np-album-kicker-name',
+          '.np-album-kicker-year',
+          '.np-title',
+          '.explicit-badge.np-explicit',
+          '.np-artist.np-link-btn',
+        ]) {
+          const el = container.querySelector<HTMLElement>(sel);
+          expect(el, `Missing ${sel} in ${expectedModeClass}`).not.toBeNull();
+          expect(el!.style.opacity).toBe('');
+          expect(el!.style.color).toBe('');
+        }
+      };
+
+      // Centered mode
+      assertFullMetadata('is-centered');
+
+      // Lyrics split mode
+      await user.click(screen.getByRole('button', { name: 'Toggle Lyrics' }));
+      await waitFor(() => {
+        expect(container.querySelector('.np-side-panel.is-frameless-lyrics')).not.toBeNull();
+      });
+      assertFullMetadata('has-side');
+
+      // Queue (Playing Next) split mode
+      await user.click(screen.getByRole('button', { name: 'Toggle Playing Next' }));
+      await waitFor(() => {
+        expect(container.querySelector('.np-side-panel.is-queue-panel')).not.toBeNull();
+      });
+      assertFullMetadata('has-side');
     });
   });
 });

@@ -2798,11 +2798,12 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
       ],
     });
 
+    const refreshOutputDevices = vi.fn(async () => {});
     const { container } = render(
       <OutputDevicePopover
         variant="now-playing"
         outputState={output}
-        refreshOutputDevices={vi.fn(async () => {})}
+        refreshOutputDevices={refreshOutputDevices}
         selectOutputDevice={vi.fn(async () => true)}
       />,
     );
@@ -2814,14 +2815,37 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
 
     await user.click(trigger);
 
-    // Editorial header: title + Refresh only, zero technical subtitle
-    expect(screen.getByText('Audio Output')).toBeInTheDocument();
+    // Compact Bloque 15 header: no visible "Audio Output" title row; accessible aria-label on dialog;
+    // inline Refresh sits as right sibling of role="tablist" with 0 nested <button> elements
+    const dialog = screen.getByRole('dialog', { name: 'Audio Output' });
+    expect(dialog).toBeInTheDocument();
+    expect(screen.queryByText('Audio Output')).toBeNull();
+    expect(container.querySelector('.output-popover-title')).toBeNull();
     expect(container.querySelector('.output-popover-sub')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Refresh audio devices' })).toBeInTheDocument();
+    expect(container.querySelectorAll('button button')).toHaveLength(0);
+
+    const headerRow = container.querySelector('.audio-output-header')!;
+    expect(headerRow).not.toBeNull();
+    const tablist = screen.getByRole('tablist', { name: 'Output mode' });
+    const refreshBtn = screen.getByRole('button', { name: 'Refresh audio devices' });
+    expect(refreshBtn).toBeInTheDocument();
+    expect(headerRow.contains(tablist)).toBe(true);
+    expect(headerRow.contains(refreshBtn)).toBe(true);
+    expect(tablist.contains(refreshBtn)).toBe(false);
+    expect(tablist.nextElementSibling).toBe(refreshBtn);
+    const refreshSvg = refreshBtn.querySelector('svg')!;
+    expect(refreshSvg).toHaveAttribute('viewBox', '0 0 24 24');
+    expect(refreshSvg).toHaveAttribute('stroke-width', '1.8');
+    expect(refreshSvg).toHaveAttribute('aria-hidden', 'true');
+
+    const initialRefreshCalls = refreshOutputDevices.mock.calls.length;
+    await user.click(refreshBtn);
+    await waitFor(() => {
+      expect(refreshOutputDevices.mock.calls.length).toBeGreaterThan(initialRefreshCalls);
+    });
     expect(screen.getByRole('button', { name: /Output Preferences/i })).toBeInTheDocument();
 
     // Mode tabs replace redundant stacked list; Virtual tab omitted when no virtual/null group exists
-    const tablist = screen.getByRole('tablist', { name: 'Output mode' });
     const tabs = within(tablist).getAllByRole('tab');
     expect(tabs.map((t) => t.textContent)).toEqual(['Exclusive', 'Shared']);
     expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
@@ -4323,15 +4347,21 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
       tier: 'base',
       gapPx: 10,
       viewportMarginPx: 12,
-      minDownwardHeightPx: 240,
+      minDownwardHeightPx: 208,
       defaultMaxHeightPx: 460,
       popoverWidthPx: 336,
     });
     // Medium tier triggered independently by height (<= 900) and by width (<= 1180)
-    expect(resolveNowPlayingPopoverMetrics(1440, 820).tier).toBe('medium');
+    expect(resolveNowPlayingPopoverMetrics(1440, 820)).toMatchObject({
+      tier: 'medium',
+      minDownwardHeightPx: 182,
+    });
     expect(resolveNowPlayingPopoverMetrics(1100, 960).tier).toBe('medium');
     // Compact tier triggered independently by height (<= 720) and by width (<= 820)
-    expect(resolveNowPlayingPopoverMetrics(1440, 720).tier).toBe('compact');
+    expect(resolveNowPlayingPopoverMetrics(1440, 720)).toMatchObject({
+      tier: 'compact',
+      minDownwardHeightPx: 160,
+    });
     expect(resolveNowPlayingPopoverMetrics(800, 960).tier).toBe('compact');
     expect(resolveNowPlayingPopoverMetrics(420, 760).popoverWidthPx).toBe(248);
 
@@ -4524,10 +4554,22 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
 
       // 5) PlayerBar variant="bar" remains untouched: upward default, no np-output-popover, no data-placement, 0 rect reads
       setViewport(800, 640);
+      const outputWithVirtual = makeOutput({
+        devices: [
+          ...initialOutput.devices,
+          {
+            id: 'null:0',
+            outputId: 'null',
+            deviceId: '0',
+            name: 'Null Output',
+            isCurrent: false,
+          },
+        ],
+      });
       const { container: barContainer } = render(
         <OutputDevicePopover
           variant="bar"
-          outputState={initialOutput}
+          outputState={outputWithVirtual}
           refreshOutputDevices={vi.fn(async () => {})}
           selectOutputDevice={vi.fn(async () => true)}
         />,
@@ -4537,11 +4579,27 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
       await user.click(barTrigger);
       const barPopover = barContainer.querySelector<HTMLDivElement>('.audio-output-popover');
       expect(barPopover).not.toBeNull();
+      expect(barPopover).toHaveAttribute('aria-label', 'Audio Output');
       expect(barPopover).not.toHaveClass('np-output-popover');
       expect(barPopover).not.toHaveClass('is-flipped-up');
       expect(barPopover).not.toHaveAttribute('data-placement');
       expect(barPopover?.getAttribute('style')).toBeNull();
       expect(barRectSpy).not.toHaveBeenCalled();
+
+      // All 3 tabs (Exclusive | Shared | Virtual) + sibling Refresh live cleanly in one .audio-output-header row
+      const barHeader = barPopover!.querySelector('.audio-output-header')!;
+      const barTablist = within(barPopover!).getByRole('tablist', { name: 'Output mode' });
+      const barRefresh = within(barPopover!).getByRole('button', { name: 'Refresh audio devices' });
+      expect(
+        within(barTablist)
+          .getAllByRole('tab')
+          .map((t) => t.textContent),
+      ).toEqual(['Exclusive', 'Shared', 'Virtual']);
+      expect(barHeader.contains(barTablist)).toBe(true);
+      expect(barHeader.contains(barRefresh)).toBe(true);
+      expect(barTablist.contains(barRefresh)).toBe(false);
+      expect(barPopover!.querySelector('.output-popover-title')).toBeNull();
+      expect(barPopover!.querySelectorAll('button button')).toHaveLength(0);
     } finally {
       if (origInnerHeight) {
         Object.defineProperty(window, 'innerHeight', origInnerHeight);
