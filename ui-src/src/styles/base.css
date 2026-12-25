@@ -61,10 +61,6 @@
   --np-popover-glass-shadow:
     var(--shadow-popover), inset 0 1px 0 color-mix(in srgb, var(--text-primary) 14%, transparent);
 
-  /* PlayerBar smoked obsidian glass (lighter obsidian body so scrolled artwork reads clearly beneath the bar) */
-  --playerbar-glass-bg: color-mix(in srgb, var(--bg-base) 62%, transparent);
-  --playerbar-glass-blur: blur(18px) saturate(160%);
-
   --titlebar-h: 52px;
   --playerbar-h: 72px;
   --sidebar-w: 256px;
@@ -1196,8 +1192,6 @@ button.pb-ctl.pb-ctl--next .pb-ctl-glyph.is-kicking {
     --popover-glass-blur: none;
     --np-popover-glass-bg: var(--popover-glass-bg-solid);
     --np-popover-glass-blur: none;
-    --playerbar-glass-bg: var(--popover-glass-bg-solid);
-    --playerbar-glass-blur: none;
   }
 }
 
@@ -1207,7 +1201,5 @@ button.pb-ctl.pb-ctl--next .pb-ctl-glyph.is-kicking {
     --popover-glass-blur: none;
     --np-popover-glass-bg: var(--popover-glass-bg-solid);
     --np-popover-glass-blur: none;
-    --playerbar-glass-bg: var(--popover-glass-bg-solid);
-    --playerbar-glass-blur: none;
   }
 }

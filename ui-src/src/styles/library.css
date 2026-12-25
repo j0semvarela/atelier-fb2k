@@ -1054,18 +1054,6 @@
   overflow-x: hidden;
   scrollbar-width: none;
   padding-bottom: calc(var(--playerbar-offset) + 34px);
-  -webkit-mask-image: linear-gradient(
-    180deg,
-    #000000 0%,
-    #000000 calc(100% - var(--playerbar-offset) - 24px),
-    transparent 100%
-  );
-  mask-image: linear-gradient(
-    180deg,
-    #000000 0%,
-    #000000 calc(100% - var(--playerbar-offset) - 24px),
-    transparent 100%
-  );
 }
 
 .library-scroll::-webkit-scrollbar {

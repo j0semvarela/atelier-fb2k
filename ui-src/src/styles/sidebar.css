@@ -430,7 +430,7 @@
   opacity: 1;
 }
 
-/* Softly Edge-Faded Full-Height Directory List (Hidden Scrollbar) */
+/* Softly Top-Edge-Faded Full-Height Directory List (Hidden Scrollbar) */
 .sidebar-list {
   flex: 1;
   min-height: 0;
@@ -441,16 +441,9 @@
     180deg,
     transparent 0%,
     var(--bg-base) 10px,
-    var(--bg-base) calc(100% - var(--playerbar-offset) - 18px),
-    transparent 100%
+    var(--bg-base) 100%
   );
-  mask-image: linear-gradient(
-    180deg,
-    transparent 0%,
-    var(--bg-base) 10px,
-    var(--bg-base) calc(100% - var(--playerbar-offset) - 18px),
-    transparent 100%
-  );
+  mask-image: linear-gradient(180deg, transparent 0%, var(--bg-base) 10px, var(--bg-base) 100%);
 }
 
 .sidebar-list::-webkit-scrollbar {
