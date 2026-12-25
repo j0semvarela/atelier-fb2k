@@ -734,13 +734,11 @@
 }
 
 .np-vol-popover {
-  --vol-pop-x: -50%;
-  --vol-pop-y: 0px;
+  --np-vol-width: min(232px, calc(100vw - 32px));
   position: absolute;
   top: calc(100% + 8px);
-  left: 50%;
-  transform: translate3d(var(--vol-pop-x), var(--vol-pop-y), 0);
-  width: min(232px, calc(100vw - 32px));
+  left: calc(50% - var(--np-vol-width) / 2);
+  width: var(--np-vol-width);
   height: 36px;
   display: flex;
   align-items: center;
@@ -761,10 +759,10 @@
 
 @keyframes npVolPopoverTransformIn {
   from {
-    transform: translate3d(var(--vol-pop-x), calc(var(--vol-pop-y) - 6px), 0) scale(0.95);
+    transform: translate3d(0, -6px, 0) scale(0.95);
   }
   to {
-    transform: translate3d(var(--vol-pop-x), var(--vol-pop-y), 0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
@@ -779,17 +777,14 @@
 
 @media (max-width: 520px) {
   .np-vol-popover {
-    --vol-pop-x: 0px;
     left: -40px;
   }
 }
 
 @media (max-height: 620px) {
   .np-vol-popover {
-    --vol-pop-x: 0px;
-    --vol-pop-y: -50%;
-    top: 50%;
+    --np-vol-width: min(220px, calc(100vw - 120px));
+    top: calc(50% - 18px);
     left: calc(100% + 8px);
-    width: min(220px, calc(100vw - 120px));
   }
 }

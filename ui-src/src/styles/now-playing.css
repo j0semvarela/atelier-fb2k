@@ -171,7 +171,6 @@
   flex: 1;
   display: grid;
   min-height: 0;
-  overflow: hidden;
   padding: clamp(28px, 3.8vh, 56px) clamp(36px, 5vw, 88px);
 }
 
@@ -770,7 +769,6 @@
   justify-content: center;
   gap: 10px;
   padding-top: 2px;
-  transition: opacity 0.24s ease;
 }
 
 .np-util-btn {
@@ -820,7 +818,7 @@
 }
 
 /* Zen Idle Mode: gently soften secondary chrome after inactivity so artwork dominates */
-.now-playing-stage.is-zen-idle .np-bottom-strip {
+.now-playing-stage.is-zen-idle .np-util-btn {
   opacity: 0.22;
   transition: opacity 0.8s ease;
 }
@@ -887,10 +885,10 @@
 
 @keyframes npOutputPopTransformIn {
   from {
-    transform: translate3d(var(--pop-x), calc(var(--pop-y) + var(--pop-enter-y)), 0) scale(0.95);
+    transform: translate3d(0, var(--pop-enter-y), 0) scale(0.95);
   }
   to {
-    transform: translate3d(var(--pop-x), var(--pop-y), 0) scale(1);
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
@@ -943,8 +941,6 @@
   --np-out-prefs-radius: 8px;
   --np-out-prefs-size: 12px;
   --np-out-prefs-icon: 13px;
-  --pop-x: calc(-50% + var(--np-output-shift-x));
-  --pop-y: 0px;
   --pop-enter-y: -6px;
   display: flex;
   flex-direction: column;
@@ -952,11 +948,10 @@
   border-radius: var(--np-out-radius);
   top: calc(100% + var(--np-out-gap));
   bottom: auto;
-  left: 50%;
+  left: calc(50% - var(--np-out-width) / 2 + var(--np-output-shift-x));
   right: auto;
   max-height: var(--np-output-max-h);
   transform-origin: top center;
-  transform: translate3d(var(--pop-x), var(--pop-y), 0);
   background: var(--np-popover-glass-bg);
   backdrop-filter: var(--np-popover-glass-blur);
   -webkit-backdrop-filter: var(--np-popover-glass-blur);
@@ -972,7 +967,6 @@
   top: auto;
   bottom: calc(100% + var(--np-out-gap));
   transform-origin: bottom center;
-  background: var(--popover-glass-bg);
 }
 
 .audio-output-popover.np-output-popover .audio-output-header,

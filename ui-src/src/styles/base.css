@@ -54,8 +54,8 @@
   --popover-glass-shadow:
     var(--shadow-popover), inset 0 1px 0 color-mix(in srgb, var(--text-primary) 9%, transparent);
 
-  /* Now Playing smoked obsidian glass (calibrated for dark-cinema ambient stage) */
-  --np-popover-glass-bg: color-mix(in srgb, var(--surface-popover) 68%, transparent);
+  /* Now Playing smoked obsidian glass (same pure obsidian base as PlayerBar, calibrated for dark-cinema stage) */
+  --np-popover-glass-bg: color-mix(in srgb, var(--bg-base) 76%, transparent);
   --np-popover-glass-blur: blur(20px) saturate(165%);
   --np-popover-glass-border: color-mix(in srgb, var(--text-primary) 16%, transparent);
   --np-popover-glass-shadow:
@@ -656,7 +656,7 @@ svg {
 
 .now-playing-overlay[data-presence='entered'] {
   opacity: 1;
-  transform: translate3d(0, 0, 0);
+  transform: none;
   transition:
     transform var(--motion-sheet-in) var(--ease-spring-in),
     opacity var(--motion-sheet-in) var(--ease-spring-in);

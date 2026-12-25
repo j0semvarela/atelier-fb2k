@@ -2035,7 +2035,7 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       const playerbarCss = readFileSync(path.resolve(__dirname, '../styles/playerbar.css'), 'utf8');
 
       expect(nowPlayingCss).toMatch(
-        /\.audio-output-popover\.np-output-popover\s*\{[^}]*--np-out-gap:\s*10px;[^}]*width:\s*var\(--np-out-width\);[^}]*top:\s*calc\(100%\s*\+\s*var\(--np-out-gap\)\);[^}]*bottom:\s*auto;[^}]*transform-origin:\s*top center;[^}]*transform:\s*translate3d\(var\(--pop-x\),\s*var\(--pop-y\),\s*0\);/s,
+        /\.audio-output-popover\.np-output-popover\s*\{[^}]*--np-out-gap:\s*10px;[^}]*width:\s*var\(--np-out-width\);[^}]*top:\s*calc\(100%\s*\+\s*var\(--np-out-gap\)\);[^}]*bottom:\s*auto;[^}]*left:\s*calc\(50%\s*-\s*var\(--np-out-width\)\s*\/\s*2\s*\+\s*var\(--np-output-shift-x\)\);[^}]*transform-origin:\s*top center;/s,
       );
       expect(nowPlayingCss).toMatch(
         /\.audio-output-popover\.np-output-popover\.is-flipped-up\s*\{[^}]*--pop-enter-y:\s*6px;[^}]*top:\s*auto;[^}]*bottom:\s*calc\(100%\s*\+\s*var\(--np-out-gap\)\);[^}]*transform-origin:\s*bottom center;/s,
@@ -2494,10 +2494,11 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
         /--popover-glass-shadow:\s*var\(--shadow-popover\),\s*inset 0 1px 0 color-mix\(in srgb,\s*var\(--text-primary\)\s*9%,\s*transparent\);/s,
       );
 
-      // Now Playing tokens (zero numeric color literals, blur+saturate only without brightness)
+      // Now Playing tokens (same pure obsidian --bg-base as PlayerBar, never elevated grey --surface-popover; blur+saturate only without brightness)
       expect(baseCss).toMatch(
-        /--np-popover-glass-bg:\s*color-mix\(in srgb,\s*var\(--surface-popover\)\s*68%,\s*transparent\);/,
+        /--np-popover-glass-bg:\s*color-mix\(in srgb,\s*var\(--bg-base\)\s*76%,\s*transparent\);/,
       );
+      expect(baseCss).not.toMatch(/--np-popover-glass-bg:\s*[^;]*var\(--surface-popover\)/);
       const npBlurMatch = baseCss.match(/--np-popover-glass-blur:\s*([^;]+);/);
       expect(npBlurMatch).not.toBeNull();
       expect(npBlurMatch![1].trim()).toMatch(/^blur\(\d+px\)\s+saturate\(\d+%\)$/);
@@ -2567,6 +2568,7 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
         'border: 1px solid var(--np-popover-glass-border);',
       );
       expect(deBackdropRules[0].body).toContain('box-shadow: var(--np-popover-glass-shadow);');
+      expect(deBackdropRules[0].body).not.toMatch(/\btransform\s*:/);
       expect(deBackdropRules[0].body).not.toMatch(/overflow-y\s*:\s*auto/);
       expect(deBackdropRules[0].body).not.toMatch(/!important/);
 
@@ -2583,23 +2585,26 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       expect(npOutputRule.body).toContain('-webkit-backdrop-filter: var(--np-popover-glass-blur);');
       expect(npOutputRule.body).toContain('border-color: var(--np-popover-glass-border);');
       expect(npOutputRule.body).toContain('box-shadow: var(--np-popover-glass-shadow);');
+      expect(npOutputRule.body).not.toMatch(/\btransform\s*:/);
       expect(npOutputRule.body).not.toMatch(/overflow-y\s*:\s*auto/);
       expect(npOutputRule.body).not.toMatch(/!important/);
 
-      // Upward fallback (Bloque 12) preserves WCAG AA contrast over bright/white covers without altering geometry
+      // Upward fallback (Bloque 12) inherits calibrated obsidian --np-popover-glass-bg without opaque override or geometry changes
       const npOutputFlippedRule = extractRuleBlocks(nowPlayingCss).find(
         (b) => b.selector === '.audio-output-popover.np-output-popover.is-flipped-up',
       );
       expect(npOutputFlippedRule).toBeDefined();
-      expect(npOutputFlippedRule!.body).toContain('background: var(--popover-glass-bg);');
+      expect(npOutputFlippedRule!.body).not.toMatch(/\bbackground(?:-color)?\s*:/i);
       expect(npOutputFlippedRule!.body).not.toMatch(/!important/);
 
-      // Resting state of useAnimatedPresence & Now Playing ancestor chain leave 0 blocking Chromium Backdrop Roots
+      // Resting state of useAnimatedPresence & Now Playing ancestor chain leave 0 blocking Chromium Backdrop Roots or permanent 3D layers
       const npEnteredRule = extractRuleBlocks(baseCss).find(
         (b) => b.selector === ".now-playing-overlay[data-presence='entered']",
       );
       expect(npEnteredRule).toBeDefined();
       expect(npEnteredRule!.body).toContain('opacity: 1;');
+      expect(npEnteredRule!.body).toContain('transform: none;');
+      expect(npEnteredRule!.body).not.toMatch(/translate3d\s*\(/i);
       expect(npEnteredRule!.body).not.toMatch(/will-change\s*:/i);
       expect(npEnteredRule!.body).not.toMatch(
         /\b(?:filter|backdrop-filter|mask-image|clip-path|mix-blend-mode|contain)\s*:/i,
@@ -2619,6 +2624,26 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
         );
         expect(ancRule!.body).not.toMatch(/\bcontain\s*:\s*(?:paint|strict|content)/i);
       }
+
+      // .np-content leaves overflow unclipped and .np-bottom-strip never carries opacity transitions or Zen Idle dimming
+      const npContentRule = extractRuleBlocks(nowPlayingCss).find(
+        (b) => b.selector === '.np-content',
+      );
+      expect(npContentRule!.body).not.toMatch(/\boverflow\s*:\s*hidden/i);
+      const npBottomStripRule = extractRuleBlocks(nowPlayingCss).find(
+        (b) => b.selector === '.np-bottom-strip',
+      );
+      expect(npBottomStripRule!.body).not.toMatch(/\btransition\s*:[^;]*opacity/i);
+      expect(
+        extractRuleBlocks(nowPlayingCss).find(
+          (b) => b.selector === '.now-playing-stage.is-zen-idle .np-bottom-strip',
+        ),
+      ).toBeUndefined();
+      const zenUtilBtnRule = extractRuleBlocks(nowPlayingCss).find(
+        (b) => b.selector === '.now-playing-stage.is-zen-idle .np-util-btn',
+      );
+      expect(zenUtilBtnRule).toBeDefined();
+      expect(zenUtilBtnRule!.body).toContain('opacity: 0.22;');
 
       // Sidebar dropdown enables smoked obsidian glass exclusively on .sidebar-cat-menu while isolating scroll in .sidebar-cat-menu-scroll
       const sidebarBackdropRules = extractRuleBlocks(sidebarCss).filter((b) =>
