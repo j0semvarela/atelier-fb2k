@@ -272,7 +272,7 @@
   }
 }
 
-/* Clean Solid Matte Dropdown Menu */
+/* Smoked Obsidian Dropdown Menu (backdrop-filter deferred until inner scroll wrapper in Sidebar.tsx) */
 .sidebar-cat-menu {
   position: absolute;
   top: calc(100% + 4px);
@@ -286,9 +286,9 @@
   gap: 2px;
   padding: 6px;
   border-radius: 10px;
-  background: var(--surface-menu);
-  border: 1px solid var(--border-floating);
-  box-shadow: var(--shadow-popover);
+  background: var(--popover-glass-bg-solid);
+  border: 1px solid var(--popover-glass-border);
+  box-shadow: var(--popover-glass-shadow);
   transform-origin: top center;
   animation: sidebarMenuIn var(--motion-fast) var(--ease-silky) both;
 }

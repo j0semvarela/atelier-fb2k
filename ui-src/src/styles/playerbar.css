@@ -299,15 +299,18 @@
   bottom: calc(100% + 10px);
   right: 0;
   z-index: var(--z-popover);
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   gap: 8px;
   height: 36px;
   padding: 0 12px 0 6px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--bg-base) 92%, var(--surface-control-track));
-  border: 1px solid color-mix(in srgb, var(--text-primary) 4.5%, transparent);
-  box-shadow: var(--shadow-popover);
+  background: var(--popover-glass-bg);
+  backdrop-filter: var(--popover-glass-blur);
+  -webkit-backdrop-filter: var(--popover-glass-blur);
+  border: 1px solid var(--popover-glass-border);
+  box-shadow: var(--popover-glass-shadow);
   animation:
     pbPopoverTransformIn 260ms var(--ease-spring) 1 backwards,
     pbPopoverOpacityIn 160ms var(--ease-silky) 1 backwards;
@@ -592,9 +595,12 @@
   bottom: 44px;
   width: min(332px, calc(100vw - 28px));
   border-radius: 12px;
-  background: var(--surface-popover);
-  border: 1px solid var(--border-floating-subtle);
-  box-shadow: var(--shadow-popover);
+  isolation: isolate;
+  background: var(--popover-glass-bg);
+  backdrop-filter: var(--popover-glass-blur);
+  -webkit-backdrop-filter: var(--popover-glass-blur);
+  border: 1px solid var(--popover-glass-border);
+  box-shadow: var(--popover-glass-shadow);
   overflow: hidden;
   z-index: var(--z-popover);
   animation:
@@ -875,9 +881,11 @@
 .audio-output-popover {
   width: min(336px, calc(100vw - 24px));
   border-radius: 14px;
-  background: color-mix(in srgb, var(--bg-base) 80%, var(--surface-popover));
-  border: 1px solid var(--border-floating-subtle);
-  box-shadow: var(--shadow-popover);
+  background: var(--popover-glass-bg);
+  backdrop-filter: var(--popover-glass-blur);
+  -webkit-backdrop-filter: var(--popover-glass-blur);
+  border: 1px solid var(--popover-glass-border);
+  box-shadow: var(--popover-glass-shadow);
 }
 
 .audio-output-header {
@@ -934,7 +942,7 @@
   margin: 0 12px 10px;
   padding: 3px;
   border-radius: 9px;
-  background: color-mix(in srgb, var(--surface-control-track) 88%, transparent);
+  background: color-mix(in srgb, var(--bg-base) 38%, transparent);
 }
 
 .output-mode-tab {
@@ -962,7 +970,7 @@
   position: absolute;
   inset: 0;
   border-radius: 7px;
-  background: color-mix(in srgb, var(--text-primary) 11%, var(--surface-control-active));
+  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
   opacity: 0;
   z-index: -1;
   pointer-events: none;
@@ -1005,7 +1013,7 @@
   font-size: 10.5px;
   font-weight: 500;
   letter-spacing: 0.015em;
-  color: color-mix(in srgb, var(--text-primary) 52%, transparent);
+  color: color-mix(in srgb, var(--text-primary) 56%, transparent);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1246,6 +1254,10 @@
   width: min(356px, calc(100vw - 28px));
 }
 
+.queue-popover .output-popover-sub {
+  color: color-mix(in srgb, var(--text-primary) 58%, transparent);
+}
+
 .queue-clear-btn {
   display: inline-flex;
   align-items: center;
@@ -1255,7 +1267,7 @@
   border: 1px solid var(--border-floating-subtle);
   border-radius: 7px;
   background: transparent;
-  color: rgba(255, 255, 255, 0.62);
+  color: var(--text-secondary);
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
@@ -1263,9 +1275,9 @@
 }
 
 .queue-clear-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.16);
-  color: #ffffff;
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--bitperfect);
 }
 
 .queue-now-strip {
@@ -1273,14 +1285,14 @@
   align-items: center;
   gap: 10px;
   padding: 9px 14px;
-  background: rgba(255, 255, 255, 0.03);
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
   border-bottom: 1px solid var(--border-floating-subtle);
 }
 
 .queue-now-title {
   font-size: 12px;
   font-weight: 600;
-  color: #ffffff;
+  color: var(--bitperfect);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1289,7 +1301,7 @@
 .queue-now-state {
   font-size: 10.5px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.42);
+  color: color-mix(in srgb, var(--text-primary) 56%, transparent);
   flex-shrink: 0;
 }
 
@@ -1310,7 +1322,7 @@
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.005em;
-  color: rgba(255, 255, 255, 0.4);
+  color: color-mix(in srgb, var(--text-primary) 56%, transparent);
 }
 
 .queue-pop-row {
@@ -1378,7 +1390,7 @@
 
 .queue-pop-sub {
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.46);
+  color: color-mix(in srgb, var(--text-primary) 58%, transparent);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1386,7 +1398,7 @@
 
 .queue-pop-dur {
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.42);
+  color: color-mix(in srgb, var(--text-primary) 56%, transparent);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }

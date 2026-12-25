@@ -46,6 +46,14 @@
   --shadow-popover: 0 22px 54px rgba(0, 0, 0, 0.72);
   --shadow-modal: 0 28px 80px rgba(0, 0, 0, 0.78);
 
+  /* Smoked obsidian glass material (strictly scoped to ephemeral floating popovers) */
+  --popover-glass-bg: color-mix(in srgb, var(--bg-base) 84%, transparent);
+  --popover-glass-bg-solid: color-mix(in srgb, var(--bg-base) 96%, var(--surface-popover));
+  --popover-glass-blur: blur(16px) saturate(130%);
+  --popover-glass-border: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  --popover-glass-shadow:
+    var(--shadow-popover), inset 0 1px 0 color-mix(in srgb, var(--text-primary) 9%, transparent);
+
   --titlebar-h: 52px;
   --playerbar-h: 72px;
   --sidebar-w: 256px;
@@ -1167,5 +1175,20 @@ button.pb-ctl.pb-ctl--next .pb-ctl-glyph.is-kicking {
   .eq-bars i,
   .spin-icon {
     animation: none !important;
+  }
+}
+
+/* Centralized popover glass degradation (unsupported backdrop-filter or reduced transparency) */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root {
+    --popover-glass-bg: var(--popover-glass-bg-solid);
+    --popover-glass-blur: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --popover-glass-bg: var(--popover-glass-bg-solid);
+    --popover-glass-blur: none;
   }
 }

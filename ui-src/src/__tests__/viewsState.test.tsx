@@ -2444,4 +2444,141 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       );
     });
   });
+
+  describe('Bloque 14 smoked obsidian glass popovers & strict backdrop-filter allowlist', () => {
+    function extractRuleBlocks(css: string): Array<{ selector: string; body: string }> {
+      const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '');
+      const blocks: Array<{ selector: string; body: string }> = [];
+      const re = /([^{}@]+)\{([^{}]+)\}/g;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(stripped)) !== null) {
+        blocks.push({
+          selector: m[1].trim().replace(/\s+/g, ' '),
+          body: m[2].trim(),
+        });
+      }
+      return blocks;
+    }
+
+    it('centralizes smoked glass tokens and @supports not / prefers-reduced-transparency fallbacks in :root of base.css', () => {
+      const baseCss = readFileSync(path.resolve(__dirname, '../styles/base.css'), 'utf8');
+
+      expect(baseCss).toMatch(
+        /--popover-glass-bg:\s*color-mix\(in srgb,\s*var\(--bg-base\)\s*84%,\s*transparent\);/,
+      );
+      expect(baseCss).toMatch(
+        /--popover-glass-bg-solid:\s*color-mix\(in srgb,\s*var\(--bg-base\)\s*96%,\s*var\(--surface-popover\)\);/,
+      );
+      expect(baseCss).toMatch(/--popover-glass-blur:\s*blur\(16px\)\s+saturate\(130%\);/);
+      expect(baseCss).toMatch(
+        /--popover-glass-border:\s*color-mix\(in srgb,\s*var\(--text-primary\)\s*12%,\s*transparent\);/,
+      );
+      expect(baseCss).toMatch(
+        /--popover-glass-shadow:\s*var\(--shadow-popover\),\s*inset 0 1px 0 color-mix\(in srgb,\s*var\(--text-primary\)\s*9%,\s*transparent\);/s,
+      );
+
+      expect(baseCss).toMatch(
+        /@supports not \(\(backdrop-filter: blur\(1px\)\) or \(-webkit-backdrop-filter: blur\(1px\)\)\)\s*\{\s*:root\s*\{[^}]*--popover-glass-bg:\s*var\(--popover-glass-bg-solid\);[^}]*--popover-glass-blur:\s*none;/s,
+      );
+      expect(baseCss).toMatch(
+        /@media \(prefers-reduced-transparency: reduce\)\s*\{\s*:root\s*\{[^}]*--popover-glass-bg:\s*var\(--popover-glass-bg-solid\);[^}]*--popover-glass-blur:\s*none;/s,
+      );
+    });
+
+    it('restricts backdrop-filter strictly to allowlisted floating popover roots, keeps scroll & backdrop-filter decoupled, preserves volume rail contrast, and keeps 0 backdrop-filter on docked/root panels', () => {
+      const playerbarCss = readFileSync(path.resolve(__dirname, '../styles/playerbar.css'), 'utf8');
+      const desktopExtCss = readFileSync(
+        path.resolve(__dirname, '../styles/desktop-extensions.css'),
+        'utf8',
+      );
+      const nowPlayingCss = readFileSync(
+        path.resolve(__dirname, '../styles/now-playing.css'),
+        'utf8',
+      );
+      const sidebarCss = readFileSync(path.resolve(__dirname, '../styles/sidebar.css'), 'utf8');
+      const signalPathCss = readFileSync(
+        path.resolve(__dirname, '../styles/signal-path.css'),
+        'utf8',
+      );
+      const libraryCss = readFileSync(path.resolve(__dirname, '../styles/library.css'), 'utf8');
+
+      // Allowlisted popover roots in playerbar.css
+      const pbBackdropRules = extractRuleBlocks(playerbarCss).filter((b) =>
+        /(?:-webkit-)?backdrop-filter\s*:/i.test(b.body),
+      );
+      expect(pbBackdropRules.map((b) => b.selector)).toEqual([
+        '.pb-volume-popover',
+        '.output-popover',
+        '.audio-output-popover',
+      ]);
+      for (const rule of pbBackdropRules) {
+        expect(rule.body).toContain('background: var(--popover-glass-bg);');
+        expect(rule.body).toContain('backdrop-filter: var(--popover-glass-blur);');
+        expect(rule.body).toContain('-webkit-backdrop-filter: var(--popover-glass-blur);');
+        expect(rule.body).toContain('border: 1px solid var(--popover-glass-border);');
+        expect(rule.body).toContain('box-shadow: var(--popover-glass-shadow);');
+        expect(rule.body).not.toMatch(/overflow-y\s*:\s*auto/);
+      }
+
+      // Allowlisted popover root in desktop-extensions.css (.np-vol-popover only; Lyrics untouched)
+      const deBackdropRules = extractRuleBlocks(desktopExtCss).filter((b) =>
+        /(?:-webkit-)?backdrop-filter\s*:/i.test(b.body),
+      );
+      expect(deBackdropRules.map((b) => b.selector)).toEqual(['.np-vol-popover']);
+      expect(deBackdropRules[0].body).toContain('background: var(--popover-glass-bg);');
+      expect(deBackdropRules[0].body).toContain('backdrop-filter: var(--popover-glass-blur);');
+      expect(deBackdropRules[0].body).toContain(
+        '-webkit-backdrop-filter: var(--popover-glass-blur);',
+      );
+      expect(deBackdropRules[0].body).toContain('border: 1px solid var(--popover-glass-border);');
+      expect(deBackdropRules[0].body).toContain('box-shadow: var(--popover-glass-shadow);');
+      expect(deBackdropRules[0].body).not.toMatch(/overflow-y\s*:\s*auto/);
+
+      // .np-output-popover inherits surface cleanly from playerbar.css without overriding it
+      const npOutputRule = extractRuleBlocks(nowPlayingCss).find(
+        (b) => b.selector === '.audio-output-popover.np-output-popover',
+      );
+      expect(npOutputRule).toBeDefined();
+      expect(npOutputRule!.body).not.toMatch(/\b(background|border|box-shadow)\s*:/);
+
+      // Sidebar dropdown harmonizes obsidian border/shadow without putting backdrop-filter on overflow-y: auto
+      const sidebarMenuRule = extractRuleBlocks(sidebarCss).find(
+        (b) => b.selector === '.sidebar-cat-menu',
+      );
+      expect(sidebarMenuRule).toBeDefined();
+      expect(sidebarMenuRule!.body).toContain('background: var(--popover-glass-bg-solid);');
+      expect(sidebarMenuRule!.body).toContain('border: 1px solid var(--popover-glass-border);');
+      expect(sidebarMenuRule!.body).toContain('box-shadow: var(--popover-glass-shadow);');
+      expect(sidebarMenuRule!.body).not.toMatch(/backdrop-filter/i);
+
+      // Internal segmented track & active tab in Audio Output stay translucent over smoked glass
+      expect(playerbarCss).toMatch(
+        /\.output-mode-tabs\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--bg-base\)\s*38%,\s*transparent\);/s,
+      );
+      expect(playerbarCss).toMatch(
+        /\.output-mode-tab::before\s*\{[^}]*background:\s*color-mix\(in srgb,\s*var\(--text-primary\)\s*14%,\s*transparent\);/s,
+      );
+
+      // Volume inactive rail contrast 38% / 48% remains intact
+      expect(playerbarCss).toContain(
+        'background: color-mix(in srgb, var(--text-primary) 38%, transparent);',
+      );
+      expect(playerbarCss).toContain(
+        'background: color-mix(in srgb, var(--text-primary) 48%, transparent);',
+      );
+
+      // Negative verification: 0 backdrop-filter on signal-path.css, sidebar.css, now-playing.css, .player-bar root, and Library surfaces
+      expect(signalPathCss).not.toMatch(/backdrop-filter\s*:/i);
+      expect(sidebarCss).not.toMatch(/backdrop-filter\s*:/i);
+      expect(nowPlayingCss).not.toMatch(/backdrop-filter\s*:/i);
+      const pbRoot = extractRuleBlocks(playerbarCss).find((b) => b.selector === '.player-bar');
+      expect(pbRoot?.body).not.toMatch(/backdrop-filter/i);
+      for (const libSel of ['.library-container', '.library-stage', '.lib-hero-ambient']) {
+        const libRule = extractRuleBlocks(libraryCss).find((b) => b.selector === libSel);
+        if (libRule) {
+          expect(libRule.body).not.toMatch(/backdrop-filter/i);
+        }
+      }
+    });
+  });
 });

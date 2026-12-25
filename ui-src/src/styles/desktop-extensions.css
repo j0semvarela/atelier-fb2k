@@ -747,9 +747,12 @@
   gap: 8px;
   padding: 0 12px 0 6px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--bg-base) 92%, var(--surface-control-track));
-  border: 1px solid color-mix(in srgb, var(--text-primary) 4.5%, transparent);
-  box-shadow: var(--shadow-popover);
+  isolation: isolate;
+  background: var(--popover-glass-bg);
+  backdrop-filter: var(--popover-glass-blur);
+  -webkit-backdrop-filter: var(--popover-glass-blur);
+  border: 1px solid var(--popover-glass-border);
+  box-shadow: var(--popover-glass-shadow);
   z-index: var(--z-popover);
   animation:
     npVolPopoverTransformIn 260ms var(--ease-spring) 1 backwards,
