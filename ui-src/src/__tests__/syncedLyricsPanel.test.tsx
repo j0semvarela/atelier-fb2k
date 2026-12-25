@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -197,6 +199,7 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
   it('[EM-005] queries fb.lyrics.exists before save, requires inline confirmation on existing sidecar or ambiguous check, and resets on track change', async () => {
     const user = userEvent.setup();
     const onToast = vi.fn();
+    const onLyricsFetched = vi.fn();
     const trackA = makeTrack({
       path: 'C:\\Music\\Overwrite\\01.flac',
       title: 'Song A',
@@ -223,14 +226,20 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
         track={trackA}
         lyricsText=""
         onSeek={vi.fn(async () => {})}
+        onLyricsFetched={onLyricsFetched}
         onToast={onToast}
       />,
     );
 
     await user.click(screen.getByRole('button', { name: 'Fetch Synced Lyrics (LRCLIB)' }));
     await waitFor(() => {
-      expect(onToast).toHaveBeenCalledWith('Lyrics fetched from LRCLIB');
+      expect(onLyricsFetched).toHaveBeenCalledWith(
+        '[00:03.00]Fetched line',
+        'LRCLIB · Synced',
+        trackA.path,
+      );
     });
+    expect(onToast).not.toHaveBeenCalled();
 
     // Parent supplies fetched lyricsText so Save .lrc button appears
     rerender(
@@ -374,6 +383,7 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
   it('[EM-090] guards handleSaveSidecar against A->B->A stale toasts and duplicate concurrent saves', async () => {
     const user = userEvent.setup();
     const onToast = vi.fn();
+    const onLyricsFetched = vi.fn();
     const trackA = makeTrack({
       path: 'C:\\Music\\SaveRace\\A.flac',
       title: 'Track A',
@@ -399,15 +409,20 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
         track={trackA}
         lyricsText=""
         onSeek={vi.fn(async () => {})}
+        onLyricsFetched={onLyricsFetched}
         onToast={onToast}
       />,
     );
 
     await user.click(screen.getByRole('button', { name: 'Fetch Synced Lyrics (LRCLIB)' }));
     await waitFor(() => {
-      expect(onToast).toHaveBeenCalledWith('Lyrics fetched from LRCLIB');
+      expect(onLyricsFetched).toHaveBeenCalledWith(
+        '[00:01.00]Track A lyric',
+        'LRCLIB · Synced',
+        trackA.path,
+      );
     });
-    onToast.mockClear();
+    expect(onToast).not.toHaveBeenCalled();
 
     rerender(
       <SyncedLyricsPanel
@@ -1145,5 +1160,100 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
       expect(footer()).not.toHaveClass('is-pinned');
       expect(bar()).not.toHaveClass('is-pinned');
     });
+  });
+
+  it('omits the LRCLIB fetch success toast while preserving Save .lrc toast and aligns .lyrics-action-btn with Save .lrc ghost styling', async () => {
+    const user = userEvent.setup();
+    const onToast = vi.fn();
+    const onLyricsFetched = vi.fn();
+    const track = makeTrack({
+      path: 'C:\\Music\\Bloque17\\01.flac',
+      title: 'Minimal Fetch',
+      artist: 'Artist',
+      album: 'Album',
+      duration: 195,
+    });
+
+    fbMock.http.get.mockResolvedValueOnce({
+      success: true,
+      status: 200,
+      body: JSON.stringify({ syncedLyrics: '[00:02.00]Clean lyric line' }),
+    });
+
+    const { rerender } = render(
+      <SyncedLyricsPanel
+        track={track}
+        lyricsText=""
+        onSeek={vi.fn(async () => {})}
+        onLyricsFetched={onLyricsFetched}
+        onToast={onToast}
+      />,
+    );
+
+    const fetchBtn = screen.getByRole('button', { name: 'Fetch Synced Lyrics (LRCLIB)' });
+    expect(fetchBtn).toHaveClass('lyrics-action-btn');
+
+    await user.click(fetchBtn);
+    await waitFor(() => {
+      expect(onLyricsFetched).toHaveBeenCalledWith(
+        '[00:02.00]Clean lyric line',
+        'LRCLIB · Synced',
+        track.path,
+      );
+    });
+    expect(onToast).not.toHaveBeenCalledWith('Lyrics fetched from LRCLIB');
+    expect(onToast).not.toHaveBeenCalled();
+
+    rerender(
+      <SyncedLyricsPanel
+        track={track}
+        lyricsText="[00:02.00]Clean lyric line"
+        sourceLabel="LRCLIB · Synced"
+        onSeek={vi.fn(async () => {})}
+        onLyricsFetched={onLyricsFetched}
+        onToast={onToast}
+      />,
+    );
+
+    fbMock.lyrics.exists.mockResolvedValueOnce({
+      success: true,
+      exists: false,
+      sources: [],
+    });
+    fbMock.lyrics.save.mockResolvedValueOnce({ success: true });
+
+    await user.click(screen.getByRole('button', { name: 'Save .lrc' }));
+    await waitFor(() => {
+      expect(onToast).toHaveBeenCalledWith('Saved sidecar .lrc next to audio file');
+    });
+
+    const desktopExtCss = readFileSync(
+      path.resolve(__dirname, '../styles/desktop-extensions.css'),
+      'utf8',
+    );
+    const actionRuleMatch = desktopExtCss.match(/\.lyrics-action-btn\s*\{([^}]*)\}/);
+    expect(actionRuleMatch).not.toBeNull();
+    const actionBody = actionRuleMatch![1];
+    expect(actionBody).toContain('border: none;');
+    expect(actionBody).toContain('background: transparent;');
+    expect(actionBody).toContain('cursor: pointer;');
+    expect(actionBody).not.toMatch(/transition\s*:\s*all/i);
+    expect(actionBody).not.toMatch(/backdrop-filter/i);
+    expect(actionBody).not.toMatch(/!important/);
+    expect(actionBody).not.toMatch(/#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\s*\(\s*\d/);
+
+    expect(desktopExtCss).toMatch(/\.lyrics-action-btn::before\s*\{[^}]*opacity:\s*0;/s);
+    expect(desktopExtCss).toMatch(
+      /\.lyrics-action-btn:hover:not\(:disabled\)\s*\{[^}]*color:\s*var\(--text-primary\);/s,
+    );
+    expect(desktopExtCss).toMatch(
+      /\.lyrics-action-btn:hover:not\(:disabled\)::before\s*\{[^}]*opacity:\s*1;/s,
+    );
+    expect(desktopExtCss).toMatch(
+      /\.lyrics-action-btn:focus-visible\s*\{[^}]*outline:\s*2px solid/s,
+    );
+    expect(desktopExtCss).toMatch(
+      /\.lyrics-action-btn:disabled\s*\{[^}]*opacity:\s*0\.45;[^}]*cursor:\s*default;/s,
+    );
   });
 });

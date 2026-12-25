@@ -445,7 +445,6 @@ export const SyncedLyricsPanel: React.FC<SyncedLyricsPanelProps> = React.memo(
         if (found) {
           onLyricsFetched?.(found, isSynced ? 'LRCLIB · Synced' : 'LRCLIB', reqKey);
           setFetchedOnline(true);
-          onToast?.('Lyrics fetched from LRCLIB');
           return;
         }
         if (hadRequestError) {

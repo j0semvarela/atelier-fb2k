@@ -185,24 +185,61 @@
 }
 
 .lyrics-action-btn {
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  padding: 8px 14px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  min-height: 32px;
+  padding: 6px 12px;
+  border: none;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
+  background: transparent;
+  color: color-mix(in srgb, var(--text-primary) 82%, transparent);
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
   transition:
-    background-color 0.14s ease,
-    transform 0.12s ease;
+    color var(--motion-fast) var(--ease-silky),
+    opacity var(--motion-fast) var(--ease-silky),
+    transform var(--motion-press) var(--ease-silky);
+}
+
+.lyrics-action-btn::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  opacity: 0;
+  z-index: -1;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-silky);
 }
 
 .lyrics-action-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.18);
+  color: var(--text-primary);
+}
+
+.lyrics-action-btn:hover:not(:disabled)::before {
+  opacity: 1;
+}
+
+.lyrics-action-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.lyrics-action-btn:focus-visible {
+  color: var(--text-primary);
+  outline: 2px solid color-mix(in srgb, var(--text-primary) 72%, transparent);
+  outline-offset: 2px;
+}
+
+.lyrics-action-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 /* Dedicated Footer Hover Zone & Frameless Typographic Lyrics Controls */
@@ -405,6 +442,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .lyrics-action-btn,
+  .lyrics-action-btn::before,
   .lyrics-floating-tools,
   .lyrics-offset-group button,
   .lyrics-offset-group button::before,
