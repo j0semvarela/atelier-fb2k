@@ -257,26 +257,52 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
     }, [onHeroAmbientChange]);
 
     const applyRailArrowState = useCallback((scrollLeft: number) => {
+      const rail = recentRailRef.current;
       const leftBtn = leftArrowRef.current;
       const rightBtn = rightArrowRef.current;
       const { measured, maxScroll } = railBoundsRef.current;
-      if (!leftBtn || !rightBtn) return;
 
       if (!measured) {
-        leftBtn.removeAttribute('aria-disabled');
-        rightBtn.removeAttribute('aria-disabled');
-        leftBtn.dataset.canScroll = 'true';
-        rightBtn.dataset.canScroll = 'true';
+        if (rail) {
+          if (rail.hasAttribute('data-fade-left')) rail.removeAttribute('data-fade-left');
+          if (rail.hasAttribute('data-fade-right')) rail.removeAttribute('data-fade-right');
+        }
+        if (leftBtn && rightBtn) {
+          leftBtn.removeAttribute('aria-disabled');
+          rightBtn.removeAttribute('aria-disabled');
+          leftBtn.dataset.canScroll = 'true';
+          rightBtn.dataset.canScroll = 'true';
+        }
         return;
       }
 
       const canScrollLeft = scrollLeft > 1;
       const canScrollRight = maxScroll - scrollLeft > 1;
 
-      leftBtn.setAttribute('aria-disabled', canScrollLeft ? 'false' : 'true');
-      rightBtn.setAttribute('aria-disabled', canScrollRight ? 'false' : 'true');
-      leftBtn.dataset.canScroll = canScrollLeft ? 'true' : 'false';
-      rightBtn.dataset.canScroll = canScrollRight ? 'true' : 'false';
+      if (rail) {
+        if (canScrollLeft) {
+          if (rail.getAttribute('data-fade-left') !== 'true') {
+            rail.setAttribute('data-fade-left', 'true');
+          }
+        } else if (rail.hasAttribute('data-fade-left')) {
+          rail.removeAttribute('data-fade-left');
+        }
+
+        if (canScrollRight) {
+          if (rail.getAttribute('data-fade-right') !== 'true') {
+            rail.setAttribute('data-fade-right', 'true');
+          }
+        } else if (rail.hasAttribute('data-fade-right')) {
+          rail.removeAttribute('data-fade-right');
+        }
+      }
+
+      if (leftBtn && rightBtn) {
+        leftBtn.setAttribute('aria-disabled', canScrollLeft ? 'false' : 'true');
+        rightBtn.setAttribute('aria-disabled', canScrollRight ? 'false' : 'true');
+        leftBtn.dataset.canScroll = canScrollLeft ? 'true' : 'false';
+        rightBtn.dataset.canScroll = canScrollRight ? 'true' : 'false';
+      }
     }, []);
 
     const measureRailAndSyncArrows = useCallback(() => {

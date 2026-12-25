@@ -398,7 +398,7 @@ describe('LibraryHeroStage — scoped Hero chromatic backdrop & imperative rail 
     expect(container.querySelector('.library-spotlight-wash')).toBeNull();
   });
 
-  it('omits data-fade on .lib-recent-rail at mount and during horizontal scroll while preserving < > arrows', () => {
+  it('updates data-fade-left and data-fade-right imperatively on .lib-recent-rail with 0 re-renders on scroll/resize while keeping < > outside the masked rail', () => {
     const ro = installControlledResizeObserver();
     let renderCount = 0;
 
@@ -445,6 +445,8 @@ describe('LibraryHeroStage — scoped Hero chromatic backdrop & imperative rail 
     );
 
     const rail = container.querySelector<HTMLDivElement>('.lib-recent-rail')!;
+    const leftArrow = getByRole('button', { name: 'Scroll Recently Added left' });
+    const rightArrow = getByRole('button', { name: 'Scroll Recently Added right' });
     const scrollBySpy = vi.fn();
     rail.scrollBy = scrollBySpy;
     const geo = defineHorizontalGeometry(rail, {
@@ -453,42 +455,65 @@ describe('LibraryHeroStage — scoped Hero chromatic backdrop & imperative rail 
       scrollLeft: 0,
     });
 
-    // No data-fade at mount or without overflow
-    expect(rail.hasAttribute('data-fade')).toBe(false);
-    expect(rail.dataset.fade).toBeUndefined();
+    // < > buttons must NEVER be wrapped inside the masked .lib-recent-rail container
+    expect(rail.contains(leftArrow)).toBe(false);
+    expect(rail.contains(rightArrow)).toBe(false);
 
-    // Overflow at start, middle, and end must NEVER set data-fade
+    // No fade attributes at mount or without overflow (and legacy single data-fade stays absent)
+    act(() => {
+      ro.triggerAll();
+    });
+    expect(rail.hasAttribute('data-fade')).toBe(false);
+    expect(rail.hasAttribute('data-fade-left')).toBe(false);
+    expect(rail.hasAttribute('data-fade-right')).toBe(false);
+
+    // Overflow at start via ResizeObserver (no manual scroll) => right edge only
     geo.setScrollWidth(1200);
     act(() => {
       ro.triggerAll();
     });
     expect(rail.hasAttribute('data-fade')).toBe(false);
-    expect(rail.dataset.fade).toBeUndefined();
+    expect(rail.hasAttribute('data-fade-left')).toBe(false);
+    expect(rail.getAttribute('data-fade-right')).toBe('true');
 
     const rendersBeforeScroll = renderCount;
+
+    // Middle => both edges fade symmetrically
     geo.setScrollLeft(200);
     act(() => {
       fireEvent.scroll(rail);
     });
-    expect(rail.hasAttribute('data-fade')).toBe(false);
+    expect(rail.getAttribute('data-fade-left')).toBe('true');
+    expect(rail.getAttribute('data-fade-right')).toBe('true');
 
+    // End => left edge only
     geo.setScrollLeft(600);
     act(() => {
       fireEvent.scroll(rail);
     });
-    expect(rail.hasAttribute('data-fade')).toBe(false);
+    expect(rail.getAttribute('data-fade-left')).toBe('true');
+    expect(rail.hasAttribute('data-fade-right')).toBe(false);
 
-    // 0 additional renders during horizontal scroll ticks
+    // Widening back so content fits (via ResizeObserver, without scroll) => clears both edges
+    geo.setClientWidth(1200);
+    geo.setScrollLeft(0);
+    act(() => {
+      ro.triggerAll();
+    });
+    expect(rail.hasAttribute('data-fade-left')).toBe(false);
+    expect(rail.hasAttribute('data-fade-right')).toBe(false);
+
+    // 0 additional React renders during horizontal scroll and resize ticks
     expect(renderCount - rendersBeforeScroll).toBe(0);
 
     // Scroll arrows remain intact and scroll the rail
-    fireEvent.click(getByRole('button', { name: 'Scroll Recently Added right' }));
+    fireEvent.click(rightArrow);
     expect(scrollBySpy).toHaveBeenLastCalledWith(
       expect.objectContaining({ left: expect.any(Number) }),
     );
     expect(scrollBySpy.mock.calls.at(-1)?.[0].left).toBeGreaterThan(0);
 
-    fireEvent.click(getByRole('button', { name: 'Scroll Recently Added left' }));
+    fireEvent.click(leftArrow);
     expect(scrollBySpy.mock.calls.at(-1)?.[0].left).toBeLessThan(0);
 
     unmount();

@@ -4095,3 +4095,229 @@ describe('Bloque 13.1 — Hero ambient tint across side panels, Recently Added c
     expect(Array.from(observers).every((o) => o.targets.size === 0)).toBe(true);
   });
 });
+
+describe('Bloque 13.2 — Dynamic alpha edge fades on Recently Added rail', () => {
+  beforeEach(() => {
+    resetMockFbSdk(fbMock);
+    fbMock.isAvailable.mockReturnValue(true);
+  });
+
+  it('syncs data-fade-left / data-fade-right across all 4 scroll states, reacts automatically to ResizeObserver width changes without manual scroll, and keeps < > outside the masked rail', () => {
+    const observers = new Set<{
+      cb: ResizeObserverCallback;
+      targets: Set<Element>;
+      observedTargets: Set<Element>;
+      disconnected: boolean;
+    }>();
+
+    class MockRO {
+      entry: {
+        cb: ResizeObserverCallback;
+        targets: Set<Element>;
+        observedTargets: Set<Element>;
+        disconnected: boolean;
+      };
+      constructor(cb: ResizeObserverCallback) {
+        this.entry = {
+          cb,
+          targets: new Set(),
+          observedTargets: new Set(),
+          disconnected: false,
+        };
+        observers.add(this.entry);
+      }
+      observe(target: Element) {
+        this.entry.targets.add(target);
+        this.entry.observedTargets.add(target);
+      }
+      unobserve(target: Element) {
+        this.entry.targets.delete(target);
+      }
+      disconnect() {
+        this.entry.disconnected = true;
+        this.entry.targets.clear();
+      }
+    }
+    vi.stubGlobal('ResizeObserver', MockRO);
+
+    const albums = Array.from({ length: 6 }, (_, i) =>
+      makeAlbum(`fade-${i}`, [
+        makeTrack({
+          path: `C:\\Music\\Fade\\${i}.flac`,
+          album: `Fade Album ${i}`,
+          artist: `Fade Artist ${i}`,
+        }),
+      ]),
+    );
+
+    const { container, unmount } = render(
+      <LibraryHeroStage
+        heroAlbum={albums[0]}
+        isHeroPlaying={false}
+        canShuffleHero
+        recentAlbums={albums}
+        showRecentShelf
+        cardWidth={200}
+        cacheVersion={0}
+        selectedAlbumId={null}
+        playingAlbumKey={null}
+        isPlaying={false}
+        pureArt={false}
+        onSelectAlbum={vi.fn()}
+        onShuffleHeroPick={vi.fn()}
+        onCardHoverStart={vi.fn()}
+        onRailMouseLeave={vi.fn()}
+      />,
+    );
+
+    const rail = container.querySelector<HTMLDivElement>('.lib-recent-rail')!;
+    const leftArrow = screen.getByRole('button', { name: 'Scroll Recently Added left' });
+    const rightArrow = screen.getByRole('button', { name: 'Scroll Recently Added right' });
+
+    // Structural invariant: < > arrow buttons must NEVER be descendants of the masked rail
+    expect(rail.contains(leftArrow)).toBe(false);
+    expect(rail.contains(rightArrow)).toBe(false);
+
+    let cWidth = 1000;
+    const sWidth = 900;
+    let sLeft = 0;
+    Object.defineProperty(rail, 'clientWidth', { configurable: true, get: () => cWidth });
+    Object.defineProperty(rail, 'scrollWidth', { configurable: true, get: () => sWidth });
+    Object.defineProperty(rail, 'scrollLeft', { configurable: true, get: () => sLeft });
+
+    const triggerResize = () => {
+      act(() => {
+        for (const o of observers) {
+          if (!o.disconnected) o.cb([] as ResizeObserverEntry[], {} as ResizeObserver);
+        }
+      });
+    };
+
+    // 1) No overflow (both side panels collapsed) -> neither edge fades
+    triggerResize();
+    expect(rail.hasAttribute('data-fade-left')).toBe(false);
+    expect(rail.hasAttribute('data-fade-right')).toBe(false);
+    expect(leftArrow.closest('[data-fade-left], [data-fade-right]')).toBeNull();
+    expect(rightArrow.closest('[data-fade-left], [data-fade-right]')).toBeNull();
+
+    // 2) Side panels open -> rail shrinks via ResizeObserver WITHOUT manual scroll -> right edge only
+    cWidth = 600;
+    triggerResize();
+    expect(rail.hasAttribute('data-fade-left')).toBe(false);
+    expect(rail.getAttribute('data-fade-right')).toBe('true');
+    expect(leftArrow.closest('[data-fade-left], [data-fade-right]')).toBeNull();
+    expect(rightArrow.closest('[data-fade-left], [data-fade-right]')).toBeNull();
+
+    // 3) Mid-scroll -> both edges fade symmetrically
+    sLeft = 150;
+    fireEvent.scroll(rail);
+    expect(rail.getAttribute('data-fade-left')).toBe('true');
+    expect(rail.getAttribute('data-fade-right')).toBe('true');
+
+    // 4) End-scroll -> left edge only (last cover stays crisp)
+    sLeft = 300;
+    fireEvent.scroll(rail);
+    expect(rail.getAttribute('data-fade-left')).toBe('true');
+    expect(rail.hasAttribute('data-fade-right')).toBe(false);
+
+    // 5) Opening another panel at sLeft=300 shrinks clientWidth further -> right fade re-appears via ResizeObserver without scroll
+    cWidth = 500;
+    triggerResize();
+    expect(rail.getAttribute('data-fade-left')).toBe('true');
+    expect(rail.getAttribute('data-fade-right')).toBe('true');
+
+    // 6) Closing side panels restores full width -> clears both fades via ResizeObserver without scroll
+    cWidth = 1000;
+    sLeft = 0;
+    triggerResize();
+    expect(rail.hasAttribute('data-fade-left')).toBe(false);
+    expect(rail.hasAttribute('data-fade-right')).toBe(false);
+
+    const railObservers = Array.from(observers).filter((o) => o.observedTargets.has(rail));
+    expect(railObservers.length).toBeGreaterThan(0);
+
+    unmount();
+    expect(railObservers.every((o) => o.disconnected)).toBe(true);
+  });
+
+  it('enforces 4-state multi-stop alpha mask-image, conditional scroll-padding-inline on overflow-x: auto, zero dark overlays, and zero vw/vh in library.css', () => {
+    const libraryCss = readStyleSheet('library.css');
+
+    // Base .lib-recent-rail: scrollable container, local --recent-edge-fade, mask-image: none, no unconditional scroll-padding-inline
+    const railBody = getCssRuleBody(libraryCss, '.lib-recent-rail');
+    expect(getCssDeclaration(railBody, '--recent-edge-fade')).toBe('48px');
+    expect(getCssDeclaration(railBody, 'overflow-x')).toBe('auto');
+    expect(getCssDeclaration(railBody, 'overflow-y')).toBe('visible');
+    expect(getCssDeclaration(railBody, 'mask-image')).toBe('none');
+    expect(getCssDeclaration(railBody, '-webkit-mask-image')).toBe('none');
+    expect(getCssDeclaration(railBody, 'scroll-padding-inline')).toBeNull();
+    expect(getCssDeclaration(railBody, 'scroll-padding-inline-start')).toBeNull();
+    expect(getCssDeclaration(railBody, 'scroll-padding-inline-end')).toBeNull();
+    expect(getCssDeclaration(railBody, 'padding-block')).toBe('14px 20px');
+    expect(getCssDeclaration(railBody, 'max-width')).toBe(
+      'calc(100% - 34px - var(--lib-right-pad, 40px))',
+    );
+
+    // Narrow viewport responsive fade width (zero vw/vh)
+    const narrowRailBody = getCssRuleBody(
+      libraryCss,
+      '.lib-recent-rail',
+      '@media (max-width: 760px)',
+    );
+    expect(getCssDeclaration(narrowRailBody, '--recent-edge-fade')).toBe('32px');
+
+    // Right-only state
+    const rightBody = getCssRuleBody(libraryCss, ".lib-recent-rail[data-fade-right='true']");
+    expect(getCssDeclaration(rightBody, 'scroll-padding-inline-end')).toBe(
+      'var(--recent-edge-fade)',
+    );
+    expect(getCssDeclaration(rightBody, 'scroll-padding-inline-start')).toBeNull();
+    const rightMask = getCssDeclaration(rightBody, 'mask-image')!;
+    const rightWebkitMask = getCssDeclaration(rightBody, '-webkit-mask-image')!;
+    expect(rightMask).toContain('linear-gradient(');
+    expect(rightMask).toContain('color-mix(in srgb, black 82%, transparent)');
+    expect(rightMask).toContain('color-mix(in srgb, black 35%, transparent)');
+    expect(rightMask).toContain('transparent 100%');
+    expect(rightWebkitMask).toBe(rightMask);
+
+    // Left-only state
+    const leftBody = getCssRuleBody(libraryCss, ".lib-recent-rail[data-fade-left='true']");
+    expect(getCssDeclaration(leftBody, 'scroll-padding-inline-start')).toBe(
+      'var(--recent-edge-fade)',
+    );
+    expect(getCssDeclaration(leftBody, 'scroll-padding-inline-end')).toBeNull();
+    const leftMask = getCssDeclaration(leftBody, 'mask-image')!;
+    const leftWebkitMask = getCssDeclaration(leftBody, '-webkit-mask-image')!;
+    expect(leftMask).toContain('transparent 0');
+    expect(leftMask).toContain('color-mix(in srgb, black 35%, transparent)');
+    expect(leftMask).toContain('color-mix(in srgb, black 82%, transparent)');
+    expect(leftMask).toContain('black var(--recent-edge-fade)');
+    expect(leftWebkitMask).toBe(leftMask);
+
+    // Both-edges state
+    const bothBody = getCssRuleBody(
+      libraryCss,
+      ".lib-recent-rail[data-fade-left='true'][data-fade-right='true']",
+    );
+    const bothMask = getCssDeclaration(bothBody, 'mask-image')!;
+    const bothWebkitMask = getCssDeclaration(bothBody, '-webkit-mask-image')!;
+    expect(bothMask).toContain('transparent 0');
+    expect(bothMask).toContain('black var(--recent-edge-fade)');
+    expect(bothMask).toContain('black calc(100% - var(--recent-edge-fade))');
+    expect(bothMask).toContain('transparent 100%');
+    expect(bothWebkitMask).toBe(bothMask);
+
+    // Zero dark pseudo-element linear-gradient veils on .lib-recent-rail or .lib-recent-shelf
+    expect(libraryCss).not.toMatch(/\.lib-recent-(?:rail|shelf)::(?:before|after)\b/);
+
+    // Zero transitions on mask-image, zero numeric color literals, zero vw/vh in the recent rail rules
+    const recentSlice = libraryCss.slice(
+      libraryCss.indexOf('.lib-recent-rail {'),
+      libraryCss.indexOf('.lib-recent-rail::-webkit-scrollbar'),
+    );
+    expect(recentSlice).not.toMatch(/transition\s*:/);
+    expect(recentSlice).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+    expect(recentSlice).not.toMatch(/\b(?:rgba?|hsla?)\s*\(\s*\d/);
+    expect(recentSlice).not.toMatch(/\d(?:\.\d+)?(?:vw|vh|dvh)\b/);
+  });
+});
