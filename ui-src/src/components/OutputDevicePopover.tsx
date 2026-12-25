@@ -1,4 +1,12 @@
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Check, ChevronRight, Settings } from 'lucide-react';
 import type { OutputDeviceState } from '@/hooks/usePlayback';
 import { AudioOutputIcon, DEFAULT_ICON_STROKE } from '@/components/PlaybackIcons';
@@ -142,6 +150,7 @@ export function classifyAudioDeviceKind(name: string, subtitleOrGroup = ''): Aud
 
 interface OutputDevicePopoverProps {
   variant: 'bar' | 'now-playing';
+  layoutKey?: string;
   outputState: OutputDeviceState;
   refreshOutputDevices: () => Promise<void>;
   selectOutputDevice: (outputId: string, deviceId: string) => Promise<boolean>;
@@ -149,6 +158,24 @@ interface OutputDevicePopoverProps {
   onOpenChange?: (open: boolean) => void;
   onToast?: (msg: string) => void;
 }
+
+const NP_POPOVER_GAP_PX = 10;
+const NP_VIEWPORT_MARGIN_PX = 12;
+const NP_MIN_DOWNWARD_HEIGHT_PX = 240;
+const NP_DEFAULT_MAX_HEIGHT_PX = 460;
+const NP_POPOVER_MAX_WIDTH_PX = 336;
+
+interface NowPlayingPopoverPlacement {
+  placement: 'down' | 'up';
+  maxHeight: number | null;
+  shiftX: number;
+}
+
+const DEFAULT_NP_PLACEMENT: NowPlayingPopoverPlacement = {
+  placement: 'down',
+  maxHeight: null,
+  shiftX: 0,
+};
 
 const OutputRefreshIcon: React.FC<{ className?: string }> = React.memo(({ className }) => (
   <svg
@@ -234,6 +261,7 @@ function renderDeviceIcon(kind: AudioDeviceKind) {
 export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.memo(
   ({
     variant,
+    layoutKey,
     outputState,
     refreshOutputDevices,
     selectOutputDevice,
@@ -247,6 +275,8 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
     const [outputLookup, setOutputLookup] = useState<OutputDeviceLookupContext | undefined>(
       undefined,
     );
+    const [npPlacement, setNpPlacement] =
+      useState<NowPlayingPopoverPlacement>(DEFAULT_NP_PLACEMENT);
     const tabIdPrefix = useId();
     const popoverRef = useRef<HTMLDivElement>(null);
     const triggerRef = useRef<HTMLButtonElement>(null);
@@ -403,6 +433,87 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
       wasOpenRef.current = open;
     }, [open]);
 
+    // Measure trigger position only when Now Playing popover opens, layout changes, or window resizes
+    useLayoutEffect(() => {
+      if (!open || variant !== 'now-playing') {
+        setNpPlacement((prev) =>
+          prev.placement === 'down' && prev.maxHeight === null && prev.shiftX === 0
+            ? prev
+            : DEFAULT_NP_PLACEMENT,
+        );
+        return;
+      }
+
+      const measure = () => {
+        const triggerEl = triggerRef.current;
+        if (!triggerEl) return;
+        const rect = triggerEl.getBoundingClientRect();
+        const isZeroRect =
+          rect.top === 0 &&
+          rect.bottom === 0 &&
+          rect.left === 0 &&
+          rect.right === 0 &&
+          rect.width === 0 &&
+          rect.height === 0;
+        if (isZeroRect) {
+          setNpPlacement((prev) =>
+            prev.placement === 'down' && prev.maxHeight === null && prev.shiftX === 0
+              ? prev
+              : DEFAULT_NP_PLACEMENT,
+          );
+          return;
+        }
+
+        const viewportH = window.innerHeight || document.documentElement.clientHeight || 0;
+        const viewportW = window.innerWidth || document.documentElement.clientWidth || 0;
+        const spaceBelow = viewportH - rect.bottom - NP_POPOVER_GAP_PX - NP_VIEWPORT_MARGIN_PX;
+        const spaceAbove = rect.top - NP_POPOVER_GAP_PX - NP_VIEWPORT_MARGIN_PX;
+
+        const placement: 'down' | 'up' =
+          spaceBelow < NP_MIN_DOWNWARD_HEIGHT_PX && spaceAbove > spaceBelow ? 'up' : 'down';
+        const availableV = Math.max(0, Math.floor(placement === 'up' ? spaceAbove : spaceBelow));
+        const maxHeight = availableV > 0 ? Math.min(NP_DEFAULT_MAX_HEIGHT_PX, availableV) : null;
+
+        let shiftX = 0;
+        if (viewportW > 0) {
+          const popoverW = Math.min(
+            NP_POPOVER_MAX_WIDTH_PX,
+            Math.max(0, viewportW - NP_VIEWPORT_MARGIN_PX * 2),
+          );
+          const triggerCenterX = rect.left + rect.width / 2;
+          const idealLeft = triggerCenterX - popoverW / 2;
+          const minLeft = NP_VIEWPORT_MARGIN_PX;
+          const maxLeft = Math.max(minLeft, viewportW - NP_VIEWPORT_MARGIN_PX - popoverW);
+          const clampedLeft = Math.min(Math.max(idealLeft, minLeft), maxLeft);
+          shiftX = Math.round(clampedLeft - idealLeft);
+        }
+
+        setNpPlacement((prev) =>
+          prev.placement === placement && prev.maxHeight === maxHeight && prev.shiftX === shiftX
+            ? prev
+            : { placement, maxHeight, shiftX },
+        );
+      };
+
+      measure();
+      window.addEventListener('resize', measure, { passive: true });
+      return () => {
+        window.removeEventListener('resize', measure);
+      };
+    }, [open, variant, layoutKey]);
+
+    const npPopoverStyle = useMemo<React.CSSProperties | undefined>(() => {
+      if (variant !== 'now-playing') return undefined;
+      const style: Record<string, string> = {};
+      if (npPlacement.maxHeight !== null) {
+        style['--np-output-max-h'] = `${npPlacement.maxHeight}px`;
+      }
+      if (npPlacement.shiftX !== 0) {
+        style['--np-output-shift-x'] = `${npPlacement.shiftX}px`;
+      }
+      return Object.keys(style).length > 0 ? (style as React.CSSProperties) : undefined;
+    }, [variant, npPlacement.maxHeight, npPlacement.shiftX]);
+
     useDismissable(open, popoverRef, () => setOpen(false));
 
     const handleDevicePick = async (
@@ -524,7 +635,13 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
 
         {open && (
           <div
-            className={`output-popover audio-output-popover ${variant === 'now-playing' ? 'np-output-popover' : ''}`}
+            className={
+              variant === 'now-playing'
+                ? `output-popover audio-output-popover np-output-popover${npPlacement.placement === 'up' ? ' is-flipped-up' : ''}`
+                : 'output-popover audio-output-popover'
+            }
+            data-placement={variant === 'now-playing' ? npPlacement.placement : undefined}
+            style={npPopoverStyle}
             role="dialog"
             aria-label="Audio output devices"
           >

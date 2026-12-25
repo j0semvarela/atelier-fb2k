@@ -4300,4 +4300,187 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
       Object.defineProperty(document, 'hidden', { configurable: true, value: false });
     }
   });
+
+  it('positions Now Playing OutputDevicePopover downward by default (including zero-rect jsdom), flips upward when space below is insufficient, skips getBoundingClientRect on device Refresh, and leaves PlayerBar upward intact', async () => {
+    const user = userEvent.setup();
+    const origInnerHeight = Object.getOwnPropertyDescriptor(window, 'innerHeight');
+    const origInnerWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth');
+
+    const setViewport = (width: number, height: number) => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: height });
+    };
+
+    const makeRect = (top: number, left: number, width = 38, height = 36): DOMRect =>
+      ({
+        top,
+        left,
+        width,
+        height,
+        right: left + width,
+        bottom: top + height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    const initialOutput = makeOutput({
+      devices: [
+        {
+          id: 'wasapi-exc:dac',
+          outputId: 'wasapi-exc',
+          deviceId: 'dac',
+          name: 'WASAPI (exclusive) : Topping E30 II',
+          isCurrent: true,
+        },
+        {
+          id: 'wasapi-shared:spk',
+          outputId: 'wasapi-shared',
+          deviceId: 'spk',
+          name: 'Speakers (Realtek Audio)',
+          isCurrent: false,
+        },
+      ],
+    });
+
+    const addResizeSpy = vi.spyOn(window, 'addEventListener');
+    const removeResizeSpy = vi.spyOn(window, 'removeEventListener');
+
+    try {
+      // 1) Default zero-rect in jsdom/happy-dom -> stays downward with no .is-flipped-up
+      const { container, rerender, unmount } = render(
+        <OutputDevicePopover
+          variant="now-playing"
+          layoutKey="none"
+          outputState={initialOutput}
+          refreshOutputDevices={vi.fn(async () => {})}
+          selectOutputDevice={vi.fn(async () => true)}
+        />,
+      );
+
+      const trigger = screen.getByRole('button', { name: 'Audio Output Device' });
+      await user.click(trigger);
+
+      let popover = container.querySelector<HTMLDivElement>('.np-output-popover');
+      expect(popover).not.toBeNull();
+      expect(popover).toHaveAttribute('data-placement', 'down');
+      expect(popover).not.toHaveClass('is-flipped-up');
+      expect(popover?.style.getPropertyValue('--np-output-max-h')).toBe('');
+      await user.click(trigger);
+
+      // 2) Ample space below -> opens downward with clamped --np-output-max-h
+      setViewport(1280, 900);
+      const rectSpy = vi
+        .spyOn(trigger, 'getBoundingClientRect')
+        .mockReturnValue(makeRect(480, 620));
+
+      await user.click(trigger);
+      popover = container.querySelector<HTMLDivElement>('.np-output-popover');
+      expect(popover).toHaveAttribute('data-placement', 'down');
+      expect(popover).not.toHaveClass('is-flipped-up');
+      // 900 - (480 + 36) - 10 - 12 = 362
+      expect(popover?.style.getPropertyValue('--np-output-max-h')).toBe('362px');
+      expect(rectSpy).toHaveBeenCalledTimes(1);
+
+      // Updating devices (Refresh) or re-rendering with new outputState MUST NOT re-read getBoundingClientRect
+      const refreshedOutput = makeOutput({
+        devices: [
+          ...initialOutput.devices,
+          {
+            id: 'wasapi-shared:hdmi',
+            outputId: 'wasapi-shared',
+            deviceId: 'hdmi',
+            name: 'LG OLED HDMI',
+            isCurrent: false,
+          },
+        ],
+      });
+      await user.click(screen.getByRole('button', { name: 'Refresh audio devices' }));
+      rerender(
+        <OutputDevicePopover
+          variant="now-playing"
+          layoutKey="none"
+          outputState={refreshedOutput}
+          refreshOutputDevices={vi.fn(async () => {})}
+          selectOutputDevice={vi.fn(async () => true)}
+        />,
+      );
+      expect(rectSpy).toHaveBeenCalledTimes(1);
+
+      // 3) Trigger near bottom (e.g. split mode Lyrics/Queue or low window) -> flips upward with safe max-height
+      setViewport(1024, 420);
+      rectSpy.mockReturnValue(makeRect(350, 240));
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+      popover = container.querySelector<HTMLDivElement>('.np-output-popover');
+      expect(popover).toHaveAttribute('data-placement', 'up');
+      expect(popover).toHaveClass('is-flipped-up');
+      // spaceAbove = 350 - 10 - 12 = 328
+      expect(popover?.style.getPropertyValue('--np-output-max-h')).toBe('328px');
+
+      // Keyboard navigation (tablist ArrowRight), Output Preferences button, and Escape focus restore still work in flipped-up state
+      const exclusiveTab = screen.getByRole('tab', { name: 'Exclusive' });
+      const sharedTab = screen.getByRole('tab', { name: 'Shared' });
+      exclusiveTab.focus();
+      fireEvent.keyDown(exclusiveTab.parentElement!, { key: 'ArrowRight' });
+      expect(sharedTab).toHaveAttribute('aria-selected', 'true');
+      expect(document.activeElement).toBe(sharedTab);
+      expect(screen.getByRole('button', { name: /Output Preferences/i })).toBeInTheDocument();
+
+      // 4) Narrow viewport (<= 520px) with trigger near right edge -> applies horizontal clamping shift without clipping
+      setViewport(420, 760);
+      rectSpy.mockReturnValue(makeRect(300, 350));
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+      popover = container.querySelector<HTMLDivElement>('.np-output-popover');
+      expect(popover).toHaveAttribute('data-placement', 'down');
+      expect(popover?.style.getPropertyValue('--np-output-shift-x')).toBe('-129px');
+
+      // Escape closes popover, restores focus to trigger, and cleans up resize listener
+      const resizeAddCall = addResizeSpy.mock.calls.find(([evt]) => evt === 'resize');
+      expect(resizeAddCall).toBeDefined();
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await waitFor(() => {
+        expect(container.querySelector('.np-output-popover')).toBeNull();
+        expect(document.activeElement).toBe(trigger);
+      });
+      expect(removeResizeSpy).toHaveBeenCalledWith('resize', resizeAddCall![1]);
+
+      const callsAfterClose = rectSpy.mock.calls.length;
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+      expect(rectSpy).toHaveBeenCalledTimes(callsAfterClose);
+      unmount();
+
+      // 5) PlayerBar variant="bar" remains untouched: upward default, no np-output-popover, no data-placement, 0 rect reads
+      const { container: barContainer } = render(
+        <OutputDevicePopover
+          variant="bar"
+          outputState={initialOutput}
+          refreshOutputDevices={vi.fn(async () => {})}
+          selectOutputDevice={vi.fn(async () => true)}
+        />,
+      );
+      const barTrigger = screen.getByRole('button', { name: 'Audio Output Device' });
+      const barRectSpy = vi.spyOn(barTrigger, 'getBoundingClientRect');
+      await user.click(barTrigger);
+      const barPopover = barContainer.querySelector<HTMLDivElement>('.audio-output-popover');
+      expect(barPopover).not.toBeNull();
+      expect(barPopover).not.toHaveClass('np-output-popover');
+      expect(barPopover).not.toHaveClass('is-flipped-up');
+      expect(barPopover).not.toHaveAttribute('data-placement');
+      expect(barPopover?.getAttribute('style')).toBeNull();
+      expect(barRectSpy).not.toHaveBeenCalled();
+    } finally {
+      if (origInnerHeight) {
+        Object.defineProperty(window, 'innerHeight', origInnerHeight);
+      }
+      if (origInnerWidth) {
+        Object.defineProperty(window, 'innerWidth', origInnerWidth);
+      }
+    }
+  });
 });

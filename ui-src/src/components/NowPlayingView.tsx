@@ -562,6 +562,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
 
                       <OutputDevicePopover
                         variant="now-playing"
+                        layoutKey={sidePanel}
                         outputState={outputState}
                         refreshOutputDevices={refreshOutputDevices}
                         selectOutputDevice={selectOutputDevice}

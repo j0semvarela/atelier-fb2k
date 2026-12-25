@@ -876,7 +876,7 @@
 
 @keyframes npOutputPopTransformIn {
   from {
-    transform: translate3d(var(--pop-x), calc(var(--pop-y) + 6px), 0) scale(0.95);
+    transform: translate3d(var(--pop-x), calc(var(--pop-y) + var(--pop-enter-y)), 0) scale(0.95);
   }
   to {
     transform: translate3d(var(--pop-x), var(--pop-y), 0) scale(1);
@@ -892,28 +892,54 @@
   }
 }
 
-.np-output-popover {
-  --pop-x: -50%;
+.audio-output-popover.np-output-popover {
+  --np-output-max-h: min(460px, calc(100vh - 24px));
+  --np-output-shift-x: 0px;
+  --pop-x: calc(-50% + var(--np-output-shift-x));
   --pop-y: 0px;
+  --pop-enter-y: -6px;
+  display: flex;
+  flex-direction: column;
+  top: calc(100% + 10px);
+  bottom: auto;
   left: 50%;
   right: auto;
+  max-height: var(--np-output-max-h);
+  transform-origin: top center;
   transform: translate3d(var(--pop-x), var(--pop-y), 0);
-  bottom: calc(100% + 10px);
   animation:
     npOutputPopTransformIn 260ms var(--ease-spring) 1 backwards,
     npOutputPopOpacityIn 160ms var(--ease-silky) 1 backwards;
 }
 
+.audio-output-popover.np-output-popover.is-flipped-up {
+  --pop-enter-y: 6px;
+  top: auto;
+  bottom: calc(100% + 10px);
+  transform-origin: bottom center;
+}
+
+.audio-output-popover.np-output-popover .audio-output-header,
+.audio-output-popover.np-output-popover .output-mode-tabs,
+.audio-output-popover.np-output-popover .output-mode-note,
+.audio-output-popover.np-output-popover .output-popover-footer {
+  flex-shrink: 0;
+}
+
+.audio-output-popover.np-output-popover .audio-output-tabpanel {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.audio-output-popover.np-output-popover .audio-output-device-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 296px;
+}
+
 @media (max-width: 520px) {
-  .np-output-popover {
-    --pop-x: -50%;
-    --pop-y: 0px;
-    position: fixed;
-    left: 50%;
-    right: auto;
-    bottom: 72px;
+  .audio-output-popover.np-output-popover {
     width: min(336px, calc(100vw - 24px));
-    transform: translate3d(var(--pop-x), var(--pop-y), 0);
   }
 }
 
@@ -1155,7 +1181,7 @@
   .np-orb-2,
   .np-orb-3,
   .np-cover-art,
-  .np-output-popover {
+  .audio-output-popover.np-output-popover {
     animation: none;
   }
 

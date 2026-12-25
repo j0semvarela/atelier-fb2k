@@ -173,10 +173,50 @@ export const App: React.FC = () => {
     setOutputPopoverRequest(null);
   }, [activeTab]);
 
+  // Always close Audio Console whenever Now Playing is active so it never overlays Now Playing
+  useEffect(() => {
+    if (activeTab === 'now-playing') {
+      setAudioConsoleOpen(false);
+    }
+  }, [activeTab]);
+
+  const handleTabChange = useCallback((nextTab: ViewTab) => {
+    if (nextTab === 'now-playing') {
+      setAudioConsoleOpen(false);
+    }
+    setActiveTab(nextTab);
+  }, []);
+
+  const handleShortcutSetActiveTab = useCallback<React.Dispatch<React.SetStateAction<ViewTab>>>(
+    (next) => {
+      if (typeof next === 'function') {
+        setActiveTab(next);
+        return;
+      }
+      if (next === 'now-playing') {
+        setAudioConsoleOpen(false);
+      }
+      setActiveTab(next);
+    },
+    [],
+  );
+
+  const handleShortcutSetAudioConsoleOpen = useCallback<
+    React.Dispatch<React.SetStateAction<boolean>>
+  >(
+    (next) => {
+      setAudioConsoleOpen((prev) => {
+        const resolved = typeof next === 'function' ? next(prev) : next;
+        return activeTab === 'now-playing' ? false : resolved;
+      });
+    },
+    [activeTab],
+  );
+
   useGlobalShortcuts({
     player,
     activeTab,
-    setActiveTab,
+    setActiveTab: handleShortcutSetActiveTab,
     setSidebarOpen,
     triggerSidebarSearch,
     searchInputRef,
@@ -186,8 +226,8 @@ export const App: React.FC = () => {
     setSelectedAlbumId,
     activeFilter,
     setActiveFilter,
-    audioConsoleOpen,
-    setAudioConsoleOpen,
+    audioConsoleOpen: audioConsoleOpen && activeTab !== 'now-playing',
+    setAudioConsoleOpen: handleShortcutSetAudioConsoleOpen,
     anyModalOpen,
   });
 
@@ -244,7 +284,7 @@ export const App: React.FC = () => {
     setSelectedAlbumId((prev) => (prev === album.id ? null : album.id));
   }, []);
   const handleCloseAlbum = useCallback(() => setSelectedAlbumId(null), []);
-  const handleOpenNowPlaying = useCallback(() => setActiveTab('now-playing'), []);
+  const handleOpenNowPlaying = useCallback(() => handleTabChange('now-playing'), [handleTabChange]);
   const handlePreloadNowPlaying = useCallback(() => {
     void loadNowPlayingView();
   }, []);
@@ -254,7 +294,13 @@ export const App: React.FC = () => {
   const handleCloseSettings = useCallback(() => setSettingsOpen(false), []);
   const handleOpenMetadata = useCallback(() => setMetadataOpen(true), []);
   const handleCloseMetadata = useCallback(() => setMetadataOpen(false), []);
-  const handleToggleAudioConsole = useCallback(() => setAudioConsoleOpen((v) => !v), []);
+  const handleToggleAudioConsole = useCallback(() => {
+    if (activeTab === 'now-playing') {
+      setAudioConsoleOpen(false);
+      return;
+    }
+    setAudioConsoleOpen((v) => !v);
+  }, [activeTab]);
   const handleCloseAudioConsole = useCallback(() => setAudioConsoleOpen(false), []);
   const handleRequestOutputPopover = useCallback(
     () => setOutputPopoverRequest((n) => (n ?? 0) + 1),
@@ -327,6 +373,7 @@ export const App: React.FC = () => {
   );
 
   const nowPlayingOpen = activeTab === 'now-playing';
+  const isAudioConsoleVisible = audioConsoleOpen && !nowPlayingOpen;
   const playlistsOpen = activeTab === 'playlists';
 
   const albumPresence = useAnimatedPresence(selectedAlbum !== null, ALBUM_EXIT_MS);
@@ -413,7 +460,7 @@ export const App: React.FC = () => {
           <Sidebar
             isOpen={sidebarOpen && activeTab !== 'now-playing'}
             activeTab={activeTab}
-            onTabChange={setActiveTab}
+            onTabChange={handleTabChange}
             onToggleSidebar={handleToggleSidebar}
             mode={sidebarMode}
             onModeChange={setSidebarMode}
@@ -440,7 +487,7 @@ export const App: React.FC = () => {
           <div className="app-content-column">
             <Titlebar
               activeTab={activeTab}
-              onTabChange={setActiveTab}
+              onTabChange={handleTabChange}
               sidebarOpen={sidebarOpen}
               onToggleSidebar={handleToggleSidebar}
             />
@@ -527,11 +574,11 @@ export const App: React.FC = () => {
           <ErrorBoundary
             label="Audio Console"
             compact
-            resetKey={`${audioConsoleTab}:${audioConsoleOpen}`}
+            resetKey={`${audioConsoleTab}:${isAudioConsoleVisible}`}
             onDismiss={handleCloseAudioConsole}
           >
             <AudioConsole
-              isOpen={audioConsoleOpen}
+              isOpen={isAudioConsoleVisible}
               variant={activeTab === 'now-playing' ? 'now-playing' : 'docked'}
               activeTab={audioConsoleTab}
               onTabChange={setAudioConsoleTab}
@@ -566,7 +613,7 @@ export const App: React.FC = () => {
                 <NowPlayingView
                   player={player}
                   cacheVersion={library.cacheVersion}
-                  audioConsoleOpen={audioConsoleOpen}
+                  audioConsoleOpen={isAudioConsoleVisible}
                   onToggleAudioConsole={handleToggleAudioConsole}
                   onCloseAudioConsole={handleCloseAudioConsole}
                   outputPopoverRequest={outputPopoverRequest}

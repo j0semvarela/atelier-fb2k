@@ -42,6 +42,7 @@ import { artworkCache } from '@/services/artworkCache';
 import { clearDiagLog } from '@/services/diagLog';
 import { clearAlbumExtraMetaCache } from '@/services/fbActions';
 import { LibraryView } from '@/components/LibraryView';
+import { App } from '@/App';
 import { NowPlayingView } from '@/components/NowPlayingView';
 import { PlayerBar } from '@/components/PlayerBar';
 import { Sidebar } from '@/components/Sidebar';
@@ -1917,6 +1918,124 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       expect(nowPlayingCss).toContain('.np-util-btn::after');
       expect(playerbarCss).toContain('.queue-popover');
       expect(desktopExtCss).toContain('.np-vol-popover');
+    });
+  });
+
+  describe('Bloque 12 Now Playing Audio Console auto-close & Audio Output downward positioning', () => {
+    it('auto-closes Audio Console when opening Now Playing from PlayerBar cover, Sidebar, or key 3, keeps it closed on exit, and keeps Now Playing audio badge non-interactive', async () => {
+      const user = userEvent.setup();
+      const track = makeTrack();
+      fbMock.player.getState.mockResolvedValue({ success: true, state: 'playing' });
+      fbMock.player.getCurrentTrack.mockResolvedValue({ success: true, found: true, track });
+      fbMock.player.getPosition.mockResolvedValue({ success: true, position: 15, duration: 255 });
+      fbMock.config.getOutputDevices.mockResolvedValue({
+        success: true,
+        devices: [
+          {
+            id: 'wasapi:dac',
+            outputId: 'wasapi',
+            deviceId: 'dac',
+            name: 'Topping E30 II',
+            isCurrent: true,
+          },
+        ],
+      });
+
+      const { container } = render(<App />);
+
+      const consoleTrigger = await screen.findByRole('button', { name: 'Audio Console' });
+
+      // 1) Open Audio Console, then enter Now Playing via PlayerBar cover click -> Audio Console closes immediately
+      await user.click(consoleTrigger);
+      await waitFor(() => {
+        expect(container.querySelector('.audio-console')).not.toBeNull();
+      });
+
+      await user.click(screen.getByRole('button', { name: 'Open Now Playing view' }));
+      await waitFor(() => {
+        expect(container.querySelector('.now-playing-stage')).not.toBeNull();
+      });
+      expect(container.querySelector('.audio-console')).toBeNull();
+
+      // Verify Lossless badge inside Now Playing is static (not an Audio Console trigger)
+      const losslessBadge = container.querySelector('.np-lossless-inline');
+      expect(losslessBadge).not.toBeNull();
+      expect(losslessBadge!.tagName).toBe('SPAN');
+      await user.click(losslessBadge!);
+      expect(container.querySelector('.audio-console')).toBeNull();
+
+      // Verify Output Preferences inside Now Playing's OutputDevicePopover opens native preferences (never Audio Console)
+      await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
+      await user.click(await screen.findByRole('button', { name: /Output Preferences/i }));
+      expect(fbMock.misc.showPreferences).toHaveBeenCalledTimes(1);
+      expect(container.querySelector('.audio-console')).toBeNull();
+
+      // Exit Now Playing via Escape -> Audio Console MUST remain closed (never unexpectedly reopens)
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await waitFor(() => {
+        expect(container.querySelector('.player-bar')).not.toBeNull();
+      });
+      expect(container.querySelector('.audio-console')).toBeNull();
+
+      // 2) Reopen Audio Console, then enter Now Playing via Sidebar button -> Audio Console closes immediately
+      await user.click(screen.getByRole('button', { name: 'Audio Console' }));
+      await waitFor(() => {
+        expect(container.querySelector('.audio-console')).not.toBeNull();
+      });
+
+      await user.click(screen.getByRole('button', { name: 'Now Playing' }));
+      await waitFor(() => {
+        expect(container.querySelector('.now-playing-stage')).not.toBeNull();
+      });
+      expect(container.querySelector('.audio-console')).toBeNull();
+
+      // Exit via Back to Library button -> Audio Console remains closed
+      await user.click(screen.getByRole('button', { name: 'Back to Library' }));
+      await waitFor(() => {
+        expect(container.querySelector('.player-bar')).not.toBeNull();
+      });
+      expect(container.querySelector('.audio-console')).toBeNull();
+
+      // 3) Reopen Audio Console, then enter Now Playing via global keyboard shortcut '3' -> Audio Console closes immediately
+      await user.click(screen.getByRole('button', { name: 'Audio Console' }));
+      await waitFor(() => {
+        expect(container.querySelector('.audio-console')).not.toBeNull();
+      });
+
+      fireEvent.keyDown(window, { key: '3' });
+      await waitFor(() => {
+        expect(container.querySelector('.now-playing-stage')).not.toBeNull();
+      });
+      expect(container.querySelector('.audio-console')).toBeNull();
+
+      // Exit via key '1' -> Audio Console stays closed
+      fireEvent.keyDown(window, { key: '1' });
+      await waitFor(() => {
+        expect(container.querySelector('.player-bar')).not.toBeNull();
+      });
+      expect(container.querySelector('.audio-console')).toBeNull();
+    });
+
+    it('enforces downward Audio Output popover anchor, upward fallback inversion, flex-shrink: 0 chrome, and reduced-motion CSS in now-playing.css', () => {
+      const nowPlayingCss = readFileSync(
+        path.resolve(__dirname, '../styles/now-playing.css'),
+        'utf8',
+      );
+      expect(nowPlayingCss).toMatch(
+        /\.audio-output-popover\.np-output-popover\s*\{[^}]*top:\s*calc\(100%\s*\+\s*10px\);[^}]*bottom:\s*auto;[^}]*transform-origin:\s*top center;/s,
+      );
+      expect(nowPlayingCss).toMatch(
+        /\.audio-output-popover\.np-output-popover\.is-flipped-up\s*\{[^}]*--pop-enter-y:\s*6px;[^}]*top:\s*auto;[^}]*bottom:\s*calc\(100%\s*\+\s*10px\);[^}]*transform-origin:\s*bottom center;/s,
+      );
+      expect(nowPlayingCss).toMatch(
+        /\.audio-output-popover\.np-output-popover\s+\.audio-output-header[\s\S]*?\.audio-output-popover\.np-output-popover\s+\.output-popover-footer\s*\{[^}]*flex-shrink:\s*0;/s,
+      );
+      expect(nowPlayingCss).toMatch(
+        /\.audio-output-popover\.np-output-popover\s+\.audio-output-device-list\s*\{[^}]*min-height:\s*0;/s,
+      );
+      expect(nowPlayingCss).toMatch(
+        /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.audio-output-popover\.np-output-popover\s*\{[^}]*animation:\s*none;/s,
+      );
     });
   });
 });
