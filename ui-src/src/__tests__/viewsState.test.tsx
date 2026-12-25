@@ -2406,8 +2406,9 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
         'utf8',
       );
 
-      // Zero backdrop-filter on both left and right docked panels
-      expect(sidebarCss).not.toMatch(/backdrop-filter\s*:/);
+      // Zero backdrop-filter on both left and right docked root panels (only .sidebar-cat-menu uses smoked glass)
+      expect(sidebarCss).not.toMatch(/^\.sidebar\s*\{[^}]*backdrop-filter/ms);
+      expect(sidebarCss).not.toMatch(/\.sidebar-cat-menu-scroll\s*\{[^}]*backdrop-filter/s);
       expect(signalPathCss).not.toMatch(/\.audio-console\.is-docked\s*\{[^}]*backdrop-filter/s);
 
       // Transparent parity: 14% default / 10% album-theme + dissolved 1px hairline separator
@@ -2541,15 +2542,38 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       expect(npOutputRule).toBeDefined();
       expect(npOutputRule!.body).not.toMatch(/\b(background|border|box-shadow)\s*:/);
 
-      // Sidebar dropdown harmonizes obsidian border/shadow without putting backdrop-filter on overflow-y: auto
-      const sidebarMenuRule = extractRuleBlocks(sidebarCss).find(
-        (b) => b.selector === '.sidebar-cat-menu',
+      // Sidebar dropdown enables smoked obsidian glass exclusively on .sidebar-cat-menu while isolating scroll in .sidebar-cat-menu-scroll
+      const sidebarBackdropRules = extractRuleBlocks(sidebarCss).filter((b) =>
+        /(?:-webkit-)?backdrop-filter\s*:/i.test(b.body),
       );
-      expect(sidebarMenuRule).toBeDefined();
-      expect(sidebarMenuRule!.body).toContain('background: var(--popover-glass-bg-solid);');
-      expect(sidebarMenuRule!.body).toContain('border: 1px solid var(--popover-glass-border);');
-      expect(sidebarMenuRule!.body).toContain('box-shadow: var(--popover-glass-shadow);');
-      expect(sidebarMenuRule!.body).not.toMatch(/backdrop-filter/i);
+      expect(sidebarBackdropRules.map((b) => b.selector)).toEqual(['.sidebar-cat-menu']);
+      const sidebarMenuRule = sidebarBackdropRules[0];
+      expect(sidebarMenuRule.body).toContain('overflow: hidden;');
+      expect(sidebarMenuRule.body).toContain('isolation: isolate;');
+      expect(sidebarMenuRule.body).toContain('background: var(--popover-glass-bg);');
+      expect(sidebarMenuRule.body).toContain('backdrop-filter: var(--popover-glass-blur);');
+      expect(sidebarMenuRule.body).toContain('-webkit-backdrop-filter: var(--popover-glass-blur);');
+      expect(sidebarMenuRule.body).toContain('border: 1px solid var(--popover-glass-border);');
+      expect(sidebarMenuRule.body).toContain('box-shadow: var(--popover-glass-shadow);');
+      expect(sidebarMenuRule.body).not.toMatch(/overflow-y\s*:\s*auto/);
+      expect(sidebarMenuRule.body).not.toMatch(/max-height\s*:/);
+
+      const sidebarMenuScrollRule = extractRuleBlocks(sidebarCss).find(
+        (b) => b.selector === '.sidebar-cat-menu-scroll',
+      );
+      expect(sidebarMenuScrollRule).toBeDefined();
+      expect(sidebarMenuScrollRule!.body).toMatch(/max-height\s*:/);
+      expect(sidebarMenuScrollRule!.body).toContain('overflow-y: auto;');
+      expect(sidebarMenuScrollRule!.body).toContain('display: flex;');
+      expect(sidebarMenuScrollRule!.body).toContain('flex-direction: column;');
+      expect(sidebarMenuScrollRule!.body).toContain('gap: 2px;');
+      expect(sidebarMenuScrollRule!.body).toContain('padding: 6px;');
+      expect(sidebarMenuScrollRule!.body).not.toMatch(/backdrop-filter/i);
+      expect(sidebarMenuScrollRule!.body).not.toMatch(/background\s*:/i);
+
+      const sidebarRootRule = extractRuleBlocks(sidebarCss).find((b) => b.selector === '.sidebar');
+      expect(sidebarRootRule).toBeDefined();
+      expect(sidebarRootRule!.body).not.toMatch(/backdrop-filter/i);
 
       // Internal segmented track & active tab in Audio Output stay translucent over smoked glass
       expect(playerbarCss).toMatch(
@@ -2567,9 +2591,8 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
         'background: color-mix(in srgb, var(--text-primary) 48%, transparent);',
       );
 
-      // Negative verification: 0 backdrop-filter on signal-path.css, sidebar.css, now-playing.css, .player-bar root, and Library surfaces
+      // Negative verification: 0 backdrop-filter on signal-path.css, now-playing.css, .player-bar root, .sidebar root, and Library surfaces
       expect(signalPathCss).not.toMatch(/backdrop-filter\s*:/i);
-      expect(sidebarCss).not.toMatch(/backdrop-filter\s*:/i);
       expect(nowPlayingCss).not.toMatch(/backdrop-filter\s*:/i);
       const pbRoot = extractRuleBlocks(playerbarCss).find((b) => b.selector === '.player-bar');
       expect(pbRoot?.body).not.toMatch(/backdrop-filter/i);
@@ -2579,6 +2602,131 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
           expect(libRule.body).not.toMatch(/backdrop-filter/i);
         }
       }
+    });
+
+    it('renders .sidebar-cat-menu > .sidebar-cat-menu-scroll with valid ARIA listbox hierarchy, Playlists in 2nd position, and full click & keyboard selection', async () => {
+      const user = userEvent.setup();
+      showRatingsOverride.mockReturnValue(true);
+      const album = makeAlbum();
+      const onTabChange = vi.fn();
+      const onModeChange = vi.fn();
+      const onSelectAll = vi.fn();
+      const onSelectFilter = vi.fn();
+      const playlists: PlaylistInfo[] = [
+        {
+          index: 0,
+          guid: 'pl-1',
+          name: 'Late Night Jazz',
+          trackCount: 12,
+          isActive: true,
+          isPlaying: false,
+          isLocked: false,
+          isAutoplaylist: false,
+        },
+      ];
+
+      const { container } = render(
+        <Sidebar
+          isOpen
+          activeTab="library"
+          onTabChange={onTabChange}
+          onToggleSidebar={vi.fn()}
+          mode="albums"
+          onModeChange={onModeChange}
+          rawAlbums={[album]}
+          albums={[album]}
+          playlists={playlists}
+          selectedPlaylistKey="pl-1"
+          onSelectPlaylist={vi.fn()}
+          selectedAlbumId={null}
+          activeFilter={null}
+          playingAlbumKey={null}
+          playingArtistKey={null}
+          isPlayingNow={false}
+          cacheVersion={0}
+          searchQuery=""
+          onSearchChange={vi.fn()}
+          searchInputRef={{ current: null }}
+          searchOpenRequest={false}
+          onConsumeSearchOpenRequest={vi.fn()}
+          onSelectAll={onSelectAll}
+          onSelectAlbum={vi.fn()}
+          onSelectFilter={onSelectFilter}
+        />,
+      );
+
+      const trigger = container.querySelector<HTMLButtonElement>('.sidebar-cat-trigger')!;
+      trigger.focus();
+
+      // Open via ArrowDown -> renders glass shell wrapping scrollable ARIA listbox
+      fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+      const menuShell = container.querySelector<HTMLDivElement>('.sidebar-cat-menu');
+      expect(menuShell).not.toBeNull();
+      expect(menuShell).not.toHaveAttribute('role');
+
+      const scrollListbox = menuShell!.querySelector<HTMLDivElement>(
+        ':scope > .sidebar-cat-menu-scroll',
+      );
+      expect(scrollListbox).not.toBeNull();
+      expect(scrollListbox).toHaveAttribute('role', 'listbox');
+      expect(scrollListbox).toHaveAttribute('aria-label', 'Sidebar view');
+      expect(trigger.getAttribute('aria-controls')).toBe(scrollListbox!.id);
+
+      // Direct children of role="listbox" are role="option" buttons with Playlists at index 1
+      const directOptions = Array.from(scrollListbox!.children) as HTMLButtonElement[];
+      expect(directOptions.length).toBe(7);
+      for (const opt of directOptions) {
+        expect(opt.tagName).toBe('BUTTON');
+        expect(opt).toHaveAttribute('role', 'option');
+      }
+      const labels = directOptions.map(
+        (opt) => opt.querySelector('.sidebar-cat-option-label')?.textContent,
+      );
+      expect(labels).toEqual([
+        'Recently Added',
+        'Playlists',
+        'Favorites',
+        'Artists',
+        'Albums',
+        'Genres',
+        'Audio Quality',
+      ]);
+
+      // Currently selected option (Albums, index 4) receives focus on ArrowDown from trigger
+      expect(document.activeElement).toBe(directOptions[4]);
+
+      // Home -> ArrowDown -> focuses Playlists (index 1), Enter activates it and restores focus to trigger
+      fireEvent.keyDown(directOptions[4], { key: 'Home' });
+      expect(document.activeElement).toBe(directOptions[0]);
+      fireEvent.keyDown(directOptions[0], { key: 'ArrowDown' });
+      expect(document.activeElement).toBe(directOptions[1]);
+      await user.keyboard('{Enter}');
+      expect(onTabChange).toHaveBeenCalledWith('playlists');
+      expect(container.querySelector('.sidebar-cat-menu')).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+
+      // Re-open via click, navigate with End / ArrowUp, click Genres, then test Escape
+      await user.click(trigger);
+      const reopenedOptions = Array.from(
+        container.querySelectorAll<HTMLButtonElement>(
+          '.sidebar-cat-menu > .sidebar-cat-menu-scroll > [role="option"]',
+        ),
+      );
+      reopenedOptions[0].focus();
+      fireEvent.keyDown(reopenedOptions[0], { key: 'End' });
+      expect(document.activeElement).toBe(reopenedOptions[6]);
+      fireEvent.keyDown(reopenedOptions[6], { key: 'ArrowUp' });
+      expect(document.activeElement).toBe(reopenedOptions[5]);
+      await user.click(reopenedOptions[5]);
+      expect(onModeChange).toHaveBeenCalledWith('genres');
+      expect(document.activeElement).toBe(trigger);
+
+      // Escape closes menu and returns focus to trigger
+      await user.click(trigger);
+      const listboxForEsc = screen.getByRole('listbox', { name: 'Sidebar view' });
+      fireEvent.keyDown(listboxForEsc, { key: 'Escape' });
+      expect(container.querySelector('.sidebar-cat-menu')).toBeNull();
+      expect(document.activeElement).toBe(trigger);
     });
   });
 });

@@ -798,41 +798,41 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
           )}
 
           {menuOpen && (
-            <div
-              ref={menuRef}
-              id={menuId}
-              className="sidebar-cat-menu"
-              role="listbox"
-              aria-label="Sidebar view"
-              onKeyDown={handleMenuKeyDown}
-            >
-              {dropdownOptions.map((opt) => {
-                const meta = categoryMeta[opt];
-                const isSelected = activeCategory === opt;
-                return (
-                  <button
-                    key={opt}
-                    type="button"
-                    role="option"
-                    aria-selected={isSelected}
-                    className={`sidebar-cat-option ${isSelected ? 'is-selected' : ''}`}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => {
-                      handleSelectCategory(opt);
-                      triggerRef.current?.focus();
-                    }}
-                  >
-                    {meta.icon}
-                    <span className="sidebar-cat-option-label">{meta.label}</span>
-                    {meta.count !== undefined && (
-                      <span className="sidebar-cat-option-count">{meta.count}</span>
-                    )}
-                    <span className="sidebar-cat-option-check" aria-hidden="true">
-                      {isSelected && <Check size={13} strokeWidth={2} />}
-                    </span>
-                  </button>
-                );
-              })}
+            <div ref={menuRef} className="sidebar-cat-menu" onKeyDown={handleMenuKeyDown}>
+              <div
+                id={menuId}
+                className="sidebar-cat-menu-scroll"
+                role="listbox"
+                aria-label="Sidebar view"
+              >
+                {dropdownOptions.map((opt) => {
+                  const meta = categoryMeta[opt];
+                  const isSelected = activeCategory === opt;
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
+                      className={`sidebar-cat-option ${isSelected ? 'is-selected' : ''}`}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => {
+                        handleSelectCategory(opt);
+                        triggerRef.current?.focus();
+                      }}
+                    >
+                      {meta.icon}
+                      <span className="sidebar-cat-option-label">{meta.label}</span>
+                      {meta.count !== undefined && (
+                        <span className="sidebar-cat-option-count">{meta.count}</span>
+                      )}
+                      <span className="sidebar-cat-option-check" aria-hidden="true">
+                        {isSelected && <Check size={13} strokeWidth={2} />}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
