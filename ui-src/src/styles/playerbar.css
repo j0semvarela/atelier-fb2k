@@ -36,9 +36,9 @@
   left: 0;
   z-index: -1;
   pointer-events: none;
-  background: var(--popover-glass-bg);
-  backdrop-filter: var(--popover-glass-blur);
-  -webkit-backdrop-filter: var(--popover-glass-blur);
+  background: var(--playerbar-glass-bg);
+  backdrop-filter: var(--playerbar-glass-blur);
+  -webkit-backdrop-filter: var(--playerbar-glass-blur);
   border-top: none;
   box-shadow: none;
   -webkit-mask-image: linear-gradient(
@@ -126,7 +126,8 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  gap: 0;
+  padding-top: 7px;
   min-width: 0;
   width: 100%;
 }

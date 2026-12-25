@@ -2510,11 +2510,20 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
         /--np-popover-glass-shadow:\s*var\(--shadow-popover\),\s*inset 0 1px 0 color-mix\(in srgb,\s*var\(--text-primary\)\s*14%,\s*transparent\);/s,
       );
 
+      // Dedicated PlayerBar smoked glass tokens (lighter obsidian body than --popover-glass-bg 84%, blur+saturate only without brightness)
       expect(baseCss).toMatch(
-        /@supports not \(\(backdrop-filter: blur\(1px\)\) or \(-webkit-backdrop-filter: blur\(1px\)\)\)\s*\{\s*:root\s*\{[^}]*--popover-glass-bg:\s*var\(--popover-glass-bg-solid\);[^}]*--popover-glass-blur:\s*none;[^}]*--np-popover-glass-bg:\s*var\(--popover-glass-bg-solid\);[^}]*--np-popover-glass-blur:\s*none;/s,
+        /--playerbar-glass-bg:\s*color-mix\(in srgb,\s*var\(--bg-base\)\s*62%,\s*transparent\);/,
+      );
+      const pbBlurMatch = baseCss.match(/--playerbar-glass-blur:\s*([^;]+);/);
+      expect(pbBlurMatch).not.toBeNull();
+      expect(pbBlurMatch![1].trim()).toMatch(/^blur\(\d+px\)\s+saturate\(\d+%\)$/);
+      expect(pbBlurMatch![1]).not.toMatch(/brightness\s*\(/i);
+
+      expect(baseCss).toMatch(
+        /@supports not \(\(backdrop-filter: blur\(1px\)\) or \(-webkit-backdrop-filter: blur\(1px\)\)\)\s*\{\s*:root\s*\{[^}]*--popover-glass-bg:\s*var\(--popover-glass-bg-solid\);[^}]*--popover-glass-blur:\s*none;[^}]*--np-popover-glass-bg:\s*var\(--popover-glass-bg-solid\);[^}]*--np-popover-glass-blur:\s*none;[^}]*--playerbar-glass-bg:\s*var\(--popover-glass-bg-solid\);[^}]*--playerbar-glass-blur:\s*none;/s,
       );
       expect(baseCss).toMatch(
-        /@media \(prefers-reduced-transparency: reduce\)\s*\{\s*:root\s*\{[^}]*--popover-glass-bg:\s*var\(--popover-glass-bg-solid\);[^}]*--popover-glass-blur:\s*none;[^}]*--np-popover-glass-bg:\s*var\(--popover-glass-bg-solid\);[^}]*--np-popover-glass-blur:\s*none;/s,
+        /@media \(prefers-reduced-transparency: reduce\)\s*\{\s*:root\s*\{[^}]*--popover-glass-bg:\s*var\(--popover-glass-bg-solid\);[^}]*--popover-glass-blur:\s*none;[^}]*--np-popover-glass-bg:\s*var\(--popover-glass-bg-solid\);[^}]*--np-popover-glass-blur:\s*none;[^}]*--playerbar-glass-bg:\s*var\(--popover-glass-bg-solid\);[^}]*--playerbar-glass-blur:\s*none;/s,
       );
     });
 
@@ -2556,9 +2565,9 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       expect(pbGlassLayer.body).toContain('left: 0;');
       expect(pbGlassLayer.body).toContain('z-index: -1;');
       expect(pbGlassLayer.body).toContain('pointer-events: none;');
-      expect(pbGlassLayer.body).toContain('background: var(--popover-glass-bg);');
-      expect(pbGlassLayer.body).toContain('backdrop-filter: var(--popover-glass-blur);');
-      expect(pbGlassLayer.body).toContain('-webkit-backdrop-filter: var(--popover-glass-blur);');
+      expect(pbGlassLayer.body).toContain('background: var(--playerbar-glass-bg);');
+      expect(pbGlassLayer.body).toContain('backdrop-filter: var(--playerbar-glass-blur);');
+      expect(pbGlassLayer.body).toContain('-webkit-backdrop-filter: var(--playerbar-glass-blur);');
       expect(pbGlassLayer.body).toContain('border-top: none;');
       expect(pbGlassLayer.body).toContain('box-shadow: none;');
       expect(pbGlassLayer.body).toMatch(
@@ -2577,8 +2586,16 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       expect(playerbarCss).toMatch(
         /@media \(prefers-reduced-transparency: reduce\)\s*\{\s*\.player-bar::before\s*\{[^}]*mask-image:\s*none;[^}]*-webkit-mask-image:\s*none;[^}]*top:\s*0;/s,
       );
-      // Zero orphan --playerbar-glass-* tokens in base.css (unified strictly on --popover-glass-*)
-      expect(baseCss).not.toMatch(/--playerbar-glass-/);
+      // Center scrubber vertical calibration (lowers Waveform & Minimal below the 10px top mask fade and tightens gap to transport controls without shrinking hit targets)
+      const pbCenterRule = extractRuleBlocks(playerbarCss).find((b) => b.selector === '.pb-center');
+      expect(pbCenterRule).toBeDefined();
+      expect(pbCenterRule!.body).toContain('gap: 0;');
+      expect(pbCenterRule!.body).toContain('padding-top: 7px;');
+      const pbTransportRule = extractRuleBlocks(playerbarCss).find(
+        (b) => b.selector === '.pb-transport',
+      );
+      expect(pbTransportRule).toBeDefined();
+      expect(pbTransportRule!.body).toContain('margin-top: -1px;');
       // Geometry guard: popovers & docked .signal-footer remain uninvaded above .player-bar (top: 0)
       expect(playerbarCss).toMatch(/\.pb-volume-popover\s*\{[^}]*bottom:\s*calc\(100% \+ 10px\);/s);
       expect(playerbarCss).toMatch(/\.output-popover\s*\{[^}]*bottom:\s*44px;/s);
