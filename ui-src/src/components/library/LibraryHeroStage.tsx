@@ -31,14 +31,21 @@ interface LibraryHeroStageProps {
   onShuffleHeroPick: () => void;
   onCardHoverStart?: (album: AlbumGroup) => void;
   onRailMouseLeave?: () => void;
+  onHeroAmbientChange?: (ambient: HeroAmbientSnapshot | null) => void;
 }
 
 type SlotIndex = 0 | 1;
-type SlotPhase = 'idle' | 'outgoing' | 'active';
+export type HeroSlotPhase = 'idle' | 'outgoing' | 'active';
 
-interface BackdropSlot {
+export interface HeroBackdropSlot {
   key: string;
   gradient: string;
+}
+
+export interface HeroAmbientSnapshot {
+  slots: readonly [HeroBackdropSlot | null, HeroBackdropSlot | null];
+  phases: readonly [HeroSlotPhase, HeroSlotPhase];
+  hasRecentShelf: boolean;
 }
 
 const CROSSFADE_CLEANUP_MS = 680;
@@ -94,21 +101,28 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
     onShuffleHeroPick,
     onCardHoverStart,
     onRailMouseLeave,
+    onHeroAmbientChange,
   }) => {
     const recentRailRef = useRef<HTMLDivElement>(null);
+    const leftArrowRef = useRef<HTMLButtonElement>(null);
+    const rightArrowRef = useRef<HTMLButtonElement>(null);
+    const railBoundsRef = useRef({ measured: false, maxScroll: 0 });
     const heroCoverUrl = useArtwork(heroAlbum.coverTrackPath, cacheVersion);
     const heroPaletteKey = buildHeroPaletteKey(heroAlbum);
     const heroCacheKey = `${heroPaletteKey}#v${cacheVersion}`;
 
-    const [slots, setSlots] = useState<[BackdropSlot | null, BackdropSlot | null]>([null, null]);
-    const [phases, setPhases] = useState<[SlotPhase, SlotPhase]>(['idle', 'idle']);
+    const [slots, setSlots] = useState<[HeroBackdropSlot | null, HeroBackdropSlot | null]>([
+      null,
+      null,
+    ]);
+    const [phases, setPhases] = useState<[HeroSlotPhase, HeroSlotPhase]>(['idle', 'idle']);
 
     const mountedRef = useRef(true);
     const seqRef = useRef(0);
     const activeSlotRef = useRef<SlotIndex | null>(null);
     const activeKeyRef = useRef<string | null>(null);
     const cleanupTimerRef = useRef<number | null>(null);
-    const phasesRef = useRef<[SlotPhase, SlotPhase]>(['idle', 'idle']);
+    const phasesRef = useRef<[HeroSlotPhase, HeroSlotPhase]>(['idle', 'idle']);
 
     const clearCleanupTimer = useCallback(() => {
       if (cleanupTimerRef.current !== null) {
@@ -135,7 +149,7 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
         const nextSlot: SlotIndex = prevSlot === 0 ? 1 : 0;
 
         setSlots((prev) => {
-          const next: [BackdropSlot | null, BackdropSlot | null] = [prev[0], prev[1]];
+          const next: [HeroBackdropSlot | null, HeroBackdropSlot | null] = [prev[0], prev[1]];
           next[nextSlot] = { key, gradient };
           return next;
         });
@@ -143,7 +157,7 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
         activeSlotRef.current = nextSlot;
         activeKeyRef.current = key;
 
-        const nextPhases: [SlotPhase, SlotPhase] =
+        const nextPhases: [HeroSlotPhase, HeroSlotPhase] =
           prevSlot === null
             ? nextSlot === 0
               ? ['active', 'idle']
@@ -161,7 +175,7 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
           cleanupTimerRef.current = window.setTimeout(() => {
             cleanupTimerRef.current = null;
             if (!mountedRef.current) return;
-            const settled: [SlotPhase, SlotPhase] = [...phasesRef.current];
+            const settled: [HeroSlotPhase, HeroSlotPhase] = [...phasesRef.current];
             if (settled[outgoingSlot] === 'outgoing') {
               settled[outgoingSlot] = 'idle';
               phasesRef.current = settled;
@@ -224,6 +238,89 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
       heroAlbum.coverTrackPath,
       heroAlbum.coverTrackSubsong,
       commitBackdropPalette,
+    ]);
+
+    useEffect(() => {
+      if (!onHeroAmbientChange) return;
+      onHeroAmbientChange({
+        slots,
+        phases,
+        hasRecentShelf: showRecentShelf,
+      });
+    }, [onHeroAmbientChange, slots, phases, showRecentShelf]);
+
+    useEffect(() => {
+      if (!onHeroAmbientChange) return;
+      return () => {
+        onHeroAmbientChange(null);
+      };
+    }, [onHeroAmbientChange]);
+
+    const applyRailArrowState = useCallback((scrollLeft: number) => {
+      const leftBtn = leftArrowRef.current;
+      const rightBtn = rightArrowRef.current;
+      const { measured, maxScroll } = railBoundsRef.current;
+      if (!leftBtn || !rightBtn) return;
+
+      if (!measured) {
+        leftBtn.removeAttribute('aria-disabled');
+        rightBtn.removeAttribute('aria-disabled');
+        leftBtn.dataset.canScroll = 'true';
+        rightBtn.dataset.canScroll = 'true';
+        return;
+      }
+
+      const canScrollLeft = scrollLeft > 1;
+      const canScrollRight = maxScroll - scrollLeft > 1;
+
+      leftBtn.setAttribute('aria-disabled', canScrollLeft ? 'false' : 'true');
+      rightBtn.setAttribute('aria-disabled', canScrollRight ? 'false' : 'true');
+      leftBtn.dataset.canScroll = canScrollLeft ? 'true' : 'false';
+      rightBtn.dataset.canScroll = canScrollRight ? 'true' : 'false';
+    }, []);
+
+    const measureRailAndSyncArrows = useCallback(() => {
+      const rail = recentRailRef.current;
+      if (!rail) return;
+      const viewportW = rail.clientWidth;
+      const contentW = rail.scrollWidth;
+      railBoundsRef.current = {
+        measured: viewportW > 0 && contentW > 0,
+        maxScroll: Math.max(0, contentW - viewportW),
+      };
+      applyRailArrowState(rail.scrollLeft);
+    }, [applyRailArrowState]);
+
+    useEffect(() => {
+      if (!showRecentShelf) return;
+      const rail = recentRailRef.current;
+      if (!rail) return;
+
+      measureRailAndSyncArrows();
+
+      const onRailScroll = () => {
+        applyRailArrowState(rail.scrollLeft);
+      };
+      rail.addEventListener('scroll', onRailScroll, { passive: true });
+
+      const ro =
+        typeof ResizeObserver !== 'undefined'
+          ? new ResizeObserver(() => {
+              measureRailAndSyncArrows();
+            })
+          : null;
+      ro?.observe(rail);
+
+      return () => {
+        rail.removeEventListener('scroll', onRailScroll);
+        ro?.disconnect();
+      };
+    }, [
+      showRecentShelf,
+      recentAlbums.length,
+      cardWidth,
+      measureRailAndSyncArrows,
+      applyRailArrowState,
     ]);
 
     const heroQuality = useMemo(() => {
@@ -391,6 +488,7 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
               <h2 className="lib-shelf-title">Recently Added</h2>
               <div className="lib-shelf-arrows">
                 <button
+                  ref={leftArrowRef}
                   type="button"
                   className="lib-shelf-arrow"
                   onMouseDown={(e) => e.preventDefault()}
@@ -400,6 +498,7 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
                   <ChevronLeft size={16} strokeWidth={1.75} />
                 </button>
                 <button
+                  ref={rightArrowRef}
                   type="button"
                   className="lib-shelf-arrow"
                   onMouseDown={(e) => e.preventDefault()}

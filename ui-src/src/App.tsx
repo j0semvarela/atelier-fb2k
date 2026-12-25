@@ -36,6 +36,7 @@ import { Titlebar } from '@/components/Titlebar';
 import { Sidebar } from '@/components/Sidebar';
 import { AudioConsole, type AudioConsoleTab } from '@/components/AudioConsole';
 import { LibraryView } from '@/components/LibraryView';
+import type { HeroAmbientSnapshot } from '@/components/library/LibraryHeroStage';
 import { AlbumDetailPanel } from '@/components/AlbumDetailPanel';
 import { PlayerBar } from '@/components/PlayerBar';
 import {
@@ -119,6 +120,7 @@ export const App: React.FC = () => {
   const [activeFilter, setActiveFilter] = useState<SidebarFilter | null>(null);
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
   const [albumTheme, setAlbumTheme] = useState<DynamicPalette | null>(null);
+  const [heroAmbient, setHeroAmbient] = useState<HeroAmbientSnapshot | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [metadataOpen, setMetadataOpen] = useState(false);
@@ -132,6 +134,7 @@ export const App: React.FC = () => {
   const [toast, setToast] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const heroAmbientStageRef = useRef<HTMLDivElement>(null);
   const toastTimerRef = useRef<number | null>(null);
   const playlistsSeqRef = useRef(0);
   const playlistsRefreshTimerRef = useRef<number | null>(null);
@@ -517,11 +520,13 @@ export const App: React.FC = () => {
   } as React.CSSProperties;
 
   const showPlayerBar = !nowPlayingOpen && Boolean(player.playback.track);
+  const showWorkspaceHeroAmbient =
+    activeTab === 'library' && selectedAlbum === null && heroAmbient !== null;
 
   return (
     <AppActionsProvider value={appActionsValue}>
       <div
-        className={`app-shell ${nowPlayingOpen ? 'is-now-playing' : ''} ${nowPlayingPresence.phase === 'entered' ? 'is-now-playing-settled' : ''} ${hasAlbumTheme ? 'has-album-theme' : ''} ${sidebarOpen && !nowPlayingOpen ? 'has-sidebar-open' : ''} ${showPlayerBar ? 'has-player-bar' : ''}`}
+        className={`app-shell ${nowPlayingOpen ? 'is-now-playing' : ''} ${nowPlayingPresence.phase === 'entered' ? 'is-now-playing-settled' : ''} ${hasAlbumTheme ? 'has-album-theme' : ''} ${showWorkspaceHeroAmbient ? 'has-hero-ambient' : ''} ${sidebarOpen && !nowPlayingOpen ? 'has-sidebar-open' : ''} ${showPlayerBar ? 'has-player-bar' : ''}`}
         style={shellStyle}
         {...dragHandlers}
       >
@@ -544,6 +549,37 @@ export const App: React.FC = () => {
         </div>
 
         <div className="workspace-body">
+          {showWorkspaceHeroAmbient && (
+            <div
+              className={`lib-hero-ambient ${heroAmbient.hasRecentShelf ? 'has-recent-shelf' : ''}`}
+              aria-hidden="true"
+            >
+              <div ref={heroAmbientStageRef} className="lib-hero-ambient-stage">
+                <div
+                  className="lib-hero-backdrop-layer"
+                  data-phase={heroAmbient.phases[0]}
+                  data-key={heroAmbient.slots[0]?.key ?? ''}
+                  style={
+                    heroAmbient.slots[0]
+                      ? { backgroundImage: heroAmbient.slots[0].gradient }
+                      : undefined
+                  }
+                />
+                <div
+                  className="lib-hero-backdrop-layer"
+                  data-phase={heroAmbient.phases[1]}
+                  data-key={heroAmbient.slots[1]?.key ?? ''}
+                  style={
+                    heroAmbient.slots[1]
+                      ? { backgroundImage: heroAmbient.slots[1].gradient }
+                      : undefined
+                  }
+                />
+                <div className="lib-hero-ambient-scrim" />
+              </div>
+            </div>
+          )}
+
           <Sidebar
             isOpen={sidebarOpen && activeTab !== 'now-playing'}
             activeTab={activeTab}
@@ -615,6 +651,9 @@ export const App: React.FC = () => {
                       cacheVersion={library.cacheVersion}
                       onSelectAlbum={handleSelectGridAlbum}
                       onReloadLibrary={handleReloadLibrary}
+                      heroAmbientStageRef={heroAmbientStageRef}
+                      isHeroAmbientMounted={showWorkspaceHeroAmbient}
+                      onHeroAmbientChange={setHeroAmbient}
                     />
                   </div>
 

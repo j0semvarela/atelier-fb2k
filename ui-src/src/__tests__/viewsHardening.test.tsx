@@ -100,6 +100,7 @@ import { Titlebar } from '@/components/Titlebar';
 import { AlbumCard } from '@/components/library/AlbumCard';
 import { LibraryHeroStage } from '@/components/library/LibraryHeroStage';
 import { LibraryView } from '@/components/LibraryView';
+import { App } from '@/App';
 import { PlaylistHero } from '@/components/playlists/PlaylistHero';
 import { useGlobalShortcuts } from '@/hooks/useGlobalShortcuts';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
@@ -3630,9 +3631,15 @@ describe('Micro-Fix 8.2-B layout and inline favicon regressions', () => {
     expect(getCssDeclaration(getCssRuleBody(libraryCss, '.album-card-meta'), 'min-width')).toBe(
       '0',
     );
-    expect(getCssDeclaration(getCssRuleBody(libraryCss, '.lib-recent-rail'), 'padding')).toBe(
-      '8px 58px 18px 40px',
+    expect(getCssDeclaration(getCssRuleBody(libraryCss, '.lib-recent-rail'), 'margin')).toBe(
+      '0 var(--lib-right-pad, 40px) 0 34px',
     );
+    expect(getCssDeclaration(getCssRuleBody(libraryCss, '.lib-recent-rail'), 'padding-block')).toBe(
+      '14px 20px',
+    );
+    expect(
+      getCssDeclaration(getCssRuleBody(libraryCss, '.lib-recent-rail'), 'padding-inline'),
+    ).toBe('6px');
   });
 
   it('removes the frameless lyrics border and clamps Now Playing vertical layout across compact heights', () => {
@@ -3727,5 +3734,364 @@ describe('Micro-Fix 8.2-B layout and inline favicon regressions', () => {
     } finally {
       showRatingsOverride.mockReturnValue(true);
     }
+  });
+});
+
+describe('Bloque 13.1 — Hero ambient tint across side panels, Recently Added containment & Playlists 2nd in dropdown', () => {
+  beforeEach(() => {
+    resetMockFbSdk(fbMock);
+    fbMock.isAvailable.mockReturnValue(true);
+    clearAlbumExtraMetaCache();
+    clearDiagLog();
+  });
+
+  it('places Playlists in 2nd position (index 1, right below Recently Added) in Sidebar dropdown and preserves keyboard navigation', async () => {
+    const user = userEvent.setup();
+    const album = makeAlbum('ord-1', [makeTrack({ path: 'C:\\Music\\Ord\\01.flac' })]);
+    const pl = makePlaylist({ index: 0, guid: 'pl-ord', name: 'Morning Coffee', trackCount: 5 });
+    const onTabChange = vi.fn();
+
+    const renderSidebar = () =>
+      render(
+        <Sidebar
+          isOpen
+          activeTab="library"
+          onTabChange={onTabChange}
+          onToggleSidebar={vi.fn()}
+          mode="albums"
+          onModeChange={vi.fn()}
+          rawAlbums={[album]}
+          albums={[album]}
+          playlists={[pl]}
+          selectedPlaylistKey="pl-ord"
+          onSelectPlaylist={vi.fn()}
+          selectedAlbumId={null}
+          activeFilter={null}
+          playingAlbumKey={null}
+          playingArtistKey={null}
+          isPlayingNow={false}
+          cacheVersion={0}
+          searchQuery=""
+          onSearchChange={vi.fn()}
+          searchInputRef={{ current: null }}
+          searchOpenRequest={false}
+          onConsumeSearchOpenRequest={vi.fn()}
+          onSelectAll={vi.fn()}
+          onSelectAlbum={vi.fn()}
+          onSelectFilter={vi.fn()}
+        />,
+      );
+
+    // 1) Default ratings-off order: Recently Added, Playlists, Artists, Albums, Genres, Audio Quality
+    showRatingsOverride.mockReturnValue(false);
+    const first = renderSidebar();
+    const trigger = first.container.querySelector<HTMLButtonElement>('.sidebar-cat-trigger')!;
+    await user.click(trigger);
+
+    const labelsWithoutRatings = Array.from(
+      first.container.querySelectorAll<HTMLElement>('.sidebar-cat-option-label'),
+    ).map((el) => el.textContent);
+    expect(labelsWithoutRatings).toEqual([
+      'Recently Added',
+      'Playlists',
+      'Artists',
+      'Albums',
+      'Genres',
+      'Audio Quality',
+    ]);
+
+    // ArrowDown from Recently Added focuses Playlists (index 1) and Enter activates Playlists
+    const options = Array.from(
+      first.container.querySelectorAll<HTMLButtonElement>('[role="option"]'),
+    );
+    options[0].focus();
+    fireEvent.keyDown(first.container.querySelector('.sidebar-cat-menu')!, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(options[1]);
+    await user.click(options[1]);
+    expect(onTabChange).toHaveBeenCalledWith('playlists');
+    first.unmount();
+
+    // 2) With ratings enabled, Playlists remains at index 1 right after Recently Added
+    showRatingsOverride.mockReturnValue(true);
+    const second = renderSidebar();
+    await user.click(second.container.querySelector<HTMLButtonElement>('.sidebar-cat-trigger')!);
+    const labelsWithRatings = Array.from(
+      second.container.querySelectorAll<HTMLElement>('.sidebar-cat-option-label'),
+    ).map((el) => el.textContent);
+    expect(labelsWithRatings).toEqual([
+      'Recently Added',
+      'Playlists',
+      'Favorites',
+      'Artists',
+      'Albums',
+      'Genres',
+      'Audio Quality',
+    ]);
+    second.unmount();
+  });
+
+  it('propagates hero ambient tint across Sidebar and Audio Console without position: fixed or backdrop-filter, scrolls away cleanly over All Albums, and leaves 0 residual tint in PlaylistsView or AlbumDetailPanel', async () => {
+    const user = userEvent.setup();
+    const tracks = Array.from({ length: 5 }, (_, i) =>
+      makeTrack({
+        path: `C:\\Music\\HeroEnv\\${i}\\01.flac`,
+        handle: `C:\\Music\\HeroEnv\\${i}\\01.flac`,
+        absolutePath: `C:\\Music\\HeroEnv\\${i}\\01.flac`,
+        title: `Track ${i}`,
+        artist: `Artist ${i}`,
+        album: `Hero Album ${i}`,
+      }),
+    );
+    const pl = makePlaylist({ index: 0, guid: 'pl-env', name: 'Studio Mix', trackCount: 1 });
+
+    fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 5 });
+    fbMock.library.getAll.mockResolvedValue({
+      success: true,
+      tracks: tracks.map((t, index) => ({ ...t, index })),
+    });
+    fbMock.library.getTracks.mockResolvedValue({ success: true, tracks });
+    fbMock.playlist.getAll.mockResolvedValue({ success: true, playlists: [pl] });
+    fbMock.playlist.getCount.mockResolvedValue({ success: true, count: 1 });
+    fbMock.playlist.getTracks.mockResolvedValue({
+      success: true,
+      tracks: [makePlaylistTrack()],
+    });
+
+    const { container } = render(<App />);
+
+    await waitFor(() => {
+      expect(container.querySelector('.workspace-body > .lib-hero-ambient')).not.toBeNull();
+    });
+
+    const appShell = container.querySelector<HTMLElement>('.app-shell')!;
+    const workspaceBody = container.querySelector<HTMLElement>('.workspace-body')!;
+    const ambient = workspaceBody.querySelector<HTMLElement>(':scope > .lib-hero-ambient')!;
+    const ambientStage = ambient.querySelector<HTMLElement>('.lib-hero-ambient-stage')!;
+    const sidebar = workspaceBody.querySelector<HTMLElement>(':scope > aside.sidebar')!;
+
+    expect(appShell).toHaveClass('has-hero-ambient');
+    // Ambient backdrop sits as first sibling inside .workspace-body behind Sidebar, Library & AudioConsole
+    expect(workspaceBody.firstElementChild).toBe(ambient);
+    expect(sidebar).not.toBeNull();
+
+    // Scrolling Library down toward All Albums moves & fades the shared ambient band via GPU transform/opacity only
+    const libraryScroll = container.querySelector<HTMLDivElement>('.library-scroll')!;
+    Object.defineProperty(libraryScroll, 'scrollTop', {
+      configurable: true,
+      writable: true,
+      value: 540,
+    });
+    fireEvent.scroll(libraryScroll);
+    expect(ambientStage.style.transform).toBe('translate3d(0, -360px, 0)');
+    expect(ambientStage.style.opacity).toBe('0.000');
+
+    // Switching to PlaylistsView removes the workspace hero ambient immediately (zero residual tint)
+    await user.click(container.querySelector<HTMLButtonElement>('.sidebar-cat-trigger')!);
+    await user.click(screen.getByRole('option', { name: /Playlists/i }));
+    await waitFor(() => {
+      expect(container.querySelector('.playlists-stage')).not.toBeNull();
+      expect(container.querySelector('.lib-hero-ambient')).toBeNull();
+      expect(appShell).not.toHaveClass('has-hero-ambient');
+    });
+
+    // Return to Library -> ambient returns; opening AlbumDetailPanel immediately clears it (zero residual tint)
+    await user.click(container.querySelector<HTMLButtonElement>('.sidebar-cat-trigger')!);
+    await user.click(screen.getByRole('option', { name: /Albums/i }));
+    await waitFor(() => {
+      expect(container.querySelector('.lib-hero-ambient')).not.toBeNull();
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Open Album' }));
+    await waitFor(() => {
+      expect(container.querySelector('.album-page')).not.toBeNull();
+      expect(container.querySelector('.lib-hero-ambient')).toBeNull();
+      expect(appShell).not.toHaveClass('has-hero-ambient');
+    });
+
+    // CSS contract: no position: fixed, no backdrop-filter on hero ambient or side panels
+    const libraryCss = readStyleSheet('library.css');
+    const sidebarCss = readStyleSheet('sidebar.css');
+    const signalPathCss = readStyleSheet('signal-path.css');
+    const heroAmbientBody = getCssRuleBody(libraryCss, '.lib-hero-ambient');
+    expect(getCssDeclaration(heroAmbientBody, 'position')).toBe('absolute');
+    expect(heroAmbientBody).not.toContain('backdrop-filter');
+    expect(getCssRuleBody(sidebarCss, '.sidebar')).not.toContain('backdrop-filter');
+    expect(getCssRuleBody(signalPathCss, '.audio-console.is-docked')).not.toContain(
+      'backdrop-filter',
+    );
+  });
+
+  it('contains Recently Added within All Albums right margin (including # A-Z), preserves vertical headroom, and updates < > arrows when side panels resize the rail', () => {
+    const observers = new Set<{
+      cb: ResizeObserverCallback;
+      targets: Set<Element>;
+      observedTargets: Set<Element>;
+      disconnected: boolean;
+    }>();
+    class MockRO {
+      entry: {
+        cb: ResizeObserverCallback;
+        targets: Set<Element>;
+        observedTargets: Set<Element>;
+        disconnected: boolean;
+      };
+      constructor(cb: ResizeObserverCallback) {
+        this.entry = {
+          cb,
+          targets: new Set(),
+          observedTargets: new Set(),
+          disconnected: false,
+        };
+        observers.add(this.entry);
+      }
+      observe(target: Element) {
+        this.entry.targets.add(target);
+        this.entry.observedTargets.add(target);
+      }
+      unobserve(target: Element) {
+        this.entry.targets.delete(target);
+      }
+      disconnect() {
+        this.entry.disconnected = true;
+        this.entry.targets.clear();
+      }
+    }
+    vi.stubGlobal('ResizeObserver', MockRO);
+
+    const sixteenAlbums = Array.from({ length: 16 }, (_, i) =>
+      makeAlbum(`cont-${i}`, [
+        makeTrack({
+          path: `C:\\Music\\Cont\\${i}.flac`,
+          album: `${String.fromCharCode(65 + i)} Album`,
+          artist: `Artist ${i}`,
+        }),
+      ]),
+    );
+
+    const { container, rerender, unmount } = render(
+      <LibraryView
+        albums={sixteenAlbums}
+        recentAlbums={sixteenAlbums.slice(0, 6)}
+        totalTracks={16}
+        matchingTracks={[]}
+        searchQuery=""
+        activeFilter={null}
+        onClearFilter={vi.fn()}
+        sortMode="album-asc"
+        onSortModeChange={vi.fn()}
+        coverSize={200}
+        onCoverSizeChange={vi.fn()}
+        selectedAlbumId={null}
+        playingAlbumKey={null}
+        currentTrack={null}
+        isPlaying={false}
+        isLoading={false}
+        isReloading={false}
+        libraryEnabled
+        cacheVersion={0}
+        onSelectAlbum={vi.fn()}
+        onReloadLibrary={vi.fn()}
+      />,
+    );
+
+    // 16 alphabetical albums -> # A-Z is shown -> --lib-right-pad reserves 58px matching All Albums
+    const bodyWrap = container.querySelector<HTMLDivElement>('.library-body-wrap')!;
+    expect(bodyWrap.style.getPropertyValue('--lib-right-pad')).toBe('58px');
+
+    const rail = container.querySelector<HTMLDivElement>('.lib-recent-rail')!;
+    const leftArrow = screen.getByRole('button', { name: 'Scroll Recently Added left' });
+    const rightArrow = screen.getByRole('button', { name: 'Scroll Recently Added right' });
+
+    let cWidth = 1000;
+    const sWidth = 900;
+    let sLeft = 0;
+    Object.defineProperty(rail, 'clientWidth', { configurable: true, get: () => cWidth });
+    Object.defineProperty(rail, 'scrollWidth', { configurable: true, get: () => sWidth });
+    Object.defineProperty(rail, 'scrollLeft', { configurable: true, get: () => sLeft });
+
+    const triggerResize = () => {
+      act(() => {
+        for (const o of observers) {
+          if (!o.disconnected) o.cb([] as ResizeObserverEntry[], {} as ResizeObserver);
+        }
+      });
+    };
+
+    // Both panels closed -> fits without overflow -> both arrows disabled
+    triggerResize();
+    expect(leftArrow).toHaveAttribute('aria-disabled', 'true');
+    expect(rightArrow).toHaveAttribute('aria-disabled', 'true');
+
+    // Opening a side panel shrinks rail to 600px -> right arrow enables
+    cWidth = 600;
+    triggerResize();
+    expect(leftArrow).toHaveAttribute('aria-disabled', 'true');
+    expect(rightArrow).toHaveAttribute('aria-disabled', 'false');
+
+    // Mid-scroll -> both arrows enabled
+    sLeft = 150;
+    fireEvent.scroll(rail);
+    expect(leftArrow).toHaveAttribute('aria-disabled', 'false');
+    expect(rightArrow).toHaveAttribute('aria-disabled', 'false');
+
+    // End-scroll -> right arrow disabled, left stays enabled
+    sLeft = 300;
+    fireEvent.scroll(rail);
+    expect(leftArrow).toHaveAttribute('aria-disabled', 'false');
+    expect(rightArrow).toHaveAttribute('aria-disabled', 'true');
+
+    // Closing side panels restores full width -> both arrows return to disabled
+    cWidth = 1000;
+    sLeft = 0;
+    triggerResize();
+    expect(leftArrow).toHaveAttribute('aria-disabled', 'true');
+    expect(rightArrow).toHaveAttribute('aria-disabled', 'true');
+
+    // Fewer than 16 albums -> # A-Z hidden -> --lib-right-pad collapses back to 40px
+    rerender(
+      <LibraryView
+        albums={sixteenAlbums.slice(0, 6)}
+        recentAlbums={sixteenAlbums.slice(0, 6)}
+        totalTracks={6}
+        matchingTracks={[]}
+        searchQuery=""
+        activeFilter={null}
+        onClearFilter={vi.fn()}
+        sortMode="album-asc"
+        onSortModeChange={vi.fn()}
+        coverSize={200}
+        onCoverSizeChange={vi.fn()}
+        selectedAlbumId={null}
+        playingAlbumKey={null}
+        currentTrack={null}
+        isPlaying={false}
+        isLoading={false}
+        isReloading={false}
+        libraryEnabled
+        cacheVersion={0}
+        onSelectAlbum={vi.fn()}
+        onReloadLibrary={vi.fn()}
+      />,
+    );
+    expect(bodyWrap.style.getPropertyValue('--lib-right-pad')).toBe('40px');
+
+    // CSS containment & vertical headroom invariants (hover v1.7.0 + :focus-visible v1.6.0)
+    const libraryCss = readStyleSheet('library.css');
+    const shelfBody = getCssRuleBody(libraryCss, '.lib-recent-shelf');
+    expect(getCssDeclaration(shelfBody, 'overflow-x')).toBe('clip');
+    expect(getCssDeclaration(shelfBody, 'overflow-y')).toBe('visible');
+    const railBody = getCssRuleBody(libraryCss, '.lib-recent-rail');
+    expect(getCssDeclaration(railBody, 'max-width')).toBe(
+      'calc(100% - 34px - var(--lib-right-pad, 40px))',
+    );
+    expect(getCssDeclaration(railBody, 'margin')).toBe('0 var(--lib-right-pad, 40px) 0 34px');
+    expect(getCssDeclaration(railBody, 'padding-block')).toBe('14px 20px');
+
+    const railObservers = Array.from(observers).filter((o) => o.observedTargets.has(rail));
+    expect(railObservers.length).toBeGreaterThan(0);
+
+    unmount();
+    expect(railObservers.every((o) => o.disconnected)).toBe(true);
+    expect(Array.from(observers).every((o) => o.targets.size === 0)).toBe(true);
   });
 });

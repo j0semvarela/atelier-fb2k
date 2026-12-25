@@ -13,7 +13,7 @@ import type { AlbumGroup, AlbumSortMode, SidebarFilter, Track } from '@/types/mo
 import { CoverArt } from '@/components/CoverArt';
 import { AlbumShowcaseCarousel } from '@/components/AlbumShowcaseCarousel';
 import { AlbumCard } from '@/components/library/AlbumCard';
-import { LibraryHeroStage } from '@/components/library/LibraryHeroStage';
+import { LibraryHeroStage, type HeroAmbientSnapshot } from '@/components/library/LibraryHeroStage';
 import { LibrarySubbar, type LibraryDisplayMode } from '@/components/library/LibrarySubbar';
 import { useSmoothWheelScroll } from '@/hooks/useSmoothWheelScroll';
 import { formatDuration, trackKey } from '@/utils/format';
@@ -56,6 +56,9 @@ interface LibraryViewProps {
   cacheVersion: number;
   onSelectAlbum: (album: AlbumGroup) => void;
   onReloadLibrary: () => void;
+  heroAmbientStageRef?: React.RefObject<HTMLDivElement | null>;
+  isHeroAmbientMounted?: boolean;
+  onHeroAmbientChange?: (ambient: HeroAmbientSnapshot | null) => void;
 }
 
 const GRID_GAP = 28;
@@ -215,6 +218,9 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(
     cacheVersion,
     onSelectAlbum,
     onReloadLibrary,
+    heroAmbientStageRef,
+    isHeroAmbientMounted = false,
+    onHeroAmbientChange,
   }) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
@@ -382,6 +388,42 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(
     const hasArtistHero = Boolean(artistHeroInfo);
     const hasAlbums = albums.length > 0;
     const heroAlbumId = heroAlbum?.id ?? null;
+
+    useEffect(() => {
+      if (!onHeroAmbientChange) return;
+      if (!showEditorialHero || !heroAlbum) {
+        onHeroAmbientChange(null);
+      }
+    }, [onHeroAmbientChange, showEditorialHero, heroAlbum]);
+
+    const applyHeroAmbientScroll = useCallback(
+      (scrollTop: number) => {
+        const stageEl = heroAmbientStageRef?.current;
+        if (!stageEl) return;
+        const range = showRecentShelf ? 540 : 360;
+        const clampedY = Math.min(Math.max(0, scrollTop), range);
+        const nextOpacity = Math.max(0, 1 - clampedY / range);
+        stageEl.style.transform = `translate3d(0, ${-clampedY}px, 0)`;
+        stageEl.style.opacity = nextOpacity.toFixed(3);
+      },
+      [heroAmbientStageRef, showRecentShelf],
+    );
+
+    useLayoutEffect(() => {
+      if (!scrollEl || !showEditorialHero || !isHeroAmbientMounted) return;
+      applyHeroAmbientScroll(scrollEl.scrollTop);
+    }, [scrollEl, showEditorialHero, isHeroAmbientMounted, applyHeroAmbientScroll]);
+
+    useEffect(() => {
+      if (!scrollEl || !heroAmbientStageRef || !showEditorialHero) return;
+      const onLibraryScroll = () => {
+        applyHeroAmbientScroll(scrollEl.scrollTop);
+      };
+      scrollEl.addEventListener('scroll', onLibraryScroll, { passive: true });
+      return () => {
+        scrollEl.removeEventListener('scroll', onLibraryScroll);
+      };
+    }, [scrollEl, heroAmbientStageRef, showEditorialHero, applyHeroAmbientScroll]);
 
     const syncGridOffsetTop = useCallback(() => {
       const top = gridCanvasRef.current?.offsetTop ?? 0;
@@ -577,7 +619,10 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(
             onSelectAlbum={onSelectAlbum}
           />
         ) : (
-          <div className="library-body-wrap">
+          <div
+            className="library-body-wrap"
+            style={{ '--lib-right-pad': `${rightPad}px` } as React.CSSProperties}
+          >
             <div ref={setScrollEl} className="library-scroll">
               <div ref={gridHeaderRef} className="library-grid-header">
                 {showEditorialHero && heroAlbum && (
@@ -597,6 +642,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(
                     onShuffleHeroPick={handleShuffleHeroPick}
                     onCardHoverStart={handleCardHoverStart}
                     onRailMouseLeave={handleGridMouseLeave}
+                    onHeroAmbientChange={onHeroAmbientChange}
                   />
                 )}
 

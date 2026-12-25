@@ -39,7 +39,7 @@
   height: 54px;
   min-height: 54px;
   margin-top: 12px;
-  padding: 6px 40px 4px;
+  padding: 6px var(--lib-right-pad, 40px) 4px 40px;
 }
 
 .library-subbar-left {
@@ -404,10 +404,79 @@
 
 /* ==================== Widescreen Cinematic Editorial Hero Stage ==================== */
 
+/* Continuous 3-column Hero ambient band (extends behind Sidebar & Audio Console without position: fixed) */
+.lib-hero-ambient {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 440px;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  contain: layout style paint;
+}
+
+.lib-hero-ambient.has-recent-shelf {
+  height: 640px;
+}
+
+.lib-hero-ambient-stage {
+  position: absolute;
+  inset: 0;
+  will-change: transform, opacity;
+  -webkit-mask-image: linear-gradient(
+    180deg,
+    var(--bg-base) 0%,
+    var(--bg-base) 54%,
+    color-mix(in srgb, var(--bg-base) 46%, transparent) 78%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    180deg,
+    var(--bg-base) 0%,
+    var(--bg-base) 54%,
+    color-mix(in srgb, var(--bg-base) 46%, transparent) 78%,
+    transparent 100%
+  );
+}
+
+.lib-hero-ambient-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background:
+    radial-gradient(
+      ellipse 92% 84% at 46% 32%,
+      color-mix(in srgb, var(--bg-base) 12%, transparent) 0%,
+      color-mix(in srgb, var(--bg-base) 46%, transparent) 74%,
+      color-mix(in srgb, var(--bg-base) 62%, transparent) 100%
+    ),
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--bg-base) 10%, transparent) 0%,
+      color-mix(in srgb, var(--bg-base) 44%, transparent) 74%,
+      transparent 100%
+    );
+}
+
+.app-shell.has-hero-ambient .lib-hero-backdrop {
+  opacity: 0;
+}
+
+.library-grid-header {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .lib-hero-stage-shell {
   position: relative;
   isolation: isolate;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: clip;
+  overflow-y: visible;
 }
 
 .lib-hero-stage {
@@ -747,14 +816,19 @@
 .lib-recent-shelf {
   position: relative;
   z-index: 4;
+  min-width: 0;
+  max-width: 100%;
   padding: 6px 0 18px;
+  overflow-x: clip;
+  overflow-y: visible;
 }
 
 .lib-shelf-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 40px 14px;
+  min-width: 0;
+  padding: 0 var(--lib-right-pad, 40px) 14px 40px;
 }
 
 .lib-shelf-title {
@@ -782,6 +856,7 @@
   background: transparent;
   color: rgba(255, 255, 255, 0.44);
   cursor: pointer;
+  transition: opacity var(--motion-fast) var(--ease-silky);
 }
 
 .lib-shelf-arrow:hover {
@@ -789,14 +864,28 @@
   color: #ffffff;
 }
 
+.lib-shelf-arrow[aria-disabled='true'] {
+  opacity: 0.28;
+  cursor: default;
+}
+
+.lib-shelf-arrow[aria-disabled='true']:hover {
+  background: transparent;
+  color: var(--text-muted);
+}
+
 .lib-recent-rail {
   display: flex;
   align-items: flex-start;
   gap: 24px;
+  min-width: 0;
+  max-width: calc(100% - 34px - var(--lib-right-pad, 40px));
+  margin: 0 var(--lib-right-pad, 40px) 0 34px;
   overflow-x: auto;
   overflow-y: visible;
   scrollbar-width: none;
-  padding: 8px 58px 18px 40px;
+  padding-block: 14px 20px;
+  padding-inline: 6px;
   scroll-behavior: smooth;
 }
 
@@ -873,6 +962,7 @@
 /* ==================== Album Grid ==================== */
 
 .library-body-wrap {
+  --lib-right-pad: 40px;
   position: relative;
   z-index: 2;
   flex: 1;

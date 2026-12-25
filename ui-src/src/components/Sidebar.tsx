@@ -681,8 +681,8 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
     };
 
     const dropdownOptions: DropdownCategory[] = showRatings
-      ? ['recent', 'favorites', 'artists', 'albums', 'genres', 'audio', 'playlists']
-      : ['recent', 'artists', 'albums', 'genres', 'audio', 'playlists'];
+      ? ['recent', 'playlists', 'favorites', 'artists', 'albums', 'genres', 'audio']
+      : ['recent', 'playlists', 'artists', 'albums', 'genres', 'audio'];
 
     const currentCat = categoryMeta[activeCategory];
     const showReset = Boolean(isLibraryTab && activeFilter && !isRecentActive && !isFavActive);
