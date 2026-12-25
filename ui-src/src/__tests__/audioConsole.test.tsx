@@ -3630,6 +3630,9 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
       pushDynamicsSample,
       resetDynamicsRing,
       getDynamicsChronological,
+      parseCssColorToRgb,
+      colorWithAlpha,
+      traceSmoothedMidpointCurve,
       METER_SCALE_LABELS,
       CLIP_PEAK_DB,
       DYNAMICS_SAMPLE_INTERVAL_MS,
@@ -3688,6 +3691,38 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
     expect(ring.lastSampleAt).toBeNull();
     expect(DYNAMICS_CAPACITY).toBe(160);
 
+    // Safe color conversion (never concatenates opacity suffix onto #hex)
+    expect(parseCssColorToRgb('#fff')).toEqual({ r: 255, g: 255, b: 255 });
+    expect(parseCssColorToRgb('#f5f5f7')).toEqual({ r: 245, g: 245, b: 247 });
+    expect(parseCssColorToRgb('#10203080')).toEqual({ r: 16, g: 32, b: 48 });
+    expect(parseCssColorToRgb('rgb(224, 159, 151)')).toEqual({ r: 224, g: 159, b: 151 });
+    expect(parseCssColorToRgb('rgba(10, 20, 30, 0.5)')).toEqual({ r: 10, g: 20, b: 30 });
+    expect(parseCssColorToRgb('black')).toEqual({ r: 0, g: 0, b: 0 });
+    expect(parseCssColorToRgb('invalid-color')).toBeNull();
+    expect(colorWithAlpha('#ffffff', 0.16)).toBe('rgba(255, 255, 255, 0.16)');
+    expect(colorWithAlpha('rgb(245, 245, 247)', 0)).toBe('rgba(245, 245, 247, 0)');
+    expect(colorWithAlpha('not-a-color', 0.16)).toBe('rgba(255, 255, 255, 0.16)');
+
+    // Smoothed quadratic midpoint curve tolerates NaN / empty baseline slots cleanly
+    const curveCtx = {
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      quadraticCurveTo: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+    traceSmoothedMidpointCurve(
+      curveCtx,
+      [0, 10, 20, Number.NaN],
+      [100, Number.NaN, 60, 40],
+      4,
+      100,
+      true,
+    );
+    expect(curveCtx.quadraticCurveTo).toHaveBeenCalledTimes(2);
+    for (const call of vi.mocked(curveCtx.quadraticCurveTo).mock.calls) {
+      expect(call.every((n) => Number.isFinite(n))).toBe(true);
+    }
+    expect(curveCtx.lineTo).toHaveBeenCalledWith(0, 40);
+
     // 2) Canvas aria-hidden="true", null getContext('2d') guard, host ResizeObserver,
     // honest PEAK (-0.4 dB monochrome vs >= -0.1 dB clip), visibilitychange pairing, pause freeze, reduced motion
     const origGetContext = HTMLCanvasElement.prototype.getContext;
@@ -3698,7 +3733,11 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
     const removeListenerSpy = vi.spyOn(document, 'removeEventListener');
 
     const observedTargets: Element[] = [];
+    const roCallbacks: ResizeObserverCallback[] = [];
     class SpyResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        roCallbacks.push(cb);
+      }
       observe(target: Element) {
         observedTargets.push(target);
       }
@@ -3709,7 +3748,7 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
 
     let nextRafId = 1;
     const rafQueue = new Map<number, FrameRequestCallback>();
-    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
       const id = nextRafId++;
       rafQueue.set(id, cb);
       return id;
@@ -3761,8 +3800,8 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
       })),
       unsubscribe: vi.fn(),
     };
-    fbMock.audio.subscribeStream.mockReturnValueOnce(normalStream);
 
+    const fakeGradient = { addColorStop: vi.fn() };
     const fakeCtx = {
       save: vi.fn(),
       restore: vi.fn(),
@@ -3773,10 +3812,15 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
       beginPath: vi.fn(),
       moveTo: vi.fn(),
       lineTo: vi.fn(),
+      quadraticCurveTo: vi.fn(),
+      arc: vi.fn(),
+      rect: vi.fn(),
+      clip: vi.fn(),
       closePath: vi.fn(),
       fill: vi.fn(),
       stroke: vi.fn(),
       roundRect: vi.fn(),
+      createLinearGradient: vi.fn(() => fakeGradient),
       globalAlpha: 1,
       fillStyle: '',
       strokeStyle: '',
@@ -3784,6 +3828,7 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
       textAlign: 'left',
       textBaseline: 'alphabetic',
       lineWidth: 1,
+      lineCap: 'round',
       lineJoin: 'round',
     };
     HTMLCanvasElement.prototype.getContext = vi.fn(
@@ -3804,7 +3849,30 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
     }));
 
     try {
-      const { container, unmount } = render(
+      // Idle render draws continuous smoothed baseline with zero NaN and hides right-edge active dot
+      const { container: idleContainer, unmount: idleUnmount } = render(
+        <RealSignalOutputMeter isPlaying={false} sampleRate={48000} trackPath="" />,
+      );
+      expect(idleContainer.querySelector('canvas')).toHaveAttribute('aria-hidden', 'true');
+      expect(fakeCtx.quadraticCurveTo).toHaveBeenCalled();
+      for (const call of fakeCtx.quadraticCurveTo.mock.calls) {
+        expect(call.every((n) => Number.isFinite(n))).toBe(true);
+      }
+      expect(fakeCtx.arc).not.toHaveBeenCalled();
+      // Gradient created once using validated rgba(...) stops (never #hex+alpha)
+      expect(fakeCtx.createLinearGradient).toHaveBeenCalledTimes(1);
+      for (const [, stopColor] of fakeGradient.addColorStop.mock.calls) {
+        expect(String(stopColor)).toMatch(/^rgba\(\d+, \d+, \d+, [\d.]+\)$/);
+      }
+      idleUnmount();
+
+      fakeCtx.quadraticCurveTo.mockClear();
+      fakeCtx.arc.mockClear();
+      fakeCtx.createLinearGradient.mockClear();
+      fakeGradient.addColorStop.mockClear();
+      fbMock.audio.subscribeStream.mockReturnValueOnce(normalStream);
+
+      const { container, rerender, unmount } = render(
         <RealSignalOutputMeter
           isPlaying={true}
           sampleRate={48000}
@@ -3826,6 +3894,18 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
       expect(peakEl).not.toHaveClass('is-warn');
       expect(readoutEl).not.toHaveClass('is-clip');
       expect(fakeCtx.fillText).toHaveBeenCalledWith('DYNAMICS · 8S', 0, expect.any(Number));
+      // Active signal shows the discreet ~2px right-edge head dot & caches gradient across rAF ticks
+      expect(fakeCtx.arc).toHaveBeenCalledWith(
+        expect.any(Number),
+        expect.any(Number),
+        2,
+        0,
+        Math.PI * 2,
+      );
+      expect(fakeCtx.createLinearGradient).toHaveBeenCalledTimes(1);
+      for (const call of fakeCtx.quadraticCurveTo.mock.calls) {
+        expect(call.every((n) => Number.isFinite(n))).toBe(true);
+      }
       // Zero overlapping '-3' text label drawn
       expect(fakeCtx.fillText).not.toHaveBeenCalledWith(
         '-3',
@@ -3843,6 +3923,25 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
       });
       expect(peakEl.textContent).toBe('0.0 dB');
       expect(peakEl).toHaveClass('is-clip');
+
+      // Pause in normal motion & resize -> single repaint WITHOUT resuming rAF
+      rerender(
+        <RealSignalOutputMeter
+          isPlaying={false}
+          sampleRate={48000}
+          trackPath="C:\\Music\\PeakCheck.flac"
+        />,
+      );
+      expect(rafQueue.size).toBe(0);
+      fakeCtx.clearRect.mockClear();
+      rafSpy.mockClear();
+      const pausedRoCb = roCallbacks[roCallbacks.length - 1];
+      act(() => {
+        pausedRoCb?.([], {} as ResizeObserver);
+      });
+      expect(fakeCtx.clearRect).toHaveBeenCalledTimes(1);
+      expect(rafSpy).not.toHaveBeenCalled();
+      expect(rafQueue.size).toBe(0);
       unmount();
 
       // 2c) prefers-reduced-motion: reduce + pause freeze + resume dt clamp + idle reset + visibilitychange cleanup
@@ -3920,6 +4019,17 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
       expect(cancelRafSpy).toHaveBeenCalled();
       expect(rafQueue.size).toBe(0);
       expect(rmPeak.textContent).toBe(peakBeforePause);
+
+      // ResizeObserver while paused & reduced-motion triggers a single repaint WITHOUT resuming rAF
+      fakeCtx.clearRect.mockClear();
+      rafSpy.mockClear();
+      const latestRoCb = roCallbacks[roCallbacks.length - 1];
+      act(() => {
+        latestRoCb?.([], {} as ResizeObserver);
+      });
+      expect(fakeCtx.clearRect).toHaveBeenCalledTimes(1);
+      expect(rafSpy).not.toHaveBeenCalled();
+      expect(rafQueue.size).toBe(0);
 
       // Resume after long gap (+10,000 ms) clamps dt without collapsing readout to -∞ dB
       sendHot = false;

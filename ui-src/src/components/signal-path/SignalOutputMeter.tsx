@@ -150,6 +150,141 @@ interface MeterPalette {
   clip: string;
 }
 
+interface RgbTriplet {
+  r: number;
+  g: number;
+  b: number;
+}
+
+interface CachedFillGradient {
+  ctx: CanvasRenderingContext2D;
+  topY: number;
+  bottomY: number;
+  color: string;
+  grad: CanvasGradient;
+}
+
+const DYNAMICS_GUIDE_DBS = [-12, -24] as const;
+
+const NAMED_RGB_FALLBACKS: Record<string, RgbTriplet> = {
+  white: { r: 255, g: 255, b: 255 },
+  black: { r: 0, g: 0, b: 0 },
+};
+
+function clampByte(v: number): number {
+  if (!Number.isFinite(v)) return 255;
+  return Math.max(0, Math.min(255, Math.round(v)));
+}
+
+function clampAlpha(v: number): number {
+  if (!Number.isFinite(v)) return 1;
+  return Math.max(0, Math.min(1, v));
+}
+
+/**
+ * Safely parses CSS color tokens (`#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, or named
+ * white/black) into an RGB triplet without concatenating opacity suffixes onto `#hex`.
+ */
+export function parseCssColorToRgb(raw: string): RgbTriplet | null {
+  const token = raw.trim().toLowerCase();
+  if (!token) return null;
+
+  const named = NAMED_RGB_FALLBACKS[token];
+  if (named) return named;
+
+  if (token.startsWith('#')) {
+    const hex = token.slice(1);
+    if (hex.length === 3 || hex.length === 4) {
+      const r = Number.parseInt(hex[0] + hex[0], 16);
+      const g = Number.parseInt(hex[1] + hex[1], 16);
+      const b = Number.parseInt(hex[2] + hex[2], 16);
+      if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
+        return { r, g, b };
+      }
+      return null;
+    }
+    if (hex.length === 6 || hex.length === 8) {
+      const r = Number.parseInt(hex.slice(0, 2), 16);
+      const g = Number.parseInt(hex.slice(2, 4), 16);
+      const b = Number.parseInt(hex.slice(4, 6), 16);
+      if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
+        return { r, g, b };
+      }
+      return null;
+    }
+    return null;
+  }
+
+  const rgbMatch = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*[\d.]+)?\s*\)$/.exec(
+    token,
+  );
+  if (rgbMatch) {
+    return {
+      r: clampByte(Number.parseFloat(rgbMatch[1])),
+      g: clampByte(Number.parseFloat(rgbMatch[2])),
+      b: clampByte(Number.parseFloat(rgbMatch[3])),
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Applies an alpha multiplier to a resolved CSS color token via validated `rgba(...)` output.
+ * Falls back strictly to monochrome white RGB when the input cannot be parsed.
+ */
+export function colorWithAlpha(color: string, alpha: number): string {
+  const rgb = parseCssColorToRgb(color) ?? NAMED_RGB_FALLBACKS.white;
+  const a = clampAlpha(alpha);
+  return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${a})`;
+}
+
+/**
+ * Traces a continuous smoothed curve through `(xs[0..count-1], ys[0..count-1])` using quadratic
+ * midpoints (`quadraticCurveTo`), matching Spectrum's organic precision aesthetics. All inputs
+ * are finite-guarded so empty initial samples rest cleanly on `baseY` with zero `NaN` values.
+ */
+export function traceSmoothedMidpointCurve(
+  ctx: CanvasRenderingContext2D,
+  xs: ArrayLike<number>,
+  ys: ArrayLike<number>,
+  count: number,
+  baseY: number,
+  moveToFirst = true,
+): void {
+  if (count <= 0) return;
+  const safeBase = Number.isFinite(baseY) ? baseY : 0;
+  const safeX = (raw: number) => (Number.isFinite(raw) ? raw : 0);
+  const safeY = (raw: number) => (Number.isFinite(raw) ? raw : safeBase);
+
+  const x0 = safeX(xs[0]);
+  const y0 = safeY(ys[0]);
+  if (moveToFirst) {
+    ctx.moveTo(x0, y0);
+  } else {
+    ctx.lineTo(x0, y0);
+  }
+
+  if (count === 1) return;
+  if (count === 2) {
+    ctx.lineTo(safeX(xs[1]), safeY(ys[1]));
+    return;
+  }
+
+  for (let i = 1; i < count - 1; i++) {
+    const xi = safeX(xs[i]);
+    const yi = safeY(ys[i]);
+    const xNext = safeX(xs[i + 1]);
+    const yNext = safeY(ys[i + 1]);
+    const midX = (xi + xNext) * 0.5;
+    const midY = (yi + yNext) * 0.5;
+    ctx.quadraticCurveTo(xi, yi, midX, midY);
+  }
+
+  const last = count - 1;
+  ctx.lineTo(safeX(xs[last]), safeY(ys[last]));
+}
+
 /**
  * Resolves CSS design tokens ONCE (never inside the rAF callback).
  * Falls back cleanly to monochrome `'white'` when CSS custom properties are
@@ -331,6 +466,9 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
     const dynamicsRef = useRef<StereoDynamicsRing>(createDynamicsRing());
     const scratchLeftRef = useRef<Float32Array>(new Float32Array(DYNAMICS_CAPACITY));
     const scratchRightRef = useRef<Float32Array>(new Float32Array(DYNAMICS_CAPACITY));
+    const scratchXRef = useRef<Float32Array>(new Float32Array(DYNAMICS_CAPACITY));
+    const scratchPrimaryYRef = useRef<Float32Array>(new Float32Array(DYNAMICS_CAPACITY));
+    const scratchSecondaryYRef = useRef<Float32Array>(new Float32Array(DYNAMICS_CAPACITY));
 
     const emitPostDspFormat = (next: PostDspFormat | null) => {
       const prev = lastReportedFmtRef.current;
@@ -408,15 +546,40 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
       let alive = true;
       let rafId: number | null = null;
       let widthCss = 0;
-      let heightCss = 128;
+      let heightCss = 140;
       let reducedMotion = isReducedMotionPreferred();
-      // Cached palette resolved strictly outside the rAF loop
+      // Cached palette & vertical fill gradient resolved strictly outside the rAF loop
       let palette = resolveMeterPalette(canvas);
+      let cachedFillGrad: CachedFillGradient | null = null;
+
+      const getScopeFillGradient = (
+        ctx: CanvasRenderingContext2D,
+        topY: number,
+        bottomY: number,
+        color: string,
+      ): CanvasGradient | null => {
+        if (typeof ctx.createLinearGradient !== 'function') return null;
+        if (
+          cachedFillGrad &&
+          cachedFillGrad.ctx === ctx &&
+          cachedFillGrad.topY === topY &&
+          cachedFillGrad.bottomY === bottomY &&
+          cachedFillGrad.color === color
+        ) {
+          return cachedFillGrad.grad;
+        }
+        const grad = ctx.createLinearGradient(0, topY, 0, bottomY);
+        grad.addColorStop(0, colorWithAlpha(color, 0.16));
+        grad.addColorStop(0.58, colorWithAlpha(color, 0.045));
+        grad.addColorStop(1, colorWithAlpha(color, 0));
+        cachedFillGrad = { ctx, topY, bottomY, color, grad };
+        return grad;
+      };
 
       const syncCanvasSize = () => {
         const rect = host.getBoundingClientRect();
         widthCss = Math.max(80, Math.round(rect.width || 240));
-        heightCss = Math.max(112, Math.round(rect.height || 128));
+        heightCss = Math.max(124, Math.round(rect.height || 140));
         const rawDpr = window.devicePixelRatio;
         const dpr = Number.isFinite(rawDpr) && rawDpr > 0 ? Math.min(rawDpr, 2) : 1;
         const pw = Math.round(widthCss * dpr);
@@ -446,10 +609,10 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
         const labelY = 34;
         const scopeLabelY = 50;
         const scopeTop = 58;
-        const scopeBottom = heightCss - 6;
-        const scopeH = Math.max(44, scopeBottom - scopeTop);
-        const midY = Math.round(scopeTop + scopeH / 2);
-        const halfH = Math.max(18, Math.floor(scopeH / 2) - 2);
+        const scopeBottom = Math.min(heightCss - 8, scopeTop + 84);
+        const scopeH = Math.max(48, scopeBottom - scopeTop);
+        const baseY = scopeBottom;
+        const plotW = Math.max(40, widthCss - 3);
 
         // Compact L / R indicators aligned on exact bar rows
         ctx.fillStyle = palette.fg;
@@ -526,56 +689,160 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
         ctx.textAlign = 'right';
         ctx.fillText('L / R', widthCss, scopeLabelY);
 
-        // Central 1px hairline axis (L projects upward, R projects downward)
-        ctx.globalAlpha = 0.14;
-        ctx.fillStyle = palette.fg;
-        ctx.fillRect(0, midY, widthCss, 1);
+        // Spectrum-aligned hairline guides (-12 dB / -24 dB) & crisp baseline
+        ctx.save();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = palette.fg;
+        ctx.font = '500 8px "Segoe UI Variable", Inter, sans-serif';
+        ctx.textAlign = 'right';
+        ctx.textBaseline = 'bottom';
+        for (const guideDb of DYNAMICS_GUIDE_DBS) {
+          const gy = Math.round(baseY - dbToDynamicsHeight(guideDb) * scopeH) + 0.5;
+          ctx.globalAlpha = 0.06;
+          ctx.beginPath();
+          ctx.moveTo(0, gy);
+          ctx.lineTo(widthCss, gy);
+          ctx.stroke();
+
+          ctx.fillStyle = palette.fg;
+          ctx.globalAlpha = 0.34;
+          ctx.fillText(`${guideDb}`, widthCss, gy - 2);
+        }
+
+        const crispBaseY = Math.round(baseY) + 0.5;
+        ctx.globalAlpha = 0.1;
+        ctx.beginPath();
+        ctx.moveTo(0, crispBaseY);
+        ctx.lineTo(widthCss, crispBaseY);
+        ctx.stroke();
+        ctx.restore();
 
         const ring = dynamicsRef.current;
         const scratchL = scratchLeftRef.current;
         const scratchR = scratchRightRef.current;
+        const xs = scratchXRef.current;
+        const primaryY = scratchPrimaryYRef.current;
+        const secondaryY = scratchSecondaryYRef.current;
         const sampleCount = getDynamicsChronological(ring, scratchL, scratchR);
 
-        if (sampleCount > 0 && !reducedMotion) {
+        if (!reducedMotion) {
           const cap = ring.left.length;
-          const stepX = widthCss / Math.max(1, cap - 1);
-          const startX = widthCss - (sampleCount - 1) * stepX;
-          const strokeW = Math.max(1, Math.min(1.5, stepX * 0.52));
+          const emptyCount = Math.max(0, cap - sampleCount);
+          const denom = Math.max(1, cap - 1);
 
-          for (let i = 0; i < sampleCount; i++) {
-            const px = startX + i * stepX;
-            const ageFrac = sampleCount > 1 ? i / (sampleCount - 1) : 1;
-
-            const lVal = scratchL[i];
-            if (lVal > 0.008) {
-              const lLen = Math.max(1.5, lVal * halfH);
-              const lClip = lVal >= CLIP_DYNAMICS_NORM;
-              ctx.fillStyle = lClip ? palette.clip : palette.pure;
-              ctx.globalAlpha = lClip ? 0.95 : 0.22 + ageFrac * 0.64;
-              ctx.fillRect(px - strokeW / 2, midY - lLen, strokeW, lLen);
-            }
-
-            const rVal = scratchR[i];
-            if (rVal > 0.008) {
-              const rLen = Math.max(1.5, rVal * halfH);
-              const rClip = rVal >= CLIP_DYNAMICS_NORM;
-              ctx.fillStyle = rClip ? palette.clip : palette.pure;
-              ctx.globalAlpha = rClip ? 0.9 : 0.18 + ageFrac * 0.56;
-              ctx.fillRect(px - strokeW / 2, midY + 1, strokeW, rLen);
+          for (let i = 0; i < cap; i++) {
+            xs[i] = (i / denom) * plotW;
+            if (i < emptyCount) {
+              // Empty initial segments rest cleanly on baseline (zero NaN)
+              primaryY[i] = baseY;
+              secondaryY[i] = baseY;
+            } else {
+              const sIdx = i - emptyCount;
+              const rawL = scratchL[sIdx];
+              const rawR = scratchR[sIdx];
+              const lVal = Number.isFinite(rawL) ? Math.max(0, Math.min(1, rawL)) : 0;
+              const rVal = Number.isFinite(rawR) ? Math.max(0, Math.min(1, rawR)) : 0;
+              const maxVal = lVal >= rVal ? lVal : rVal;
+              const minVal = lVal <= rVal ? lVal : rVal;
+              primaryY[i] = baseY - maxVal * scopeH;
+              secondaryY[i] = baseY - minVal * scopeH;
             }
           }
-        } else if (reducedMotion) {
-          // Under prefers-reduced-motion: keep bars, dB & PEAK 100% live and render a calm static L/R level band
-          const lStatic = dbToDynamicsHeight(s.lDb) * halfH;
-          const rStatic = dbToDynamicsHeight(s.rDb) * halfH;
-          ctx.fillStyle = palette.pure;
-          if (lStatic > 1) {
-            ctx.globalAlpha = 0.36;
-            ctx.fillRect(0, Math.round(midY - lStatic), widthCss, 1);
+
+          const latestNorm =
+            sampleCount > 0
+              ? Math.max(
+                  Number.isFinite(scratchL[sampleCount - 1]) ? scratchL[sampleCount - 1] : 0,
+                  Number.isFinite(scratchR[sampleCount - 1]) ? scratchR[sampleCount - 1] : 0,
+                )
+              : 0;
+          const activeLevelDb = Math.max(s.lDb, s.rDb);
+          const hasActiveSignal =
+            hasTrackRef.current &&
+            sampleCount > 0 &&
+            (activeLevelDb > METER_FLOOR_DB + 0.5 || latestNorm > 0.01);
+
+          // Clipped smooth envelope curves (matching Spectrum contour + gradient language)
+          ctx.save();
+          if (typeof ctx.rect === 'function' && typeof ctx.clip === 'function') {
+            ctx.beginPath();
+            ctx.rect(0, scopeTop - 2, widthCss, scopeH + 4);
+            ctx.clip();
           }
-          if (rStatic > 1) {
-            ctx.globalAlpha = 0.32;
-            ctx.fillRect(0, Math.round(midY + 1 + rStatic), widthCss, 1);
+
+          // Subtle vertical monochrome gradient fill (16% -> 0%), cached per geometry/palette
+          ctx.beginPath();
+          ctx.moveTo(xs[0], baseY);
+          traceSmoothedMidpointCurve(ctx, xs, primaryY, cap, baseY, false);
+          ctx.lineTo(xs[cap - 1], baseY);
+          ctx.closePath();
+          const fillGrad = getScopeFillGradient(ctx, scopeTop, baseY, palette.pure);
+          if (fillGrad) {
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = fillGrad;
+            ctx.fill();
+          }
+
+          // Secondary ultra-fine stereo contour (min(L, R), ~30% opacity, no fill)
+          ctx.lineJoin = 'round';
+          ctx.lineCap = 'round';
+          ctx.strokeStyle = palette.pure;
+          ctx.lineWidth = 1;
+          ctx.globalAlpha = 0.3;
+          ctx.beginPath();
+          traceSmoothedMidpointCurve(ctx, xs, secondaryY, cap, baseY, true);
+          ctx.stroke();
+
+          // Primary continuous envelope: subtle double-stroke halo (zero shadowBlur) + 1.4px contour
+          ctx.beginPath();
+          traceSmoothedMidpointCurve(ctx, xs, primaryY, cap, baseY, true);
+          ctx.strokeStyle = palette.pure;
+          ctx.lineWidth = 3.2;
+          ctx.globalAlpha = 0.1;
+          ctx.stroke();
+
+          ctx.lineWidth = 1.4;
+          ctx.globalAlpha = 0.92;
+          ctx.stroke();
+          ctx.restore();
+
+          // Discreet live head dot at right edge (strictly visible ONLY with active signal)
+          if (hasActiveSignal && typeof ctx.arc === 'function') {
+            const dotX = xs[cap - 1];
+            const dotY = primaryY[cap - 1];
+            const isDotClip = activeLevelDb >= CLIP_PEAK_DB || latestNorm >= CLIP_DYNAMICS_NORM;
+            if (Number.isFinite(dotX) && Number.isFinite(dotY)) {
+              ctx.save();
+              ctx.fillStyle = isDotClip ? palette.clip : palette.pure;
+              ctx.globalAlpha = isDotClip ? 1 : 0.95;
+              ctx.beginPath();
+              ctx.arc(dotX, dotY, 2, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.restore();
+            }
+          }
+        } else {
+          // Under prefers-reduced-motion: keep bars, dB & PEAK 100% live and render a calm static level band
+          const maxDb = Math.max(s.lDb, s.rDb);
+          const minDb = Math.min(s.lDb, s.rDb);
+          const maxStatic = dbToDynamicsHeight(maxDb) * scopeH;
+          const minStatic = dbToDynamicsHeight(minDb) * scopeH;
+          if (maxStatic > 1) {
+            const yTop = Math.round(baseY - maxStatic) + 0.5;
+            const fillGrad = getScopeFillGradient(ctx, scopeTop, baseY, palette.pure);
+            if (fillGrad) {
+              ctx.globalAlpha = 0.7;
+              ctx.fillStyle = fillGrad;
+              ctx.fillRect(0, yTop, widthCss, Math.max(1, baseY - yTop));
+            }
+            ctx.fillStyle = maxDb >= CLIP_PEAK_DB ? palette.clip : palette.pure;
+            ctx.globalAlpha = 0.52;
+            ctx.fillRect(0, yTop, widthCss, 1);
+          }
+          if (minStatic > 1 && Math.abs(maxStatic - minStatic) > 2) {
+            ctx.fillStyle = palette.pure;
+            ctx.globalAlpha = 0.24;
+            ctx.fillRect(0, Math.round(baseY - minStatic) + 0.5, widthCss, 1);
           }
         }
 
@@ -804,6 +1071,7 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
 
       return () => {
         alive = false;
+        cachedFillGrad = null;
         startLoopRef.current = null;
         stopLoopRef.current = null;
         paintRef.current = null;

@@ -241,15 +241,15 @@
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
-  padding: 16px clamp(16px, 5cqi, 22px) 12px;
+  padding: 18px clamp(16px, 5cqi, 22px) 16px;
 }
 
 /* Zone 1: Modular DAC Display + Horizontal Schematic Bus (flex-shrink: 0) */
 .signal-pane .signal-dac-display {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding-bottom: 12px;
+  gap: 10px;
+  padding-bottom: 16px;
   border-bottom: 1px solid var(--border-hairline);
   flex-shrink: 0;
 }
@@ -359,7 +359,7 @@
 }
 
 .signal-pane .signal-rate-value {
-  font-size: clamp(22px, 8.2cqi, 31px);
+  font-size: clamp(26px, 9.6cqi, 36px);
   font-weight: 500;
   letter-spacing: -0.03em;
   color: var(--text-primary);
@@ -370,7 +370,7 @@
 }
 
 .signal-pane .signal-rate-unit {
-  font-size: clamp(11px, 3.6cqi, 13px);
+  font-size: clamp(12px, 3.8cqi, 14px);
   font-weight: 500;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-primary) 64%, transparent);
@@ -386,7 +386,7 @@
 }
 
 .signal-pane .signal-format-spec {
-  font-size: clamp(10.5px, 3.3cqi, 11.5px);
+  font-size: clamp(10.5px, 3.3cqi, 12px);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.05em;
@@ -415,7 +415,8 @@
   align-items: flex-start;
   justify-content: space-between;
   width: 100%;
-  padding-top: 6px;
+  padding-top: 8px;
+  padding-bottom: 2px;
 }
 
 .signal-pane .signal-bus-node {
@@ -556,8 +557,8 @@
   justify-content: flex-start;
   gap: 3px;
   min-width: 0;
-  min-height: 52px;
-  padding: 9px 12px 9px 0;
+  min-height: 68px;
+  padding: 10px 12px 10px 0;
   border-bottom: 1px solid var(--border-hairline);
 }
 
@@ -747,8 +748,9 @@
   isolation: isolate;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 9px 0;
+  gap: 4px;
+  min-height: 54px;
+  padding: 11px 0;
   border-bottom: 1px solid var(--border-hairline);
 }
 
@@ -870,14 +872,14 @@
   color: color-mix(in srgb, var(--text-primary) 58%, transparent);
 }
 
-/* Zone 3: Elastic Post-DSP Stereo Monitor + Decoupled Canvas Host */
+/* Zone 3: Bounded Post-DSP Stereo Monitor + Decoupled Canvas Host */
 .signal-pane .signal-meter-wrap {
-  flex: 1 1 auto;
-  min-height: 148px;
+  flex: 0 0 auto;
+  min-height: 158px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-top: 12px;
+  padding-top: 14px;
   border-top: 1px solid var(--border-floating-subtle);
 }
 
@@ -953,10 +955,11 @@
 /* Host observed by ResizeObserver; canvas decoupled via position: absolute to prevent flex resize loops */
 .signal-pane .signal-meter {
   position: relative;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   width: 100%;
-  min-height: 112px;
-  max-height: 300px;
+  height: clamp(132px, 16vh, 156px);
+  min-height: 132px;
+  max-height: 156px;
   overflow: hidden;
 }
 
