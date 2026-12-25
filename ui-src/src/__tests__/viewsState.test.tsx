@@ -2536,16 +2536,33 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       );
       const libraryCss = readFileSync(path.resolve(__dirname, '../styles/library.css'), 'utf8');
 
-      // Allowlisted popover roots in playerbar.css
+      // Allowlisted glass surfaces in playerbar.css (PlayerBar sibling pseudo-element + 3 floating popover roots; 0 on .player-bar root)
       const pbBackdropRules = extractRuleBlocks(playerbarCss).filter((b) =>
         /(?:-webkit-)?backdrop-filter\s*:/i.test(b.body),
       );
       expect(pbBackdropRules.map((b) => b.selector)).toEqual([
+        '.player-bar::before',
         '.pb-volume-popover',
         '.output-popover',
         '.audio-output-popover',
       ]);
-      for (const rule of pbBackdropRules) {
+
+      const pbGlassLayer = pbBackdropRules[0];
+      expect(pbGlassLayer.body).toContain("content: '';");
+      expect(pbGlassLayer.body).toContain('position: absolute;');
+      expect(pbGlassLayer.body).toContain('inset: 0;');
+      expect(pbGlassLayer.body).toContain('z-index: -1;');
+      expect(pbGlassLayer.body).toContain('pointer-events: none;');
+      expect(pbGlassLayer.body).toContain('background: var(--popover-glass-bg);');
+      expect(pbGlassLayer.body).toContain('backdrop-filter: var(--popover-glass-blur);');
+      expect(pbGlassLayer.body).toContain('-webkit-backdrop-filter: var(--popover-glass-blur);');
+      expect(pbGlassLayer.body).toContain('border-top: none;');
+      expect(pbGlassLayer.body).toContain('box-shadow: none;');
+      expect(
+        extractRuleBlocks(playerbarCss).find((b) => b.selector === '.player-bar::after'),
+      ).toBeUndefined();
+
+      for (const rule of pbBackdropRules.slice(1)) {
         expect(rule.body).toContain('background: var(--popover-glass-bg);');
         expect(rule.body).toContain('backdrop-filter: var(--popover-glass-blur);');
         expect(rule.body).toContain('-webkit-backdrop-filter: var(--popover-glass-blur);');
@@ -2697,7 +2714,35 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       // Negative verification: 0 backdrop-filter on signal-path.css, persistent Now Playing containers, .player-bar root, .sidebar root, and Library surfaces
       expect(signalPathCss).not.toMatch(/backdrop-filter\s*:/i);
       const pbRoot = extractRuleBlocks(playerbarCss).find((b) => b.selector === '.player-bar');
-      expect(pbRoot?.body).not.toMatch(/backdrop-filter/i);
+      expect(pbRoot).toBeDefined();
+      expect(pbRoot!.body).toContain('position: fixed;');
+      expect(pbRoot!.body).toContain('isolation: isolate;');
+      expect(pbRoot!.body).toContain('background: transparent;');
+      expect(pbRoot!.body).toContain('border-top: none;');
+      expect(pbRoot!.body).toContain('box-shadow: none;');
+      expect(pbRoot!.body).not.toMatch(/overflow\s*:\s*hidden/i);
+      expect(pbRoot!.body).not.toMatch(
+        /\b(?:opacity|filter|backdrop-filter|-webkit-backdrop-filter|mask-image|-webkit-mask-image|clip-path|mix-blend-mode|will-change)\s*:/i,
+      );
+      expect(pbRoot!.body).not.toMatch(/\bcontain\s*:\s*(?:paint|strict|content)/i);
+
+      const pbAlbumThemeOverride = extractRuleBlocks(playerbarCss).find(
+        (b) => b.selector === '.app-shell.has-album-theme .player-bar',
+      );
+      expect(pbAlbumThemeOverride?.body).toContain('background: transparent;');
+
+      // WCAG AA contrast tokens on PlayerBar timestamps (>= 4.5:1) & minimal scrubber rail (>= 3:1) over #ffffff
+      const pbTimeRule = extractRuleBlocks(playerbarCss).find((b) => b.selector === '.pb-time');
+      expect(pbTimeRule?.body).toContain(
+        'color: color-mix(in srgb, var(--text-primary) 58%, transparent);',
+      );
+      const pbTrackRule = extractRuleBlocks(playerbarCss).find(
+        (b) => b.selector === '.pb-progress-track',
+      );
+      expect(pbTrackRule?.body).toContain(
+        'background: color-mix(in srgb, var(--text-primary) 38%, transparent);',
+      );
+
       for (const libSel of ['.library-container', '.library-stage', '.lib-hero-ambient']) {
         const libRule = extractRuleBlocks(libraryCss).find((b) => b.selector === libSel);
         if (libRule) {
