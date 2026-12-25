@@ -895,12 +895,53 @@
 .audio-output-popover.np-output-popover {
   --np-output-max-h: min(460px, calc(100vh - 24px));
   --np-output-shift-x: 0px;
+  --np-out-width: min(336px, calc(100vw - 24px));
+  --np-out-gap: 10px;
+  --np-out-radius: 14px;
+  --np-out-header-pad: 14px 12px 10px 16px;
+  --np-out-header-gap: 10px;
+  --np-out-title-size: 13px;
+  --np-out-refresh-size: 28px;
+  --np-out-refresh-icon: 15px;
+  --np-out-tabs-margin: 0 12px 10px;
+  --np-out-tabs-pad: 3px;
+  --np-out-tabs-radius: 9px;
+  --np-out-tab-h: 28px;
+  --np-out-tab-pad-x: 10px;
+  --np-out-tab-radius: 7px;
+  --np-out-tab-size: 11.5px;
+  --np-out-note-pad: 0 16px 6px;
+  --np-out-note-size: 10.5px;
+  --np-out-list-pad: 2px 10px 10px;
+  --np-out-list-gap: 4px;
+  --np-out-list-max-h: 296px;
+  --np-out-empty-pad: 20px 14px;
+  --np-out-empty-size: 12px;
+  --np-out-row-min-h: 28px;
+  --np-out-row-pad: 10px 12px;
+  --np-out-row-gap: 12px;
+  --np-out-row-radius: 10px;
+  --np-out-icon-box: 24px;
+  --np-out-icon-svg: 19px;
+  --np-out-primary-size: 12.5px;
+  --np-out-primary-lh: 1.28;
+  --np-out-secondary-size: 11px;
+  --np-out-secondary-lh: 1.28;
+  --np-out-check-size: 15px;
+  --np-out-footer-pad: 6px 10px 8px;
+  --np-out-prefs-h: 32px;
+  --np-out-prefs-pad-x: 10px;
+  --np-out-prefs-radius: 8px;
+  --np-out-prefs-size: 12px;
+  --np-out-prefs-icon: 13px;
   --pop-x: calc(-50% + var(--np-output-shift-x));
   --pop-y: 0px;
   --pop-enter-y: -6px;
   display: flex;
   flex-direction: column;
-  top: calc(100% + 10px);
+  width: var(--np-out-width);
+  border-radius: var(--np-out-radius);
+  top: calc(100% + var(--np-out-gap));
   bottom: auto;
   left: 50%;
   right: auto;
@@ -915,7 +956,7 @@
 .audio-output-popover.np-output-popover.is-flipped-up {
   --pop-enter-y: 6px;
   top: auto;
-  bottom: calc(100% + 10px);
+  bottom: calc(100% + var(--np-out-gap));
   transform-origin: bottom center;
 }
 
@@ -926,20 +967,211 @@
   flex-shrink: 0;
 }
 
+.audio-output-popover.np-output-popover .audio-output-header {
+  gap: var(--np-out-header-gap);
+  padding: var(--np-out-header-pad);
+}
+
+.audio-output-popover.np-output-popover .output-popover-title {
+  font-size: var(--np-out-title-size);
+}
+
+.audio-output-popover.np-output-popover .output-refresh-btn {
+  width: var(--np-out-refresh-size);
+  height: var(--np-out-refresh-size);
+}
+
+.audio-output-popover.np-output-popover .output-refresh-btn svg {
+  width: var(--np-out-refresh-icon);
+  height: var(--np-out-refresh-icon);
+}
+
+.audio-output-popover.np-output-popover .output-mode-tabs {
+  margin: var(--np-out-tabs-margin);
+  padding: var(--np-out-tabs-pad);
+  border-radius: var(--np-out-tabs-radius);
+}
+
+.audio-output-popover.np-output-popover .output-mode-tab {
+  height: var(--np-out-tab-h);
+  padding: 0 var(--np-out-tab-pad-x);
+  border-radius: var(--np-out-tab-radius);
+  font-size: var(--np-out-tab-size);
+}
+
+.audio-output-popover.np-output-popover .output-mode-tab::before {
+  border-radius: var(--np-out-tab-radius);
+}
+
 .audio-output-popover.np-output-popover .audio-output-tabpanel {
   flex: 1 1 auto;
   min-height: 0;
 }
 
+.audio-output-popover.np-output-popover .output-mode-note {
+  padding: var(--np-out-note-pad);
+  font-size: var(--np-out-note-size);
+}
+
 .audio-output-popover.np-output-popover .audio-output-device-list {
   flex: 1 1 auto;
   min-height: 0;
-  max-height: 296px;
+  max-height: var(--np-out-list-max-h);
+  gap: var(--np-out-list-gap);
+  padding: var(--np-out-list-pad);
+}
+
+.audio-output-popover.np-output-popover .output-empty {
+  padding: var(--np-out-empty-pad);
+  font-size: var(--np-out-empty-size);
+}
+
+.audio-output-popover.np-output-popover .output-device-row {
+  min-height: var(--np-out-row-min-h);
+  gap: var(--np-out-row-gap);
+  padding: var(--np-out-row-pad);
+  border-radius: var(--np-out-row-radius);
+}
+
+.audio-output-popover.np-output-popover .output-device-row::before,
+.audio-output-popover.np-output-popover .output-device-row.is-current::before {
+  border-radius: var(--np-out-row-radius);
+}
+
+.audio-output-popover.np-output-popover .output-device-icon {
+  width: var(--np-out-icon-box);
+  height: var(--np-out-icon-box);
+}
+
+.audio-output-popover.np-output-popover .output-device-icon svg {
+  width: var(--np-out-icon-svg);
+  height: var(--np-out-icon-svg);
+}
+
+.audio-output-popover.np-output-popover .output-device-primary {
+  font-size: var(--np-out-primary-size);
+  line-height: var(--np-out-primary-lh);
+}
+
+.audio-output-popover.np-output-popover .output-device-secondary {
+  font-size: var(--np-out-secondary-size);
+  line-height: var(--np-out-secondary-lh);
+}
+
+.audio-output-popover.np-output-popover .output-active-check {
+  width: var(--np-out-check-size);
+  height: var(--np-out-check-size);
+}
+
+.audio-output-popover.np-output-popover .output-popover-footer {
+  padding: var(--np-out-footer-pad);
+}
+
+.audio-output-popover.np-output-popover .output-prefs-link {
+  height: var(--np-out-prefs-h);
+  padding: 0 var(--np-out-prefs-pad-x);
+  border-radius: var(--np-out-prefs-radius);
+  font-size: var(--np-out-prefs-size);
+}
+
+.audio-output-popover.np-output-popover .output-prefs-link::before {
+  border-radius: var(--np-out-prefs-radius);
+}
+
+.audio-output-popover.np-output-popover .output-prefs-link svg {
+  width: var(--np-out-prefs-icon);
+  height: var(--np-out-prefs-icon);
+}
+
+@media (max-height: 900px), (max-width: 1180px) {
+  .audio-output-popover.np-output-popover {
+    --np-output-max-h: min(400px, calc(100vh - 20px));
+    --np-out-width: min(clamp(276px, 27vw, 298px), calc(100vw - 20px));
+    --np-out-gap: 8px;
+    --np-out-radius: 13px;
+    --np-out-header-pad: 11px 10px 8px 13px;
+    --np-out-header-gap: 8px;
+    --np-out-title-size: 12px;
+    --np-out-refresh-size: 26px;
+    --np-out-refresh-icon: 14px;
+    --np-out-tabs-margin: 0 10px 7px;
+    --np-out-tabs-pad: 2px;
+    --np-out-tabs-radius: 8px;
+    --np-out-tab-pad-x: 8px;
+    --np-out-tab-radius: 6.5px;
+    --np-out-tab-size: 11px;
+    --np-out-note-pad: 0 13px 5px;
+    --np-out-note-size: 10px;
+    --np-out-list-pad: 2px 8px 8px;
+    --np-out-list-gap: 3px;
+    --np-out-list-max-h: 260px;
+    --np-out-empty-pad: 16px 12px;
+    --np-out-empty-size: 11.5px;
+    --np-out-row-pad: 7px 10px;
+    --np-out-row-gap: 10px;
+    --np-out-row-radius: 9px;
+    --np-out-icon-box: 21px;
+    --np-out-icon-svg: 17px;
+    --np-out-primary-size: 12px;
+    --np-out-primary-lh: 1.24;
+    --np-out-secondary-size: 10.5px;
+    --np-out-secondary-lh: 1.22;
+    --np-out-check-size: 14px;
+    --np-out-footer-pad: 5px 8px 6px;
+    --np-out-prefs-h: 29px;
+    --np-out-prefs-pad-x: 9px;
+    --np-out-prefs-radius: 7px;
+    --np-out-prefs-size: 11.5px;
+    --np-out-prefs-icon: 12.5px;
+  }
+}
+
+@media (max-height: 720px), (max-width: 820px) {
+  .audio-output-popover.np-output-popover {
+    --np-output-max-h: min(360px, calc(100vh - 20px));
+    --np-out-width: min(clamp(248px, 34vw, 274px), calc(100vw - 20px));
+    --np-out-gap: 6px;
+    --np-out-radius: 12px;
+    --np-out-header-pad: 9px 9px 6px 12px;
+    --np-out-header-gap: 6px;
+    --np-out-title-size: 11.5px;
+    --np-out-refresh-size: 24px;
+    --np-out-refresh-icon: 13px;
+    --np-out-tabs-margin: 0 8px 6px;
+    --np-out-tabs-pad: 2px;
+    --np-out-tabs-radius: 7.5px;
+    --np-out-tab-pad-x: 6px;
+    --np-out-tab-radius: 6px;
+    --np-out-tab-size: 11px;
+    --np-out-note-pad: 0 12px 4px;
+    --np-out-note-size: 10px;
+    --np-out-list-pad: 2px 7px 6px;
+    --np-out-list-gap: 2px;
+    --np-out-list-max-h: 220px;
+    --np-out-empty-pad: 14px 10px;
+    --np-out-empty-size: 11px;
+    --np-out-row-pad: 5px 9px;
+    --np-out-row-gap: 8px;
+    --np-out-row-radius: 8px;
+    --np-out-icon-box: 19px;
+    --np-out-icon-svg: 16px;
+    --np-out-primary-size: 11.5px;
+    --np-out-primary-lh: 1.22;
+    --np-out-secondary-size: 10px;
+    --np-out-secondary-lh: 1.2;
+    --np-out-check-size: 13.5px;
+    --np-out-footer-pad: 4px 7px 5px;
+    --np-out-prefs-h: 28px;
+    --np-out-prefs-pad-x: 8px;
+    --np-out-prefs-radius: 6.5px;
+    --np-out-prefs-size: 11px;
+    --np-out-prefs-icon: 12px;
+  }
 }
 
 @media (max-width: 520px) {
   .audio-output-popover.np-output-popover {
-    width: min(336px, calc(100vw - 24px));
+    width: min(var(--np-out-width), calc(100vw - 20px));
   }
 }
 

@@ -159,11 +159,85 @@ interface OutputDevicePopoverProps {
   onToast?: (msg: string) => void;
 }
 
-const NP_POPOVER_GAP_PX = 10;
-const NP_VIEWPORT_MARGIN_PX = 12;
-const NP_MIN_DOWNWARD_HEIGHT_PX = 240;
-const NP_DEFAULT_MAX_HEIGHT_PX = 460;
-const NP_POPOVER_MAX_WIDTH_PX = 336;
+export const NP_OUTPUT_MEDIUM_MAX_HEIGHT_PX = 900;
+export const NP_OUTPUT_MEDIUM_MAX_WIDTH_PX = 1180;
+export const NP_OUTPUT_COMPACT_MAX_HEIGHT_PX = 720;
+export const NP_OUTPUT_COMPACT_MAX_WIDTH_PX = 820;
+
+export type NowPlayingPopoverScaleTier = 'base' | 'medium' | 'compact';
+
+export interface NowPlayingPopoverMetrics {
+  tier: NowPlayingPopoverScaleTier;
+  gapPx: number;
+  viewportMarginPx: number;
+  minDownwardHeightPx: number;
+  defaultMaxHeightPx: number;
+  popoverWidthPx: number;
+}
+
+/**
+ * Resolves Now Playing Audio Output popover geometry for the current viewport tuple
+ * (window.innerWidth, window.innerHeight), mirroring the exact @media (max-height), (max-width)
+ * breakpoints in now-playing.css. Used exclusively by variant="now-playing" (PlayerBar is untouched).
+ */
+export function resolveNowPlayingPopoverMetrics(
+  viewportWidth: number,
+  viewportHeight: number,
+): NowPlayingPopoverMetrics {
+  const safeW = Math.max(0, viewportWidth);
+  const safeH = Math.max(0, viewportHeight);
+  const hasW = safeW > 0;
+  const hasH = safeH > 0;
+
+  if (
+    (hasH && safeH <= NP_OUTPUT_COMPACT_MAX_HEIGHT_PX) ||
+    (hasW && safeW <= NP_OUTPUT_COMPACT_MAX_WIDTH_PX)
+  ) {
+    const viewportMarginPx = 10;
+    const clampedW = Math.min(274, Math.max(248, safeW * 0.34));
+    const popoverWidthPx = hasW
+      ? Math.min(clampedW, Math.max(0, safeW - viewportMarginPx * 2))
+      : 274;
+    return {
+      tier: 'compact',
+      gapPx: 6,
+      viewportMarginPx,
+      minDownwardHeightPx: 192,
+      defaultMaxHeightPx: 360,
+      popoverWidthPx,
+    };
+  }
+
+  if (
+    (hasH && safeH <= NP_OUTPUT_MEDIUM_MAX_HEIGHT_PX) ||
+    (hasW && safeW <= NP_OUTPUT_MEDIUM_MAX_WIDTH_PX)
+  ) {
+    const viewportMarginPx = 10;
+    const clampedW = Math.min(298, Math.max(276, safeW * 0.27));
+    const popoverWidthPx = hasW
+      ? Math.min(clampedW, Math.max(0, safeW - viewportMarginPx * 2))
+      : 298;
+    return {
+      tier: 'medium',
+      gapPx: 8,
+      viewportMarginPx,
+      minDownwardHeightPx: 214,
+      defaultMaxHeightPx: 400,
+      popoverWidthPx,
+    };
+  }
+
+  const viewportMarginPx = 12;
+  const popoverWidthPx = hasW ? Math.min(336, Math.max(0, safeW - viewportMarginPx * 2)) : 336;
+  return {
+    tier: 'base',
+    gapPx: 10,
+    viewportMarginPx,
+    minDownwardHeightPx: 240,
+    defaultMaxHeightPx: 460,
+    popoverWidthPx,
+  };
+}
 
 interface NowPlayingPopoverPlacement {
   placement: 'down' | 'up';
@@ -466,24 +540,22 @@ export const OutputDevicePopover: React.FC<OutputDevicePopoverProps> = React.mem
 
         const viewportH = window.innerHeight || document.documentElement.clientHeight || 0;
         const viewportW = window.innerWidth || document.documentElement.clientWidth || 0;
-        const spaceBelow = viewportH - rect.bottom - NP_POPOVER_GAP_PX - NP_VIEWPORT_MARGIN_PX;
-        const spaceAbove = rect.top - NP_POPOVER_GAP_PX - NP_VIEWPORT_MARGIN_PX;
+        const metrics = resolveNowPlayingPopoverMetrics(viewportW, viewportH);
+        const spaceBelow = viewportH - rect.bottom - metrics.gapPx - metrics.viewportMarginPx;
+        const spaceAbove = rect.top - metrics.gapPx - metrics.viewportMarginPx;
 
         const placement: 'down' | 'up' =
-          spaceBelow < NP_MIN_DOWNWARD_HEIGHT_PX && spaceAbove > spaceBelow ? 'up' : 'down';
+          spaceBelow < metrics.minDownwardHeightPx && spaceAbove > spaceBelow ? 'up' : 'down';
         const availableV = Math.max(0, Math.floor(placement === 'up' ? spaceAbove : spaceBelow));
-        const maxHeight = availableV > 0 ? Math.min(NP_DEFAULT_MAX_HEIGHT_PX, availableV) : null;
+        const maxHeight = availableV > 0 ? Math.min(metrics.defaultMaxHeightPx, availableV) : null;
 
         let shiftX = 0;
         if (viewportW > 0) {
-          const popoverW = Math.min(
-            NP_POPOVER_MAX_WIDTH_PX,
-            Math.max(0, viewportW - NP_VIEWPORT_MARGIN_PX * 2),
-          );
+          const popoverW = metrics.popoverWidthPx;
           const triggerCenterX = rect.left + rect.width / 2;
           const idealLeft = triggerCenterX - popoverW / 2;
-          const minLeft = NP_VIEWPORT_MARGIN_PX;
-          const maxLeft = Math.max(minLeft, viewportW - NP_VIEWPORT_MARGIN_PX - popoverW);
+          const minLeft = metrics.viewportMarginPx;
+          const maxLeft = Math.max(minLeft, viewportW - metrics.viewportMarginPx - popoverW);
           const clampedLeft = Math.min(Math.max(idealLeft, minLeft), maxLeft);
           shiftX = Math.round(clampedLeft - idealLeft);
         }

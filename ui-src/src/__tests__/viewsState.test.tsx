@@ -2016,23 +2016,62 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       expect(container.querySelector('.audio-console')).toBeNull();
     });
 
-    it('enforces downward Audio Output popover anchor, upward fallback inversion, flex-shrink: 0 chrome, and reduced-motion CSS in now-playing.css', () => {
+    it('enforces downward Audio Output popover anchor, proportional windowed CSS scale, upward fallback inversion, flex-shrink: 0 chrome, clean cascade without !important, and reduced-motion CSS in now-playing.css', () => {
       const nowPlayingCss = readFileSync(
         path.resolve(__dirname, '../styles/now-playing.css'),
         'utf8',
       );
+      const playerbarCss = readFileSync(path.resolve(__dirname, '../styles/playerbar.css'), 'utf8');
+
       expect(nowPlayingCss).toMatch(
-        /\.audio-output-popover\.np-output-popover\s*\{[^}]*top:\s*calc\(100%\s*\+\s*10px\);[^}]*bottom:\s*auto;[^}]*transform-origin:\s*top center;/s,
+        /\.audio-output-popover\.np-output-popover\s*\{[^}]*--np-out-gap:\s*10px;[^}]*width:\s*var\(--np-out-width\);[^}]*top:\s*calc\(100%\s*\+\s*var\(--np-out-gap\)\);[^}]*bottom:\s*auto;[^}]*transform-origin:\s*top center;[^}]*transform:\s*translate3d\(var\(--pop-x\),\s*var\(--pop-y\),\s*0\);/s,
       );
       expect(nowPlayingCss).toMatch(
-        /\.audio-output-popover\.np-output-popover\.is-flipped-up\s*\{[^}]*--pop-enter-y:\s*6px;[^}]*top:\s*auto;[^}]*bottom:\s*calc\(100%\s*\+\s*10px\);[^}]*transform-origin:\s*bottom center;/s,
+        /\.audio-output-popover\.np-output-popover\.is-flipped-up\s*\{[^}]*--pop-enter-y:\s*6px;[^}]*top:\s*auto;[^}]*bottom:\s*calc\(100%\s*\+\s*var\(--np-out-gap\)\);[^}]*transform-origin:\s*bottom center;/s,
       );
       expect(nowPlayingCss).toMatch(
         /\.audio-output-popover\.np-output-popover\s+\.audio-output-header[\s\S]*?\.audio-output-popover\.np-output-popover\s+\.output-popover-footer\s*\{[^}]*flex-shrink:\s*0;/s,
       );
       expect(nowPlayingCss).toMatch(
-        /\.audio-output-popover\.np-output-popover\s+\.audio-output-device-list\s*\{[^}]*min-height:\s*0;/s,
+        /\.audio-output-popover\.np-output-popover\s+\.audio-output-device-list\s*\{[^}]*min-height:\s*0;[^}]*max-height:\s*var\(--np-out-list-max-h\);/s,
       );
+      expect(nowPlayingCss).toMatch(
+        /@media \(max-height:\s*900px\),\s*\(max-width:\s*1180px\)\s*\{\s*\.audio-output-popover\.np-output-popover\s*\{[^}]*--np-out-width:\s*min\(clamp\(/s,
+      );
+      expect(nowPlayingCss).toMatch(
+        /@media \(max-height:\s*720px\),\s*\(max-width:\s*820px\)\s*\{\s*\.audio-output-popover\.np-output-popover\s*\{[^}]*--np-out-width:\s*min\(clamp\(/s,
+      );
+      expect(nowPlayingCss).toMatch(
+        /@media \(max-width:\s*520px\)\s*\{\s*\.audio-output-popover\.np-output-popover\s*\{[^}]*width:\s*min\(var\(--np-out-width\),\s*calc\(100vw - 20px\)\);/s,
+      );
+
+      // Local proportional variables must be consumed explicitly in scoped descendant selectors
+      for (const selectorPattern of [
+        /\.audio-output-popover\.np-output-popover\s+\.audio-output-header\s*\{[^}]*var\(--np-out-header-pad\)/s,
+        /\.audio-output-popover\.np-output-popover\s+\.output-popover-title\s*\{[^}]*var\(--np-out-title-size\)/s,
+        /\.audio-output-popover\.np-output-popover\s+\.output-mode-tabs\s*\{[^}]*var\(--np-out-tabs-margin\)/s,
+        /\.audio-output-popover\.np-output-popover\s+\.output-mode-tab\s*\{[^}]*var\(--np-out-tab-h\)/s,
+        /\.audio-output-popover\.np-output-popover\s+\.output-mode-note\s*\{[^}]*var\(--np-out-note-size\)/s,
+        /\.audio-output-popover\.np-output-popover\s+\.output-device-row\s*\{[^}]*var\(--np-out-row-pad\)/s,
+        /\.audio-output-popover\.np-output-popover\s+\.output-device-icon\s*\{[^}]*var\(--np-out-icon-box\)/s,
+        /\.audio-output-popover\.np-output-popover\s+\.output-device-primary\s*\{[^}]*var\(--np-out-primary-size\)/s,
+        /\.audio-output-popover\.np-output-popover\s+\.output-device-secondary\s*\{[^}]*var\(--np-out-secondary-size\)/s,
+        /\.audio-output-popover\.np-output-popover\s+\.output-prefs-link\s*\{[^}]*var\(--np-out-prefs-h\)/s,
+      ]) {
+        expect(nowPlayingCss).toMatch(selectorPattern);
+      }
+
+      // Clean cascade & crispness invariants on the Now Playing Audio Output slice
+      const popoverSliceStart = nowPlayingCss.indexOf('.audio-output-popover.np-output-popover {');
+      const popoverSliceEnd = nowPlayingCss.indexOf('.np-meta.empty {');
+      const popoverSlice = nowPlayingCss.slice(popoverSliceStart, popoverSliceEnd);
+      expect(popoverSlice).not.toContain('!important');
+      expect(popoverSlice).not.toMatch(/\bzoom\s*:/);
+      expect(popoverSlice).not.toMatch(/transform\s*:\s*scale\(/);
+
+      // PlayerBar stylesheet remains untouched and decoupled from Now Playing scaling tokens
+      expect(playerbarCss).not.toContain('--np-out-');
+
       expect(nowPlayingCss).toMatch(
         /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.audio-output-popover\.np-output-popover\s*\{[^}]*animation:\s*none;/s,
       );

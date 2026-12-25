@@ -40,7 +40,12 @@ import {
 import {
   classifyAudioDeviceKind,
   groupOutputDevicesByMode,
+  NP_OUTPUT_COMPACT_MAX_HEIGHT_PX,
+  NP_OUTPUT_COMPACT_MAX_WIDTH_PX,
+  NP_OUTPUT_MEDIUM_MAX_HEIGHT_PX,
+  NP_OUTPUT_MEDIUM_MAX_WIDTH_PX,
   OutputDevicePopover,
+  resolveNowPlayingPopoverMetrics,
 } from '@/components/OutputDevicePopover';
 import type { OutputDeviceGroup } from '@/utils/outputDevices';
 import { SignalPathPopover } from '@/components/SignalPathPopover';
@@ -4301,7 +4306,35 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
     }
   });
 
-  it('positions Now Playing OutputDevicePopover downward by default (including zero-rect jsdom), flips upward when space below is insufficient, skips getBoundingClientRect on device Refresh, and leaves PlayerBar upward intact', async () => {
+  it('scales Now Playing OutputDevicePopover thresholds proportionally across (window.innerHeight, window.innerWidth) breakpoints, keeps downward placement when compact rows fit, flips upward only when space below is insufficient, skips getBoundingClientRect on Refresh, and leaves PlayerBar intact', async () => {
+    // 0) Pure JS↔CSS tier & breakpoint parity checks across both viewport axes
+    expect({
+      mediumMaxH: NP_OUTPUT_MEDIUM_MAX_HEIGHT_PX,
+      mediumMaxW: NP_OUTPUT_MEDIUM_MAX_WIDTH_PX,
+      compactMaxH: NP_OUTPUT_COMPACT_MAX_HEIGHT_PX,
+      compactMaxW: NP_OUTPUT_COMPACT_MAX_WIDTH_PX,
+    }).toEqual({
+      mediumMaxH: 900,
+      mediumMaxW: 1180,
+      compactMaxH: 720,
+      compactMaxW: 820,
+    });
+    expect(resolveNowPlayingPopoverMetrics(1440, 960)).toEqual({
+      tier: 'base',
+      gapPx: 10,
+      viewportMarginPx: 12,
+      minDownwardHeightPx: 240,
+      defaultMaxHeightPx: 460,
+      popoverWidthPx: 336,
+    });
+    // Medium tier triggered independently by height (<= 900) and by width (<= 1180)
+    expect(resolveNowPlayingPopoverMetrics(1440, 820).tier).toBe('medium');
+    expect(resolveNowPlayingPopoverMetrics(1100, 960).tier).toBe('medium');
+    // Compact tier triggered independently by height (<= 720) and by width (<= 820)
+    expect(resolveNowPlayingPopoverMetrics(1440, 720).tier).toBe('compact');
+    expect(resolveNowPlayingPopoverMetrics(800, 960).tier).toBe('compact');
+    expect(resolveNowPlayingPopoverMetrics(420, 760).popoverWidthPx).toBe(248);
+
     const user = userEvent.setup();
     const origInnerHeight = Object.getOwnPropertyDescriptor(window, 'innerHeight');
     const origInnerWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth');
@@ -4368,18 +4401,18 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
       expect(popover?.style.getPropertyValue('--np-output-max-h')).toBe('');
       await user.click(trigger);
 
-      // 2) Ample space below -> opens downward with clamped --np-output-max-h
-      setViewport(1280, 900);
+      // 2a) Fullscreen (> 1180w and > 900h) -> opens downward with base metrics (gap 10, margin 12)
+      setViewport(1440, 960);
       const rectSpy = vi
         .spyOn(trigger, 'getBoundingClientRect')
-        .mockReturnValue(makeRect(480, 620));
+        .mockReturnValue(makeRect(520, 700));
 
       await user.click(trigger);
       popover = container.querySelector<HTMLDivElement>('.np-output-popover');
       expect(popover).toHaveAttribute('data-placement', 'down');
       expect(popover).not.toHaveClass('is-flipped-up');
-      // 900 - (480 + 36) - 10 - 12 = 362
-      expect(popover?.style.getPropertyValue('--np-output-max-h')).toBe('362px');
+      // 960 - (520 + 36) - 10 - 12 = 382
+      expect(popover?.style.getPropertyValue('--np-output-max-h')).toBe('382px');
       expect(rectSpy).toHaveBeenCalledTimes(1);
 
       // Updating devices (Refresh) or re-rendering with new outputState MUST NOT re-read getBoundingClientRect
@@ -4407,7 +4440,40 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
       );
       expect(rectSpy).toHaveBeenCalledTimes(1);
 
-      // 3) Trigger near bottom (e.g. split mode Lyrics/Queue or low window) -> flips upward with safe max-height
+      // 2b) Windowed medium triggered by height (1440x800): spaceBelow = 800 - 556 - 8 - 10 = 226px (>= 214px medium threshold, stays downward)
+      setViewport(1440, 800);
+      rectSpy.mockReturnValue(makeRect(520, 700));
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+      popover = container.querySelector<HTMLDivElement>('.np-output-popover');
+      expect(popover).toHaveAttribute('data-placement', 'down');
+      expect(popover).not.toHaveClass('is-flipped-up');
+      expect(popover?.style.getPropertyValue('--np-output-max-h')).toBe('226px');
+
+      // 2c) Windowed medium triggered by width (1100x960): spaceBelow = 960 - 716 - 8 - 10 = 226px (>= 214px medium threshold, stays downward)
+      setViewport(1100, 960);
+      rectSpy.mockReturnValue(makeRect(680, 530));
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+      popover = container.querySelector<HTMLDivElement>('.np-output-popover');
+      expect(popover).toHaveAttribute('data-placement', 'down');
+      expect(popover).not.toHaveClass('is-flipped-up');
+      expect(popover?.style.getPropertyValue('--np-output-max-h')).toBe('226px');
+
+      // 2d) Windowed compact triggered by height (1280x720): spaceBelow = 720 - 506 - 6 - 10 = 198px (>= 192px compact threshold, stays downward)
+      setViewport(1280, 720);
+      rectSpy.mockReturnValue(makeRect(470, 620));
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+      popover = container.querySelector<HTMLDivElement>('.np-output-popover');
+      expect(popover).toHaveAttribute('data-placement', 'down');
+      expect(popover).not.toHaveClass('is-flipped-up');
+      expect(popover?.style.getPropertyValue('--np-output-max-h')).toBe('198px');
+
+      // 3) Very short window / split mode Lyrics/Queue -> flips upward with compact gap/margin & safe max-height
       setViewport(1024, 420);
       rectSpy.mockReturnValue(makeRect(350, 240));
       act(() => {
@@ -4416,8 +4482,8 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
       popover = container.querySelector<HTMLDivElement>('.np-output-popover');
       expect(popover).toHaveAttribute('data-placement', 'up');
       expect(popover).toHaveClass('is-flipped-up');
-      // spaceAbove = 350 - 10 - 12 = 328
-      expect(popover?.style.getPropertyValue('--np-output-max-h')).toBe('328px');
+      // spaceAbove = 350 - 6 - 10 = 334
+      expect(popover?.style.getPropertyValue('--np-output-max-h')).toBe('334px');
 
       // Keyboard navigation (tablist ArrowRight), Output Preferences button, and Escape focus restore still work in flipped-up state
       const exclusiveTab = screen.getByRole('tab', { name: 'Exclusive' });
@@ -4428,7 +4494,7 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
       expect(document.activeElement).toBe(sharedTab);
       expect(screen.getByRole('button', { name: /Output Preferences/i })).toBeInTheDocument();
 
-      // 4) Narrow viewport (<= 520px) with trigger near right edge -> applies horizontal clamping shift without clipping
+      // 4) Narrow viewport (<= 520px, compact width tier) with trigger near right edge -> horizontal clamping shift without clipping
       setViewport(420, 760);
       rectSpy.mockReturnValue(makeRect(300, 350));
       act(() => {
@@ -4436,7 +4502,8 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
       });
       popover = container.querySelector<HTMLDivElement>('.np-output-popover');
       expect(popover).toHaveAttribute('data-placement', 'down');
-      expect(popover?.style.getPropertyValue('--np-output-shift-x')).toBe('-129px');
+      // popoverW = 248, triggerCenterX = 369, idealLeft = 245, maxLeft = 420 - 10 - 248 = 162 -> shiftX = -83
+      expect(popover?.style.getPropertyValue('--np-output-shift-x')).toBe('-83px');
 
       // Escape closes popover, restores focus to trigger, and cleans up resize listener
       const resizeAddCall = addResizeSpy.mock.calls.find(([evt]) => evt === 'resize');
@@ -4456,6 +4523,7 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
       unmount();
 
       // 5) PlayerBar variant="bar" remains untouched: upward default, no np-output-popover, no data-placement, 0 rect reads
+      setViewport(800, 640);
       const { container: barContainer } = render(
         <OutputDevicePopover
           variant="bar"
