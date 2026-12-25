@@ -234,22 +234,22 @@
 
 /* Signal Path Swiss Modular DAC Faceplate (Strictly scoped inside .signal-pane) */
 .signal-pane {
-  container-type: inline-size;
-  container-name: signal-pane;
-  flex: 1 1 auto;
-  min-height: 0;
+  flex: 1 0 auto;
+  min-height: 100%;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
-  padding: 18px clamp(16px, 5cqi, 22px) 16px;
+  padding: 20px 20px 14px;
 }
 
-/* Zone 1: Modular DAC Display + Horizontal Schematic Bus (flex-shrink: 0) */
+/* Band 1: Expanded DAC Display + 3-Column Tech Strip + 5-Node Bus (containment scoped strictly here) */
 .signal-pane .signal-dac-display {
+  container-type: inline-size;
+  container-name: signal-dac;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding-bottom: 16px;
+  gap: 14px;
+  padding-bottom: 18px;
   border-bottom: 1px solid var(--border-hairline);
   flex-shrink: 0;
 }
@@ -339,30 +339,32 @@
   flex-shrink: 0;
 }
 
-/* Container-bounded DAC readout (zero vw dependency, safe at <= 340px & HiDPI) */
+/* Container-bounded DAC readout (scoped to .signal-dac-display cqi, safe at <= 340px & HiDPI) */
 .signal-pane .signal-rate-hero {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 12px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
   min-width: 0;
+  padding: 2px 0;
 }
 
 .signal-pane .signal-rate-readout {
   display: inline-flex;
   align-items: baseline;
-  gap: 4px;
+  gap: 6px;
   font-variant-numeric: tabular-nums;
-  line-height: 1;
+  line-height: 0.96;
   min-width: 0;
+  max-width: 100%;
 }
 
 .signal-pane .signal-rate-value {
-  font-size: clamp(26px, 9.6cqi, 36px);
+  font-size: clamp(34px, 12.5cqi, 48px);
   font-weight: 500;
-  letter-spacing: -0.03em;
+  letter-spacing: -0.035em;
   color: var(--text-primary);
+  white-space: nowrap;
 }
 
 .signal-pane.is-idle .signal-rate-value {
@@ -370,52 +372,99 @@
 }
 
 .signal-pane .signal-rate-unit {
-  font-size: clamp(12px, 3.8cqi, 14px);
+  font-size: clamp(13px, 4.2cqi, 16px);
   font-weight: 500;
   letter-spacing: 0.01em;
   color: color-mix(in srgb, var(--text-primary) 64%, transparent);
-}
-
-.signal-pane .signal-format-stack {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 2px;
-  min-width: 0;
-  margin-left: auto;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .signal-pane .signal-format-spec {
-  font-size: clamp(10.5px, 3.3cqi, 12px);
+  font-size: clamp(11px, 3.4cqi, 12px);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.07em;
   text-transform: uppercase;
-  color: color-mix(in srgb, var(--text-primary) 88%, transparent);
+  color: color-mix(in srgb, var(--text-primary) 78%, transparent);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 
 .signal-pane .signal-format-spec.is-warn {
   color: var(--tone-warn);
 }
 
-.signal-pane .signal-bitrate-spec {
-  font-size: clamp(9.5px, 3cqi, 10.5px);
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: color-mix(in srgb, var(--text-primary) 58%, transparent);
-  white-space: nowrap;
+/* 3-Column Technical Specification Strip (BITRATE | NYQUIST | CHANNELS) */
+.signal-pane .signal-dac-strip {
+  margin: 0;
+  padding: 10px 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: 1px solid var(--border-hairline);
+  border-bottom: 1px solid var(--border-hairline);
 }
 
-/* Static 6-Node Horizontal Schematic Bus (SRC -- RG -- DSP -- VOL -- OUT -- DAC) */
+.signal-pane .signal-dac-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 0 9px;
+}
+
+.signal-pane .signal-dac-metric:first-child {
+  padding-left: 0;
+}
+
+.signal-pane .signal-dac-metric:last-child {
+  padding-right: 0;
+}
+
+.signal-pane .signal-dac-metric:not(:first-child) {
+  border-left: 1px solid var(--border-hairline);
+}
+
+.signal-pane .signal-dac-metric-label {
+  margin: 0;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  line-height: 1.2;
+  color: color-mix(in srgb, var(--text-primary) 58%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.signal-pane .signal-dac-metric-value {
+  margin: 0;
+  font-size: clamp(11px, 3.4cqi, 12px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.signal-pane .signal-dac-metric.is-fallback .signal-dac-metric-value {
+  color: color-mix(in srgb, var(--text-primary) 58%, transparent);
+  font-weight: 500;
+}
+
+/* Static 5-Node Horizontal Schematic Bus (SRC -- RG -- DSP -- VOL -- OUT) */
 .signal-pane .signal-bus {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   width: 100%;
-  padding-top: 8px;
+  padding-top: 2px;
   padding-bottom: 2px;
 }
 
@@ -423,16 +472,16 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   flex: 0 0 auto;
-  min-width: 24px;
+  min-width: 26px;
 }
 
 .signal-pane .signal-bus-glyph {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 12px;
+  height: 13px;
   font-size: 10px;
   line-height: 1;
   color: color-mix(in srgb, var(--text-primary) 56%, transparent);
@@ -440,6 +489,10 @@
 
 .signal-pane .signal-bus-node.is-intact .signal-bus-glyph {
   color: var(--bitperfect);
+}
+
+.signal-pane .signal-bus-node.is-terminal.is-intact .signal-bus-glyph {
+  font-size: 11px;
 }
 
 .signal-pane .signal-bus-node.is-active .signal-bus-glyph {
@@ -529,16 +582,17 @@
   opacity: 0.88;
 }
 
-/* Zone 2: Swiss Technical Grid 01–08 (flex-shrink: 0, hairline dividers only) */
+/* Band 2: Swiss Technical Grid 01–06 + Unified 07 OUTPUT (flex-shrink: 0, hairline dividers only) */
 .signal-pane .signal-schematic {
   display: flex;
   flex-direction: column;
   align-items: stretch;
   flex-shrink: 0;
+  padding-bottom: 12px;
 }
 
 .signal-pane .signal-idle-note {
-  padding: 16px 0;
+  padding: 20px 0;
   text-align: left;
   font-size: 12.5px;
   color: color-mix(in srgb, var(--text-primary) 60%, transparent);
@@ -555,10 +609,10 @@
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
-  min-height: 68px;
-  padding: 10px 12px 10px 0;
+  min-height: 76px;
+  padding: 13px 12px 13px 0;
   border-bottom: 1px solid var(--border-hairline);
 }
 
@@ -567,7 +621,7 @@
 }
 
 .signal-pane .signal-grid-cell:nth-child(even) {
-  padding-left: 12px;
+  padding-left: 14px;
   padding-right: 0;
 }
 
@@ -742,16 +796,24 @@
   opacity: 0.78;
 }
 
-/* Full-width rows 07 OUTPUT, 08 HARDWARE & fallback 09+ extra stages */
+/* Unified full-width 07 OUTPUT row & fallback 08+ extra stages */
 .signal-pane .signal-grid-row {
   position: relative;
   isolation: isolate;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  min-height: 54px;
-  padding: 11px 0;
+  align-items: stretch;
+  gap: 5px;
+  width: 100%;
+  margin: 0;
+  min-height: 74px;
+  padding: 14px 0;
+  border: none;
   border-bottom: 1px solid var(--border-hairline);
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  color: inherit;
 }
 
 .signal-pane .signal-schematic > .signal-grid-row:last-child,
@@ -847,7 +909,7 @@
   color: var(--bitperfect);
 }
 
-.signal-pane .signal-row-hardware.tone-warn .signal-hardware-icon {
+.signal-pane .signal-row-output.tone-warn .signal-hardware-icon {
   color: var(--tone-warn);
 }
 
@@ -872,15 +934,17 @@
   color: color-mix(in srgb, var(--text-primary) 58%, transparent);
 }
 
-/* Zone 3: Bounded Post-DSP Stereo Monitor + Decoupled Canvas Host */
+/* Band 3: Footer-anchored Post-DSP Stereo Monitor + Decoupled Canvas Host (flex-shrink: 0, zero vh/dvh) */
 .signal-pane .signal-meter-wrap {
   flex: 0 0 auto;
-  min-height: 158px;
+  flex-shrink: 0;
+  margin-top: auto;
+  min-height: 162px;
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding-top: 14px;
-  border-top: 1px solid var(--border-floating-subtle);
+  border-top: 1px solid var(--border-hairline);
 }
 
 .signal-pane .signal-meter-head {
@@ -957,9 +1021,9 @@
   position: relative;
   flex: 0 0 auto;
   width: 100%;
-  height: clamp(132px, 16vh, 156px);
-  min-height: 132px;
-  max-height: 156px;
+  height: 150px;
+  min-height: 136px;
+  max-height: 176px;
   overflow: hidden;
 }
 

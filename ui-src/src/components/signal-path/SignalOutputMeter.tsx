@@ -165,6 +165,8 @@ interface CachedFillGradient {
 }
 
 const DYNAMICS_GUIDE_DBS = [-12, -24] as const;
+export const DYNAMICS_LABEL_LANE_PX = 24;
+const DYNAMICS_TOP_PAD_PX = 8;
 
 const NAMED_RGB_FALLBACKS: Record<string, RgbTriplet> = {
   white: { r: 255, g: 255, b: 255 },
@@ -609,10 +611,12 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
         const labelY = 34;
         const scopeLabelY = 50;
         const scopeTop = 58;
-        const scopeBottom = Math.min(heightCss - 8, scopeTop + 84);
-        const scopeH = Math.max(48, scopeBottom - scopeTop);
-        const baseY = scopeBottom;
-        const plotW = Math.max(40, widthCss - 3);
+        const plotTop = scopeTop + DYNAMICS_TOP_PAD_PX;
+        const plotBottom = Math.min(heightCss - 8, scopeTop + 86);
+        const plotH = Math.max(40, plotBottom - plotTop);
+        const baseY = plotBottom;
+        const labelLaneW = widthCss >= 120 ? DYNAMICS_LABEL_LANE_PX : 18;
+        const dynamicsRight = Math.max(40, widthCss - labelLaneW);
 
         // Compact L / R indicators aligned on exact bar rows
         ctx.fillStyle = palette.fg;
@@ -679,41 +683,41 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
 
         // Oscilloscope micro header (zero box, directly on obsidian surface)
         ctx.fillStyle = palette.fg;
-        ctx.globalAlpha = 0.5;
+        ctx.globalAlpha = 0.54;
         ctx.font = '600 8.5px "Segoe UI Variable", Inter, sans-serif';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'alphabetic';
         ctx.fillText(reducedMotion ? 'DYNAMICS · STATIC' : 'DYNAMICS · 8S', 0, scopeLabelY);
 
-        ctx.globalAlpha = 0.42;
+        ctx.globalAlpha = 0.48;
         ctx.textAlign = 'right';
         ctx.fillText('L / R', widthCss, scopeLabelY);
 
-        // Spectrum-aligned hairline guides (-12 dB / -24 dB) & crisp baseline
+        // Spectrum-aligned hairline guides (-12 dB / -24 dB) bounded to dynamicsRight + dedicated right label lane
         ctx.save();
         ctx.lineWidth = 1;
         ctx.strokeStyle = palette.fg;
         ctx.font = '500 8px "Segoe UI Variable", Inter, sans-serif';
         ctx.textAlign = 'right';
-        ctx.textBaseline = 'bottom';
+        ctx.textBaseline = 'middle';
         for (const guideDb of DYNAMICS_GUIDE_DBS) {
-          const gy = Math.round(baseY - dbToDynamicsHeight(guideDb) * scopeH) + 0.5;
+          const gy = Math.round(plotBottom - dbToDynamicsHeight(guideDb) * plotH) + 0.5;
           ctx.globalAlpha = 0.06;
           ctx.beginPath();
           ctx.moveTo(0, gy);
-          ctx.lineTo(widthCss, gy);
+          ctx.lineTo(dynamicsRight, gy);
           ctx.stroke();
 
           ctx.fillStyle = palette.fg;
-          ctx.globalAlpha = 0.34;
-          ctx.fillText(`${guideDb}`, widthCss, gy - 2);
+          ctx.globalAlpha = 0.5;
+          ctx.fillText(`${guideDb}`, widthCss, gy);
         }
 
-        const crispBaseY = Math.round(baseY) + 0.5;
+        const crispBaseY = Math.round(plotBottom) + 0.5;
         ctx.globalAlpha = 0.1;
         ctx.beginPath();
         ctx.moveTo(0, crispBaseY);
-        ctx.lineTo(widthCss, crispBaseY);
+        ctx.lineTo(dynamicsRight, crispBaseY);
         ctx.stroke();
         ctx.restore();
 
@@ -731,7 +735,7 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
           const denom = Math.max(1, cap - 1);
 
           for (let i = 0; i < cap; i++) {
-            xs[i] = (i / denom) * plotW;
+            xs[i] = (i / denom) * dynamicsRight;
             if (i < emptyCount) {
               // Empty initial segments rest cleanly on baseline (zero NaN)
               primaryY[i] = baseY;
@@ -744,8 +748,8 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
               const rVal = Number.isFinite(rawR) ? Math.max(0, Math.min(1, rawR)) : 0;
               const maxVal = lVal >= rVal ? lVal : rVal;
               const minVal = lVal <= rVal ? lVal : rVal;
-              primaryY[i] = baseY - maxVal * scopeH;
-              secondaryY[i] = baseY - minVal * scopeH;
+              primaryY[i] = plotBottom - maxVal * plotH;
+              secondaryY[i] = plotBottom - minVal * plotH;
             }
           }
 
@@ -762,21 +766,21 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
             sampleCount > 0 &&
             (activeLevelDb > METER_FLOOR_DB + 0.5 || latestNorm > 0.01);
 
-          // Clipped smooth envelope curves (matching Spectrum contour + gradient language)
+          // Clipped smooth envelope curves strictly bounded to [0..dynamicsRight] x [plotTop..plotBottom]
           ctx.save();
           if (typeof ctx.rect === 'function' && typeof ctx.clip === 'function') {
             ctx.beginPath();
-            ctx.rect(0, scopeTop - 2, widthCss, scopeH + 4);
+            ctx.rect(0, plotTop - 3, dynamicsRight + 1, plotH + 6);
             ctx.clip();
           }
 
-          // Subtle vertical monochrome gradient fill (16% -> 0%), cached per geometry/palette
+          // Subtle vertical monochrome gradient fill (16% -> 0%), cached strictly by plotTop..plotBottom & palette
           ctx.beginPath();
           ctx.moveTo(xs[0], baseY);
           traceSmoothedMidpointCurve(ctx, xs, primaryY, cap, baseY, false);
           ctx.lineTo(xs[cap - 1], baseY);
           ctx.closePath();
-          const fillGrad = getScopeFillGradient(ctx, scopeTop, baseY, palette.pure);
+          const fillGrad = getScopeFillGradient(ctx, plotTop, plotBottom, palette.pure);
           if (fillGrad) {
             ctx.globalAlpha = 1;
             ctx.fillStyle = fillGrad;
@@ -806,7 +810,7 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
           ctx.stroke();
           ctx.restore();
 
-          // Discreet live head dot at right edge (strictly visible ONLY with active signal)
+          // Discreet live head dot terminating at dynamicsRight before the -12/-24 lane (strictly visible ONLY with active signal)
           if (hasActiveSignal && typeof ctx.arc === 'function') {
             const dotX = xs[cap - 1];
             const dotY = primaryY[cap - 1];
@@ -825,24 +829,24 @@ export const SignalOutputMeter: React.FC<SignalOutputMeterProps> = React.memo(
           // Under prefers-reduced-motion: keep bars, dB & PEAK 100% live and render a calm static level band
           const maxDb = Math.max(s.lDb, s.rDb);
           const minDb = Math.min(s.lDb, s.rDb);
-          const maxStatic = dbToDynamicsHeight(maxDb) * scopeH;
-          const minStatic = dbToDynamicsHeight(minDb) * scopeH;
+          const maxStatic = dbToDynamicsHeight(maxDb) * plotH;
+          const minStatic = dbToDynamicsHeight(minDb) * plotH;
           if (maxStatic > 1) {
-            const yTop = Math.round(baseY - maxStatic) + 0.5;
-            const fillGrad = getScopeFillGradient(ctx, scopeTop, baseY, palette.pure);
+            const yTop = Math.round(plotBottom - maxStatic) + 0.5;
+            const fillGrad = getScopeFillGradient(ctx, plotTop, plotBottom, palette.pure);
             if (fillGrad) {
               ctx.globalAlpha = 0.7;
               ctx.fillStyle = fillGrad;
-              ctx.fillRect(0, yTop, widthCss, Math.max(1, baseY - yTop));
+              ctx.fillRect(0, yTop, dynamicsRight, Math.max(1, plotBottom - yTop));
             }
             ctx.fillStyle = maxDb >= CLIP_PEAK_DB ? palette.clip : palette.pure;
             ctx.globalAlpha = 0.52;
-            ctx.fillRect(0, yTop, widthCss, 1);
+            ctx.fillRect(0, yTop, dynamicsRight, 1);
           }
           if (minStatic > 1 && Math.abs(maxStatic - minStatic) > 2) {
             ctx.fillStyle = palette.pure;
             ctx.globalAlpha = 0.24;
-            ctx.fillRect(0, Math.round(baseY - minStatic) + 0.5, widthCss, 1);
+            ctx.fillRect(0, Math.round(plotBottom - minStatic) + 0.5, dynamicsRight, 1);
           }
         }
 

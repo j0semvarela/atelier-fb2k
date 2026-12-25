@@ -24,7 +24,7 @@ import {
 
 export type SignalBusTone = 'pure' | 'enhanced' | 'warn' | 'muted' | 'idle';
 
-export type SignalBusNodeKey = 'src' | 'rg' | 'dsp' | 'vol' | 'out' | 'dac';
+export type SignalBusNodeKey = 'src' | 'rg' | 'dsp' | 'vol' | 'out';
 
 export type SignalBusNodeState = 'intact' | 'bypass' | 'active' | 'warn' | 'idle';
 
@@ -34,7 +34,7 @@ export interface SignalBusNode {
   name: string;
   state: SignalBusNodeState;
   stateLabel: string;
-  glyph: '●' | '·' | '◈' | '○';
+  glyph: '●' | '·' | '◈' | '○' | '◉';
 }
 
 export interface SignalBusLink {
@@ -42,6 +42,13 @@ export interface SignalBusLink {
   to: SignalBusNodeKey;
   state: SignalBusNodeState;
   dashed: boolean;
+}
+
+export interface SignalDacSpecItem {
+  key: 'bitrate' | 'nyquist' | 'channels' | 'dynamic';
+  label: string;
+  value: string;
+  isFallback: boolean;
 }
 
 export type SignalGridKey = 'source' | 'engine' | 'replayGain' | 'dsp' | 'volume' | 'bitDepth';
@@ -87,13 +94,15 @@ const BUS_NODE_META: ReadonlyArray<{ key: SignalBusNodeKey; label: string; name:
   { key: 'dsp', label: 'DSP', name: 'DSP' },
   { key: 'vol', label: 'VOL', name: 'Volume' },
   { key: 'out', label: 'OUT', name: 'Output' },
-  { key: 'dac', label: 'DAC', name: 'DAC' },
 ];
 
-function nodeStateToGlyph(state: SignalBusNodeState): '●' | '·' | '◈' | '○' {
+function nodeStateToGlyph(
+  state: SignalBusNodeState,
+  isTerminal = false,
+): '●' | '·' | '◈' | '○' | '◉' {
   switch (state) {
     case 'intact':
-      return '●';
+      return isTerminal ? '◉' : '●';
     case 'active':
       return '◈';
     case 'warn':
@@ -157,16 +166,10 @@ function consolidateDspStages(dspStages: SignalPathStage[]): SignalPathStage | n
 
 function formatSourceDetail(stage: SignalPathStage | null): string {
   if (!stage) return '';
-  const codecName = stage.label.replace(/^Source\s*·\s*/i, '').trim();
-  const parts = stage.subtitle
-    .split(/\s*·\s*/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-  const channelPart = parts[0] || '';
-  if (channelPart && codecName && !channelPart.toLowerCase().includes(codecName.toLowerCase())) {
-    return `${channelPart} · ${codecName}`;
-  }
-  return channelPart || codecName;
+  if (stage.badge === 'DSD') return 'Direct Stream';
+  if (stage.badge === 'Hi-Res' || stage.badge === 'Lossless') return 'Native PCM';
+  if (stage.badge === 'Lossy') return 'Compressed';
+  return '';
 }
 
 function formatEngineValue(decoder: SignalPathStage | null): string {
@@ -269,8 +272,8 @@ function buildIdleBus(): {
 /**
  * Pure deterministic evaluator that transforms `SignalPathReport` into the
  * Swiss DAC faceplate model:
- * - Zone 1 (DAC Display + Horizontal 6-node bus SRC -> RG -> DSP -> VOL -> OUT -> DAC)
- * - Zone 2 (01–06 Swiss 2x3 grid + 07 OUTPUT + 08 HARDWARE + fallback extraStages)
+ * - Band 1 (DAC Display + 3-column tech strip + Horizontal 5-node bus SRC -> RG -> DSP -> VOL -> OUT)
+ * - Band 2 (01–06 Swiss 2x3 grid + unified 07 OUTPUT + fallback 08+ extraStages)
  * - `idle` / stopped returns clean resting bus states with zero dangling rows.
  */
 export function deriveSignalSchematic(report: SignalPathReport | null): SignalSchematic {
@@ -465,7 +468,7 @@ export function deriveSignalSchematic(report: SignalPathReport | null): SignalSc
     hardwareTone = 'warn';
   }
 
-  // Horizontal 6-node schematic bus (SRC -> RG -> DSP -> VOL -> OUT -> DAC)
+  // Horizontal 5-node schematic bus (SRC -> RG -> DSP -> VOL -> OUT, with OUT as terminal node)
   const srcNodeState: SignalBusNodeState = source ? stageToneToNodeState(source.tone) : 'bypass';
   const rgNodeState: SignalBusNodeState = rgStage ? stageToneToNodeState(rgStage.tone) : 'bypass';
   const dspNodeState: SignalBusNodeState = dspConsolidated
@@ -478,7 +481,9 @@ export function deriveSignalSchematic(report: SignalPathReport | null): SignalSc
   const extraHasWarn = extraStages.some((s) => s.tone === 'warn');
   const outBroken =
     output?.tone === 'warn' ||
+    hardware?.tone === 'warn' ||
     bitDepthStage?.tone === 'warn' ||
+    extraHasWarn ||
     report.verdict === 'os-mixer' ||
     report.verdict === 'bit-truncated';
   const outNodeState: SignalBusNodeState = outBroken
@@ -486,14 +491,6 @@ export function deriveSignalSchematic(report: SignalPathReport | null): SignalSc
     : output?.tone === 'enhanced' || bitDepthStage?.tone === 'enhanced'
       ? 'active'
       : 'intact';
-  const dacNodeState: SignalBusNodeState =
-    outBroken || hardware?.tone === 'warn' || extraHasWarn
-      ? 'warn'
-      : report.verdict === 'bit-perfect'
-        ? 'intact'
-        : sourceTone === 'muted'
-          ? 'bypass'
-          : 'intact';
 
   const nodeStates: Record<SignalBusNodeKey, SignalBusNodeState> = {
     src: srcNodeState,
@@ -501,7 +498,6 @@ export function deriveSignalSchematic(report: SignalPathReport | null): SignalSc
     dsp: dspNodeState,
     vol: volNodeState,
     out: outNodeState,
-    dac: dacNodeState,
   };
 
   const busNodes: SignalBusNode[] = BUS_NODE_META.map((m) => {
@@ -512,11 +508,11 @@ export function deriveSignalSchematic(report: SignalPathReport | null): SignalSc
       name: m.name,
       state: st,
       stateLabel: nodeStateToLabel(st),
-      glyph: nodeStateToGlyph(st),
+      glyph: nodeStateToGlyph(st, m.key === 'out'),
     };
   });
 
-  // Link propagation along the horizontal bus; OUT -> DAC becomes static dashed warn on OS Mixer / truncation
+  // Link propagation along the horizontal bus; VOL -> OUT becomes static dashed warn on OS Mixer / truncation
   const propagateLinkState = (
     prev: SignalBusNodeState,
     next: SignalBusNodeState,
@@ -536,8 +532,8 @@ export function deriveSignalSchematic(report: SignalPathReport | null): SignalSc
     else if (fromNode.state === 'active' && runningLinkState !== 'warn') {
       runningLinkState = 'active';
     }
-    const isOutToDac = fromNode.key === 'out' && toNode.key === 'dac';
-    const dashed = isOutToDac && (outBroken || dacNodeState === 'warn');
+    const isVolToOut = fromNode.key === 'vol' && toNode.key === 'out';
+    const dashed = isVolToOut && outBroken;
     const linkState: SignalBusNodeState = dashed
       ? 'warn'
       : propagateLinkState(runningLinkState, fromNode.state);
@@ -655,6 +651,9 @@ function splitRateAndUnit(sampleRate: number): { value: string; unit: string } {
   if (!Number.isFinite(sampleRate) || sampleRate <= 0) {
     return { value: '—', unit: 'kHz' };
   }
+  if (sampleRate >= 2_800_000) {
+    return { value: (sampleRate / 1_000_000).toFixed(2), unit: 'MHz' };
+  }
   const formatted = formatSampleRate(sampleRate);
   const parts = formatted.trim().split(/\s+/);
   if (parts.length >= 2) {
@@ -663,12 +662,93 @@ function splitRateAndUnit(sampleRate: number): { value: string; unit: string } {
   return { value: formatted, unit: '' };
 }
 
+function formatDsdRateTier(sampleRate: number): string {
+  if (!Number.isFinite(sampleRate) || sampleRate < 2_800_000) return '—';
+  if (sampleRate >= 45_000_000) return 'DSD1024';
+  if (sampleRate >= 22_000_000) return 'DSD512';
+  if (sampleRate >= 11_000_000) return 'DSD256';
+  if (sampleRate >= 5_600_000) return 'DSD128';
+  return 'DSD64';
+}
+
 function formatArchBadge(decoder: SignalPathStage | null, isDsd: boolean): string {
   if (!decoder) return '';
   if (isDsd) return 'DSD';
   if (/64-bit/i.test(decoder.badge)) return '64-BIT';
   if (/32-bit/i.test(decoder.badge)) return '32-BIT';
   return '';
+}
+
+function formatNyquist(sampleRate: number, isDsd: boolean): string {
+  if (isDsd || !Number.isFinite(sampleRate) || sampleRate <= 0 || sampleRate >= 2_800_000) {
+    return '—';
+  }
+  const nyqKhz = sampleRate / 2000;
+  if (Number.isInteger(nyqKhz * 10)) {
+    return `${nyqKhz.toFixed(1)} kHz`;
+  }
+  return `${Number(nyqKhz.toFixed(2))} kHz`;
+}
+
+/**
+ * Builds the 3-column DAC technical telemetry strip (`Bitrate`, `Nyquist` / `DSD Tier`, `Channels` / `Dynamic`)
+ * with explicit `—` fallbacks for `Idle`, `lossy`, and `DSD` (never `undefined`, never fake PCM Nyquist on DSD,
+ * and never repeating `01 SOURCE` values).
+ */
+export function deriveDacTechSpecs(
+  playback: PlaybackSnapshot,
+  report?: SignalPathReport | null,
+): SignalDacSpecItem[] {
+  const track = playback.track;
+  const tech = playback.tech;
+  const codec = (tech?.codec || track?.codec || '').toUpperCase();
+  const sr = tech?.sampleRate || track?.sampleRate || 0;
+  const bitrate = tech?.bitrate || track?.bitrate || 0;
+  const channels = tech?.channels || track?.channels || 0;
+  const isDsd = isDsdCodec(codec);
+  const drLabel = track
+    ? (report?.telemetryChips.find((c) => /^DR\d+$/i.test(c.label))?.label ?? '')
+    : '';
+
+  const bitrateValue = track && bitrate > 0 ? formatBitrate(bitrate) || '—' : '—';
+  const secondMetric: SignalDacSpecItem =
+    track && isDsd
+      ? (() => {
+          const dsdTier = formatDsdRateTier(sr);
+          return {
+            key: 'nyquist',
+            label: 'DSD Tier',
+            value: dsdTier,
+            isFallback: dsdTier === '—',
+          };
+        })()
+      : (() => {
+          const nyquistValue = track ? formatNyquist(sr, false) : '—';
+          return {
+            key: 'nyquist',
+            label: 'Nyquist',
+            value: nyquistValue,
+            isFallback: nyquistValue === '—',
+          };
+        })();
+
+  const thirdMetric: SignalDacSpecItem = drLabel
+    ? { key: 'dynamic', label: 'Dynamic', value: drLabel, isFallback: false }
+    : (() => {
+        const channelsValue = track && channels > 0 ? formatChannels(channels) || '—' : '—';
+        return {
+          key: 'channels',
+          label: 'Channels',
+          value: channelsValue,
+          isFallback: channelsValue === '—',
+        };
+      })();
+
+  return [
+    { key: 'bitrate', label: 'Bitrate', value: bitrateValue, isFallback: bitrateValue === '—' },
+    secondMetric,
+    thirdMetric,
+  ];
 }
 
 function formatOutputMeta(output: SignalPathStage): string {
@@ -704,8 +784,6 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
     const encoding = tech?.encoding;
     const sr = tech?.sampleRate || track?.sampleRate || 0;
     const bps = tech?.bitDepth || 0;
-    const bitrate = tech?.bitrate || track?.bitrate || 0;
-    const channels = tech?.channels || track?.channels || 0;
     const isDsd = isDsdCodec(codec);
     const isLossless = Boolean(track && isLosslessCodec(codec, encoding));
 
@@ -727,15 +805,8 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
     }
     const formatLine = formatParts.join(' · ');
 
-    const drChip = report?.telemetryChips.find((c) => /^DR\d+$/i.test(c.label));
     const hasWarnChip = Boolean(report?.telemetryChips.some((c) => c.warn));
-    const bitrateParts: Array<{ key: string; text: string }> = [];
-    if (track) {
-      if (bitrate > 0) bitrateParts.push({ key: 'bitrate', text: formatBitrate(bitrate) });
-      else if (channels > 0) bitrateParts.push({ key: 'channels', text: formatChannels(channels) });
-      if (drChip) bitrateParts.push({ key: 'dr', text: drChip.label });
-    }
-
+    const dacSpecs = deriveDacTechSpecs(playback, report);
     const archBadge = track ? formatArchBadge(schematic.decoder, isDsd) : '';
 
     const verdictDotClass =
@@ -759,8 +830,67 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
       }
     };
 
-    const outputInteractive = Boolean(schematic.output?.target === 'output' && onOpenOutputDevice);
-    const hardwareInteractive = Boolean(onOpenOutputDevice);
+    // Both legacy 07 OUTPUT (transport) and 08 HARDWARE (output) invoke the exact same callback (`onOpenOutputDevice`),
+    // so the unified 07 OUTPUT row renders as a single accessible <button> when interactive.
+    const hasUnifiedOutput = Boolean(schematic.output || schematic.hardware);
+    const unifiedOutputInteractive = Boolean(hasUnifiedOutput && onOpenOutputDevice);
+    const unifiedOutputTone: SignalBusTone =
+      schematic.outputTone === 'warn' || schematic.hardwareTone === 'warn'
+        ? 'warn'
+        : schematic.outputTone;
+    const hardwareDisplayName = schematic.hardware?.label || outputDeviceLabel || 'Default Output';
+    const outputModeBadge = schematic.output?.badge || schematic.hardware?.badge || '';
+    const outputTransportMeta = schematic.output ? formatOutputMeta(schematic.output) : '';
+    const outputTransportDetail = schematic.output
+      ? [schematic.output.label, outputTransportMeta].filter(Boolean).join(' · ')
+      : '';
+
+    const unifiedOutputContent = (
+      <>
+        <span className="signal-grid-head">
+          <span className="signal-grid-title-group">
+            <span className="signal-grid-idx" aria-hidden="true">
+              07
+            </span>
+            <span className="signal-grid-label">Output</span>
+          </span>
+          <span className="signal-row-right">
+            {outputModeBadge && (
+              <span className={`signal-row-badge tone-${unifiedOutputTone}`}>
+                {outputModeBadge}
+              </span>
+            )}
+            {unifiedOutputInteractive && (
+              <ChevronRight
+                size={12}
+                strokeWidth={DEFAULT_ICON_STROKE}
+                className="signal-grid-chevron"
+                aria-hidden="true"
+              />
+            )}
+          </span>
+        </span>
+        <span className="signal-hardware-line">
+          <span className="signal-hardware-icon" data-device-kind={deviceKind}>
+            {renderOutputHardwareIcon(deviceKind, 18)}
+          </span>
+          <span className="signal-hardware-name" title={hardwareDisplayName}>
+            {hardwareDisplayName}
+          </span>
+        </span>
+        {schematic.output && (
+          <span className="signal-row-summary" title={outputTransportDetail}>
+            <span>{schematic.output.label}</span>
+            {outputTransportMeta && (
+              <>
+                <span aria-hidden="true">{' · '}</span>
+                <span>{outputTransportMeta}</span>
+              </>
+            )}
+          </span>
+        )}
+      </>
+    );
 
     return (
       <div
@@ -768,7 +898,7 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
         data-bus-state={schematic.state}
         data-verdict={verdict}
       >
-        {/* Zone 1: Modular DAC Display + Horizontal Schematic Bus (SRC -> DAC) */}
+        {/* Band 1: Expanded DAC Display + 3-column tech strip + 5-node Horizontal Bus (SRC -> OUT) */}
         <header className="signal-dac-display">
           <div className="signal-dac-topbar">
             <div className="signal-verdict-row">
@@ -791,28 +921,27 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
               <span className="signal-rate-value">{rateDisplay.value}</span>
               {rateDisplay.unit && <span className="signal-rate-unit">{rateDisplay.unit}</span>}
             </div>
-            {(formatLine || bitrateParts.length > 0) && (
-              <div className="signal-format-stack">
-                {formatLine && (
-                  <span className={`signal-format-spec ${hasWarnChip ? 'is-warn' : ''}`}>
-                    {formatLine}
-                  </span>
-                )}
-                {bitrateParts.length > 0 && (
-                  <span className="signal-bitrate-spec">
-                    {bitrateParts.map((part, idx) => (
-                      <React.Fragment key={part.key}>
-                        {idx > 0 && <span aria-hidden="true">{' · '}</span>}
-                        <span>{part.text}</span>
-                      </React.Fragment>
-                    ))}
-                  </span>
-                )}
-              </div>
+            {formatLine && (
+              <span className={`signal-format-spec ${hasWarnChip ? 'is-warn' : ''}`}>
+                {formatLine}
+              </span>
             )}
           </div>
 
-          {/* Static 6-node Horizontal Bus (SRC -- RG -- DSP -- VOL -- OUT -- DAC) */}
+          <dl className="signal-dac-strip" aria-label="Audio stream specifications">
+            {dacSpecs.map((spec) => (
+              <div
+                key={spec.key}
+                className={`signal-dac-metric ${spec.isFallback ? 'is-fallback' : ''}`}
+                data-dac-metric={spec.key}
+              >
+                <dt className="signal-dac-metric-label">{spec.label}</dt>
+                <dd className="signal-dac-metric-value">{spec.value}</dd>
+              </div>
+            ))}
+          </dl>
+
+          {/* Static 5-node Horizontal Bus (SRC -- RG -- DSP -- VOL -- OUT) */}
           <div
             className={`signal-bus is-${schematic.state}`}
             role="group"
@@ -832,7 +961,7 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
                     />
                   )}
                   <span
-                    className={`signal-bus-node is-${node.state}`}
+                    className={`signal-bus-node is-${node.state}${node.key === 'out' ? ' is-terminal' : ''}`}
                     data-bus-node={node.key}
                     data-node-state={node.state}
                     title={`${node.name}: ${node.stateLabel}`}
@@ -1020,128 +1149,34 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
                 })}
               </div>
 
-              {/* Module 07: Full-width OUTPUT transport row */}
-              {schematic.output && (
-                <div
-                  role={outputInteractive ? 'button' : undefined}
-                  tabIndex={outputInteractive ? 0 : undefined}
-                  className={`signal-grid-row signal-row-output ${outputInteractive ? 'is-interactive' : ''} ${schematic.outputIsBreakPoint ? 'is-breakpoint' : ''} tone-${schematic.outputTone}`}
-                  data-stage-id="transport"
-                  data-bus-tone={schematic.outputTone}
-                  data-breakpoint={schematic.outputIsBreakPoint ? 'true' : 'false'}
-                  onClick={outputInteractive ? onOpenOutputDevice : undefined}
-                  onKeyDown={
-                    outputInteractive && onOpenOutputDevice
-                      ? (e) => {
-                          if (e.target !== e.currentTarget) return;
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            onOpenOutputDevice();
-                          }
-                        }
-                      : undefined
-                  }
-                  title={
-                    outputInteractive
-                      ? `${schematic.output.label} · ${schematic.output.subtitle} · Switch audio output device`
-                      : schematic.output.subtitle
-                  }
-                >
-                  <div className="signal-grid-head">
-                    <span className="signal-grid-title-group">
-                      <span className="signal-grid-idx" aria-hidden="true">
-                        07
-                      </span>
-                      <span className="signal-grid-label">Output</span>
-                    </span>
-                    <span className="signal-row-right">
-                      <span className={`signal-row-badge tone-${schematic.outputTone}`}>
-                        {schematic.output.badge}
-                      </span>
-                      {outputInteractive && (
-                        <ChevronRight
-                          size={12}
-                          strokeWidth={DEFAULT_ICON_STROKE}
-                          className="signal-grid-chevron"
-                          aria-hidden="true"
-                        />
-                      )}
-                    </span>
-                  </div>
-                  <div
-                    className="signal-row-summary"
-                    title={`${schematic.output.label} · ${schematic.output.subtitle}`}
+              {/* Module 07: Unified full-width OUTPUT + hardware endpoint row (absorbs legacy 08 HARDWARE) */}
+              {hasUnifiedOutput &&
+                (unifiedOutputInteractive ? (
+                  <button
+                    type="button"
+                    className={`signal-grid-row signal-row-output is-interactive ${schematic.outputIsBreakPoint ? 'is-breakpoint' : ''} tone-${unifiedOutputTone}`}
+                    data-stage-id="output"
+                    data-bus-tone={unifiedOutputTone}
+                    data-breakpoint={schematic.outputIsBreakPoint ? 'true' : 'false'}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={onOpenOutputDevice}
+                    title={`${hardwareDisplayName}${outputTransportDetail ? ` · ${outputTransportDetail}` : ''} · Switch audio output device`}
                   >
-                    <span>{schematic.output.label}</span>
-                    {formatOutputMeta(schematic.output) && (
-                      <>
-                        <span aria-hidden="true">{' · '}</span>
-                        <span>{formatOutputMeta(schematic.output)}</span>
-                      </>
-                    )}
+                    {unifiedOutputContent}
+                  </button>
+                ) : (
+                  <div
+                    className={`signal-grid-row signal-row-output ${schematic.outputIsBreakPoint ? 'is-breakpoint' : ''} tone-${unifiedOutputTone}`}
+                    data-stage-id="output"
+                    data-bus-tone={unifiedOutputTone}
+                    data-breakpoint={schematic.outputIsBreakPoint ? 'true' : 'false'}
+                    title={`${hardwareDisplayName}${outputTransportDetail ? ` · ${outputTransportDetail}` : ''}`}
+                  >
+                    {unifiedOutputContent}
                   </div>
-                </div>
-              )}
+                ))}
 
-              {/* Module 08: Full-width HARDWARE endpoint row (bare 24x24 icon, zero box/border) */}
-              {schematic.hardware && (
-                <div
-                  role={hardwareInteractive ? 'button' : undefined}
-                  tabIndex={hardwareInteractive ? 0 : undefined}
-                  className={`signal-grid-row signal-row-hardware ${hardwareInteractive ? 'is-interactive' : ''} tone-${schematic.hardwareTone}`}
-                  data-stage-id="output"
-                  data-bus-tone={schematic.hardwareTone}
-                  onClick={hardwareInteractive ? onOpenOutputDevice : undefined}
-                  onKeyDown={
-                    hardwareInteractive && onOpenOutputDevice
-                      ? (e) => {
-                          if (e.target !== e.currentTarget) return;
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            onOpenOutputDevice();
-                          }
-                        }
-                      : undefined
-                  }
-                  title={
-                    hardwareInteractive
-                      ? `${schematic.hardware.label} · Switch audio output device`
-                      : schematic.hardware.label
-                  }
-                >
-                  <div className="signal-grid-head">
-                    <span className="signal-grid-title-group">
-                      <span className="signal-grid-idx" aria-hidden="true">
-                        08
-                      </span>
-                      <span className="signal-grid-label">Hardware</span>
-                    </span>
-                    <span className="signal-row-right">
-                      <span className={`signal-row-badge tone-${schematic.hardwareTone}`}>
-                        {schematic.hardware.badge}
-                      </span>
-                      {hardwareInteractive && (
-                        <ChevronRight
-                          size={12}
-                          strokeWidth={DEFAULT_ICON_STROKE}
-                          className="signal-grid-chevron"
-                          aria-hidden="true"
-                        />
-                      )}
-                    </span>
-                  </div>
-                  <div className="signal-hardware-line">
-                    <span className="signal-hardware-icon" data-device-kind={deviceKind}>
-                      {renderOutputHardwareIcon(deviceKind, 18)}
-                    </span>
-                    <span className="signal-hardware-name" title={schematic.hardware.label}>
-                      {schematic.hardware.label}
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              {/* Fallback numbered rows (09+) if report.stages emits extra stages */}
+              {/* Fallback numbered rows (08+) if report.stages emits extra stages */}
               {schematic.extraStages.length > 0 && (
                 <div className="signal-extra-stages" role="group" aria-label="Additional stages">
                   {schematic.extraStages.map((stage, idx) => {
@@ -1156,7 +1191,7 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
                       ? () => handleStageAction(stage.target)
                       : undefined;
                     const busTone = stageToneToBusTone(stage.tone);
-                    const rowIndex = String(9 + idx).padStart(2, '0');
+                    const rowIndex = String(8 + idx).padStart(2, '0');
 
                     return (
                       <div
@@ -1239,8 +1274,8 @@ export const SignalPathTab: React.FC<SignalPathTabProps> = React.memo(
           )}
         </section>
 
-        {/* Zone 3: Elastic Post-DSP Stereo Monitor + Symmetrical L/R Dynamics Oscilloscope */}
-        {schematic.state === 'active' && schematic.hardware && (
+        {/* Band 3: Footer-anchored Post-DSP Stereo Monitor + 8s Dynamics Oscilloscope */}
+        {schematic.state === 'active' && hasUnifiedOutput && (
           <SignalOutputMeter
             isPlaying={playback.state === 'playing'}
             sampleRate={sr}
