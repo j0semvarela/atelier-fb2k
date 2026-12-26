@@ -1148,16 +1148,13 @@
   transition: opacity var(--motion-hover-out) var(--ease-spring-out);
 }
 
-.album-card:hover .album-card-art-wrap,
-.album-card.is-spotlight .album-card-art-wrap {
+.album-card:hover .album-card-art-wrap {
   transform: translate3d(0, -4px, 0) scale(1.032);
   transition: transform var(--motion-hover-in) var(--ease-spring-in);
 }
 
 .album-card:hover .album-card-art-wrap::before,
-.album-card.is-spotlight .album-card-art-wrap::before,
-.album-card:hover .album-card-art-wrap::after,
-.album-card.is-spotlight .album-card-art-wrap::after {
+.album-card:hover .album-card-art-wrap::after {
   opacity: 1;
   transition: opacity var(--motion-hover-in) var(--ease-spring-in);
 }
@@ -1210,7 +1207,6 @@
 }
 
 .album-card:hover .album-card-pure-overlay,
-.album-card.is-spotlight .album-card-pure-overlay,
 .album-card:focus-within .album-card-pure-overlay {
   opacity: 1;
   transition: opacity var(--motion-hover-in) var(--ease-out-soft);
@@ -1304,8 +1300,7 @@
   text-overflow: ellipsis;
 }
 
-.album-card:hover .album-card-title,
-.album-card.is-spotlight .album-card-title {
+.album-card:hover .album-card-title {
   color: #ffffff;
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.55);
 }
@@ -1324,8 +1319,7 @@
   color: rgba(255, 255, 255, 0.44);
 }
 
-.album-card:hover .album-card-sub,
-.album-card.is-spotlight .album-card-sub {
+.album-card:hover .album-card-sub {
   color: rgba(255, 255, 255, 0.8);
   text-shadow: 0 1px 8px rgba(0, 0, 0, 0.48);
 }

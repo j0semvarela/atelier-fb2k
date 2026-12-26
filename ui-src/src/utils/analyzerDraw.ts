@@ -38,7 +38,6 @@ export {
   AUDIT_RESPONSE_PAD,
   AUDIT_SPEC_PAD,
   LIVE_SPECTRUM_PAD,
-  SPECTRUM_MAX_DB,
   SPECTRUM_MIN_DB,
   SPECTRUM_MIN_FREQ,
   SPECTRUM_NUM_COLS,
@@ -51,13 +50,9 @@ export {
   resolveSpectrogramPoint,
   sampleResponseCurves,
   sampleSpecColor,
-  type AuditAnnotationInput,
-  type AuditAnnotationPlacement,
-  type AuditDrawOptions,
   type AuditFreqScale,
   type AuditHoverPoint,
   type AuditSpecPalette,
-  type SpectrogramProbeResult,
 } from '@/utils/analyzerMath';
 
 export interface LiveSpectrumDrawArgs {

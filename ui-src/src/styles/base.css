@@ -26,7 +26,6 @@
   /* Monochrome Bit-Perfect & Hi-Res light hierarchy + sober differentiated alert tone */
   --bitperfect: #ffffff;
   --tone-gold: rgba(255, 255, 255, 0.92);
-  --tone-gold-bg: rgba(255, 255, 255, 0.1);
   --tone-warn: #e09f97;
   --tone-warn-bg: rgba(224, 159, 151, 0.13);
 
@@ -452,34 +451,6 @@ svg {
 
 .icon-btn:active {
   transform: scale(0.94);
-}
-
-.search-icon {
-  color: rgba(255, 255, 255, 0.36);
-  flex-shrink: 0;
-  margin-right: 8px;
-  transition: color 0.16s ease;
-}
-
-.search-clear {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: rgba(255, 255, 255, 0.48);
-  cursor: pointer;
-  transition:
-    background-color 0.14s ease,
-    color 0.14s ease;
-}
-
-.search-clear:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
 }
 
 .window-controls {
@@ -1153,10 +1124,8 @@ button.pb-ctl.pb-ctl--next .pb-ctl-glyph.is-kicking {
   }
 
   .album-card:hover .album-card-art-wrap,
-  .album-card.is-spotlight .album-card-art-wrap,
   .album-card:active .album-card-art-wrap,
   .album-card:hover .album-card-meta,
-  .album-card.is-spotlight .album-card-meta,
   .album-card:hover .album-card-play,
   .album-card:focus-within .album-card-play,
   .album-card-play:focus-visible,
