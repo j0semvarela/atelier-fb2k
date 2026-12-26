@@ -24,6 +24,7 @@
 
 # Binary assets
 *.png binary -eol
+*.webp binary -eol
 *.jpg binary -eol
 *.jpeg binary -eol
 *.ico binary -eol

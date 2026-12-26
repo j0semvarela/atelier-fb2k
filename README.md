@@ -17,29 +17,29 @@ combining Swiss editorial typography, artwork-calibrated dark atmosphere, and of
 
 <br/>
 
-![Atelier — Dark-Cinema Now Playing (Warm Amber)](./docs/screenshots/now-playing-1.png)
+![Atelier — Monochrome Dark Now Playing (Espresso Olive, 24-bit/96 kHz)](./docs/screenshots/now-playing-1.webp)
 
 <table>
   <tr>
     <td width="33.3%" align="center">
-      <img src="./docs/screenshots/now-playing-2.png" alt="Atelier — Now Playing (Espresso Olive)" />
-      <br/>
-      <sub><em>Espresso Olive</em></sub>
-    </td>
-    <td width="33.3%" align="center">
-      <img src="./docs/screenshots/now-playing-3.png" alt="Atelier — Now Playing (Deep Crimson)" />
+      <img src="./docs/screenshots/now-playing-5.webp" alt="Atelier — Now Playing (Deep Crimson)" />
       <br/>
       <sub><em>Deep Crimson</em></sub>
     </td>
     <td width="33.3%" align="center">
-      <img src="./docs/screenshots/now-playing-4.png" alt="Atelier — Now Playing (Coastal Slate)" />
+      <img src="./docs/screenshots/now-playing-4.webp" alt="Atelier — Now Playing (Cobalt Mist)" />
       <br/>
-      <sub><em>Coastal Slate</em></sub>
+      <sub><em>Cobalt Mist</em></sub>
+    </td>
+    <td width="33.3%" align="center">
+      <img src="./docs/screenshots/now-playing-6.webp" alt="Atelier — Now Playing (Monochrome Studio)" />
+      <br/>
+      <sub><em>Monochrome Studio</em></sub>
     </td>
   </tr>
 </table>
 
-<sub><strong>Artwork-Calibrated Atmosphere</strong> — Every album dynamically recalibrates ambient luminance, color temperature, and micro-grain. Click any screenshot to inspect at full resolution.</sub>
+<sub><strong>Artwork-Calibrated Dark Atmosphere</strong> — Every album dynamically recalibrates ambient luminance, color temperature, and subtle micro-grain. Click any screenshot to inspect at full resolution.</sub>
 
 </div>
 
@@ -52,31 +52,14 @@ combining Swiss editorial typography, artwork-calibrated dark atmosphere, and of
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/library-rediscover.png" alt="Atelier — Editorial Library (Rediscover Hero)" />
+      <img src="./docs/screenshots/rediscover-hero.webp" alt="Atelier — Editorial Library (Rediscover Hero)" />
       <br/>
-      <sub><strong>Rediscover Hero</strong> — Artwork-calibrated backdrop scoped to Hero &amp; <em>Recently Added</em>, lossless metadata &amp; virtualized <em>All Albums</em> grid</sub>
+      <sub><strong>Rediscover Hero</strong> — Artwork-calibrated ambient wash, contained <em>Recently Added</em> rail with dynamic alpha fades, and minimalist smoked-glass <code>PlayerBar</code></sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/library-now-playing.png" alt="Atelier — Editorial Library (Now Playing Hero)" />
+      <img src="./docs/screenshots/now-playing-hero.webp" alt="Atelier — Editorial Library (Now Playing Hero)" />
       <br/>
-      <sub><strong>Now Playing Hero</strong> — Live crimson-burgundy wash &amp; adaptive editorial typography</sub>
-    </td>
-  </tr>
-</table>
-
-### Synced Lyrics & 3D Showcase
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="./docs/screenshots/synced-lyrics.png" alt="Atelier — Now Playing with Frameless Synced Lyrics" />
-      <br/>
-      <sub><strong>Frameless Synced Lyrics</strong> — Real-time active-line focus, embedded/sidecar <code>.lrc</code> &amp; optional LRCLIB lookup</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="./docs/screenshots/showcase.png" alt="Atelier — 3D Perspective Album Showcase" />
-      <br/>
-      <sub><strong>3D Album Showcase</strong> — Perspective cover-flow browsing with drag scrubbing and A–Z index rail</sub>
+      <sub><strong>Now Playing Hero</strong> — Live deep-crimson ambient backdrop synchronized to the active track with dual-sided rail fades</sub>
     </td>
   </tr>
 </table>
@@ -86,14 +69,60 @@ combining Swiss editorial typography, artwork-calibrated dark atmosphere, and of
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/console-signal-path.png" alt="Atelier — Album Detail & 8-Stage Signal Path" />
+      <img src="./docs/screenshots/album.webp" alt="Atelier — Editorial Album Detail View" />
       <br/>
-      <sub><strong>8-Stage Signal Path</strong> — Bit-Perfect transport telemetry, Safe DSP A/B &amp; Host Runtime &amp; Capabilities</sub>
+      <sub><strong>Editorial Album Detail</strong> — Artwork-tinted header, lossless tracklist badges, inline explicit markers &amp; smoked-glass <code>PlayerBar</code></sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/console-spectrum.png" alt="Atelier — Album Detail & Live PCHIP Monotonic FFT Spectrum" />
+      <img src="./docs/screenshots/console-spectrum.webp" alt="Atelier — Album Detail & Live PCHIP Monotonic FFT Spectrum" />
       <br/>
-      <sub><strong>Live Studio Spectrum</strong> — Single-Source Post-DSP · Pre-RG / Pre-Vol PCHIP monotonic FFT, EBU R128 LUFS, 4× / 2× True Peak &amp; PSR (3 s)</sub>
+      <sub><strong>Live Studio Spectrum</strong> — Single-Source Post-DSP · Pre-RG / Pre-Vol PCHIP monotonic FFT (<code>24-bit/96 kHz</code>), EBU R128 LUFS, 4× / 2× True Peak &amp; PSR (3 s)</sub>
+    </td>
+  </tr>
+</table>
+
+### Now Playing, Synced Lyrics & 3D Showcase
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/now-playing-2.webp" alt="Atelier — Now Playing (Silver Obsidian)" />
+      <br/>
+      <sub><strong>Silver Obsidian</strong> — High-contrast monochrome calibration for bright &amp; translucent cover art</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/now-playing-3.webp" alt="Atelier — Now Playing (Warm Charcoal)" />
+      <br/>
+      <sub><strong>Warm Charcoal</strong> — Low-key luminance restraint with inline lossless telemetry &amp; spring-choreographed transport</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/synced-lyrics.webp" alt="Atelier — Now Playing with Frameless Synced Lyrics" />
+      <br/>
+      <sub><strong>Frameless Synced Lyrics</strong> — Veil-free real-time active-line focus, embedded/sidecar <code>.lrc</code> &amp; optional LRCLIB lookup</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="./docs/screenshots/showcase.webp" alt="Atelier — 3D Perspective Album Showcase" />
+      <br/>
+      <sub><strong>3D Album Showcase</strong> — Perspective cover-flow browsing with drag scrubbing and A–Z index rail</sub>
+    </td>
+  </tr>
+</table>
+
+### Dual-Mode Floating Mini-Player
+
+<table>
+  <tr>
+    <td width="58%" align="center" valign="middle">
+      <img src="./docs/screenshots/mini-player-1.webp" width="440" alt="Atelier — Floating Mini-Player (Cinema Pill)" />
+      <br/><br/>
+      <sub><strong>Cinema Pill (<code>Ctrl+Shift+M</code>)</strong> — Compact always-on-top bar with live mute toggle &amp; lossless quality readout</sub>
+    </td>
+    <td width="42%" align="center" valign="middle">
+      <img src="./docs/screenshots/mini-player-2.webp" width="210" alt="Atelier — Floating Mini-Player (Album Jewel)" />
+      <br/><br/>
+      <sub><strong>Album Jewel</strong> — Square artwork-first floating window with toggleable resting metadata overlay</sub>
     </td>
   </tr>
 </table>
@@ -103,14 +132,14 @@ combining Swiss editorial typography, artwork-calibrated dark atmosphere, and of
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/audit-frequency-response.png" alt="Atelier — Forensic Spectral Audit (Frequency Response)" />
+      <img src="./docs/screenshots/audit-frequency-response.webp" alt="Atelier — Forensic Spectral Audit (Frequency Response)" />
       <br/>
-      <sub><strong>Frequency Response &amp; Spectral Profile Dossier</strong> — Adaptive 4096/8192/16384-pt Blackman-Harris FFT, ITU-R BS.1770-4 LUFS/LRA, 4× / 2× True Peak, TT-DR, PCM Bit-Plane Occupancy &amp; Octave Energy Distribution (0 dB/oct = Pink Slope)</sub>
+      <sub><strong>Frequency Response &amp; Spectral Profile Dossier</strong> — Adaptive 8192-pt Blackman-Harris FFT (<code>24-bit/96 kHz</code>), <code>35.1 kHz</code> ceiling, narrowband tone exclusion, <code>24-bit</code> Bit-Plane Occupancy &amp; Octave Distribution</sub>
     </td>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/audit-thermal-spectrogram.png" alt="Atelier — Forensic Spectral Audit (Thermal Spectrogram)" />
+      <img src="./docs/screenshots/audit-thermal-spectrogram.webp" alt="Atelier — Forensic Spectral Audit (Thermal Spectrogram)" />
       <br/>
-      <sub><strong>Thermal Spectrogram Lab</strong> — Off-main-thread Web Worker waterfall with 2D crosshair inspection</sub>
+      <sub><strong>Thermal Spectrogram Lab</strong> — Off-main-thread Web Worker Full-Track waterfall with <code>22.05 kHz</code> CD Limit, ceiling markers &amp; 2D crosshair inspection</sub>
     </td>
   </tr>
 </table>
