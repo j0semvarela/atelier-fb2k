@@ -561,6 +561,25 @@ describe('MiniPlayerView Bloque 20 metadata parity, Mute toggle & static quality
     // Reduced-motion preservation in mini-player.css
     expect(miniCss).toContain('@media (prefers-reduced-motion: reduce)');
 
+    // Reduced-transparency fallbacks disable backdrop-filter on .mini-vol-toast and .mini-square-overlay
+    const volToastReduced = getCssRuleBody(
+      miniCss,
+      '.mini-vol-toast',
+      '@media (prefers-reduced-transparency: reduce)',
+    );
+    expect(getCssDeclaration(volToastReduced, 'backdrop-filter')).toBe('none');
+    expect(getCssDeclaration(volToastReduced, '-webkit-backdrop-filter')).toBe('none');
+    expect(getCssDeclaration(volToastReduced, 'background')).toBe('rgb(12, 12, 16)');
+
+    const squareOverlayReduced = getCssRuleBody(
+      miniCss,
+      '.mini-square-overlay',
+      '@media (prefers-reduced-transparency: reduce)',
+    );
+    expect(getCssDeclaration(squareOverlayReduced, 'backdrop-filter')).toBe('none');
+    expect(getCssDeclaration(squareOverlayReduced, '-webkit-backdrop-filter')).toBe('none');
+    expect(getCssDeclaration(squareOverlayReduced, 'background')).toBe('var(--bg-base)');
+
     // Square overlay scrim reinforced for WCAG AA over white covers (#ffffff)
     const squareOverlayBg = getCssDeclaration(
       getCssRuleBody(miniCss, '.mini-square-overlay'),

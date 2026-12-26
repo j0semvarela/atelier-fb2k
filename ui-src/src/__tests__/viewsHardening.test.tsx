@@ -3883,6 +3883,11 @@ describe('Bloque 13.1 — Hero ambient tint across side panels, Recently Added c
     expect(sidebar).not.toBeNull();
 
     // Scrolling Library down toward All Albums moves & fades the shared ambient band via GPU transform/opacity only
+    const pendingRaf: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      pendingRaf.push(cb);
+      return pendingRaf.length;
+    });
     const libraryScroll = container.querySelector<HTMLDivElement>('.library-scroll')!;
     Object.defineProperty(libraryScroll, 'scrollTop', {
       configurable: true,
@@ -3890,6 +3895,8 @@ describe('Bloque 13.1 — Hero ambient tint across side panels, Recently Added c
       value: 540,
     });
     fireEvent.scroll(libraryScroll);
+    while (pendingRaf.length > 0) pendingRaf.shift()!(16);
+    rafSpy.mockRestore();
     expect(ambientStage.style.transform).toBe('translate3d(0, -360px, 0)');
     expect(ambientStage.style.opacity).toBe('0.000');
 
@@ -4037,14 +4044,22 @@ describe('Bloque 13.1 — Hero ambient tint across side panels, Recently Added c
     expect(rightArrow).toHaveAttribute('aria-disabled', 'false');
 
     // Mid-scroll -> both arrows enabled
+    const pendingRaf: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      pendingRaf.push(cb);
+      return pendingRaf.length;
+    });
     sLeft = 150;
     fireEvent.scroll(rail);
+    while (pendingRaf.length > 0) pendingRaf.shift()!(16);
     expect(leftArrow).toHaveAttribute('aria-disabled', 'false');
     expect(rightArrow).toHaveAttribute('aria-disabled', 'false');
 
     // End-scroll -> right arrow disabled, left stays enabled
     sLeft = 300;
     fireEvent.scroll(rail);
+    while (pendingRaf.length > 0) pendingRaf.shift()!(16);
+    rafSpy.mockRestore();
     expect(leftArrow).toHaveAttribute('aria-disabled', 'false');
     expect(rightArrow).toHaveAttribute('aria-disabled', 'true');
 
@@ -4217,14 +4232,22 @@ describe('Bloque 13.2 — Dynamic alpha edge fades on Recently Added rail', () =
     expect(rightArrow.closest('[data-fade-left], [data-fade-right]')).toBeNull();
 
     // 3) Mid-scroll -> both edges fade symmetrically
+    const pendingRaf: FrameRequestCallback[] = [];
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      pendingRaf.push(cb);
+      return pendingRaf.length;
+    });
     sLeft = 150;
     fireEvent.scroll(rail);
+    while (pendingRaf.length > 0) pendingRaf.shift()!(16);
     expect(rail.getAttribute('data-fade-left')).toBe('true');
     expect(rail.getAttribute('data-fade-right')).toBe('true');
 
     // 4) End-scroll -> left edge only (last cover stays crisp)
     sLeft = 300;
     fireEvent.scroll(rail);
+    while (pendingRaf.length > 0) pendingRaf.shift()!(16);
+    rafSpy.mockRestore();
     expect(rail.getAttribute('data-fade-left')).toBe('true');
     expect(rail.hasAttribute('data-fade-right')).toBe(false);
 
@@ -4533,5 +4556,136 @@ describe('Bloque 18 — Independent PlayerBar / NowPlayingView seekbars & wavefo
     expect(rendered.container.querySelector('.np-progress-track')).not.toBeNull();
 
     rendered.unmount();
+  });
+});
+
+describe('Ola C3 — AUD-027 reduced-transparency CSS contract & AUD-028 LibraryView rAF scroll coalescing', () => {
+  beforeEach(() => {
+    resetMockFbSdk(fbMock);
+    fbMock.isAvailable.mockReturnValue(true);
+  });
+
+  it('[AUD-027] disables backdrop-filter with opaque backgrounds under prefers-reduced-transparency: reduce in lyrics-lightbox.css and mini-player.css', () => {
+    const lightboxCss = readStyleSheet('lyrics-lightbox.css');
+    const miniCss = readStyleSheet('mini-player.css');
+    const media = '@media (prefers-reduced-transparency: reduce)';
+
+    const lightboxReduced = getCssRuleBody(lightboxCss, '.lightbox-backdrop', media);
+    expect(getCssDeclaration(lightboxReduced, 'backdrop-filter')).toBe('none');
+    expect(getCssDeclaration(lightboxReduced, '-webkit-backdrop-filter')).toBe('none');
+    expect(getCssDeclaration(lightboxReduced, 'background')).toBe('rgb(8, 8, 12)');
+
+    const volToastReduced = getCssRuleBody(miniCss, '.mini-vol-toast', media);
+    expect(getCssDeclaration(volToastReduced, 'backdrop-filter')).toBe('none');
+    expect(getCssDeclaration(volToastReduced, '-webkit-backdrop-filter')).toBe('none');
+    expect(getCssDeclaration(volToastReduced, 'background')).toBe('rgb(12, 12, 16)');
+
+    const squareOverlayReduced = getCssRuleBody(miniCss, '.mini-square-overlay', media);
+    expect(getCssDeclaration(squareOverlayReduced, 'backdrop-filter')).toBe('none');
+    expect(getCssDeclaration(squareOverlayReduced, '-webkit-backdrop-filter')).toBe('none');
+    expect(getCssDeclaration(squareOverlayReduced, 'background')).toBe('var(--bg-base)');
+  });
+
+  it('[AUD-028] coalesces rapid LibraryView scroll events for hero ambient stage into one rAF and cancels pending rAF on unmount', () => {
+    let nextRafId = 1;
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      const id = nextRafId++;
+      rafQueue.set(id, cb);
+      return id;
+    });
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+      rafQueue.delete(id);
+    });
+
+    const stageEl = document.createElement('div');
+    const stageRef = { current: stageEl };
+
+    const albums = Array.from({ length: 4 }, (_, i) =>
+      makeAlbum(`raf-lib-${i}`, [
+        makeTrack({
+          path: `C:\\Music\\RafLib\\${i}.flac`,
+          album: `Album ${i}`,
+          artist: `Artist ${i}`,
+        }),
+      ]),
+    );
+
+    const { container, unmount } = render(
+      <LibraryView
+        albums={albums}
+        recentAlbums={[]}
+        totalTracks={4}
+        matchingTracks={[]}
+        searchQuery=""
+        activeFilter={null}
+        onClearFilter={vi.fn()}
+        sortMode="album-asc"
+        onSortModeChange={vi.fn()}
+        coverSize={200}
+        onCoverSizeChange={vi.fn()}
+        selectedAlbumId={null}
+        playingAlbumKey={null}
+        currentTrack={null}
+        isPlaying={false}
+        isLoading={false}
+        isReloading={false}
+        libraryEnabled
+        cacheVersion={0}
+        onSelectAlbum={vi.fn()}
+        onReloadLibrary={vi.fn()}
+        heroAmbientStageRef={stageRef}
+        isHeroAmbientMounted
+      />,
+    );
+
+    const libraryScroll = container.querySelector<HTMLDivElement>('.library-scroll')!;
+    let currentScrollTop = 0;
+    Object.defineProperty(libraryScroll, 'scrollTop', {
+      configurable: true,
+      get: () => currentScrollTop,
+      set: (v: number) => {
+        currentScrollTop = v;
+      },
+    });
+
+    expect(stageEl.style.transform).toBe('translate3d(0, 0px, 0)');
+    expect(stageEl.style.opacity).toBe('1.000');
+
+    // 3 rapid scroll events within a single frame coalesce into 1 rAF and apply the latest scrollTop
+    rafSpy.mockClear();
+    currentScrollTop = 60;
+    fireEvent.scroll(libraryScroll);
+    currentScrollTop = 180;
+    fireEvent.scroll(libraryScroll);
+    currentScrollTop = 360;
+    fireEvent.scroll(libraryScroll);
+
+    expect(rafSpy).toHaveBeenCalledTimes(1);
+    expect(stageEl.style.transform).toBe('translate3d(0, 0px, 0)');
+
+    const [pendingId, pendingCb] = Array.from(rafQueue.entries())[0];
+    rafQueue.delete(pendingId);
+    act(() => {
+      pendingCb(16);
+    });
+    expect(stageEl.style.transform).toBe('translate3d(0, -360px, 0)');
+    expect(stageEl.style.opacity).toBe('0.000');
+
+    // Unmount while a rAF is still queued must invoke cancelAnimationFrame and perform 0 writes
+    cancelSpy.mockClear();
+    currentScrollTop = 90;
+    fireEvent.scroll(libraryScroll);
+    expect(rafQueue.size).toBe(1);
+    const unmountRafId = Array.from(rafQueue.keys())[0];
+
+    unmount();
+    expect(cancelSpy).toHaveBeenCalledWith(unmountRafId);
+    expect(rafQueue.size).toBe(0);
+    expect(stageEl.style.transform).toBe('translate3d(0, -360px, 0)');
+    expect(stageEl.style.opacity).toBe('0.000');
+
+    rafSpy.mockRestore();
+    cancelSpy.mockRestore();
   });
 });

@@ -420,21 +420,49 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(
       [heroAmbientStageRef, showRecentShelf],
     );
 
+    const heroAmbientRafRef = useRef(0);
+
+    const cancelHeroAmbientRaf = useCallback(() => {
+      if (heroAmbientRafRef.current !== 0) {
+        cancelAnimationFrame(heroAmbientRafRef.current);
+        heroAmbientRafRef.current = 0;
+      }
+    }, []);
+
     useLayoutEffect(() => {
       if (!scrollEl || !showEditorialHero || !isHeroAmbientMounted) return;
+      cancelHeroAmbientRaf();
       applyHeroAmbientScroll(scrollEl.scrollTop);
-    }, [scrollEl, showEditorialHero, isHeroAmbientMounted, applyHeroAmbientScroll]);
+    }, [
+      scrollEl,
+      showEditorialHero,
+      isHeroAmbientMounted,
+      applyHeroAmbientScroll,
+      cancelHeroAmbientRaf,
+    ]);
 
     useEffect(() => {
       if (!scrollEl || !heroAmbientStageRef || !showEditorialHero) return;
+      const targetEl = scrollEl;
       const onLibraryScroll = () => {
-        applyHeroAmbientScroll(scrollEl.scrollTop);
+        if (heroAmbientRafRef.current !== 0) return;
+        heroAmbientRafRef.current = requestAnimationFrame(() => {
+          heroAmbientRafRef.current = 0;
+          applyHeroAmbientScroll(targetEl.scrollTop);
+        });
       };
-      scrollEl.addEventListener('scroll', onLibraryScroll, { passive: true });
+      targetEl.addEventListener('scroll', onLibraryScroll, { passive: true });
       return () => {
-        scrollEl.removeEventListener('scroll', onLibraryScroll);
+        targetEl.removeEventListener('scroll', onLibraryScroll);
+        cancelHeroAmbientRaf();
       };
-    }, [scrollEl, heroAmbientStageRef, showEditorialHero, applyHeroAmbientScroll]);
+    }, [
+      scrollEl,
+      heroAmbientStageRef,
+      showEditorialHero,
+      applyHeroAmbientScroll,
+      cancelHeroAmbientRaf,
+    ]);
 
     const syncGridOffsetTop = useCallback(() => {
       const top = gridCanvasRef.current?.offsetTop ?? 0;

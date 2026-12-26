@@ -482,6 +482,7 @@ describe('LibraryHeroStage — scoped Hero chromatic backdrop & imperative rail 
     geo.setScrollLeft(200);
     act(() => {
       fireEvent.scroll(rail);
+      vi.advanceTimersToNextFrame();
     });
     expect(rail.getAttribute('data-fade-left')).toBe('true');
     expect(rail.getAttribute('data-fade-right')).toBe('true');
@@ -490,6 +491,7 @@ describe('LibraryHeroStage — scoped Hero chromatic backdrop & imperative rail 
     geo.setScrollLeft(600);
     act(() => {
       fireEvent.scroll(rail);
+      vi.advanceTimersToNextFrame();
     });
     expect(rail.getAttribute('data-fade-left')).toBe('true');
     expect(rail.hasAttribute('data-fade-right')).toBe(false);
@@ -578,5 +580,110 @@ describe('LibraryHeroStage — scoped Hero chromatic backdrop & imperative rail 
     unmount();
     expect(vi.getTimerCount()).toBe(0);
     expect(activeUrlRetentions).toBe(0);
+  });
+
+  it('[AUD-028] coalesces rapid rail scroll events into one rAF and cancels pending rAF on resize and unmount', () => {
+    const ro = installControlledResizeObserver();
+    let nextRafId = 1;
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      const id = nextRafId++;
+      rafQueue.set(id, cb);
+      return id;
+    });
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+      rafQueue.delete(id);
+    });
+
+    const albums = Array.from({ length: 6 }, (_, i) =>
+      makeAlbum({
+        id: `raf-alb-${i}`,
+        title: `Album ${i}`,
+        artist: `Artist ${i}`,
+        coverTrackPath: `C:\\Music\\Raf\\${i}.flac`,
+      }),
+    );
+
+    const { container, unmount } = render(
+      <LibraryHeroStage
+        heroAlbum={albums[0]}
+        isHeroPlaying={false}
+        canShuffleHero
+        recentAlbums={albums}
+        showRecentShelf
+        cardWidth={180}
+        cacheVersion={0}
+        selectedAlbumId={null}
+        playingAlbumKey={null}
+        isPlaying={false}
+        pureArt={false}
+        onSelectAlbum={vi.fn()}
+        onShuffleHeroPick={vi.fn()}
+      />,
+    );
+
+    const rail = container.querySelector<HTMLDivElement>('.lib-recent-rail')!;
+    const geo = defineHorizontalGeometry(rail, {
+      scrollWidth: 1200,
+      clientWidth: 600,
+      scrollLeft: 0,
+    });
+
+    act(() => {
+      ro.triggerAll();
+    });
+    expect(rail.hasAttribute('data-fade-left')).toBe(false);
+    expect(rail.getAttribute('data-fade-right')).toBe('true');
+
+    // 3 rapid scroll events in the same frame must schedule only 1 rAF and apply the latest scrollLeft
+    rafSpy.mockClear();
+    geo.setScrollLeft(80);
+    fireEvent.scroll(rail);
+    geo.setScrollLeft(240);
+    fireEvent.scroll(rail);
+    geo.setScrollLeft(600);
+    fireEvent.scroll(rail);
+
+    expect(rafSpy).toHaveBeenCalledTimes(1);
+    expect(rail.hasAttribute('data-fade-left')).toBe(false);
+    expect(rail.getAttribute('data-fade-right')).toBe('true');
+
+    const [pendingId, pendingCb] = Array.from(rafQueue.entries())[0];
+    rafQueue.delete(pendingId);
+    act(() => {
+      pendingCb(16);
+    });
+    expect(rail.getAttribute('data-fade-left')).toBe('true');
+    expect(rail.hasAttribute('data-fade-right')).toBe(false);
+
+    // ResizeObserver direct sync must cancel any pending scroll rAF before measuring
+    cancelSpy.mockClear();
+    geo.setScrollLeft(200);
+    fireEvent.scroll(rail);
+    expect(rafQueue.size).toBe(1);
+    const resizePendingId = Array.from(rafQueue.keys())[0];
+
+    act(() => {
+      ro.triggerAll();
+    });
+    expect(cancelSpy).toHaveBeenCalledWith(resizePendingId);
+    expect(rafQueue.size).toBe(0);
+    expect(rail.getAttribute('data-fade-left')).toBe('true');
+    expect(rail.getAttribute('data-fade-right')).toBe('true');
+
+    // Unmount with a pending rAF must invoke cancelAnimationFrame and leave 0 writes pending
+    cancelSpy.mockClear();
+    geo.setScrollLeft(0);
+    fireEvent.scroll(rail);
+    expect(rafQueue.size).toBe(1);
+    const unmountPendingId = Array.from(rafQueue.keys())[0];
+
+    unmount();
+    expect(cancelSpy).toHaveBeenCalledWith(unmountPendingId);
+    expect(rafQueue.size).toBe(0);
+    expect(rail.getAttribute('data-fade-left')).toBe('true');
+
+    rafSpy.mockRestore();
+    cancelSpy.mockRestore();
   });
 });

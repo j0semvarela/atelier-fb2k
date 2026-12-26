@@ -322,22 +322,40 @@ export const LibraryHeroStage: React.FC<LibraryHeroStageProps> = React.memo(
       const rail = recentRailRef.current;
       if (!rail) return;
 
-      measureRailAndSyncArrows();
+      let rafId = 0;
+      const cancelPendingRaf = () => {
+        if (rafId !== 0) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      };
+
+      const syncRailDirect = () => {
+        cancelPendingRaf();
+        measureRailAndSyncArrows();
+      };
+
+      syncRailDirect();
 
       const onRailScroll = () => {
-        applyRailArrowState(rail.scrollLeft);
+        if (rafId !== 0) return;
+        rafId = requestAnimationFrame(() => {
+          rafId = 0;
+          applyRailArrowState(rail.scrollLeft);
+        });
       };
       rail.addEventListener('scroll', onRailScroll, { passive: true });
 
       const ro =
         typeof ResizeObserver !== 'undefined'
           ? new ResizeObserver(() => {
-              measureRailAndSyncArrows();
+              syncRailDirect();
             })
           : null;
       ro?.observe(rail);
 
       return () => {
+        cancelPendingRaf();
         rail.removeEventListener('scroll', onRailScroll);
         ro?.disconnect();
       };

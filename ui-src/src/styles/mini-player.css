@@ -885,3 +885,17 @@
     transform: none;
   }
 }
+
+@media (prefers-reduced-transparency: reduce) {
+  .mini-vol-toast {
+    background: rgb(12, 12, 16);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .mini-square-overlay {
+    background: var(--bg-base);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
