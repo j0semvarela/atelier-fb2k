@@ -6,6 +6,7 @@ import { readStorage, writeStorage } from '@/utils/storage';
 export type MiniMode = 'horizontal' | 'square';
 
 export const MINI_MODE_KEY = 'atelier.miniMode';
+export const MINI_SQUARE_REST_TEXT_KEY = 'atelier.miniSquareRestText';
 
 export const MINI_MODE_DIMS: Record<MiniMode, { w: number; h: number }> = {
   horizontal: { w: 444, h: 124 },
@@ -20,6 +21,14 @@ export function getStoredMiniMode(): MiniMode {
 
 export function saveMiniMode(mode: MiniMode): void {
   writeStorage(MINI_MODE_KEY, mode);
+}
+
+export function getStoredMiniSquareRestText(): boolean {
+  return readStorage(MINI_SQUARE_REST_TEXT_KEY) !== 'false';
+}
+
+export function saveMiniSquareRestText(show: boolean): void {
+  writeStorage(MINI_SQUARE_REST_TEXT_KEY, show ? 'true' : 'false');
 }
 
 /** Safe physical Windows DPI scale bounds (100%–400%). */

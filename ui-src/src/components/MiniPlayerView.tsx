@@ -27,10 +27,12 @@ import { fetchTrackExplicit } from '@/services/fbActions';
 import { stepVolume, useVolumeState } from '@/services/volumeStore';
 import {
   getStoredMiniMode,
+  getStoredMiniSquareRestText,
   MINI_MIN_SIZE,
   MINI_MODE_DIMS,
   resolveHostDpiScale,
   saveMiniMode,
+  saveMiniSquareRestText,
   type MiniMode,
 } from '@/services/miniPlayerLayout';
 import { formatDuration, formatSampleRate, isDsdCodec, isLosslessCodec } from '@/utils/format';
@@ -92,6 +94,37 @@ const MiniQualityWaveIcon: React.FC = () => (
   </svg>
 );
 
+const MiniSquareTextIcon: React.FC<{ visible: boolean }> = ({ visible }) => (
+  <svg
+    width={13}
+    height={13}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    focusable="false"
+  >
+    {visible ? (
+      <>
+        <path d="M4 7h8" />
+        <path d="M4 12h16" />
+        <path d="M4 17h12" />
+      </>
+    ) : (
+      <>
+        <path d="M4 7h4" />
+        <path d="M4 12h6" />
+        <path d="M15 12h5" />
+        <path d="M4 17h10" />
+        <path d="M3 3l18 18" />
+      </>
+    )}
+  </svg>
+);
+
 export const MiniPlayerView: React.FC = () => {
   const player = usePlayback(0);
   const { position, duration } = usePlaybackTime();
@@ -99,6 +132,9 @@ export const MiniPlayerView: React.FC = () => {
   const volumeState = useVolumeState();
 
   const [mode, setMode] = useState<MiniMode>(getStoredMiniMode);
+  const [showSquareRestText, setShowSquareRestText] = useState<boolean>(
+    getStoredMiniSquareRestText,
+  );
   const bgThumbUrl = useAmbientThumbUrl(mode === 'horizontal' ? coverUrl : null);
   const [volToast, setVolToast] = useState<string | null>(null);
   const [isExplicit, setIsExplicit] = useState(false);
@@ -137,6 +173,14 @@ export const MiniPlayerView: React.FC = () => {
     const next: MiniMode = mode === 'horizontal' ? 'square' : 'horizontal';
     setMode(next);
     saveMiniMode(next);
+  };
+
+  const toggleSquareRestText = () => {
+    setShowSquareRestText((prev) => {
+      const next = !prev;
+      saveMiniSquareRestText(next);
+      return next;
+    });
   };
 
   const totalDur = duration || playback.duration || playback.track?.duration || 0;
@@ -201,6 +245,7 @@ export const MiniPlayerView: React.FC = () => {
   const tech = playback.tech;
   const isPlaying = playback.state === 'playing';
   const isStopped = playback.state === 'stopped';
+  const hasActiveTrack = Boolean(track && !isStopped);
   const albumName = track?.album?.trim() || '';
   const releaseYear = track?.date ? String(track.date).match(/\d{4}/)?.[0] || '' : '';
   const hasKicker = Boolean(track && (albumName || releaseYear));
@@ -265,8 +310,31 @@ export const MiniPlayerView: React.FC = () => {
     </>
   );
 
+  const squareRestTextLabel = showSquareRestText ? 'Hide cover text' : 'Show cover text';
+
   const windowActions = (
     <div className="mini-win-actions" data-no-drag="true">
+      {mode === 'square' && (
+        <button
+          type="button"
+          className={`mini-icon-btn mini-text-toggle-btn ${showSquareRestText ? 'is-active' : ''}`}
+          data-no-drag="true"
+          aria-pressed={showSquareRestText}
+          aria-label={squareRestTextLabel}
+          title={squareRestTextLabel}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onDoubleClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onClick={toggleSquareRestText}
+        >
+          <MiniSquareTextIcon visible={showSquareRestText} />
+        </button>
+      )}
       <button
         type="button"
         className="mini-icon-btn"
@@ -323,7 +391,7 @@ export const MiniPlayerView: React.FC = () => {
   if (mode === 'square') {
     return (
       <div
-        className="mini-player-shell is-square"
+        className={`mini-player-shell is-square ${showSquareRestText ? 'has-rest-text' : 'is-clean-rest'}`}
         onMouseDown={handleDragMouseDown}
         onWheel={handleWheelVolume}
       >
@@ -334,12 +402,12 @@ export const MiniPlayerView: React.FC = () => {
           iconSize={64}
         />
 
-        {/* Rest state: whisper-subtle bottom gradient + pure title + 2.5px edge progress */}
-        <div className="mini-square-rest-caption">
-          <div className="mini-square-rest-title">{titleText}</div>
-        </div>
+        {/* Rest state bottom WCAG AA scrim: only when resting text is enabled and a track is active */}
+        {hasActiveTrack && showSquareRestText && (
+          <div className="mini-square-rest-scrim" aria-hidden="true" />
+        )}
 
-        {/* Hover overlay: matte cinema controls */}
+        {/* Hover overlay: matte cinema blur + top actions + center transport */}
         <div className="mini-square-overlay">
           <div className="mini-square-top">{windowActions}</div>
 
@@ -376,13 +444,14 @@ export const MiniPlayerView: React.FC = () => {
               <SkipForward size={20} fill="currentColor" strokeWidth={1.5} />
             </button>
           </div>
+        </div>
 
-          <div className="mini-square-bottom">
-            <div className="mini-square-meta">{editorialMetadata}</div>
-            <span className="mini-time">
-              {formatDuration(position)} / {formatDuration(totalDur)}
-            </span>
-          </div>
+        {/* Unified 3-line editorial metadata above the hover blur layer (zero jump on hover) */}
+        <div className="mini-square-bottom">
+          <div className="mini-square-meta">{editorialMetadata}</div>
+          <span className="mini-time">
+            {formatDuration(position)} / {formatDuration(totalDur)}
+          </span>
         </div>
 
         {volPill}

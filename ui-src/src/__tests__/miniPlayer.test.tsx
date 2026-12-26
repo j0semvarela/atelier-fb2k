@@ -14,6 +14,11 @@ vi.mock('foo-webview-sdk', async () => {
 
 import { MiniPlayerView } from '@/components/MiniPlayerView';
 import { clearAlbumExtraMetaCache } from '@/services/fbActions';
+import {
+  getStoredMiniSquareRestText,
+  MINI_MODE_KEY,
+  MINI_SQUARE_REST_TEXT_KEY,
+} from '@/services/miniPlayerLayout';
 import { playbackClock } from '@/services/playbackClock';
 import { resetVolumeState, syncVolumeState } from '@/services/volumeStore';
 
@@ -169,8 +174,12 @@ describe('MiniPlayerView Bloque 20 metadata parity, Mute toggle & static quality
     expect(horizChildren[2]).toHaveClass('mini-artist');
     expect(horizChildren[2]).toHaveTextContent('TAINY');
 
-    // Switch to Square mode: same 3-line order inside .mini-square-meta, ZERO mute or quality controls
+    // Switch to Square mode: same 3-line order inside .mini-square-meta, ZERO mute or quality controls,
+    // no legacy single-line .mini-square-rest-caption
     await user.click(screen.getByRole('button', { name: 'Toggle Mini Player layout' }));
+
+    expect(container.querySelector('.mini-square-rest-caption')).toBeNull();
+    expect(container.querySelector('.mini-square-rest-title')).toBeNull();
 
     const squareMeta = container.querySelector('.mini-square-meta')!;
     const squareChildren = Array.from(squareMeta.children);
@@ -493,5 +502,219 @@ describe('MiniPlayerView Bloque 20 metadata parity, Mute toggle & static quality
     // desktop-extensions.css retains untouched .np-vol-popover and .lyrics-tools-footer
     expect(desktopExtCss).toContain('.np-vol-popover');
     expect(desktopExtCss).toContain('.lyrics-tools-footer');
+  });
+
+  it('exposes resting cover-text toggle exclusively in Square mode, persists across remounts, guards drag/double-click, and omits orphan scrim on idle', async () => {
+    const user = userEvent.setup();
+    const track = makeTrack({
+      path: 'C:\\Music\\SentadoAqui.flac',
+      title: 'sentado aquí,',
+      artist: 'LATIN MAFIA',
+      album: 'TODOS LOS DÍAS TODO EL DÍA',
+      date: '2024',
+      codec: 'FLAC',
+      sampleRate: 48000,
+      duration: 185,
+    });
+    fbMock.player.getState.mockResolvedValue({ success: true, state: 'playing' });
+    fbMock.player.getCurrentTrack.mockResolvedValue({ success: true, found: true, track });
+    fbMock.player.getPosition.mockResolvedValue({ success: true, position: 32, duration: 185 });
+    mockTrackTechAndExplicit({ bitDepth: 24, sampleRate: 48000, codec: 'FLAC', explicit: '1' });
+
+    // Corrupt localStorage value falls back safely to true (Toggle ON)
+    window.localStorage.setItem(MINI_SQUARE_REST_TEXT_KEY, 'not-a-boolean');
+    expect(getStoredMiniSquareRestText()).toBe(true);
+
+    // Horizontal mode must NOT render the square resting text toggle (stays 3 buttons)
+    const first = render(<MiniPlayerView />);
+    await waitFor(() => {
+      expect(first.container.querySelector('.mini-explicit')).not.toBeNull();
+    });
+    expect(first.container.querySelector('.mini-text-toggle-btn')).toBeNull();
+    expect(screen.queryByRole('button', { name: /cover text/i })).toBeNull();
+    expect(first.container.querySelectorAll('.mini-win-actions button')).toHaveLength(3);
+
+    // Switch to Square mode -> 4th toggle button appears with ON state, full 3-line stack, and rest scrim
+    await user.click(screen.getByRole('button', { name: 'Toggle Mini Player layout' }));
+
+    const shell = first.container.querySelector('.mini-player-shell.is-square')!;
+    expect(shell).toHaveClass('has-rest-text');
+    expect(shell).not.toHaveClass('is-clean-rest');
+    expect(first.container.querySelectorAll('.mini-win-actions button')).toHaveLength(4);
+    expect(first.container.querySelector('.mini-square-rest-scrim')).not.toBeNull();
+
+    // Unified .mini-square-bottom is a direct sibling of .mini-square-overlay (not nested inside blur)
+    const overlay = first.container.querySelector('.mini-square-overlay')!;
+    const bottom = first.container.querySelector('.mini-square-bottom')!;
+    expect(overlay.contains(bottom)).toBe(false);
+    expect(bottom.parentElement).toBe(shell);
+
+    const toggleBtn = screen.getByRole('button', { name: 'Hide cover text' });
+    expect(toggleBtn).toHaveAttribute('type', 'button');
+    expect(toggleBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(toggleBtn).toHaveAttribute('title', 'Hide cover text');
+    expect(toggleBtn).toHaveAttribute('data-no-drag', 'true');
+    expect(toggleBtn).toHaveClass('is-active');
+
+    const toggleSvg = toggleBtn.querySelector('svg')!;
+    expect(toggleSvg).not.toBeNull();
+    expect(toggleSvg.getAttribute('viewBox')).toBe('0 0 24 24');
+    expect(toggleSvg.getAttribute('stroke-width')).toBe('1.8');
+    expect(toggleSvg.getAttribute('aria-hidden')).toBe('true');
+    expect(toggleSvg.getAttribute('focusable')).toBe('false');
+
+    // Click toggle -> switches to Toggle OFF (clean cover at rest, scrim removed, persisted in localStorage)
+    await user.click(toggleBtn);
+    expect(window.localStorage.getItem(MINI_SQUARE_REST_TEXT_KEY)).toBe('false');
+    expect(shell).toHaveClass('is-clean-rest');
+    expect(shell).not.toHaveClass('has-rest-text');
+    expect(first.container.querySelector('.mini-square-rest-scrim')).toBeNull();
+
+    const showBtn = screen.getByRole('button', { name: 'Show cover text' });
+    expect(showBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(showBtn).toHaveAttribute('title', 'Show cover text');
+    expect(showBtn).not.toHaveClass('is-active');
+
+    // Rapid double-click (mouseDown x2 + dblClick) on toggle must NEVER drag or expand main window
+    fireEvent.mouseDown(showBtn, { button: 0 });
+    fireEvent.click(showBtn);
+    fireEvent.mouseDown(showBtn, { button: 0 });
+    fireEvent.click(showBtn);
+    fireEvent.doubleClick(showBtn);
+    expect(fbMock.ui.startDrag).not.toHaveBeenCalled();
+    expect(fbMock.ui.focus).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem(MINI_SQUARE_REST_TEXT_KEY)).toBe('false');
+    first.unmount();
+
+    // Remounting restores persisted Toggle OFF state in Square mode
+    window.localStorage.setItem(MINI_MODE_KEY, 'square');
+    const remounted = render(<MiniPlayerView />);
+    await waitFor(() => {
+      expect(remounted.container.querySelector('.mini-player-shell.is-square')).toHaveClass(
+        'is-clean-rest',
+      );
+    });
+    expect(screen.getByRole('button', { name: 'Show cover text' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    expect(remounted.container.querySelector('.mini-square-rest-scrim')).toBeNull();
+    remounted.unmount();
+
+    // Idle state (stopped / no active track) with Toggle ON must NOT render an orphan dark bottom scrim
+    window.localStorage.setItem(MINI_MODE_KEY, 'square');
+    window.localStorage.setItem(MINI_SQUARE_REST_TEXT_KEY, 'true');
+    fbMock.player.getState.mockResolvedValue({ success: true, state: 'stopped' });
+    fbMock.player.getCurrentTrack.mockResolvedValue({
+      success: true,
+      found: false,
+      track: undefined,
+    });
+
+    const idle = render(<MiniPlayerView />);
+    await waitFor(() => {
+      expect(idle.container.querySelector('.mini-title')).toHaveTextContent('Ready to play');
+    });
+    expect(idle.container.querySelector('.mini-player-shell.is-square')).toHaveClass(
+      'has-rest-text',
+    );
+    expect(idle.container.querySelector('.mini-square-rest-scrim')).toBeNull();
+    idle.unmount();
+
+    // Storage read failure degrades safely to default true
+    const getItemSpy = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('Storage unavailable');
+    });
+    expect(getStoredMiniSquareRestText()).toBe(true);
+    getItemSpy.mockRestore();
+  });
+
+  it('enforces PlayerBar vertical rhythm parity, rectangular top clearance, square z-index stacking, and :has(:focus-visible) without :focus-within', () => {
+    const miniCss = readStyleSheet('mini-player.css');
+    const playerbarCss = readStyleSheet('playerbar.css');
+
+    // 1. PlayerBar vs Mini Player vertical rhythm parity (gap & unitless line-height ratios)
+    const pbGap = parsePx(getCssDeclaration(getCssRuleBody(playerbarCss, '.pb-track-meta'), 'gap'));
+    const pbKickerLh = Number(
+      getCssDeclaration(getCssRuleBody(playerbarCss, '.pb-album-kicker'), 'line-height'),
+    );
+    const pbTitleLh = Number(
+      getCssDeclaration(getCssRuleBody(playerbarCss, '.pb-track-title'), 'line-height'),
+    );
+    const pbArtistLh = Number(
+      getCssDeclaration(getCssRuleBody(playerbarCss, '.pb-track-artist'), 'line-height'),
+    );
+
+    const miniBaseGap = parsePx(
+      getCssDeclaration(getCssRuleBody(miniCss, '.mini-meta, .mini-square-meta'), 'gap'),
+    );
+    const miniSquareGap = parsePx(
+      getCssDeclaration(getCssRuleBody(miniCss, '.mini-square-meta'), 'gap'),
+    );
+    const miniKickerLh = Number(
+      getCssDeclaration(getCssRuleBody(miniCss, '.mini-kicker'), 'line-height'),
+    );
+    const miniTitleLh = Number(
+      getCssDeclaration(getCssRuleBody(miniCss, '.mini-title'), 'line-height'),
+    );
+    const miniArtistLh = Number(
+      getCssDeclaration(getCssRuleBody(miniCss, '.mini-artist'), 'line-height'),
+    );
+
+    expect(miniBaseGap).toBe(pbGap);
+    expect(miniSquareGap).toBe(pbGap);
+    expect(miniKickerLh).toBe(pbKickerLh);
+    expect(miniTitleLh).toBe(pbTitleLh);
+    expect(miniArtistLh).toBe(pbArtistLh);
+    expect(miniKickerLh).toBeGreaterThanOrEqual(1.2);
+    expect(miniTitleLh).toBeGreaterThanOrEqual(1.2);
+    expect(miniArtistLh).toBeGreaterThanOrEqual(1.2);
+
+    // 2. Rectangular vertical drop: positive integer top offset on .mini-body (both base & max-height: 180px)
+    const bodyBasePad = getCssDeclaration(getCssRuleBody(miniCss, '.mini-body'), 'padding');
+    expect(bodyBasePad).toBe('10px 0 2px');
+    const bodyCompactPad = getCssDeclaration(
+      getCssRuleBody(miniCss, '.mini-body', '@media (max-height: 180px)'),
+      'padding',
+    );
+    expect(bodyCompactPad).toBe('10px 0 0');
+
+    // 3. Square z-index stacking: cover (0) < rest-scrim (2) < hover-overlay (4) < unified bottom text (5) < progress (6)
+    const zCover = Number(
+      getCssDeclaration(getCssRuleBody(miniCss, '.mini-square-cover'), 'z-index'),
+    );
+    const zRestScrim = Number(
+      getCssDeclaration(getCssRuleBody(miniCss, '.mini-square-rest-scrim'), 'z-index'),
+    );
+    const zOverlay = Number(
+      getCssDeclaration(getCssRuleBody(miniCss, '.mini-square-overlay'), 'z-index'),
+    );
+    const zBottom = Number(
+      getCssDeclaration(getCssRuleBody(miniCss, '.mini-square-bottom'), 'z-index'),
+    );
+    const zProgress = Number(
+      getCssDeclaration(getCssRuleBody(miniCss, '.mini-edge-progress'), 'z-index'),
+    );
+
+    expect(zCover).toBeLessThan(zRestScrim);
+    expect(zRestScrim).toBeLessThan(zOverlay);
+    expect(zOverlay).toBeLessThan(zBottom);
+    expect(zBottom).toBeLessThan(zProgress);
+
+    // Rest scrim fades to opacity 0 on hover / :has(:focus-visible) to prevent double darkening
+    const restScrimFade = getCssRuleBody(
+      miniCss,
+      '.mini-player-shell.is-square:hover .mini-square-rest-scrim, .mini-player-shell.is-square:has(:focus-visible) .mini-square-rest-scrim',
+    );
+    expect(getCssDeclaration(restScrimFade, 'opacity')).toBe('0');
+
+    // 4. Square hover/focus reveal uses :has(:focus-visible) and ZERO :focus-within
+    expect(miniCss).not.toContain(':focus-within');
+    expect(miniCss).toContain(
+      '.mini-player-shell.is-square:has(:focus-visible) .mini-square-overlay',
+    );
+    expect(miniCss).toContain(
+      '.mini-player-shell.is-square.is-clean-rest:has(:focus-visible) .mini-square-bottom',
+    );
   });
 });
