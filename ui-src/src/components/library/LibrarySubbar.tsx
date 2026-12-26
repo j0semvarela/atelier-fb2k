@@ -122,29 +122,31 @@ export const LibrarySubbar: React.FC<LibrarySubbarProps> = React.memo(
             </button>
 
             {sortMenuOpen && (
-              <div className="sort-dropdown-menu" role="listbox" aria-label="Sort albums">
-                {SORT_OPTIONS.map((opt) => {
-                  const isSelected = sortMode === opt.value;
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      role="option"
-                      aria-selected={isSelected}
-                      className={`sort-dropdown-option ${isSelected ? 'is-selected' : ''}`}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => {
-                        onSortModeChange(opt.value);
-                        setSortMenuOpen(false);
-                      }}
-                    >
-                      <span>{opt.label}</span>
-                      <span className="sort-option-check">
-                        {isSelected && <Check size={13} strokeWidth={2} />}
-                      </span>
-                    </button>
-                  );
-                })}
+              <div className="sort-dropdown-menu">
+                <div className="sort-dropdown-menu-scroll" role="listbox" aria-label="Sort albums">
+                  {SORT_OPTIONS.map((opt) => {
+                    const isSelected = sortMode === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="option"
+                        aria-selected={isSelected}
+                        className={`sort-dropdown-option ${isSelected ? 'is-selected' : ''}`}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          onSortModeChange(opt.value);
+                          setSortMenuOpen(false);
+                        }}
+                      >
+                        <span>{opt.label}</span>
+                        <span className="sort-option-check">
+                          {isSelected && <Check size={13} strokeWidth={2} />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>
@@ -168,86 +170,88 @@ export const LibrarySubbar: React.FC<LibrarySubbarProps> = React.memo(
 
             {viewMenuOpen && (
               <div className="view-options-menu" role="dialog" aria-label="View options">
-                <div className="view-opt-section">
-                  <span className="view-opt-label">Display</span>
-                  <div className="view-opt-segment">
-                    <button
-                      type="button"
-                      className={`view-opt-seg-btn ${displayMode === 'grid' ? 'is-active' : ''}`}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => onDisplayModeChange('grid')}
-                    >
-                      <LayoutGrid size={13} />
-                      <span>Gallery</span>
-                    </button>
-                    <button
-                      type="button"
-                      className={`view-opt-seg-btn ${displayMode === 'showcase' ? 'is-active' : ''}`}
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={() => onDisplayModeChange('showcase')}
-                    >
-                      <GalleryHorizontalEnd size={13} />
-                      <span>Showcase</span>
-                    </button>
-                  </div>
-                </div>
-
-                {displayMode === 'grid' && (
-                  <>
-                    <div className="view-opt-section">
-                      <div className="view-opt-row-head">
-                        <span className="view-opt-label">Artwork Scale</span>
-                        <span className="view-opt-val">{coverSize}px</span>
-                      </div>
-                      <ThinSlider
-                        min={156}
-                        max={284}
-                        step={4}
-                        value={coverSize}
-                        onChange={onCoverSizeChange}
-                        ariaLabel="Album cover size"
-                        className="view-opt-slider"
-                      />
+                <div className="view-options-menu-scroll">
+                  <div className="view-opt-section">
+                    <span className="view-opt-label">Display</span>
+                    <div className="view-opt-segment">
+                      <button
+                        type="button"
+                        className={`view-opt-seg-btn ${displayMode === 'grid' ? 'is-active' : ''}`}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => onDisplayModeChange('grid')}
+                      >
+                        <LayoutGrid size={13} />
+                        <span>Gallery</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={`view-opt-seg-btn ${displayMode === 'showcase' ? 'is-active' : ''}`}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => onDisplayModeChange('showcase')}
+                      >
+                        <GalleryHorizontalEnd size={13} />
+                        <span>Showcase</span>
+                      </button>
                     </div>
+                  </div>
 
-                    <button
-                      type="button"
-                      className="view-opt-toggle-row"
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={onTogglePureArt}
-                      role="switch"
-                      aria-checked={pureArt}
-                    >
-                      <div className="view-opt-toggle-copy">
-                        <span className="view-opt-toggle-title">Pure Art</span>
-                        <span className="view-opt-toggle-sub">Reveal titles on hover</span>
+                  {displayMode === 'grid' && (
+                    <>
+                      <div className="view-opt-section">
+                        <div className="view-opt-row-head">
+                          <span className="view-opt-label">Artwork Scale</span>
+                          <span className="view-opt-val">{coverSize}px</span>
+                        </div>
+                        <ThinSlider
+                          min={156}
+                          max={284}
+                          step={4}
+                          value={coverSize}
+                          onChange={onCoverSizeChange}
+                          ariaLabel="Album cover size"
+                          className="view-opt-slider"
+                        />
                       </div>
-                      <span className={`view-switch ${pureArt ? 'is-on' : ''}`}>
-                        <span className="view-switch-thumb" />
-                      </span>
-                    </button>
-                  </>
-                )}
 
-                <div className="view-opt-divider" />
+                      <button
+                        type="button"
+                        className="view-opt-toggle-row"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={onTogglePureArt}
+                        role="switch"
+                        aria-checked={pureArt}
+                      >
+                        <div className="view-opt-toggle-copy">
+                          <span className="view-opt-toggle-title">Pure Art</span>
+                          <span className="view-opt-toggle-sub">Reveal titles on hover</span>
+                        </div>
+                        <span className={`view-switch ${pureArt ? 'is-on' : ''}`}>
+                          <span className="view-switch-thumb" />
+                        </span>
+                      </button>
+                    </>
+                  )}
 
-                <button
-                  type="button"
-                  className="view-opt-action-btn"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    onReloadLibrary();
-                    setViewMenuOpen(false);
-                  }}
-                  disabled={isReloading}
-                >
-                  <RefreshCw
-                    size={13}
-                    strokeWidth={1.75}
-                    className={isReloading ? 'spin-icon' : ''}
-                  />
-                  <span>{isReloading ? 'Reloading library…' : 'Reload Library'}</span>
-                </button>
+                  <div className="view-opt-divider" />
+
+                  <button
+                    type="button"
+                    className="view-opt-action-btn"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      onReloadLibrary();
+                      setViewMenuOpen(false);
+                    }}
+                    disabled={isReloading}
+                  >
+                    <RefreshCw
+                      size={13}
+                      strokeWidth={1.75}
+                      className={isReloading ? 'spin-icon' : ''}
+                    />
+                    <span>{isReloading ? 'Reloading library…' : 'Reload Library'}</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>

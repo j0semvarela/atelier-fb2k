@@ -476,7 +476,7 @@
   display: flex;
   flex-direction: column;
   gap: 20px;
-  padding: 18px 22px 22px;
+  padding: 6px 22px 22px;
   overflow-y: auto;
   scroll-padding-block: 10px;
 }
@@ -498,11 +498,11 @@
   color: color-mix(in srgb, var(--text-primary) 58%, transparent);
 }
 
-/* Hairline Settings Rows */
-.settings-rows {
+/* Hairline Settings Rows (scoped strictly to Settings; avoids double hairline under tab bar) */
+.settings-modal-card .settings-rows {
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--border-hairline);
+  border-top: none;
 }
 
 .settings-row {
@@ -527,11 +527,11 @@
   color: color-mix(in srgb, var(--text-primary) 58%, transparent);
 }
 
-/* Tools & System Hairline Action List (zero icon boxes) */
-.settings-tool-list {
+/* Tools & System Hairline Action List (zero icon boxes; scoped strictly to Settings) */
+.settings-modal-card .settings-tool-list {
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--border-hairline);
+  border-top: none;
 }
 
 .settings-tool-row {
@@ -620,10 +620,11 @@
 }
 
 /* Categorized Shortcuts List */
-.shortcuts-groups {
+.settings-modal-card .shortcuts-groups {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  padding-top: 10px;
 }
 
 .shortcuts-group {

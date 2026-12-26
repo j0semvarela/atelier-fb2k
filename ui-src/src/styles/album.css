@@ -21,24 +21,45 @@
   background: transparent;
 }
 
+.album-page[data-presence='entered'] {
+  transform: none;
+}
+
 .album-page-bar {
-  position: relative;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
   z-index: 15;
+  isolation: isolate;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  height: 54px;
-  min-height: 54px;
-  margin-top: 44px;
-  padding: 0 32px;
-  flex-shrink: 0;
-  border-bottom: 1px solid transparent;
+  height: 98px;
+  min-height: 98px;
+  padding: 44px 32px 0;
+  background: transparent;
+  border-bottom: none;
 }
 
-.album-page-bar.is-scrolled {
-  background: rgba(10, 10, 14, 0.72);
-  border-bottom-color: rgba(255, 255, 255, 0.06);
+.album-page-bar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--popover-glass-bg);
+  backdrop-filter: var(--popover-glass-blur);
+  -webkit-backdrop-filter: var(--popover-glass-blur);
+  border-bottom: 1px solid var(--popover-glass-border);
+  box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--text-primary) 9%, transparent);
+  opacity: 0;
+  transition: opacity var(--motion-silky) var(--ease-silky);
+}
+
+.album-page-bar.is-scrolled::before {
+  opacity: 1;
 }
 
 .album-bar-left {
@@ -118,7 +139,7 @@
 
 .album-sticky-artist {
   font-size: 11px;
-  color: rgba(255, 255, 255, 0.52);
+  color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -215,7 +236,7 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 6px 40px calc(var(--playerbar-offset) + 48px);
+  padding: 104px 40px calc(var(--playerbar-offset) + 48px);
 }
 
 .album-page-inner {
@@ -626,4 +647,10 @@
   font-size: 12.5px;
   line-height: 1.5;
   color: rgba(255, 255, 255, 0.48);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .album-page-bar::before {
+    transition: none;
+  }
 }

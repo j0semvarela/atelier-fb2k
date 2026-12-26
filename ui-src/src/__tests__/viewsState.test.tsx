@@ -3585,7 +3585,7 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
     });
   });
 
-  describe('Bloque 21 Library dropdown harmonization & Sidebar menu smoked glass parity', () => {
+  describe('Bloque 21 / 21.1 Library dropdown smoked glass, AlbumDetail sticky glass & Settings divider isolation', () => {
     function extractRuleBlocks(css: string): Array<{ selector: string; body: string }> {
       const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '');
       const blocks: Array<{ selector: string; body: string }> = [];
@@ -3600,7 +3600,7 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       return blocks;
     }
 
-    it('harmonizes Library Sort & Display Options popovers with --popover-glass-* tokens without combining backdrop-filter and overflow-y: auto, preserves Sidebar 1:1 glass parity and WCAG AA contrast on white covers, and keeps 0 Backdrop Roots', () => {
+    it('enables real smoked obsidian glass on Library Sort & Display Options outer shells decoupled from inner -scroll wrappers, preserves Sidebar 1:1 glass parity and WCAG AA contrast on white covers, and keeps 0 Backdrop Roots', () => {
       const libraryCss = readFileSync(path.resolve(__dirname, '../styles/library.css'), 'utf8');
       const sidebarCss = readFileSync(path.resolve(__dirname, '../styles/sidebar.css'), 'utf8');
       const desktopExtCss = readFileSync(
@@ -3615,23 +3615,51 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       const libRule = (sel: string) => libBlocks.find((b) => b.selector === sel);
       const sbRule = (sel: string) => sbBlocks.find((b) => b.selector === sel);
 
-      // 1) Library Sort & Display Options keep overflow-y: auto decoupled from backdrop-filter and harmonize to smoked obsidian tokens
+      // 1) Outer shells declare real smoked obsidian glass with overflow: hidden; isolation: isolate and 0 overflow-y: auto
       for (const sel of ['.sort-dropdown-menu', '.view-options-menu']) {
         const rule = libRule(sel);
         expect(rule, `Expected ${sel} in library.css`).toBeDefined();
-        expect(rule!.body).toContain('overflow-y: auto;');
-        expect(rule!.body).toContain('background: var(--popover-glass-bg-solid);');
+        expect(rule!.body).toContain('overflow: hidden;');
+        expect(rule!.body).toContain('isolation: isolate;');
+        expect(rule!.body).toContain('background: var(--popover-glass-bg);');
+        expect(rule!.body).toContain('backdrop-filter: var(--popover-glass-blur);');
+        expect(rule!.body).toContain('-webkit-backdrop-filter: var(--popover-glass-blur);');
         expect(rule!.body).toContain('border: 1px solid var(--popover-glass-border);');
         expect(rule!.body).toContain('box-shadow: var(--popover-glass-shadow);');
-        expect(rule!.body).not.toMatch(/(?:-webkit-)?backdrop-filter\s*:/i);
+        expect(rule!.body).not.toMatch(/overflow-y\s*:\s*(?:auto|scroll)/i);
+        expect(rule!.body).not.toMatch(/max-height\s*:/i);
         expect(rule!.body).not.toMatch(/var\(--surface-menu\)/);
         expect(rule!.body).not.toMatch(/will-change\s*:/i);
         expect(rule!.body).not.toContain('!important');
       }
 
-      // Focus-visible clearance (>= 4px for 2px outline + 2px offset) and zero cascade overrides in desktop-extensions.css
-      expect(libRule('.sort-dropdown-menu')!.body).toContain('padding: 6px;');
-      expect(libRule('.view-options-menu')!.body).toContain('padding: 12px;');
+      // Inner scroll wrappers own max-height, overflow-y: auto, flex column layout, gap, focus-safe padding, and transparent background (0 backdrop-filter)
+      const sortScroll = libRule('.sort-dropdown-menu-scroll');
+      const viewScroll = libRule('.view-options-menu-scroll');
+      expect(sortScroll).toBeDefined();
+      expect(viewScroll).toBeDefined();
+      for (const rule of [sortScroll!, viewScroll!]) {
+        expect(rule.body).toContain('max-height: calc(100vh - var(--playerbar-offset) - 120px);');
+        expect(rule.body).toContain('overflow-y: auto;');
+        expect(rule.body).toContain('display: flex;');
+        expect(rule.body).toContain('flex-direction: column;');
+        expect(rule.body).toContain('background: transparent;');
+        expect(rule.body).not.toMatch(/(?:-webkit-)?backdrop-filter\s*:/i);
+      }
+      expect(sortScroll!.body).toContain('gap: 2px;');
+      expect(sortScroll!.body).toContain('padding: 6px;');
+      expect(viewScroll!.body).toContain('gap: 10px;');
+      expect(viewScroll!.body).toContain('padding: 12px;');
+      expect(libRule('.sort-dropdown-option')!.body).toContain('flex-shrink: 0;');
+
+      // Zero backdrop-filter + overflow-y: auto co-located in any selector in library.css & zero cascade overrides in desktop-extensions.css
+      for (const block of libBlocks) {
+        if (/(?:-webkit-)?backdrop-filter\s*:/i.test(block.body)) {
+          expect(block.body, `backdrop-filter + scroll on ${block.selector}`).not.toMatch(
+            /overflow-y\s*:\s*(?:auto|scroll)/i,
+          );
+        }
+      }
       expect(desktopExtCss).not.toMatch(
         /\.(?:sort-dropdown-menu|view-options-menu|sidebar-cat-menu)\b/,
       );
@@ -3715,6 +3743,159 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       expect(libraryCss).toMatch(
         /\.lib-recent-rail\[data-fade-right='true'\]\s*\{[^}]*mask-image:/s,
       );
+    });
+
+    it('renders .sort-dropdown-menu > .sort-dropdown-menu-scroll with valid listbox->option ARIA hierarchy and .view-options-menu > .view-options-menu-scroll in LibrarySubbar', async () => {
+      const user = userEvent.setup();
+      const onSortModeChange = vi.fn();
+      const onReloadLibrary = vi.fn();
+      const album = makeAlbum();
+
+      const { container } = render(
+        <LibraryView
+          albums={[album]}
+          recentAlbums={[]}
+          totalTracks={1}
+          matchingTracks={[]}
+          searchQuery=""
+          activeFilter={null}
+          onClearFilter={vi.fn()}
+          sortMode="album-asc"
+          onSortModeChange={onSortModeChange}
+          coverSize={216}
+          onCoverSizeChange={vi.fn()}
+          selectedAlbumId={null}
+          playingAlbumKey={null}
+          currentTrack={null}
+          isPlaying={false}
+          isLoading={false}
+          isReloading={false}
+          libraryEnabled
+          cacheVersion={0}
+          onSelectAlbum={vi.fn()}
+          onReloadLibrary={onReloadLibrary}
+        />,
+      );
+
+      // 1) Sort dropdown: outer glass shell + inner scroll listbox directly owning option buttons
+      await user.click(screen.getByRole('button', { name: /Album \(A–Z\)/i }));
+      const sortShell = container.querySelector('.sort-dropdown-menu')!;
+      expect(sortShell).not.toBeNull();
+      expect(sortShell.getAttribute('role')).toBeNull();
+
+      const sortScroll = sortShell.querySelector(':scope > .sort-dropdown-menu-scroll')!;
+      expect(sortScroll).not.toBeNull();
+      expect(sortScroll).toHaveAttribute('role', 'listbox');
+      expect(sortScroll).toHaveAttribute('aria-label', 'Sort albums');
+
+      const directOptions = Array.from(sortScroll.querySelectorAll(':scope > [role="option"]'));
+      expect(directOptions).toHaveLength(4);
+      expect(directOptions[0]).toHaveAttribute('aria-selected', 'true');
+
+      await user.click(screen.getByRole('option', { name: 'Year (Newest)' }));
+      expect(onSortModeChange).toHaveBeenCalledWith('year-desc');
+      expect(container.querySelector('.sort-dropdown-menu')).toBeNull();
+
+      // 2) Display Options popover: outer glass dialog shell + inner scroll wrapper
+      await user.click(screen.getByRole('button', { name: 'View options' }));
+      const viewShell = container.querySelector('.view-options-menu')!;
+      expect(viewShell).not.toBeNull();
+      expect(viewShell).toHaveAttribute('role', 'dialog');
+      expect(viewShell).toHaveAttribute('aria-label', 'View options');
+
+      const viewScroll = viewShell.querySelector(':scope > .view-options-menu-scroll')!;
+      expect(viewScroll).not.toBeNull();
+      expect(viewScroll.querySelector('[role="switch"]')).not.toBeNull();
+
+      await user.click(screen.getByRole('button', { name: 'Reload Library' }));
+      expect(onReloadLibrary).toHaveBeenCalledTimes(1);
+      expect(container.querySelector('.view-options-menu')).toBeNull();
+    });
+
+    it('applies 1:1 smoked glass via sibling ::before on AlbumDetailPanel sticky bar above track rows with 0 root Backdrop Roots, and removes duplicate Settings top divider without touching shared modal selectors', () => {
+      const albumCss = readFileSync(path.resolve(__dirname, '../styles/album.css'), 'utf8');
+      const modalsCss = readFileSync(path.resolve(__dirname, '../styles/modals.css'), 'utf8');
+
+      const albumBlocks = extractRuleBlocks(albumCss);
+      const modalBlocks = extractRuleBlocks(modalsCss);
+      const albumRule = (sel: string) => albumBlocks.find((b) => b.selector === sel);
+      const modalRule = (sel: string) => modalBlocks.find((b) => b.selector === sel);
+
+      // 1) AlbumDetailPanel sticky bar: transparent isolated root strictly above track rows, 0 Backdrop Roots / overflow: hidden
+      const barRoot = albumRule('.album-page-bar')!;
+      const barBefore = albumRule('.album-page-bar::before')!;
+      const barScrolledBefore = albumRule('.album-page-bar.is-scrolled::before')!;
+      const albumEntered = albumRule(".album-page[data-presence='entered']")!;
+      const albumScroll = albumRule('.album-page-scroll')!;
+      const trackRow = albumRule('.apple-track-row')!;
+
+      expect(barRoot).toBeDefined();
+      expect(barBefore).toBeDefined();
+      expect(barScrolledBefore).toBeDefined();
+      expect(albumEntered).toBeDefined();
+
+      expect(barRoot.body).toContain('background: transparent;');
+      expect(barRoot.body).toContain('isolation: isolate;');
+      expect(barRoot.body).toContain('z-index: 15;');
+      expect(barRoot.body).not.toMatch(
+        /\b(?:backdrop-filter|-webkit-backdrop-filter|overflow\s*:\s*hidden|filter|mask-image|clip-path|mix-blend-mode|will-change)\s*:/i,
+      );
+      expect(trackRow.body).not.toMatch(/z-index\s*:/i);
+      expect(albumScroll.body).toContain(
+        'padding: 104px 40px calc(var(--playerbar-offset) + 48px);',
+      );
+      expect(albumEntered.body).toContain('transform: none;');
+
+      // Sibling ::before holds 1:1 --popover-glass-* parity, hairline inner glow only (0 outer shadow), GPU-only opacity transition
+      expect(barBefore.body).toContain("content: '';");
+      expect(barBefore.body).toContain('position: absolute;');
+      expect(barBefore.body).toContain('inset: 0;');
+      expect(barBefore.body).toContain('z-index: -1;');
+      expect(barBefore.body).toContain('pointer-events: none;');
+      expect(barBefore.body).toContain('background: var(--popover-glass-bg);');
+      expect(barBefore.body).toContain('backdrop-filter: var(--popover-glass-blur);');
+      expect(barBefore.body).toContain('-webkit-backdrop-filter: var(--popover-glass-blur);');
+      expect(barBefore.body).toContain('border-bottom: 1px solid var(--popover-glass-border);');
+      expect(barBefore.body).toContain(
+        'box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--text-primary) 9%, transparent);',
+      );
+      expect(barBefore.body).toContain('opacity: 0;');
+      expect(barBefore.body).toContain(
+        'transition: opacity var(--motion-silky) var(--ease-silky);',
+      );
+      expect(barBefore.body).not.toMatch(/#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\s*\(\s*\d/);
+      expect(barScrolledBefore.body).toContain('opacity: 1;');
+      expect(albumRule('.album-page-bar.is-scrolled')).toBeUndefined();
+      expect(albumCss).toMatch(
+        /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.album-page-bar::before\s*\{[^}]*transition:\s*none;/s,
+      );
+
+      // 2) Settings isolated single divider: keep tab bar hairline, remove duplicate border-top on Settings lists only, preserve row dividers & shared modal selectors
+      const settingsHeader = modalRule('.settings-modal-card .modal-header--compact')!;
+      const settingsBody = modalRule('.settings-modal-body')!;
+      const settingsRows = modalRule('.settings-modal-card .settings-rows')!;
+      const settingsTools = modalRule('.settings-modal-card .settings-tool-list')!;
+      const shortcutsGroups = modalRule('.settings-modal-card .shortcuts-groups')!;
+      const settingsRow = modalRule('.settings-row')!;
+      const settingsToolRow = modalRule('.settings-tool-row')!;
+      const sharedHeader = modalRule('.modal-header')!;
+      const metadataHeader = modalRule('.metadata-modal-card .modal-header')!;
+
+      expect(settingsHeader.body).toContain('padding: 6px 14px 0 22px;');
+      expect(settingsHeader.body).toContain('border-bottom: 1px solid var(--border-hairline);');
+      expect(settingsBody.body).toContain('padding: 6px 22px 22px;');
+      expect(settingsRows.body).toContain('border-top: none;');
+      expect(settingsTools.body).toContain('border-top: none;');
+      expect(shortcutsGroups.body).toContain('padding-top: 10px;');
+      expect(settingsRow.body).toContain('border-bottom: 1px solid var(--border-hairline);');
+      expect(settingsToolRow.body).toContain('border-bottom: 1px solid var(--border-hairline);');
+
+      // Shared .modal-header & Track Tag Editor (.metadata-modal-card .modal-header) stay untouched
+      expect(sharedHeader.body).toContain('padding: 20px 22px 16px;');
+      expect(sharedHeader.body).toContain(
+        'border-bottom: 1px solid var(--border-floating-subtle);',
+      );
+      expect(metadataHeader.body).toContain('border-bottom-color: var(--border-hairline);');
     });
   });
 });

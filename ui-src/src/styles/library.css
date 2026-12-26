@@ -142,30 +142,39 @@
   color: rgba(255, 255, 255, 0.85);
 }
 
-/* Smoked Obsidian Sort Dropdown (backdrop-filter deferred until inner scroll wrapper in LibrarySubbar.tsx) */
+/* Smoked Obsidian Glass Sort Dropdown (blur shell decoupled from inner scroller for WebView2) */
 .sort-dropdown-menu {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
   min-width: 176px;
+  z-index: var(--z-popover);
+  border-radius: 10px;
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--popover-glass-bg);
+  backdrop-filter: var(--popover-glass-blur);
+  -webkit-backdrop-filter: var(--popover-glass-blur);
+  border: 1px solid var(--popover-glass-border);
+  box-shadow: var(--popover-glass-shadow);
+  animation: fadeInFast var(--motion-fast) var(--ease-silky);
+}
+
+.sort-dropdown-menu-scroll {
   max-height: calc(100vh - var(--playerbar-offset) - 120px);
   overflow-y: auto;
-  z-index: var(--z-popover);
   display: flex;
   flex-direction: column;
   gap: 2px;
   padding: 6px;
-  border-radius: 10px;
-  background: var(--popover-glass-bg-solid);
-  border: 1px solid var(--popover-glass-border);
-  box-shadow: var(--popover-glass-shadow);
-  animation: fadeInFast var(--motion-fast) var(--ease-silky);
+  background: transparent;
 }
 
 .sort-dropdown-option {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-shrink: 0;
   gap: 12px;
   width: 100%;
   height: 31px;
@@ -225,29 +234,38 @@
   color: #ffffff;
 }
 
-/* Smoked Obsidian View Options Popover (backdrop-filter deferred until inner scroll wrapper in LibrarySubbar.tsx) */
+/* Smoked Obsidian Glass View Options Popover (blur shell decoupled from inner scroller for WebView2) */
 .view-options-menu {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
   width: 224px;
-  max-height: calc(100vh - var(--playerbar-offset) - 120px);
-  overflow-y: auto;
   z-index: var(--z-popover);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
   border-radius: 11px;
-  background: var(--popover-glass-bg-solid);
+  overflow: hidden;
+  isolation: isolate;
+  background: var(--popover-glass-bg);
+  backdrop-filter: var(--popover-glass-blur);
+  -webkit-backdrop-filter: var(--popover-glass-blur);
   border: 1px solid var(--popover-glass-border);
   box-shadow: var(--popover-glass-shadow);
   animation: fadeInFast var(--motion-fast) var(--ease-silky);
 }
 
+.view-options-menu-scroll {
+  max-height: calc(100vh - var(--playerbar-offset) - 120px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: transparent;
+}
+
 .view-opt-section {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   gap: 6px;
 }
 
@@ -326,6 +344,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-shrink: 0;
   gap: 10px;
   width: 100%;
   padding: 5px 4px;
@@ -388,6 +407,7 @@
 
 .view-opt-divider {
   height: 1px;
+  flex-shrink: 0;
   background: var(--border-hairline);
   margin: -2px 0;
 }
@@ -395,6 +415,7 @@
 .view-opt-action-btn {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 8px;
   width: 100%;
   height: 30px;

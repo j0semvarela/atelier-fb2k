@@ -2668,10 +2668,10 @@ describe('Bloque 6 CSS architecture & NowPlaying popover stacking regressions', 
     expect(nowPlayingCss).toMatch(/@media \(max-width:\s*720px\)[\s\S]*?\.np-content\.has-side/);
 
     expect(libraryCss).toMatch(
-      /\.sort-dropdown-menu\s*\{[^}]*max-height:\s*calc\(100vh - var\(--playerbar-offset\) - 120px\);[^}]*overflow-y:\s*auto;/s,
+      /\.sort-dropdown-menu-scroll\s*\{[^}]*max-height:\s*calc\(100vh - var\(--playerbar-offset\) - 120px\);[^}]*overflow-y:\s*auto;/s,
     );
     expect(libraryCss).toMatch(
-      /\.view-options-menu\s*\{[^}]*max-height:\s*calc\(100vh - var\(--playerbar-offset\) - 120px\);[^}]*overflow-y:\s*auto;/s,
+      /\.view-options-menu-scroll\s*\{[^}]*max-height:\s*calc\(100vh - var\(--playerbar-offset\) - 120px\);[^}]*overflow-y:\s*auto;/s,
     );
   });
 });
