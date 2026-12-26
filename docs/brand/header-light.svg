@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="148" viewBox="0 0 880 148" fill="none" role="img" aria-label="Atelier — Monochrome WebView2 Interface for foobar2000 v2 (x64)">
+  <defs>
+    <linearGradient id="ruleFadeLight" x1="0" y1="0" x2="880" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#09090B" stop-opacity="0" />
+      <stop offset="28%" stop-color="#09090B" stop-opacity="0.12" />
+      <stop offset="50%" stop-color="#09090B" stop-opacity="0.20" />
+      <stop offset="72%" stop-color="#09090B" stop-opacity="0.12" />
+      <stop offset="100%" stop-color="#09090B" stop-opacity="0" />
+    </linearGradient>
+    <linearGradient id="wingLeftLight" x1="250" y1="0" x2="394" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#09090B" stop-opacity="0" />
+      <stop offset="100%" stop-color="#09090B" stop-opacity="0.24" />
+    </linearGradient>
+    <linearGradient id="wingRightLight" x1="486" y1="0" x2="630" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#09090B" stop-opacity="0.24" />
+      <stop offset="100%" stop-color="#09090B" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+
+  <!-- Signature Lossless Wave Emblem with Precision Hairline Wings -->
+  <line x1="250" y1="24" x2="394" y2="24" stroke="url(#wingLeftLight)" stroke-width="1" />
+  <rect x="406" y="10" width="68" height="28" rx="14" fill="#09090B" fill-opacity="0.045" stroke="#09090B" stroke-opacity="0.16" stroke-width="1" />
+  <g transform="translate(421, 13.5) scale(2.1, 1.75)">
+    <path d="M1.2 6C2.6 2.3 4.4 2.3 5.8 6C7.2 9.7 9 9.7 10.4 6C11.8 2.3 13.6 2.3 15 6" stroke="#09090B" stroke-width="1.25" stroke-linecap="round" fill="none" />
+    <path d="M3 6C4.4 9.7 6.2 9.7 7.6 6C9 2.3 10.8 2.3 12.2 6C13.6 9.7 15.4 9.7 16.8 6" stroke="#09090B" stroke-width="1.25" stroke-linecap="round" stroke-opacity="0.45" fill="none" />
+  </g>
+  <line x1="486" y1="24" x2="630" y2="24" stroke="url(#wingRightLight)" stroke-width="1" />
+
+  <!-- Editorial Wordmark -->
+  <text
+    x="446"
+    y="92"
+    text-anchor="middle"
+    fill="#09090B"
+    font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Inter, Helvetica, Arial, sans-serif"
+    font-size="48"
+    font-weight="600"
+    letter-spacing="12"
+  >ATELIER</text>
+
+  <!-- Technical Subtitle -->
+  <text
+    x="442"
+    y="121"
+    text-anchor="middle"
+    fill="#52525B"
+    font-family="ui-monospace, 'SFMono-Regular', 'Cascadia Mono', Consolas, Menlo, monospace"
+    font-size="11.5"
+    font-weight="500"
+    letter-spacing="3.6"
+  >FOR FOOBAR2000 V2 (X64)  ·  MONOCHROME WEBVIEW2 UI</text>
+
+  <!-- Bottom Architectural Hairline -->
+  <line x1="80" y1="144" x2="800" y2="144" stroke="url(#ruleFadeLight)" stroke-width="1" />
+</svg>

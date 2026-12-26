@@ -1,14 +1,20 @@
 <div align="center">
 
-# Atelier
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/brand/header-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="./docs/brand/header-light.svg" />
+  <img src="./docs/brand/header-dark.svg" alt="Atelier — Monochrome WebView2 Interface for foobar2000 v2 (x64)" width="880" />
+</picture>
 
-**Monochrome dark & smoked-glass WebView2 interface for foobar2000 v2.x (x64)**
+<br/>
 
 [![CI](https://img.shields.io/github/actions/workflow/status/j0semvarela/atelier-fb2k/ci.yml?branch=main&style=flat-square&label=CI&labelColor=09090b)](https://github.com/j0semvarela/atelier-fb2k/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/j0semvarela/atelier-fb2k?style=flat-square&label=release&color=18181b&labelColor=09090b)](https://github.com/j0semvarela/atelier-fb2k/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-18181b?style=flat-square&labelColor=09090b)](./LICENSE)
 [![foobar2000](https://img.shields.io/badge/foobar2000-v2.x%20x64-18181b?style=flat-square&labelColor=09090b)](https://www.foobar2000.org/download)
 [![foo_ui_webview2](https://img.shields.io/badge/foo__ui__webview2-2.2%2B-18181b?style=flat-square&labelColor=09090b)](https://github.com/NereaFantasia/foo_ui_webview2)
+
+<br/>
 
 Built with **React 19**, **TypeScript**, and [`foo_ui_webview2`](https://github.com/NereaFantasia/foo_ui_webview2) for large local lossless libraries —<br/>
 combining Swiss editorial typography, artwork-calibrated dark atmosphere, and off-main-thread forensic audio inspection.
@@ -40,6 +46,17 @@ combining Swiss editorial typography, artwork-calibrated dark atmosphere, and of
 </table>
 
 <sub><strong>Artwork-Calibrated Dark Atmosphere</strong> — Every album dynamically recalibrates ambient luminance, color temperature, and subtle micro-grain. Click any screenshot to inspect at full resolution.</sub>
+
+<br/><br/>
+
+<table>
+  <tr>
+    <td width="25%" align="center"><strong>100% Local</strong><br/><sub>Zero telemetry · Offline by default</sub></td>
+    <td width="25%" align="center"><strong>Bit-Perfect DAC</strong><br/><sub>Zero-plugin WASAPI Exclusive</sub></td>
+    <td width="25%" align="center"><strong>Web Worker DSP</strong><br/><sub>60 fps PCHIP FFT &amp; audit lab</sub></td>
+    <td width="25%" align="center"><strong>1-Click Setup</strong><br/><sub>Native dark WPF installer</sub></td>
+  </tr>
+</table>
 
 </div>
 
@@ -149,50 +166,50 @@ combining Swiss editorial typography, artwork-calibrated dark atmosphere, and of
 <table>
   <tr>
     <td width="50%" valign="top">
-      <strong>Monochrome Dark &amp; Smoked-Glass System</strong>
+      <strong>Monochrome Dark &amp; Smoked Glass</strong>
       <br/>
-      Single consolidated monochrome dark theme (<code>liquid-dark</code>) with calibrated WCAG AA smoked-glass (<code>backdrop-filter</code>) surfaces across <code>PlayerBar</code>, floating popovers, Sidebar/Library menus, sticky headers, and modals — plus complete <code>prefers-reduced-transparency: reduce</code> solid fallbacks.
+      Consolidated monochrome theme (<code>liquid-dark</code>) with WCAG AA smoked-glass overlays across <code>PlayerBar</code>, popovers, menus, and modals — plus complete <code>prefers-reduced-transparency</code> fallbacks.
     </td>
     <td width="50%" valign="top">
       <strong>Editorial Library &amp; 3D Showcase</strong>
       <br/>
-      Transparent left <code>Sidebar</code> with top search and integrated <em>Playlists</em> dropdown, full-bleed <em>Rediscover / Now Playing</em> hero tint behind both side panels, <em>Recently Added</em> rail with dynamic alpha fades, virtualized album grid, <code>32×32</code> WebP ambient cache, and 3D perspective <em>Showcase</em>.
+      Transparent <code>Sidebar</code> with top search and integrated <em>Playlists</em>, adaptive hero wash, dynamic-fade <em>Recently Added</em> rail, virtualized album grid, <code>32×32</code> WebP cache, and 3D perspective <em>Showcase</em>.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <strong>Dark-Cinema Now Playing &amp; Player Bar</strong>
+      <strong>Now Playing &amp; Minimalist Player Bar</strong>
       <br/>
-      Independent seekbar styles (<em>Minimal</em> default in <code>PlayerBar</code>, 600-pt RMS <em>Waveform</em> default in <em>Now Playing</em>), inline expandable volume tray with <code>0.00 dB</code> unity pill, anchored <em>Up Next</em> &amp; <em>Audio Output</em> popovers, frameless synced <code>.lrc</code> lyrics with optional <a href="https://lrclib.net">LRCLIB</a> lookup, Zen idle mode, and full-res artwork lightbox.
+      Independent seekbar modes (<em>Minimal</em> in <code>PlayerBar</code>, 600-pt RMS <em>Waveform</em> in <em>Now Playing</em>), inline expandable volume with <code>0.00 dB</code> lock, frameless synced <code>.lrc</code> / <a href="https://lrclib.net">LRCLIB</a> lyrics, and full-res lightbox.
     </td>
     <td width="50%" valign="top">
       <strong>Monochrome DAC Audio Console</strong>
       <br/>
-      Docked <em>Signal / Engine / Spectrum</em> console (auto-dismissed in <em>Now Playing</em>): 8-stage horizontal-bus DAC schematic with 2×2 Swiss grid and symmetrical <strong>8-second dynamic range meter</strong>, <strong>Host Runtime &amp; Capabilities</strong>, <strong>Safe DSP A/B</strong>, 1-click <em>Restore Bit-Perfect</em> / <em>Lock 0 dB</em>, and live <strong>PCHIP monotonic FFT</strong> spectrum with EBU R128 LUFS, <strong>4× / 2× True Peak</strong> &amp; <strong>PSR (3 s)</strong>.
+      Docked <em>Signal / Engine / Spectrum</em> console: horizontal-bus DAC schematic, 2×2 Swiss grid, symmetrical <strong>8 s dynamics</strong>, <strong>Safe DSP A/B</strong>, <em>Restore Bit-Perfect</em>, and live <strong>PCHIP FFT</strong> with LUFS, True Peak &amp; PSR.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <strong>Forensic Spectral Audit Lab</strong>
       <br/>
-      Double-buffered host decode + off-main-thread <strong>Web Worker</strong> PCM auditor with <strong>Spectral Profile</strong> classification, <strong>4× / 2× True Peak</strong>, ITU-R BS.1770-4 LUFS/LRA, AES17 TT-DR, <strong>PCM Bit-Plane Occupancy</strong>, and <strong>Octave Energy Distribution</strong>. Includes <code>Quick (5 Passages)</code> vs. <code>Full Track</code> scans, <code>Lin / Log</code> scales, <code>Silver / Thermal</code> waterfalls, and <code>1600×900</code> PNG dossier export.
+      Off-main-thread <strong>Web Worker</strong> PCM auditor with <strong>Spectral Profile</strong>, <strong>4× / 2× True Peak</strong>, BS.1770-4 LUFS/LRA, TT-DR, <strong>PCM Bit-Plane Occupancy</strong>, thermal waterfall, and <code>1600×900</code> PNG export.
     </td>
     <td width="50%" valign="top">
       <strong>Fluid Motion &amp; Code-Split Startup</strong>
       <br/>
-      Critically damped mass-spring-damper wheel scrolling across all 5 views (<code>prefers-reduced-motion: reduce</code>), tactile spring transport choreography, GPU-only <code>translate3d</code> + <code>opacity</code> presence transitions, rAF scroll coalescing, and lazy-split JS/CSS views cutting initial critical-path payload by <strong>&minus;24.30% raw / &minus;24.53% gzip</strong>.
+      Damped-spring MSD scrolling across all views, tactile spring transport choreography, GPU-only presence transitions, and lazy-split JS/CSS views cutting startup critical path by <strong>&minus;24.30% raw / &minus;24.53% gzip</strong>.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <strong>Dual-Mode Floating Mini-Player</strong>
       <br/>
-      DPI-aware <em>Cinema Pill</em> and square <em>Album Jewel</em> popup modes (<code>Ctrl+Shift+M</code>) with aligned metadata typography and badges, compact-mode mute toggle and quality readout, resting text toggle in square mode, and reduced-transparency fallbacks.
+      DPI-aware <em>Cinema Pill</em> and square <em>Album Jewel</em> windows (<code>Ctrl+Shift+M</code>) with compact mute toggle, lossless quality readout, and toggleable resting metadata.
     </td>
     <td width="50%" valign="top">
       <strong>Playlists, Tag Editor &amp; Reliability</strong>
       <br/>
-      2×2 mosaic covers, smart autoplaylists with optimistic <code>contentVersion</code> guards, hardened multi-value Tag Editor with inline validation and unsaved-changes confirmation, atomic <strong>Clear Local Caches</strong>, <strong>Copy Diagnostic Log</strong>, recoverable Error Boundaries, and native foobar2000 context menus.
+      2×2 mosaic covers, smart autoplaylists with <code>contentVersion</code> guards, hardened multi-value Tag Editor, atomic cache clearing, diagnostic log export, Error Boundaries, and native foobar2000 menus.
     </td>
   </tr>
 </table>
@@ -242,7 +259,8 @@ If you prefer not to run any installer script:
 2. Extract its contents into `<profile>\webview-ui\default\` (or `<profile>\webview-ui\atelier\` to keep an existing `default` theme).
 3. In foobar2000, enable **WebView2 UI** under **Preferences (`Ctrl + P`) → Display → User Interface Module**. If you extracted to `atelier`, press **`Ctrl + P` → Display → WebView2 UI** and select **`atelier`**.
 
-#### Verify Download Integrity (`SHA256SUMS.txt`)
+<details>
+<summary>Verify Download Integrity (<code>SHA256SUMS.txt</code>)</summary>
 
 Releases from `v1.6.0` onward include `SHA256SUMS.txt` alongside `atelier-ui.zip` and `atelier-v<version>-theme.zip`:
 
@@ -253,7 +271,10 @@ Get-FileHash .\atelier-v1.8.0-theme.zip -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
-### Option C — CLI / Build From Source (Node.js 20.19+ / 22 LTS)
+</details>
+
+<details>
+<summary>Option C — Unattended CLI &amp; Build From Source (PowerShell / Node.js 20.19+)</summary>
 
 ```powershell
 git clone https://github.com/j0semvarela/atelier-fb2k.git
@@ -287,6 +308,8 @@ powershell -ExecutionPolicy Bypass -File .\Install.ps1 `
   -ThemeName "atelier" `
   -Uninstall
 ```
+
+</details>
 
 ---
 
@@ -337,7 +360,8 @@ powershell -ExecutionPolicy Bypass -File .\Build_UI.ps1 `
 powershell -ExecutionPolicy Bypass -File .\Build_UI.ps1 -PackageZip
 ```
 
-### Project Layout
+<details>
+<summary>Project Layout</summary>
 
 ```text
 ui-src/
@@ -355,6 +379,8 @@ Install.ps1         # Atomic installer & foo_ui_webview2 x64 extractor
 scripts/
   InstallGui.ps1    # Native dark WPF installer UI (HiDPI, async runspace)
 ```
+
+</details>
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for architecture rules, coding standards, and PR guidelines.
 
@@ -382,3 +408,9 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for architecture rules, coding standard
   - **[`foo_ui_webview2`](https://github.com/NereaFantasia/foo_ui_webview2)** (`GPL-3.0-or-later`, optional user-initiated download — never bundled in this repository or release archives)
   - **[`foo-webview-sdk`](https://github.com/NereaFantasia/foo_ui_webview2)** (`MIT`)
   - React (`MIT`), TanStack Virtual (`MIT`), Lucide Icons (`ISC`), and optional on-demand lyrics lookup via [LRCLIB](https://lrclib.net)
+
+---
+
+<div align="center">
+  <sub><strong>Atelier for foobar2000</strong> · Crafted for lossless listening · <a href="./LICENSE">MIT License</a></sub>
+</div>
