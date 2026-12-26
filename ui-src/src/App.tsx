@@ -34,10 +34,9 @@ import { createIdempotentLoader, scheduleIdlePreload } from '@/utils/viewPreload
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Titlebar } from '@/components/Titlebar';
 import { Sidebar } from '@/components/Sidebar';
-import { AudioConsole, type AudioConsoleTab } from '@/components/AudioConsole';
+import type { AudioConsoleTab } from '@/components/AudioConsole';
 import { LibraryView } from '@/components/LibraryView';
 import type { HeroAmbientSnapshot } from '@/components/library/LibraryHeroStage';
-import { AlbumDetailPanel } from '@/components/AlbumDetailPanel';
 import { PlayerBar } from '@/components/PlayerBar';
 import {
   getAllPlaylists,
@@ -58,8 +57,16 @@ const loadNowPlayingView = createIdempotentLoader(() =>
 const loadPlaylistsView = createIdempotentLoader(() =>
   import('@/components/PlaylistsView').then((m) => ({ default: m.PlaylistsView })),
 );
+const loadAudioConsole = createIdempotentLoader(() =>
+  import('@/components/AudioConsole').then((m) => ({ default: m.AudioConsole })),
+);
+const loadAlbumDetailPanel = createIdempotentLoader(() =>
+  import('@/components/AlbumDetailPanel').then((m) => ({ default: m.AlbumDetailPanel })),
+);
 const PlaylistsView = lazy(loadPlaylistsView);
 const NowPlayingView = lazy(loadNowPlayingView);
+const AudioConsole = lazy(loadAudioConsole);
+const AlbumDetailPanel = lazy(loadAlbumDetailPanel);
 
 const ALBUM_EXIT_MS = 200;
 const PLAYLISTS_EXIT_MS = 200;
@@ -143,6 +150,7 @@ export const App: React.FC = () => {
   const uiPrefs = useUiPrefs();
   const [nowPlayingReady, setNowPlayingReady] = useState(false);
   const [playlistsReady, setPlaylistsReady] = useState(false);
+  const [albumDetailReady, setAlbumDetailReady] = useState(false);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -378,6 +386,12 @@ export const App: React.FC = () => {
   const handlePreloadNowPlaying = useCallback(() => {
     void loadNowPlayingView();
   }, []);
+  const handlePreloadAudioConsole = useCallback(() => {
+    void loadAudioConsole();
+  }, []);
+  const handlePreloadAlbumDetail = useCallback(() => {
+    void loadAlbumDetailPanel();
+  }, []);
   const handleOpenStudioAnalyzer = useCallback(() => setStudioOpen(true), []);
   const handleCloseStudioAnalyzer = useCallback(() => setStudioOpen(false), []);
   const handleOpenSettings = useCallback(() => setSettingsOpen(true), []);
@@ -466,7 +480,9 @@ export const App: React.FC = () => {
   const isAudioConsoleVisible = audioConsoleOpen && !nowPlayingOpen;
   const playlistsOpen = activeTab === 'playlists';
 
-  const albumPresence = useAnimatedPresence(selectedAlbum !== null, ALBUM_EXIT_MS);
+  const albumPresence = useAnimatedPresence(selectedAlbum !== null, ALBUM_EXIT_MS, {
+    ready: albumDetailReady,
+  });
   const retainedAlbum = useRetainedValue(selectedAlbum, albumPresence.mounted);
 
   const playlistsPresence = useAnimatedPresence(playlistsOpen, PLAYLISTS_EXIT_MS, {
@@ -650,6 +666,7 @@ export const App: React.FC = () => {
                       error={library.error}
                       cacheVersion={library.cacheVersion}
                       onSelectAlbum={handleSelectGridAlbum}
+                      onPreloadAlbumDetail={handlePreloadAlbumDetail}
                       onReloadLibrary={handleReloadLibrary}
                       heroAmbientStageRef={heroAmbientStageRef}
                       isHeroAmbientMounted={showWorkspaceHeroAmbient}
@@ -658,17 +675,20 @@ export const App: React.FC = () => {
                   </div>
 
                   {albumPresence.mounted && retainedAlbum && (
-                    <AlbumDetailPanel
-                      album={retainedAlbum}
-                      currentTrack={player.playback.track}
-                      isPlaying={player.playback.state === 'playing'}
-                      cacheVersion={library.cacheVersion}
-                      onClose={handleCloseAlbum}
-                      onNavigateToArtist={handleNavigateToArtist}
-                      onPaletteChange={setAlbumTheme}
-                      onToast={showToast}
-                      presencePhase={albumPresence.phase}
-                    />
+                    <Suspense fallback={null}>
+                      <AlbumDetailPanel
+                        album={retainedAlbum}
+                        currentTrack={player.playback.track}
+                        isPlaying={player.playback.state === 'playing'}
+                        cacheVersion={library.cacheVersion}
+                        onClose={handleCloseAlbum}
+                        onNavigateToArtist={handleNavigateToArtist}
+                        onPaletteChange={setAlbumTheme}
+                        onToast={showToast}
+                        presencePhase={albumPresence.phase}
+                      />
+                      <PresenceReadySignal onReadyChange={setAlbumDetailReady} />
+                    </Suspense>
                   )}
                 </div>
               </div>
@@ -700,31 +720,35 @@ export const App: React.FC = () => {
             </main>
           </div>
 
-          <ErrorBoundary
-            label="Audio Console"
-            compact
-            resetKey={`${audioConsoleTab}:${isAudioConsoleVisible}`}
-            onDismiss={handleCloseAudioConsole}
-          >
-            <AudioConsole
-              isOpen={isAudioConsoleVisible}
-              variant={activeTab === 'now-playing' ? 'now-playing' : 'docked'}
-              activeTab={audioConsoleTab}
-              onTabChange={setAudioConsoleTab}
-              playback={player.playback}
-              outputState={player.outputState}
-              albumTrackPaths={playingAlbumTrackPaths}
-              onClose={handleCloseAudioConsole}
-              onLockBitPerfectVolume={player.setBitPerfectVolume}
-              onSetPlaybackOrder={player.setPlaybackOrder}
-              onToggleStopAfterCurrent={player.toggleStopAfterCurrent}
-              onSetOutputBufferMs={player.setOutputBufferMs}
-              onOpenStudioAnalyzer={handleOpenStudioAnalyzer}
-              onOpenMetadata={handleOpenMetadata}
-              onOpenOutputDevice={handleConsoleOpenOutputDevice}
-              onToast={showToast}
-            />
-          </ErrorBoundary>
+          {isAudioConsoleVisible && (
+            <ErrorBoundary
+              label="Audio Console"
+              compact
+              resetKey={`${audioConsoleTab}:${isAudioConsoleVisible}`}
+              onDismiss={handleCloseAudioConsole}
+            >
+              <Suspense fallback={null}>
+                <AudioConsole
+                  isOpen={isAudioConsoleVisible}
+                  variant="docked"
+                  activeTab={audioConsoleTab}
+                  onTabChange={setAudioConsoleTab}
+                  playback={player.playback}
+                  outputState={player.outputState}
+                  albumTrackPaths={playingAlbumTrackPaths}
+                  onClose={handleCloseAudioConsole}
+                  onLockBitPerfectVolume={player.setBitPerfectVolume}
+                  onSetPlaybackOrder={player.setPlaybackOrder}
+                  onToggleStopAfterCurrent={player.toggleStopAfterCurrent}
+                  onSetOutputBufferMs={player.setOutputBufferMs}
+                  onOpenStudioAnalyzer={handleOpenStudioAnalyzer}
+                  onOpenMetadata={handleOpenMetadata}
+                  onOpenOutputDevice={handleConsoleOpenOutputDevice}
+                  onToast={showToast}
+                />
+              </Suspense>
+            </ErrorBoundary>
+          )}
         </div>
 
         {nowPlayingPresence.mounted && (
@@ -764,6 +788,7 @@ export const App: React.FC = () => {
             cacheVersion={library.cacheVersion}
             audioConsoleOpen={audioConsoleOpen}
             onToggleAudioConsole={handleToggleAudioConsole}
+            onPreloadAudioConsole={handlePreloadAudioConsole}
             outputPopoverRequest={outputPopoverRequest}
             onConsumeOutputPopoverRequest={handleConsumeOutputPopoverRequest}
             onOpenNowPlaying={handleOpenNowPlaying}

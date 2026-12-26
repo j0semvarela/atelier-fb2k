@@ -27,12 +27,13 @@ interface SignalPathPopoverProps {
   pillMeta?: string;
   isOpen: boolean;
   onToggle: () => void;
+  onPreload?: () => void;
 }
 
 type PillTone = SignalVerdictKind | 'neutral';
 
-export const SignalPathPopover: React.FC<SignalPathPopoverProps> = React.memo(
-  ({ variant, playback, outputState, postDspFormat, pillLabel, pillMeta, isOpen, onToggle }) => {
+const NowPlayingSignalPathPopover: React.FC<SignalPathPopoverProps> = React.memo(
+  ({ playback, outputState, postDspFormat, pillLabel, pillMeta, isOpen, onToggle, onPreload }) => {
     const volumeState = useVolumeState();
     const track = playback.track;
     const hasTrack = Boolean(track);
@@ -53,7 +54,7 @@ export const SignalPathPopover: React.FC<SignalPathPopoverProps> = React.memo(
     const currentDevice = outputState.devices.find((d) => d.isCurrent);
     const trackSig = track ? trackKey(track) : '';
     const outputSig = `${outputState.currentOutputModule}|${currentDevice?.outputId ?? ''}|${currentDevice?.deviceId ?? ''}|${outputState.currentDeviceName}|${outputState.currentOutputName}|${outputState.bitDepth}|${outputState.bufferLength}|${outputState.useDither ? 1 : 0}|${outputState.useFades ? 1 : 0}`;
-    const shouldVerify = variant === 'now-playing' && hasTrack && isLossless;
+    const shouldVerify = hasTrack && isLossless;
 
     useEffect(() => {
       mountedRef.current = true;
@@ -169,40 +170,48 @@ export const SignalPathPopover: React.FC<SignalPathPopoverProps> = React.memo(
       activeOutputEntry,
     ]);
 
-    if (variant === 'now-playing') {
-      return (
-        <button
-          type="button"
-          className={`np-lossless-inline np-signal-trigger ${isOpen ? 'is-open' : ''}`}
-          onMouseDown={(e) => {
-            e.preventDefault();
-            if (isOpen) e.stopPropagation();
-          }}
-          onClick={onToggle}
-          title="Inspect Signal Path & Audio Engine (ReplayGain / DSP)"
-          aria-label="Inspect Signal Path and Audio Engine"
-          aria-expanded={isOpen}
-        >
-          {isLossless && (
-            <LosslessWaveGlyph
-              className={`np-lossless-glyph is-${pillTone}`}
-              width={18}
-              height={12}
-            />
-          )}
-          <span className="np-lossless-tier">{pillLabel}</span>
-          {pillMeta && (
-            <>
-              <span className="np-lossless-sep" aria-hidden="true">
-                ·
-              </span>
-              <span className="np-lossless-spec">{pillMeta}</span>
-            </>
-          )}
-        </button>
-      );
-    }
+    return (
+      <button
+        type="button"
+        className={`np-lossless-inline np-signal-trigger ${isOpen ? 'is-open' : ''}`}
+        onMouseDown={(e) => {
+          e.preventDefault();
+          if (isOpen) e.stopPropagation();
+        }}
+        onClick={onToggle}
+        onMouseEnter={onPreload}
+        onFocus={onPreload}
+        title="Inspect Signal Path & Audio Engine (ReplayGain / DSP)"
+        aria-label="Inspect Signal Path and Audio Engine"
+        aria-expanded={isOpen}
+      >
+        {isLossless && (
+          <LosslessWaveGlyph
+            className={`np-lossless-glyph is-${pillTone}`}
+            width={18}
+            height={12}
+          />
+        )}
+        <span className="np-lossless-tier">{pillLabel}</span>
+        {pillMeta && (
+          <>
+            <span className="np-lossless-sep" aria-hidden="true">
+              ·
+            </span>
+            <span className="np-lossless-spec">{pillMeta}</span>
+          </>
+        )}
+      </button>
+    );
+  },
+);
 
+NowPlayingSignalPathPopover.displayName = 'NowPlayingSignalPathPopover';
+
+export const SignalPathPopover: React.FC<SignalPathPopoverProps> = React.memo((props) => {
+  if (props.variant === 'bar') {
+    const hasTrack = Boolean(props.playback.track);
+    const { isOpen, onToggle, onPreload } = props;
     return (
       <button
         type="button"
@@ -212,6 +221,8 @@ export const SignalPathPopover: React.FC<SignalPathPopoverProps> = React.memo(
           if (isOpen) e.stopPropagation();
         }}
         onClick={onToggle}
+        onMouseEnter={onPreload}
+        onFocus={onPreload}
         disabled={!hasTrack}
         title={
           hasTrack
@@ -224,7 +235,9 @@ export const SignalPathPopover: React.FC<SignalPathPopoverProps> = React.memo(
         <Activity size={15} />
       </button>
     );
-  },
-);
+  }
+
+  return <NowPlayingSignalPathPopover {...props} />;
+});
 
 SignalPathPopover.displayName = 'SignalPathPopover';

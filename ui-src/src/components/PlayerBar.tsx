@@ -29,6 +29,7 @@ interface PlayerBarProps {
   cacheVersion: number;
   audioConsoleOpen: boolean;
   onToggleAudioConsole: () => void;
+  onPreloadAudioConsole?: () => void;
   outputPopoverRequest: number | null;
   onConsumeOutputPopoverRequest: () => void;
   onOpenNowPlaying: () => void;
@@ -43,6 +44,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
     cacheVersion,
     audioConsoleOpen,
     onToggleAudioConsole,
+    onPreloadAudioConsole,
     outputPopoverRequest,
     onConsumeOutputPopoverRequest,
     onOpenNowPlaying,
@@ -111,6 +113,13 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
       }
       setOutputOpen(next);
     }, []);
+
+    const handleToggleAudioConsole = useCallback(() => {
+      setQueueOpen(false);
+      setOutputOpen(false);
+      setVolumeOpen(false);
+      onToggleAudioConsole();
+    }, [onToggleAudioConsole]);
 
     useEffect(() => {
       if (outputPopoverRequest === null) return;
@@ -439,12 +448,8 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
             playback={playback}
             outputState={outputState}
             isOpen={audioConsoleOpen}
-            onToggle={() => {
-              setQueueOpen(false);
-              setOutputOpen(false);
-              setVolumeOpen(false);
-              onToggleAudioConsole();
-            }}
+            onToggle={handleToggleAudioConsole}
+            onPreload={onPreloadAudioConsole}
           />
 
           {/* Shared Safe Audio Output Device Popover */}

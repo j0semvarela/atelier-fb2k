@@ -48,7 +48,7 @@ import { NowPlayingView } from '@/components/NowPlayingView';
 import { PlayerBar } from '@/components/PlayerBar';
 import { VolumePopoverContent } from '@/components/VolumeControls';
 import { Sidebar } from '@/components/Sidebar';
-import { syncVolumeState } from '@/services/volumeStore';
+import { syncVolumeState, volumeStore } from '@/services/volumeStore';
 import { SpectrumAnalyzer } from '@/components/SpectrumAnalyzer';
 import { SignalOutputMeter } from '@/components/signal-path/SignalOutputMeter';
 import { StudioAuditDossier } from '@/components/studio/StudioAuditDossier';
@@ -4164,6 +4164,160 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
         'background: color-mix(in srgb, var(--text-primary) 48%, transparent);',
       );
       expect(desktopExtCss).toContain('.np-vol-popover {');
+    });
+  });
+
+  describe('Ola C1: Lazy-split AudioConsole, AlbumDetailPanel, AlbumShowcaseCarousel & volume isolation', () => {
+    it('[AUD-023][AUD-026] keeps AudioConsole unmounted while closed (0 volume subscribers/IPC), preloads on hover/focus, and mounts lazily on toggle', async () => {
+      const user = userEvent.setup();
+      const track = makeTrack();
+      fbMock.player.getState.mockResolvedValue({ success: true, state: 'playing' });
+      fbMock.player.getCurrentTrack.mockResolvedValue({ success: true, found: true, track });
+      fbMock.player.getPosition.mockResolvedValue({ success: true, position: 15, duration: 255 });
+      fbMock.config.getOutputDevices.mockResolvedValue({
+        success: true,
+        devices: [
+          {
+            id: 'wasapi:dac',
+            outputId: 'wasapi',
+            deviceId: 'dac',
+            name: 'Topping E30 II',
+            isCurrent: true,
+          },
+        ],
+      });
+
+      const subscribeSpy = vi.spyOn(volumeStore, 'subscribe');
+      const { container } = render(<App />);
+
+      const consoleTrigger = await screen.findByRole('button', { name: 'Audio Console' });
+      expect(container.querySelector('.audio-console')).toBeNull();
+      expect(fbMock.dsp.getChain).not.toHaveBeenCalled();
+
+      // Only PlayerBar subscribes to volumeStore while AudioConsole is unmounted (SignalPathPopover bar = 0)
+      const subsBeforeOpen = subscribeSpy.mock.calls.length;
+      expect(subsBeforeOpen).toBe(1);
+
+      act(() => {
+        syncVolumeState({ volume: 60, volumeDb: -14, isMuted: false });
+      });
+      expect(container.querySelector('.audio-console')).toBeNull();
+      expect(fbMock.dsp.getChain).not.toHaveBeenCalled();
+
+      // Preload by intent on hover/focus then mount lazily on click
+      fireEvent.mouseEnter(consoleTrigger);
+      fireEvent.focus(consoleTrigger);
+      await user.click(consoleTrigger);
+
+      const consoleAside = await screen.findByRole('complementary', { name: 'Audio Console' });
+      expect(consoleAside).toBeInTheDocument();
+      expect(subscribeSpy.mock.calls.length).toBeGreaterThan(subsBeforeOpen);
+
+      // Closing unmounts AudioConsole cleanly
+      await user.click(consoleTrigger);
+      await waitFor(() => {
+        expect(container.querySelector('.audio-console')).toBeNull();
+      });
+    });
+
+    it('[AUD-025] preloads AlbumDetailPanel on intent and mounts/exits lazily via useAnimatedPresence in App', async () => {
+      const user = userEvent.setup();
+      const track = makeTrack();
+      fbMock.library.getStatus.mockResolvedValue({
+        success: true,
+        enabled: true,
+        count: 1,
+      });
+      fbMock.library.getAll.mockResolvedValue({
+        success: true,
+        tracks: [{ ...track, index: 0 }],
+      });
+      fbMock.library.getTracks.mockResolvedValue({
+        success: true,
+        tracks: [track],
+      });
+
+      const { container } = render(<App />);
+
+      const openAlbumBtn = await screen.findByRole('button', { name: 'Open Album' });
+      expect(container.querySelector('.album-page')).toBeNull();
+
+      // Intent preload via delegated LibraryView hover/focus
+      fireEvent.mouseOver(openAlbumBtn);
+      fireEvent.focus(openAlbumBtn);
+
+      await user.click(openAlbumBtn);
+      await waitFor(() => {
+        expect(container.querySelector('.album-page')).not.toBeNull();
+      });
+      await waitFor(() => {
+        expect(container.querySelector('.album-page')).toHaveAttribute('data-presence', 'entered');
+      });
+
+      const backBtn = await screen.findByRole('button', { name: 'Back to Albums' });
+      await user.click(backBtn);
+      await waitFor(() => {
+        expect(container.querySelector('.album-page')).toBeNull();
+      });
+    });
+
+    it('[AUD-025] preloads AlbumShowcaseCarousel and AlbumDetailPanel on intent and lazy-mounts Showcase mode in LibraryView', async () => {
+      const user = userEvent.setup();
+      const album = makeAlbum();
+      const onPreloadAlbumDetail = vi.fn();
+
+      const { container } = render(
+        <LibraryView
+          albums={[album]}
+          recentAlbums={[]}
+          totalTracks={1}
+          matchingTracks={[]}
+          searchQuery=""
+          activeFilter={null}
+          onClearFilter={vi.fn()}
+          sortMode="album-asc"
+          onSortModeChange={vi.fn()}
+          coverSize={216}
+          onCoverSizeChange={vi.fn()}
+          selectedAlbumId={null}
+          playingAlbumKey={null}
+          currentTrack={null}
+          isPlaying={false}
+          isLoading={false}
+          isReloading={false}
+          libraryEnabled
+          cacheVersion={0}
+          onSelectAlbum={vi.fn()}
+          onPreloadAlbumDetail={onPreloadAlbumDetail}
+          onReloadLibrary={vi.fn()}
+        />,
+      );
+
+      expect(container.querySelector('.showcase-stage')).toBeNull();
+
+      // Non-matching target inside .library-container does not trigger preload
+      fireEvent.mouseOver(container.querySelector('.library-container')!);
+      expect(onPreloadAlbumDetail).not.toHaveBeenCalled();
+
+      // Hovering/focusing album intent triggers onPreloadAlbumDetail
+      const openHeroBtn = screen.getByRole('button', { name: 'Open Album' });
+      fireEvent.mouseOver(openHeroBtn);
+      fireEvent.focus(openHeroBtn);
+      expect(onPreloadAlbumDetail).toHaveBeenCalled();
+
+      // Hovering/focusing View options preloads Showcase chunk before opening mode
+      const viewOptsBtn = screen.getByRole('button', { name: 'View options' });
+      fireEvent.mouseOver(viewOptsBtn);
+      fireEvent.focus(viewOptsBtn);
+
+      await user.click(viewOptsBtn);
+      const showcaseBtn = screen.getByRole('button', { name: 'Showcase' });
+      fireEvent.mouseOver(showcaseBtn);
+      await user.click(showcaseBtn);
+
+      await waitFor(() => {
+        expect(container.querySelector('.showcase-stage')).not.toBeNull();
+      });
     });
   });
 });

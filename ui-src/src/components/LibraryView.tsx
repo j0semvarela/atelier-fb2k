@@ -1,4 +1,6 @@
 import React, {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -11,7 +13,6 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { AlertTriangle, FolderPlus, Music2, Play, RefreshCw, Shuffle } from 'lucide-react';
 import type { AlbumGroup, AlbumSortMode, SidebarFilter, Track } from '@/types/models';
 import { CoverArt } from '@/components/CoverArt';
-import { AlbumShowcaseCarousel } from '@/components/AlbumShowcaseCarousel';
 import { AlbumCard } from '@/components/library/AlbumCard';
 import { LibraryHeroStage, type HeroAmbientSnapshot } from '@/components/library/LibraryHeroStage';
 import { LibrarySubbar, type LibraryDisplayMode } from '@/components/library/LibrarySubbar';
@@ -19,12 +20,20 @@ import { useSmoothWheelScroll } from '@/hooks/useSmoothWheelScroll';
 import { formatDuration, trackKey } from '@/utils/format';
 import { shuffleCopy } from '@/utils/math';
 import { usePersistedState } from '@/utils/storage';
+import { createIdempotentLoader } from '@/utils/viewPreload';
 import {
   openLibraryPreferences,
   playAlbumTracks,
   showNativeContextMenu,
 } from '@/services/fbActions';
 import { ALPHABET, getBucketLetter } from '@/utils/libraryQueries';
+
+const loadAlbumShowcaseCarousel = createIdempotentLoader(() =>
+  import('@/components/AlbumShowcaseCarousel').then((m) => ({
+    default: m.AlbumShowcaseCarousel,
+  })),
+);
+const AlbumShowcaseCarousel = lazy(loadAlbumShowcaseCarousel);
 
 const LIB_VIEW_MODE_KEY = 'atelier.libraryViewMode';
 const LIB_PURE_ART_KEY = 'atelier.libraryPureArt';
@@ -55,6 +64,7 @@ interface LibraryViewProps {
   error?: string | null;
   cacheVersion: number;
   onSelectAlbum: (album: AlbumGroup) => void;
+  onPreloadAlbumDetail?: () => void;
   onReloadLibrary: () => void;
   heroAmbientStageRef?: React.RefObject<HTMLDivElement | null>;
   isHeroAmbientMounted?: boolean;
@@ -217,6 +227,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(
     error = null,
     cacheVersion,
     onSelectAlbum,
+    onPreloadAlbumDetail,
     onReloadLibrary,
     heroAmbientStageRef,
     isHeroAmbientMounted = false,
@@ -540,10 +551,31 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(
       ],
     );
 
+    const handleContainerIntent = useCallback(
+      (event: React.SyntheticEvent<HTMLDivElement>) => {
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+        if (target.closest('.view-options-trigger, .view-opt-seg-btn')) {
+          void loadAlbumShowcaseCarousel();
+        }
+        if (
+          onPreloadAlbumDetail &&
+          target.closest(
+            '.album-card, .lib-hero-art-wrap, .lib-hero-title-btn, .lib-hero-secondary-btn, .showcase-sleeve',
+          )
+        ) {
+          onPreloadAlbumDetail();
+        }
+      },
+      [onPreloadAlbumDetail],
+    );
+
     return (
       <div
         ref={containerRef}
         className={`library-container ${isShowcaseActive ? 'is-showcase-mode' : ''} ${showEditorialHero ? 'has-editorial-hero' : ''}`}
+        onMouseOver={handleContainerIntent}
+        onFocus={handleContainerIntent}
       >
         {/* Top subbar only when Hero is NOT shown (Search / Filter / Showcase / Empty) */}
         {!showEditorialHero && <LibrarySubbar {...subbarSharedProps} inline={false} />}
@@ -609,15 +641,17 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(
             </div>
           </div>
         ) : isShowcaseActive ? (
-          <AlbumShowcaseCarousel
-            albums={albums}
-            encodingByPath={encodingByPath}
-            sortMode={sortMode}
-            playingAlbumKey={playingAlbumKey}
-            isPlaying={isPlaying}
-            cacheVersion={cacheVersion}
-            onSelectAlbum={onSelectAlbum}
-          />
+          <Suspense fallback={null}>
+            <AlbumShowcaseCarousel
+              albums={albums}
+              encodingByPath={encodingByPath}
+              sortMode={sortMode}
+              playingAlbumKey={playingAlbumKey}
+              isPlaying={isPlaying}
+              cacheVersion={cacheVersion}
+              onSelectAlbum={onSelectAlbum}
+            />
+          </Suspense>
         ) : (
           <div
             className="library-body-wrap"

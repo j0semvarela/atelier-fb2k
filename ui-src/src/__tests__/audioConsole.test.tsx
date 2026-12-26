@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { useState } from 'react';
+import { Profiler, useState } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -54,7 +54,7 @@ import type { PlaybackHookResult } from '@/hooks/usePlayback';
 import { clearHostRuntimeCapabilitiesCache } from '@/services/audioEngine';
 import { clearDiagLog, getDiagEntries } from '@/services/diagLog';
 import { buildSignalPathReport } from '@/services/signalPath';
-import { resetVolumeState, syncVolumeState } from '@/services/volumeStore';
+import { resetVolumeState, syncVolumeState, volumeStore } from '@/services/volumeStore';
 import { DEFAULT_PALETTE } from '@/utils/colorExtract';
 
 describe('AudioConsole', () => {
@@ -4608,5 +4608,160 @@ describe('Bloque 3: classifyAudioDeviceKind, editorial OutputDevicePopover & Vol
         Object.defineProperty(window, 'innerWidth', origInnerWidth);
       }
     }
+  });
+
+  it('[AUD-026] isolates SignalPathPopover variant="bar" from volumeStore updates (0 re-renders) and wires onPreload', () => {
+    syncVolumeState({ volume: 100, volumeDb: 0, isMuted: false });
+    const subscribeSpy = vi.spyOn(volumeStore, 'subscribe');
+    let renderCount = 0;
+    const onRender = () => {
+      renderCount += 1;
+    };
+    const onToggle = vi.fn();
+    const onPreload = vi.fn();
+    const playback = makePlayback();
+    const outputState = makeOutput();
+
+    const { rerender } = render(
+      <Profiler id="signal-path-bar" onRender={onRender}>
+        <SignalPathPopover
+          variant="bar"
+          playback={playback}
+          outputState={outputState}
+          isOpen={false}
+          onToggle={onToggle}
+          onPreload={onPreload}
+        />
+      </Profiler>,
+    );
+
+    expect(renderCount).toBe(1);
+    expect(subscribeSpy).not.toHaveBeenCalled();
+
+    act(() => {
+      syncVolumeState({ volume: 65, volumeDb: -12, isMuted: false });
+      syncVolumeState({ volume: 100, volumeDb: 0, isMuted: true });
+      syncVolumeState({ volume: 100, volumeDb: 0, isMuted: false });
+    });
+
+    expect(renderCount).toBe(1);
+
+    const btn = screen.getByRole('button', { name: 'Audio Console' });
+    fireEvent.mouseEnter(btn);
+    fireEvent.focus(btn);
+    expect(onPreload).toHaveBeenCalledTimes(2);
+
+    fireEvent.mouseDown(btn);
+    fireEvent.click(btn);
+    expect(onToggle).toHaveBeenCalledTimes(1);
+
+    const parentMouseDown = vi.fn();
+    rerender(
+      <div onMouseDown={parentMouseDown}>
+        <Profiler id="signal-path-bar" onRender={onRender}>
+          <SignalPathPopover
+            variant="bar"
+            playback={playback}
+            outputState={outputState}
+            isOpen
+            onToggle={onToggle}
+            onPreload={onPreload}
+          />
+        </Profiler>
+      </div>,
+    );
+    fireEvent.mouseDown(screen.getByRole('button', { name: 'Audio Console' }));
+    expect(parentMouseDown).not.toHaveBeenCalled();
+
+    rerender(
+      <Profiler id="signal-path-bar" onRender={onRender}>
+        <SignalPathPopover
+          variant="bar"
+          playback={makePlayback({ track: null, state: 'stopped' })}
+          outputState={outputState}
+          isOpen={false}
+          onToggle={onToggle}
+          onPreload={onPreload}
+        />
+      </Profiler>,
+    );
+    expect(screen.getByRole('button', { name: 'Audio Console' })).toBeDisabled();
+  });
+
+  it('[AUD-026] preserves SignalPathPopover variant="now-playing" pillTone reactivity on volumeStore updates', async () => {
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.config.getOutputConfig.mockResolvedValue({
+      success: true,
+      outputId: '{wasapi-excl}',
+      deviceId: '{dac-1}',
+      outputName: 'WASAPI (exclusive)',
+      deviceName: 'Topping E30 II',
+      bitDepth: 24,
+      bufferLength: 250,
+      useDither: false,
+      useFades: false,
+    });
+    syncVolumeState({ volume: 100, volumeDb: 0, isMuted: false });
+    fbMock.dsp.getChain.mockResolvedValue({
+      success: true,
+      activePreset: '',
+      activePresetIndex: -1,
+      dsps: [],
+    });
+    fbMock.replaygain.getSettings.mockResolvedValue({
+      success: true,
+      sourceMode: 'none',
+      processingMode: 'none',
+      preampWithRg: 0,
+      preampWithoutRg: 0,
+    });
+    const onPreload = vi.fn();
+
+    const { container, rerender } = render(
+      <SignalPathPopover
+        variant="now-playing"
+        playback={makePlayback()}
+        outputState={makeOutput()}
+        pillLabel="Lossless"
+        pillMeta="24-bit / 96 kHz"
+        isOpen={false}
+        onToggle={vi.fn()}
+        onPreload={onPreload}
+      />,
+    );
+
+    await waitFor(() => {
+      const glyph = container.querySelector('.np-lossless-glyph');
+      expect(glyph).toHaveClass('is-bit-perfect');
+    });
+
+    act(() => {
+      syncVolumeState({ volume: 72, volumeDb: -8, isMuted: false });
+    });
+
+    await waitFor(() => {
+      const glyph = container.querySelector('.np-lossless-glyph');
+      expect(glyph).toHaveClass('is-enhanced');
+      expect(glyph).not.toHaveClass('is-bit-perfect');
+    });
+
+    const trigger = screen.getByRole('button', { name: 'Inspect Signal Path and Audio Engine' });
+    fireEvent.mouseEnter(trigger);
+    fireEvent.focus(trigger);
+    fireEvent.mouseDown(trigger);
+    expect(onPreload).toHaveBeenCalledTimes(2);
+
+    rerender(
+      <SignalPathPopover
+        variant="now-playing"
+        playback={makePlayback({ track: null, state: 'stopped', tech: null })}
+        outputState={makeOutput()}
+        pillLabel="Idle"
+        isOpen={false}
+        onToggle={vi.fn()}
+        onPreload={onPreload}
+      />,
+    );
+    expect(container.querySelector('.np-lossless-glyph')).toBeNull();
   });
 });
