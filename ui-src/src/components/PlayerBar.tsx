@@ -14,6 +14,8 @@ import { VolumeIcon, VolumePopoverContent } from '@/components/VolumeControls';
 import { isUnityVolume, stepVolume, useVolumeState } from '@/services/volumeStore';
 import { formatDuration, trackKey } from '@/utils/format';
 import {
+  fetchTrackExplicit,
+  isHostAvailable,
   openPreferences,
   playPlaylistTrack,
   playQueueItemNow,
@@ -52,9 +54,38 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
     const [outputOpen, setOutputOpen] = useState(false);
     const [queueOpen, setQueueOpen] = useState(false);
     const [volumeOpen, setVolumeOpen] = useState(false);
+    const [isExplicit, setIsExplicit] = useState(false);
 
     const queuePopoverRef = useRef<HTMLDivElement>(null);
     const volumePopoverRef = useRef<HTMLDivElement>(null);
+
+    const track = playback.track;
+    const trackPath = track?.path;
+    const trackSubsong = track?.subsong ?? 0;
+
+    useEffect(() => {
+      let active = true;
+      if (!trackPath || !isHostAvailable()) {
+        setIsExplicit(false);
+        return;
+      }
+      setIsExplicit(false);
+      void fetchTrackExplicit({ path: trackPath, subsong: trackSubsong }).then((ex) => {
+        if (active) setIsExplicit(ex);
+      });
+      return () => {
+        active = false;
+      };
+    }, [trackPath, trackSubsong]);
+
+    const albumName = track?.album?.trim() || '';
+    const releaseYear = track?.date ? String(track.date).match(/\d{4}/)?.[0] || '' : '';
+    const hasKicker = Boolean(track && (albumName || releaseYear));
+    const kickerTooltip =
+      albumName && releaseYear ? `${albumName} · ${releaseYear}` : albumName || releaseYear;
+    const titleText = track ? track.title || 'Untitled Track' : 'Ready to play';
+    const artistText = track ? track.artist || 'Unknown Artist' : 'foobar2000 Portable x64';
+    const artistTooltip = track ? track.artist || 'Unknown Artist' : 'foobar2000 x64';
 
     const {
       queueItems,
@@ -136,16 +167,28 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
           </button>
 
           <div className="pb-track-meta">
-            <div className="pb-track-title" title={playback.track?.title || 'Ready to play'}>
-              {playback.track?.title || 'Ready to play'}
+            {hasKicker && (
+              <div className="pb-album-kicker" title={kickerTooltip}>
+                {albumName && <span className="pb-album-kicker-name">{albumName}</span>}
+                {releaseYear && (
+                  <span className="pb-album-kicker-year">
+                    {albumName ? `· ${releaseYear}` : releaseYear}
+                  </span>
+                )}
+              </div>
+            )}
+            <div className="pb-track-title-row">
+              <span className="pb-track-title" title={titleText}>
+                {titleText}
+              </span>
+              {track && isExplicit && (
+                <span className="explicit-badge pb-explicit" title="Explicit">
+                  E
+                </span>
+              )}
             </div>
-            <div
-              className="pb-track-sub"
-              title={playback.track ? playback.track.artist || 'Unknown Artist' : 'foobar2000 x64'}
-            >
-              {playback.track
-                ? `${playback.track.artist || 'Unknown Artist'}${playback.track.album ? ` — ${playback.track.album}` : ''}`
-                : 'foobar2000 Portable x64'}
+            <div className="pb-track-artist" title={artistTooltip}>
+              {artistText}
             </div>
           </div>
         </div>

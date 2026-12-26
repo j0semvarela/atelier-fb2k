@@ -3085,4 +3085,365 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       assertFullMetadata('has-side');
     });
   });
+
+  describe('Bloque 19 PlayerBar metadata layout and typography parity with Now Playing', () => {
+    it('renders the exact 3-line Now Playing hierarchy (Album · Year, Title + inline [E], Artist without — Album) and clears [E] on track change', async () => {
+      fbMock.titleformat.eval.mockResolvedValueOnce({
+        success: true,
+        result: '1',
+      });
+
+      const explicitTrack = makeTrack({
+        path: 'C:\\Music\\Paris Texas\\Red Hand Akimbo\\01 girls like drugs.flac',
+        title: 'girls like drugs',
+        artist: 'Paris Texas',
+        album: 'Red Hand Akimbo',
+        date: '2021-10-06',
+      });
+
+      const { container, rerender } = render(
+        <PlayerBar
+          player={makePlayer({ track: explicitTrack })}
+          cacheVersion={0}
+          audioConsoleOpen={false}
+          onToggleAudioConsole={vi.fn()}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={vi.fn()}
+          onOpenNowPlaying={vi.fn()}
+          onOpenSettings={vi.fn()}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(container.querySelector('.explicit-badge.pb-explicit')).not.toBeNull();
+      });
+
+      const meta = container.querySelector<HTMLDivElement>('.pb-track-meta')!;
+      expect(meta).not.toBeNull();
+      const children = Array.from(meta.children);
+      expect(children.map((el) => el.className)).toEqual([
+        'pb-album-kicker',
+        'pb-track-title-row',
+        'pb-track-artist',
+      ]);
+
+      // Line 1: Album · Year
+      expect(meta.querySelector('.pb-album-kicker-name')?.textContent).toBe('Red Hand Akimbo');
+      expect(meta.querySelector('.pb-album-kicker-year')?.textContent).toBe('· 2021');
+      expect(meta.querySelector('.pb-album-kicker')?.getAttribute('title')).toBe(
+        'Red Hand Akimbo · 2021',
+      );
+
+      // Line 2: Title + inline [E] badge right beside title text
+      const titleRow = meta.querySelector('.pb-track-title-row')!;
+      expect(Array.from(titleRow.children).map((el) => el.className)).toEqual([
+        'pb-track-title',
+        'explicit-badge pb-explicit',
+      ]);
+      expect(titleRow.querySelector('.pb-track-title')?.textContent).toBe('girls like drugs');
+      const badge = titleRow.querySelector('.explicit-badge.pb-explicit')!;
+      expect(badge.textContent).toBe('E');
+      expect(badge.getAttribute('title')).toBe('Explicit');
+
+      // Line 3: Artist only (no "— Album" separator)
+      const artistEl = meta.querySelector('.pb-track-artist')!;
+      expect(artistEl.textContent).toBe('Paris Texas');
+      expect(artistEl.textContent).not.toContain('—');
+      expect(artistEl.textContent).not.toContain('Red Hand Akimbo');
+
+      // Switch to clean track -> [E] clears cleanly
+      fbMock.titleformat.eval.mockResolvedValueOnce({
+        success: true,
+        result: '',
+      });
+      const cleanTrack = makeTrack({
+        path: 'C:\\Music\\Radiohead\\In Rainbows\\03 Nude.flac',
+        title: 'Nude',
+        artist: 'Radiohead',
+        album: 'In Rainbows',
+        date: '2007',
+      });
+      rerender(
+        <PlayerBar
+          player={makePlayer({ track: cleanTrack })}
+          cacheVersion={0}
+          audioConsoleOpen={false}
+          onToggleAudioConsole={vi.fn()}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={vi.fn()}
+          onOpenNowPlaying={vi.fn()}
+          onOpenSettings={vi.fn()}
+        />,
+      );
+
+      await waitFor(() => {
+        expect(container.querySelector('.explicit-badge.pb-explicit')).toBeNull();
+      });
+      expect(meta.querySelector('.pb-album-kicker-name')?.textContent).toBe('In Rainbows');
+      expect(meta.querySelector('.pb-album-kicker-year')?.textContent).toBe('· 2007');
+      expect(meta.querySelector('.pb-track-title')?.textContent).toBe('Nude');
+      expect(meta.querySelector('.pb-track-artist')?.textContent).toBe('Radiohead');
+    });
+
+    it('handles partial metadata without orphan separators, keeps empty/stopped state intact, and preserves all left-zone actions without nested buttons', async () => {
+      const user = userEvent.setup();
+      fbMock.titleformat.eval.mockResolvedValue({ success: true, result: '' });
+
+      const onOpenNowPlaying = vi.fn();
+      const onPreloadNowPlaying = vi.fn();
+
+      // 1) Album without year -> album only, no orphan "·", no [E]
+      const { container, rerender } = render(
+        <PlayerBar
+          player={makePlayer({
+            track: makeTrack({
+              path: 'C:\\Music\\Partial\\NoYear.flac',
+              album: 'Untitled Sessions',
+              date: '',
+              title: 'PASIEMPRE (feat. Myke Towers, Omar Courtz & Arca)',
+              artist: 'Tainy',
+            }),
+          })}
+          cacheVersion={0}
+          audioConsoleOpen={false}
+          onToggleAudioConsole={vi.fn()}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={vi.fn()}
+          onOpenNowPlaying={onOpenNowPlaying}
+          onPreloadNowPlaying={onPreloadNowPlaying}
+          onOpenSettings={vi.fn()}
+        />,
+      );
+
+      expect(container.querySelector('.pb-album-kicker-name')?.textContent).toBe(
+        'Untitled Sessions',
+      );
+      expect(container.querySelector('.pb-album-kicker-year')).toBeNull();
+      expect(container.querySelector('.pb-album-kicker')?.textContent).not.toContain('·');
+      expect(container.querySelector('.explicit-badge.pb-explicit')).toBeNull();
+      expect(container.querySelector('.pb-track-artist')?.textContent).toBe('Tainy');
+
+      // Left-zone interactive actions preserved & zero nested <button>
+      const leftZone = container.querySelector<HTMLDivElement>('.pb-left')!;
+      expect(leftZone.querySelectorAll('button button')).toHaveLength(0);
+      const coverBtn = leftZone.querySelector<HTMLButtonElement>('.pb-cover-btn')!;
+      fireEvent.pointerEnter(coverBtn);
+      fireEvent.focus(coverBtn);
+      expect(onPreloadNowPlaying).toHaveBeenCalledTimes(2);
+      await user.click(coverBtn);
+      expect(onOpenNowPlaying).toHaveBeenCalledTimes(1);
+      fireEvent.contextMenu(leftZone);
+      expect(fbMock.menu.showNativePopup).toHaveBeenCalledWith({ mode: 'nowPlaying' });
+
+      // 2) Year without album -> year only, no orphan "·"
+      rerender(
+        <PlayerBar
+          player={makePlayer({
+            track: makeTrack({
+              path: 'C:\\Music\\Partial\\YearOnly.flac',
+              album: '',
+              date: '2024',
+              title: 'Loose Single',
+              artist: 'Solo Artist',
+            }),
+          })}
+          cacheVersion={0}
+          audioConsoleOpen={false}
+          onToggleAudioConsole={vi.fn()}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={vi.fn()}
+          onOpenNowPlaying={onOpenNowPlaying}
+          onPreloadNowPlaying={onPreloadNowPlaying}
+          onOpenSettings={vi.fn()}
+        />,
+      );
+      expect(container.querySelector('.pb-album-kicker-name')).toBeNull();
+      expect(container.querySelector('.pb-album-kicker-year')?.textContent).toBe('2024');
+      expect(container.querySelector('.pb-album-kicker')?.textContent).not.toContain('·');
+
+      // 3) Neither album nor year -> no kicker rendered
+      rerender(
+        <PlayerBar
+          player={makePlayer({
+            track: makeTrack({
+              path: 'C:\\Music\\Partial\\NoKicker.flac',
+              album: '',
+              date: '',
+              title: 'Demo Track',
+              artist: 'Demo Artist',
+            }),
+          })}
+          cacheVersion={0}
+          audioConsoleOpen={false}
+          onToggleAudioConsole={vi.fn()}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={vi.fn()}
+          onOpenNowPlaying={onOpenNowPlaying}
+          onPreloadNowPlaying={onPreloadNowPlaying}
+          onOpenSettings={vi.fn()}
+        />,
+      );
+      expect(container.querySelector('.pb-album-kicker')).toBeNull();
+
+      // 4) Empty/stopped state (track: null) preserved intact
+      rerender(
+        <PlayerBar
+          player={makePlayer({ state: 'stopped', track: null })}
+          cacheVersion={0}
+          audioConsoleOpen={false}
+          onToggleAudioConsole={vi.fn()}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={vi.fn()}
+          onOpenNowPlaying={onOpenNowPlaying}
+          onPreloadNowPlaying={onPreloadNowPlaying}
+          onOpenSettings={vi.fn()}
+        />,
+      );
+      expect(container.querySelector('.pb-album-kicker')).toBeNull();
+      expect(container.querySelector('.explicit-badge.pb-explicit')).toBeNull();
+      expect(container.querySelector('.pb-track-title')?.textContent).toBe('Ready to play');
+      expect(container.querySelector('.pb-track-artist')?.textContent).toBe(
+        'foobar2000 Portable x64',
+      );
+    });
+
+    it('enforces Now Playing typographic & WCAG AA token parity, ellipsis/badge flex guards, zero hover underline, and intact .player-bar glass in playerbar.css', () => {
+      const playerbarCss = readFileSync(path.resolve(__dirname, '../styles/playerbar.css'), 'utf8');
+      const nowPlayingCss = readFileSync(
+        path.resolve(__dirname, '../styles/now-playing.css'),
+        'utf8',
+      );
+      const parseRules = (css: string) => {
+        const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '');
+        const out: Array<{ selector: string; body: string }> = [];
+        const re = /([^{}@]+)\{([^{}]+)\}/g;
+        let m: RegExpExecArray | null;
+        while ((m = re.exec(stripped)) !== null) {
+          out.push({
+            selector: m[1].trim().replace(/\s+/g, ' '),
+            body: m[2].trim(),
+          });
+        }
+        return out;
+      };
+
+      const pbBlocks = parseRules(playerbarCss);
+      const npBlocks = parseRules(nowPlayingCss);
+      const pbRule = (sel: string) => pbBlocks.find((b) => b.selector === sel);
+      const npRule = (sel: string) => npBlocks.find((b) => b.selector === sel);
+
+      const pbLeft = pbRule('.pb-left')!;
+      const pbMeta = pbRule('.pb-track-meta')!;
+      const pbKicker = pbRule('.pb-album-kicker')!;
+      const pbKickerName = pbRule('.pb-album-kicker-name')!;
+      const pbKickerYear = pbRule('.pb-album-kicker-year')!;
+      const pbTitleRow = pbRule('.pb-track-title-row')!;
+      const pbTitle = pbRule('.pb-track-title')!;
+      const pbExplicit = pbRule('.pb-explicit')!;
+      const pbArtist = pbRule('.pb-track-artist')!;
+
+      for (const r of [
+        pbLeft,
+        pbMeta,
+        pbKicker,
+        pbKickerName,
+        pbKickerYear,
+        pbTitleRow,
+        pbTitle,
+        pbExplicit,
+        pbArtist,
+      ]) {
+        expect(r).toBeDefined();
+      }
+
+      // 1:1 typographic & color token parity against now-playing.css (all >= 4.5:1 over var(--popover-glass-bg) atop #ffffff)
+      const npKicker = npRule('.np-album-kicker')!;
+      const npTitle = npRule('.np-title')!;
+      const npExplicit = npRule('.np-explicit')!;
+      const npArtist = npRule('.np-artist')!;
+
+      for (const prop of [
+        'font-family: inherit;',
+        'font-weight: 500;',
+        'letter-spacing: -0.005em;',
+        'color: color-mix(in srgb, var(--text-primary) 72%, transparent);',
+        'opacity: 1;',
+      ]) {
+        expect(npKicker.body).toContain(prop);
+        expect(pbKicker.body).toContain(prop);
+      }
+      expect(pbKickerYear.body).toContain('opacity: 0.85;');
+      expect(pbKickerYear.body).toContain('flex-shrink: 0;');
+
+      for (const prop of [
+        'font-family: inherit;',
+        'font-weight: 700;',
+        'letter-spacing: -0.025em;',
+        'color: var(--bitperfect);',
+        'opacity: 1;',
+      ]) {
+        expect(npTitle.body).toContain(prop);
+        expect(pbTitle.body).toContain(prop);
+      }
+
+      for (const prop of [
+        'background: color-mix(in srgb, var(--bitperfect) 82%, transparent);',
+        'color: var(--bg-base);',
+        'opacity: 1;',
+      ]) {
+        expect(npExplicit.body).toContain(prop);
+        expect(pbExplicit.body).toContain(prop);
+      }
+      expect(pbExplicit.body).toContain('flex-shrink: 0;');
+
+      for (const prop of [
+        'font-family: inherit;',
+        'font-weight: 500;',
+        'letter-spacing: -0.01em;',
+        'color: color-mix(in srgb, var(--text-primary) 82%, transparent);',
+        'opacity: 1;',
+      ]) {
+        expect(npArtist.body).toContain(prop);
+        expect(pbArtist.body).toContain(prop);
+      }
+
+      // Ellipsis, flex shrink/truncation safety, and descender protection
+      expect(pbTitleRow.body).toContain('display: flex;');
+      expect(pbTitleRow.body).toContain('min-width: 0;');
+      expect(pbTitle.body).toContain('flex: 0 1 auto;');
+      expect(pbKickerName.body).toContain('flex: 0 1 auto;');
+      for (const r of [pbKickerName, pbTitle, pbArtist]) {
+        expect(r.body).toContain('min-width: 0;');
+        expect(r.body).toContain('overflow: hidden;');
+        expect(r.body).toContain('text-overflow: ellipsis;');
+        expect(r.body).toContain('white-space: nowrap;');
+        expect(r.body).toContain('padding-block: 1px;');
+      }
+
+      // Focus-visible protection: .pb-left & .player-bar never clip outlines with overflow: hidden
+      expect(pbLeft.body).not.toMatch(/overflow\s*:\s*hidden/i);
+      expect(pbMeta.body).not.toMatch(/overflow\s*:\s*hidden/i);
+      const pbRoot = pbRule('.player-bar')!;
+      const pbBefore = pbRule('.player-bar::before')!;
+      expect(pbRoot.body).not.toMatch(/overflow\s*:\s*hidden/i);
+      expect(pbBefore.body).toContain('background: var(--popover-glass-bg);');
+      expect(pbBefore.body).toContain('backdrop-filter: var(--popover-glass-blur);');
+
+      // Zero hover underline in playerbar.css & zero numeric color literals / !important in new metadata rules
+      expect(playerbarCss).not.toMatch(/text-decoration\s*:\s*underline/i);
+      for (const r of [
+        pbMeta,
+        pbKicker,
+        pbKickerName,
+        pbKickerYear,
+        pbTitleRow,
+        pbTitle,
+        pbExplicit,
+        pbArtist,
+      ]) {
+        expect(r.body).not.toMatch(/#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\s*\(\s*\d/);
+        expect(r.body).not.toContain('!important');
+      }
+    });
+  });
 });
