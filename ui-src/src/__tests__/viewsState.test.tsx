@@ -46,7 +46,9 @@ import { LibraryView } from '@/components/LibraryView';
 import { App } from '@/App';
 import { NowPlayingView } from '@/components/NowPlayingView';
 import { PlayerBar } from '@/components/PlayerBar';
+import { VolumePopoverContent } from '@/components/VolumeControls';
 import { Sidebar } from '@/components/Sidebar';
+import { syncVolumeState } from '@/services/volumeStore';
 import { SpectrumAnalyzer } from '@/components/SpectrumAnalyzer';
 import { SignalOutputMeter } from '@/components/signal-path/SignalOutputMeter';
 import { StudioAuditDossier } from '@/components/studio/StudioAuditDossier';
@@ -2539,13 +2541,12 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       );
       const libraryCss = readFileSync(path.resolve(__dirname, '../styles/library.css'), 'utf8');
 
-      // Allowlisted glass surfaces in playerbar.css (PlayerBar sibling pseudo-element + 3 floating popover roots; 0 on .player-bar root)
+      // Allowlisted glass surfaces in playerbar.css (PlayerBar sibling pseudo-element + 2 floating popover roots; 0 on .player-bar root and 0 on inline volume tray)
       const pbBackdropRules = extractRuleBlocks(playerbarCss).filter((b) =>
         /(?:-webkit-)?backdrop-filter\s*:/i.test(b.body),
       );
       expect(pbBackdropRules.map((b) => b.selector)).toEqual([
         '.player-bar::before',
-        '.pb-volume-popover',
         '.output-popover',
         '.audio-output-popover',
       ]);
@@ -2613,8 +2614,10 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       );
       expect(sidebarListRule!.body).not.toMatch(/mask-image:[^;]*--playerbar-offset/s);
       // Geometry guard: popovers & docked .signal-footer remain uninvaded above .player-bar (inset: 0)
-      expect(playerbarCss).toMatch(/\.pb-volume-popover\s*\{[^}]*bottom:\s*calc\(100% \+ 10px\);/s);
-      expect(playerbarCss).toMatch(/\.output-popover\s*\{[^}]*bottom:\s*44px;/s);
+      expect(playerbarCss).not.toMatch(/\.pb-volume-popover\b/);
+      expect(playerbarCss).toMatch(
+        /\.output-popover\s*\{[^}]*bottom:\s*calc\(50% \+ var\(--playerbar-h\) \/ 2 \+ 8px\);/s,
+      );
       expect(signalPathCss).toMatch(
         /\.audio-console\.is-docked\s*\{[^}]*padding-bottom:\s*var\(--playerbar-offset\);/s,
       );
@@ -3896,6 +3899,271 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
         'border-bottom: 1px solid var(--border-floating-subtle);',
       );
       expect(metadataHeader.body).toContain('border-bottom-color: var(--border-hairline);');
+    });
+  });
+
+  describe('Bloque 22: Up Next / Audio Output clearance above PlayerBar & inline YouTube-style PlayerBar volume tray', () => {
+    function extractRuleBlocks(css: string): Array<{ selector: string; body: string }> {
+      const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '');
+      const blocks: Array<{ selector: string; body: string }> = [];
+      const re = /([^{}@]+)\{([^{}]+)\}/g;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(stripped)) !== null) {
+        blocks.push({
+          selector: m[1].trim().replace(/\s+/g, ' '),
+          body: m[2].trim(),
+        });
+      }
+      return blocks;
+    }
+
+    it('expands PlayerBar volume inline on speaker click, toggles Mute/Unmute without closing, dismisses on second click / outside click / Escape, and enforces mutual exclusion with Up Next & Audio Output', async () => {
+      const user = userEvent.setup();
+      syncVolumeState({ volume: 72, volumeDb: -6.5, isMuted: false });
+
+      const setVolume = vi.fn(async (next: number) => {
+        syncVolumeState({ volume: next, volumeDb: next === 100 ? 0 : -5.0, isMuted: false });
+      });
+      const toggleMute = vi.fn(async () => {
+        const prev =
+          document.querySelector('.pb-vol-mute-btn')?.getAttribute('aria-pressed') === 'true';
+        syncVolumeState({ volume: 72, volumeDb: -6.5, isMuted: !prev });
+      });
+      const setBitPerfectVolume = vi.fn(async () => {
+        syncVolumeState({ volume: 100, volumeDb: 0, isMuted: false });
+        return true;
+      });
+
+      const player: PlaybackHookResult = {
+        ...makePlayer(),
+        setVolume,
+        toggleMute,
+        setBitPerfectVolume,
+      };
+
+      const { container } = render(
+        <div>
+          <button type="button" data-testid="outside-target">
+            Outside
+          </button>
+          <PlayerBar
+            player={player}
+            cacheVersion={0}
+            audioConsoleOpen={false}
+            onToggleAudioConsole={vi.fn()}
+            outputPopoverRequest={null}
+            onConsumeOutputPopoverRequest={vi.fn()}
+            onOpenNowPlaying={vi.fn()}
+            onOpenSettings={vi.fn()}
+          />
+        </div>,
+      );
+
+      const speakerBtn = screen.getByRole('button', { name: 'Volume' });
+      expect(speakerBtn).toHaveAttribute('type', 'button');
+      expect(speakerBtn).toHaveAttribute('aria-expanded', 'false');
+      expect(container.querySelector('.pb-volume-tray')).toBeNull();
+      expect(container.querySelector('.pb-volume-popover')).toBeNull();
+
+      // 1) Click speaker -> opens inline tray with Mute, slider, and dB readout
+      await user.click(speakerBtn);
+      expect(speakerBtn).toHaveAttribute('aria-expanded', 'true');
+      const tray = container.querySelector<HTMLDivElement>('.pb-volume-tray');
+      expect(tray).not.toBeNull();
+      expect(tray).toHaveAttribute('role', 'group');
+      expect(container.querySelector('.pb-volume-popover')).toBeNull();
+
+      const slider = screen.getByRole('slider', { name: 'Volume' });
+      expect(slider).toHaveAttribute('aria-valuenow', '72');
+      fireEvent.keyDown(slider, { key: 'ArrowRight' });
+      expect(setVolume).toHaveBeenCalledWith(73);
+
+      // Mouse wheel on volume wrap steps volume
+      fireEvent.wheel(container.querySelector('.pb-volume-wrap')!, { deltaY: -100 });
+      expect(setVolume).toHaveBeenCalled();
+
+      // 2) Clicking Mute/Unmute inside the inline tray toggles mute WITHOUT closing the tray
+      const muteBtn = screen.getByRole('button', { name: 'Mute' });
+      expect(muteBtn).toHaveAttribute('type', 'button');
+      await user.click(muteBtn);
+      expect(toggleMute).toHaveBeenCalledTimes(1);
+      expect(speakerBtn).toHaveAttribute('aria-expanded', 'true');
+      expect(container.querySelector('.pb-volume-tray')).not.toBeNull();
+      expect(screen.getByRole('button', { name: 'Unmute' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+
+      await user.click(screen.getByRole('button', { name: 'Unmute' }));
+      expect(toggleMute).toHaveBeenCalledTimes(2);
+      expect(speakerBtn).toHaveAttribute('aria-expanded', 'true');
+      expect(container.querySelector('.pb-volume-tray')).not.toBeNull();
+
+      // Clicking dB readout locks bit-perfect 0.00 dB without closing
+      await user.click(screen.getByRole('button', { name: '-6.5 dB' }));
+      expect(setBitPerfectVolume).toHaveBeenCalledTimes(1);
+      expect(speakerBtn).toHaveAttribute('aria-expanded', 'true');
+
+      // 3) Second click on speaker closes inline tray (transitions to exiting then unmounts)
+      await user.click(speakerBtn);
+      expect(speakerBtn).toHaveAttribute('aria-expanded', 'false');
+      await waitFor(() => {
+        expect(container.querySelector('.pb-volume-tray')).toBeNull();
+      });
+
+      // 4) Escape closes inline tray
+      await user.click(speakerBtn);
+      expect(speakerBtn).toHaveAttribute('aria-expanded', 'true');
+      expect(container.querySelector('.pb-volume-tray')).not.toBeNull();
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(speakerBtn).toHaveAttribute('aria-expanded', 'false');
+      await waitFor(() => {
+        expect(container.querySelector('.pb-volume-tray')).toBeNull();
+      });
+
+      // 5) Outside click closes inline tray
+      await user.click(speakerBtn);
+      expect(speakerBtn).toHaveAttribute('aria-expanded', 'true');
+      await user.click(screen.getByTestId('outside-target'));
+      expect(speakerBtn).toHaveAttribute('aria-expanded', 'false');
+      await waitFor(() => {
+        expect(container.querySelector('.pb-volume-tray')).toBeNull();
+      });
+
+      // 6) Mutual exclusion with Up Next and Audio Output
+      await user.click(speakerBtn);
+      expect(speakerBtn).toHaveAttribute('aria-expanded', 'true');
+      await user.click(screen.getByRole('button', { name: 'Up Next & Playback Queue' }));
+      expect(speakerBtn).toHaveAttribute('aria-expanded', 'false');
+      expect(container.querySelector('.queue-popover')).not.toBeNull();
+
+      await user.click(speakerBtn);
+      expect(speakerBtn).toHaveAttribute('aria-expanded', 'true');
+      expect(container.querySelector('.queue-popover')).toBeNull();
+
+      await user.click(screen.getByRole('button', { name: 'Audio Output Device' }));
+      expect(speakerBtn).toHaveAttribute('aria-expanded', 'false');
+      expect(container.querySelector('.audio-output-popover')).not.toBeNull();
+    });
+
+    it('keeps default VolumePopoverContent popover mode (.np-vol-popover) 100% intact for Now Playing', async () => {
+      const user = userEvent.setup();
+      syncVolumeState({ volume: 80, volumeDb: -4.2, isMuted: false });
+      const toggleMute = vi.fn(async () => {});
+      const setBitPerfectVolume = vi.fn(async () => true);
+      const player: PlaybackHookResult = {
+        ...makePlayer(),
+        toggleMute,
+        setBitPerfectVolume,
+      };
+
+      const { container } = render(
+        <VolumePopoverContent
+          player={player}
+          popoverClassName="np-vol-popover"
+          muteBtnClassName="np-vol-icon"
+          sliderClassName="np-vol-slider"
+          pillAttenuatedClass="is-attenuated"
+        />,
+      );
+
+      expect(container.querySelector('.np-vol-popover')).not.toBeNull();
+      expect(screen.getByRole('dialog', { name: 'Volume control' })).toBeInTheDocument();
+      expect(screen.getByRole('slider', { name: 'Volume' })).toHaveAttribute('aria-valuenow', '80');
+      await user.click(screen.getByRole('button', { name: 'Mute' }));
+      expect(toggleMute).toHaveBeenCalledTimes(1);
+      await user.click(screen.getByRole('button', { name: '-4.2 dB' }));
+      expect(setBitPerfectVolume).toHaveBeenCalledTimes(1);
+    });
+
+    it('anchors Up Next and Audio Output cleanly above PlayerBar with 0px overlap across all breakpoints and enforces GPU-only inline volume tray without altering shared .np-vol-popover CSS', () => {
+      const playerbarCss = readFileSync(path.resolve(__dirname, '../styles/playerbar.css'), 'utf8');
+      const desktopExtCss = readFileSync(
+        path.resolve(__dirname, '../styles/desktop-extensions.css'),
+        'utf8',
+      );
+      const pbBlocks = extractRuleBlocks(playerbarCss);
+      const pbRule = (sel: string) => pbBlocks.find((b) => b.selector === sel);
+
+      // 1) Up Next & Audio Output anchoring: 0px overlap over .player-bar (8px clearance in base & @media)
+      const popoverWrap = pbRule('.pb-popover-wrap')!;
+      const outputPopover = pbRule('.output-popover')!;
+      const audioOutputPopover = pbRule('.audio-output-popover')!;
+      const outputList = pbRule('.audio-output-device-list')!;
+      const queueScroll = pbRule('.queue-popover-scroll')!;
+
+      expect(popoverWrap.body).toContain('display: flex;');
+      expect(popoverWrap.body).toContain('align-items: center;');
+      expect(outputPopover.body).toContain('bottom: calc(50% + var(--playerbar-h) / 2 + 8px);');
+      expect(outputPopover.body).toContain('background: var(--popover-glass-bg);');
+      expect(outputPopover.body).toContain('backdrop-filter: var(--popover-glass-blur);');
+      expect(audioOutputPopover.body).toContain('background: var(--popover-glass-bg);');
+      expect(audioOutputPopover.body).toContain('backdrop-filter: var(--popover-glass-blur);');
+      expect(outputList.body).toContain('max-height: min(296px, calc(100vh - 264px));');
+      expect(queueScroll.body).toContain('max-height: min(320px, calc(100vh - 248px));');
+
+      expect(playerbarCss).toMatch(
+        /@media \(max-width: 520px\)\s*\{\s*\.audio-output-popover:not\(\.np-output-popover\),\s*\.queue-popover\s*\{[^}]*position:\s*fixed;[^}]*bottom:\s*calc\(var\(--playerbar-h\) \+ 8px\);/s,
+      );
+
+      // 2) Inline volume tray: GPU-only translate3d + opacity + pointer-events: none on exiting, 0 scaleX, 0 backdrop-filter, integer px
+      const trayBase = pbRule('.pb-volume-tray')!;
+      const trayEntering = pbRule(".pb-volume-tray[data-presence='entering']")!;
+      const trayEntered = pbRule(".pb-volume-tray[data-presence='entered']")!;
+      const trayExiting = pbRule(".pb-volume-tray[data-presence='exiting']")!;
+      const muteBtn = pbRule('.pb-vol-mute-btn')!;
+      const inlineSlider = pbRule('.pb-vol-inline-slider')!;
+      const dbPill = pbRule('.pb-vol-db-pill')!;
+
+      for (const r of [
+        trayBase,
+        trayEntering,
+        trayEntered,
+        trayExiting,
+        muteBtn,
+        inlineSlider,
+        dbPill,
+      ]) {
+        expect(r).toBeDefined();
+        expect(r.body).not.toMatch(/scaleX\s*\(/i);
+        expect(r.body).not.toMatch(/backdrop-filter\s*:/i);
+        expect(r.body).not.toMatch(/\d+\.\d+px\b/);
+        expect(r.body).not.toMatch(
+          /transition:\s*[^;]*\b(?:all|width|max-width|padding|margin)\b/i,
+        );
+      }
+
+      expect(trayBase.body).toContain('right: calc(100% + 6px);');
+      expect(trayBase.body).toContain('transform: translate3d(0, 0, 0);');
+      expect(trayEntering.body).toContain('transform: translate3d(12px, 0, 0);');
+      expect(trayEntering.body).toContain('opacity: 0;');
+      expect(trayEntered.body).toContain('transform: translate3d(0, 0, 0);');
+      expect(trayEntered.body).toContain('opacity: 1;');
+      expect(trayExiting.body).toContain('transform: translate3d(12px, 0, 0);');
+      expect(trayExiting.body).toContain('opacity: 0;');
+      expect(trayExiting.body).toContain('pointer-events: none;');
+      expect(dbPill.body).toContain('font-size: 10px;');
+
+      // Narrow width guards: hide dB before invading scrubber timestamp, opaque token-only backing on narrow cross
+      expect(playerbarCss).toMatch(
+        /@media \(max-width: 1220px\)\s*\{[^}]*\.pb-vol-db-pill\s*\{[^}]*display:\s*none;/s,
+      );
+      expect(playerbarCss).toMatch(
+        /@media \(max-width: 1120px\)\s*\{[^}]*\.pb-volume-tray\s*\{[^}]*background:\s*var\(--popover-glass-bg-solid\);[^}]*border-color:\s*var\(--popover-glass-border\);/s,
+      );
+
+      // 3) Shared CSS consumed by .np-vol-popover remains 100% intact
+      const volRail = pbRule('.vol-precision-slider .thin-slider-rail')!;
+      const volRailHover = pbRule(
+        '.vol-precision-slider:hover .thin-slider-rail, .vol-precision-slider.is-dragging .thin-slider-rail, .vol-precision-slider:focus-visible .thin-slider-rail',
+      )!;
+      expect(volRail.body).toContain(
+        'background: color-mix(in srgb, var(--text-primary) 38%, transparent);',
+      );
+      expect(volRailHover.body).toContain(
+        'background: color-mix(in srgb, var(--text-primary) 48%, transparent);',
+      );
+      expect(desktopExtCss).toContain('.np-vol-popover {');
     });
   });
 });

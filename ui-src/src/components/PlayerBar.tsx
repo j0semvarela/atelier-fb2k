@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { Track } from 'foo-webview-sdk';
 import { Settings, Trash2, X } from 'lucide-react';
 import { PlayIcon, QueueIcon } from '@/components/PlaybackIcons';
 import type { PlaybackHookResult } from '@/hooks/usePlayback';
+import { useAnimatedPresence } from '@/hooks/useAnimatedPresence';
 import { useDismissable } from '@/hooks/useDismissable';
 import { useQueueData } from '@/hooks/useQueueData';
 import { CoverArt } from '@/components/CoverArt';
@@ -10,7 +11,7 @@ import { PlaybackScrubber } from '@/components/PlaybackScrubber';
 import { OutputDevicePopover } from '@/components/OutputDevicePopover';
 import { SignalPathPopover } from '@/components/SignalPathPopover';
 import { TransportControls } from '@/components/TransportControls';
-import { VolumeIcon, VolumePopoverContent } from '@/components/VolumeControls';
+import { VolumeIcon, VolumeInlineTray } from '@/components/VolumeControls';
 import { isUnityVolume, stepVolume, useVolumeState } from '@/services/volumeStore';
 import { formatDuration, trackKey } from '@/utils/format';
 import {
@@ -55,6 +56,8 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
     const [queueOpen, setQueueOpen] = useState(false);
     const [volumeOpen, setVolumeOpen] = useState(false);
     const [isExplicit, setIsExplicit] = useState(false);
+    const volumeTrayId = useId();
+    const volumePresence = useAnimatedPresence(volumeOpen, 160);
 
     const queuePopoverRef = useRef<HTMLDivElement>(null);
     const volumePopoverRef = useRef<HTMLDivElement>(null);
@@ -206,9 +209,13 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
           <TransportControls player={player} variant="bar" />
         </div>
 
-        {/* Right: Collapsible Volume Popover, Up Next Queue, Signal Path, Output & Settings */}
+        {/* Right: Inline Volume Tray, Up Next Queue, Signal Path, Output & Settings */}
         <div className="pb-right">
-          <div className="pb-popover-wrap" ref={volumePopoverRef} onWheel={handleVolumeWheel}>
+          <div
+            className="pb-popover-wrap pb-volume-wrap"
+            ref={volumePopoverRef}
+            onWheel={handleVolumeWheel}
+          >
             <button
               type="button"
               className={`pb-output-btn ${volumeOpen ? 'is-open' : ''}`}
@@ -220,19 +227,18 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
               }}
               title={`Volume: ${volumeState.isMuted ? 'Muted' : `${Math.round(volumeState.volume)}% (${isBitPerfectVol ? '0.00' : volumeState.volumeDb.toFixed(1)} dB)`} · Scroll to adjust`}
               aria-label="Volume"
-              aria-haspopup="dialog"
+              aria-controls={volumePresence.mounted ? volumeTrayId : undefined}
               aria-expanded={volumeOpen}
             >
               <VolumeIcon isMuted={volumeState.isMuted} volume={volumeState.volume} size={15} />
             </button>
 
-            {volumeOpen && (
-              <VolumePopoverContent
+            {volumePresence.mounted && (
+              <VolumeInlineTray
+                id={volumeTrayId}
                 player={player}
-                popoverClassName="pb-volume-popover"
-                muteBtnClassName="pb-ctrl-btn sm"
-                sliderClassName="pb-vol-popover-slider"
-                pillAttenuatedClass="is-attenuated"
+                isOpen={volumeOpen}
+                presencePhase={volumePresence.phase}
               />
             )}
           </div>
