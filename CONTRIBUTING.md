@@ -20,7 +20,7 @@ Contributions, bug reports, DSP refinements, and UI polish are welcome.
 
 ## Architecture & Code Guidelines
 
-- **Visual language:** Keep surfaces **dark-cinema matte** with restrained monochrome/warm-gold accents and crisp typography (avoid frosted-glass blur overlays).
+- **Visual language:** Keep surfaces in Atelier's single **monochrome dark-cinema** language (`liquid-dark`) with restrained monochrome accents, crisp typography, and calibrated WCAG AA smoked-glass (`backdrop-filter`) overlays that provide complete `prefers-reduced-transparency: reduce` solid fallbacks.
 - **Formatting & EditorConfig:** Run Prettier (`npm --prefix ui-src run format:check`) across `src/**/*.{ts,tsx,css}` and config files. Follow `.editorconfig` (UTF-8, LF line endings, 2-space indentation for web files, 4-space for `.ps1`; `Install.cmd` requires CRLF).
 - **Strict TypeScript & Hooks:** Zero `any` in production code, zero floating promises, and zero `react-hooks/exhaustive-deps` violations (enforced as errors by ESLint `--max-warnings 0`).
 - **Pure DSP & Worker boundary:** Keep DSP primitives (`audioDsp.ts`) and forensic classification (`hiresAuditCore.ts`) completely free of DOM and `foo-webview-sdk` imports so they run cleanly both inside the Web Worker (`hiresAudit.worker.ts`) and in deterministic Vitest suites.

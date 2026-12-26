@@ -10,13 +10,37 @@ All notable changes to **Atelier for foobar2000** are documented in this file.
 
 ## [1.8.0] - 2026-12-26
 
+### Added
+- **Unified Transport Icons & Tactile Spring Choreography (`PlaybackIcons.tsx`, `TransportControls.tsx`, `VolumeControls.tsx`, `NowPlayingView.tsx`, `OutputDevicePopover.tsx`, `base.css`):**
+  - Added `PlaybackIcons.tsx` to unify playback and volume iconography across all views, replacing the play-button spin animation with GPU-safe tactile spring micro-animations.
+- **Split Independent Seekbar Style Settings (`scrubberPrefs.ts`, `SettingsModal.tsx`, `PlaybackScrubber.tsx`):**
+  - Split seekbar style preferences into independent **Player Bar Seekbar** (`minimal` hairline default) and **Now Playing Seekbar** (`waveform` 600-pt RMS default) settings in `SettingsModal`.
+- **Inline Expandable Volume Tray & Anchored Player Bar Popovers (`PlayerBar.tsx`, `VolumeControls.tsx`, `playerbar.css`):**
+  - Redesigned `PlayerBar` volume as an inline click-to-expand slider tray (`VolumeInlineTray`) with mute toggle and `0.00 dB` Bit-Perfect unity pill, and anchored the *Up Next* and *Audio Output* popovers directly above `PlayerBar`.
+- **Mini-Player Controls & Expanded Test Coverage (`MiniPlayerView.tsx`, `miniPlayerLayout.ts`, `mini-player.css`, `miniPlayer.test.tsx`):**
+  - Added compact-mode mute toggle and audio quality readout, a resting text visibility toggle in square (*Album Jewel*) mode, and a dedicated `miniPlayer.test.tsx` suite (`44` test files / `662` tests passing under V8 thresholds).
+
 ### Changed
-- **Monochrome Dark Visual Polish & Refined Surfaces (`feat/v1.8-visual-polish`):**
-  - Refined the monochrome dark visual language across the interface with a transparent `Sidebar`, WCAG AA smoked-glass overlays, a minimalist `PlayerBar` with expandable volume control, and a polished `Mini Player`.
-  - Redesigned the `Signal Path` popover and 8-second dynamic range meter, adding automatic dismissal when opening `Now Playing`.
-- **Certified Startup & Runtime Performance Optimization:**
-  - Reduced the initial critical-path bundle by `-24.30%` raw / `-24.53%` gzip (`index-*.js` `-27.47%`, `index-*.css` `-19.32%`) via lazy-splitting `AudioConsole`, `AlbumDetailPanel`, and `AlbumShowcaseCarousel`, plus splitting 4 CSS stylesheets with zero duplicated rules.
-  - Isolated `SignalPathPopover` state/rendering, added complete `prefers-reduced-transparency: reduce` fallback styling, coalesced scroll updates via `requestAnimationFrame`, and added `playbackClock.dispose()` teardown cleanup.
+- **Single Monochrome Dark Theme & Smoked-Glass Material System (`uiPrefs.ts`, `SettingsModal.tsx`, `ModalShell.tsx`, `MetadataModal.tsx`, `LibrarySubbar.tsx`, `base.css`, `modals.css`, `playerbar.css`, `library.css`, `sidebar.css`, `album.css`, `now-playing.css`):**
+  - Consolidated Atelier into a single monochrome dark theme (`liquid-dark`), removing legacy surface theme variants (`OLED` / `Mica`) and resetting any prior Mica host backdrop on startup.
+  - Unified `SettingsModal` and `MetadataModal` (Tag Editor) with the editorial system, streamlined the Settings header (removing the duplicate top divider), and applied calibrated smoked-glass (`backdrop-filter`) surfaces with WCAG AA contrast across `PlayerBar` (non-nested layer with crisp top rim), floating popovers, Sidebar/Library dropdowns, `AlbumDetailPanel` sticky header, and modals.
+- **Monochrome DAC Schematic Signal Path, 8-Second Dynamics & Audio Output Switcher (`SignalPathTab.tsx`, `SignalOutputMeter.tsx`, `OutputDevicePopover.tsx`, `signal-path.css`, `playerbar.css`, `now-playing.css`):**
+  - Redesigned `Signal Path` as a monochrome hi-fi DAC schematic with a horizontal bus, 2×2 Swiss grid matrix, unified Output row, expanded DAC hero display, and a symmetrical 8-second dynamic range meter aligned with Spectrum.
+  - Redesigned `OutputDevicePopover` with a monochrome editorial layout, compact header, mode switcher, and proportional windowed scaling in `Now Playing`.
+- **Transparent Sidebar, Extended Ambient Hero, PlayerBar & Mini-Player Typography (`Sidebar.tsx`, `LibraryHeroStage.tsx`, `PlayerBar.tsx`, `MiniPlayerView.tsx`, `SyncedLyricsPanel.tsx`, `sidebar.css`, `library.css`, `playerbar.css`, `mini-player.css`, `desktop-extensions.css`):**
+  - Made the left `Sidebar` transparent, moved search to the top, merged *Playlists* into the view dropdown (placed second), extended the Hero ambient tint behind both side panels, and added dynamic alpha edge fades to the contained *Recently Added* rail.
+  - Mirrored `Now Playing` track metadata layout, integer-px compact typography scale, line spacing, and `Explicit` badge proportions across `PlayerBar` and both `Mini Player` modes.
+  - Removed the dark veil over synced lyrics, matched the *Fetch Lyrics* button to the ghost *Save `.lrc`* style (removing the redundant fetch success toast), and polished artist links and split `Now Playing` text brightness.
+- **8-Wave Codebase Cleanup, Lazy Bundle Splitting & Certified Runtime Optimization (`App.tsx`, `LibraryView.tsx`, `LibraryHeroStage.tsx`, `SignalPathPopover.tsx`, `AlbumShowcaseCarousel.tsx`, `MiniPlayerView.tsx`, `PlaylistsView.tsx`, `SpectrumAnalyzer.tsx`, `StudioAnalyzerModal.tsx`, `playbackClock.ts`, `format.ts`, `app.css`, `lyrics-lightbox.css`, `mini-player.css`):**
+  - Pruned zero-reference dead TypeScript exports, test-only legacy exports, dead CSS rules (`engine-mini-btn` and post-v1.8 cascade consolidation), and deduplicated track/album quality formatting helpers into `utils/format.ts` (Waves A1–B2).
+  - Reduced the initial critical-path bundle by `-24.30%` raw / `-24.53%` gzip (`index-*.js`: `284,685 B`, `-27.47%`; `index-*.css`: `201,434 B`, `-19.32%`) by lazy-splitting `AudioConsole`, `AlbumDetailPanel`, and `AlbumShowcaseCarousel`, relocating cross-chunk CSS rules, and code-splitting 4 lazy view stylesheets (`showcase.css`, `playlists.css`, `analyzer.css`, `mini-player.css`) out of `app.css` with zero duplicated rules (Waves C1–C2b).
+  - Isolated `SignalPathPopover` state/rendering to eliminate `PlayerBar` re-renders, completed `prefers-reduced-transparency: reduce` solid fallbacks across all smoked-glass surfaces (including `lyrics-lightbox.css` and `mini-player.css`), coalesced scroll updates via `requestAnimationFrame`, and added `playbackClock.dispose()` teardown cleanup (Wave C3; certified live telemetry: `p95 = 8.4 ms`, `jank_over_16ms = 0.51%`, `0` LoAF).
+
+### Fixed
+- **Now Playing Popovers, Signal Path Dismissal & LRCLIB Bar (`NowPlayingView.tsx`, `SyncedLyricsPanel.tsx`, `OutputDevicePopover.tsx`, `now-playing.css`, `playerbar.css`):**
+  - Auto-closed the `Signal Path` console when entering `Now Playing`, opened the `Now Playing` *Audio Output* popover downward, and unblocked `backdrop-filter` sampling and obsidian tint on `Now Playing` popovers.
+  - Auto-hid the LRCLIB bar after fetch and offset adjustments (`SyncedLyricsPanel.tsx`).
+  - Removed redundant bottom scroll masks on `PlayerBar` and fixed WCAG AA contrast in Library and Sidebar menus.
 
 ---
 
