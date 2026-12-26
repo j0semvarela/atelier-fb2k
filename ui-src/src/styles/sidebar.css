@@ -464,16 +464,23 @@
 .sidebar-audio-groups {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
+  padding: 4px 0 12px;
+}
+
+.sidebar-audio-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .sidebar-audio-heading {
-  padding: 4px 8px 2px;
-  font-size: 10.5px;
+  padding: 4px 10px 5px;
+  font-size: 11px;
   font-weight: 600;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.015em;
   text-transform: uppercase;
-  color: var(--text-muted);
+  color: rgba(255, 255, 255, 0.34);
 }
 
 .sidebar-item {
@@ -512,6 +519,10 @@
 
 .sidebar-item.compact {
   height: 30px;
+}
+
+.sidebar-item.audio-tier {
+  height: 46px;
 }
 
 .sidebar-item:hover::before {

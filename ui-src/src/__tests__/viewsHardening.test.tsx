@@ -3287,7 +3287,7 @@ describe('Bloque 7 GPU compositor, scrubber transforms, A11y & reduced-motion re
     const analyzerCss = readStyleSheet('analyzer.css');
     const miniPlayerCss = readStyleSheet('mini-player.css');
     const albumCss = readStyleSheet('album.css');
-    const signalPathCss = readStyleSheet('signal-path.css');
+    const playerbarCss = readStyleSheet('playerbar.css');
     const desktopExtensionsCss = readStyleSheet('desktop-extensions.css');
 
     // P1-17: no SVG feTurbulence, no mix-blend-mode: overlay, no transition: filter on backdrops, no saturate on :has(.album-card:hover), blur radii <= 24px
@@ -3348,23 +3348,27 @@ describe('Bloque 7 GPU compositor, scrubber transforms, A11y & reduced-motion re
       /\.library-stage\.is-album-open \.library-container \*[\s\S]*?animation-play-state:\s*paused !important;[\s\S]*?will-change:\s*auto !important;/,
     );
 
-    // P1-22: signal-path.css transitions transform instead of width/left on gliding scrubber elements
+    // P1-22: playerbar.css & now-playing.css transition transform instead of width/left on gliding scrubber elements
     expect(
-      getCssDeclaration(getCssRuleBody(signalPathCss, '.wave-playhead.is-gliding'), 'transition'),
+      getCssDeclaration(getCssRuleBody(playerbarCss, '.wave-playhead.is-gliding'), 'transition'),
+    ).toContain('transform');
+    expect(
+      getCssDeclaration(getCssRuleBody(playerbarCss, '.pb-progress-fill.is-gliding'), 'transition'),
     ).toContain('transform');
     expect(
       getCssDeclaration(
-        getCssRuleBody(signalPathCss, '.pb-progress-fill.is-gliding'),
+        getCssRuleBody(playerbarCss, '.pb-progress-thumb.is-gliding'),
         'transition',
       ),
     ).toContain('transform');
     expect(
       getCssDeclaration(
-        getCssRuleBody(signalPathCss, '.pb-progress-thumb.is-gliding'),
+        getCssRuleBody(nowPlayingCss, '.np-progress-fill.is-gliding'),
         'transition',
       ),
     ).toContain('transform');
-    expect(signalPathCss).not.toMatch(/\.is-gliding\s*\{[^}]*transition:\s*(width|left)/s);
+    expect(playerbarCss).not.toMatch(/\.is-gliding\s*\{[^}]*transition:\s*(width|left)/s);
+    expect(nowPlayingCss).not.toMatch(/\.is-gliding\s*\{[^}]*transition:\s*(width|left)/s);
 
     // P1-20: .apple-track-play-btn uses opacity (not display: none), high-contrast :focus-visible, .pl-hero-rename-input:focus-visible, hover-only reveal
     expect(albumCss).not.toMatch(/\.apple-track-play-btn\s*\{[^}]*display:\s*none/s);

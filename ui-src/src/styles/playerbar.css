@@ -337,6 +337,12 @@
   touch-action: none;
 }
 
+.pb-progress.is-waveform {
+  height: 22px;
+  display: flex;
+  align-items: center;
+}
+
 .pb-progress-track {
   width: 100%;
   height: 3.5px;
@@ -352,28 +358,112 @@
   transform: scaleY(1.42);
 }
 
+.pb-progress:focus-visible .pb-progress-track {
+  height: 5px;
+}
+
 .pb-progress-fill {
+  width: 100%;
   height: 100%;
   border-radius: 99px;
   background: #f5f5f7;
+  transform-origin: left center;
+  will-change: transform;
+}
+
+.pb-progress-fill.is-gliding {
+  transition: transform 168ms linear;
 }
 
 .pb-progress-thumb {
   position: absolute;
   top: 50%;
+  left: 0;
   width: 11px;
   height: 11px;
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 1px 5px rgba(0, 0, 0, 0.55);
-  transform: translate(-50%, -50%) scale(0);
-  transition: transform var(--motion-fast) var(--ease-silky);
+  opacity: 0;
+  transform: translate3d(0, -50%, 0) translateX(-50%);
+  transition: opacity 0.12s ease;
   pointer-events: none;
+  will-change: transform;
 }
 
 .pb-progress:hover .pb-progress-thumb,
-.pb-progress.is-scrubbing .pb-progress-thumb {
-  transform: translate(-50%, -50%) scale(1);
+.pb-progress.is-scrubbing .pb-progress-thumb,
+.pb-progress:focus-visible .pb-progress-thumb {
+  opacity: 1;
+  transform: translate3d(0, -50%, 0) translateX(-50%);
+}
+
+.pb-progress-thumb.is-gliding {
+  transition: transform 168ms linear;
+}
+
+/* Audiophile Hi-Res Continuous Waveform Seekbar (Dual-Canvas + 60fps Glide) */
+.wave-stack {
+  position: relative;
+  width: 100%;
+  cursor: pointer;
+}
+
+.wave-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  pointer-events: none;
+}
+
+.wave-canvas-played.is-gliding {
+  transition: clip-path 168ms linear;
+}
+
+.wave-playhead {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  left: 0;
+  width: 1.5px;
+  border-radius: 2px;
+  transform: translate3d(0, 0, 0) translateX(-50%);
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.45);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.wave-playhead.is-gliding {
+  transition: transform 168ms linear;
+}
+
+.wave-hover-line {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.48);
+  pointer-events: none;
+}
+
+.wave-hover-tip {
+  position: absolute;
+  bottom: calc(100% + 5px);
+  transform: translateX(-50%);
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--surface-menu);
+  border: 1px solid var(--border-floating);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5);
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 12;
 }
 
 .pb-right {
@@ -1674,8 +1764,11 @@
     right: 12px;
     bottom: calc(var(--playerbar-h) + 8px);
     width: auto;
-    max-width: 340px;
     margin-inline: auto;
+  }
+
+  .audio-output-popover:not(.np-output-popover) {
+    max-width: 340px;
   }
 
   .queue-popover {

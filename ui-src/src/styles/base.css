@@ -327,12 +327,6 @@ svg {
 }
 
 .app-shell.has-album-theme .player-bar {
-  background: linear-gradient(
-    180deg,
-    rgba(8, 9, 13, 0) 0%,
-    rgba(8, 9, 13, 0.62) 32%,
-    rgba(8, 9, 13, 0.86) 100%
-  );
   border-top: none;
   box-shadow: none;
 }
@@ -649,7 +643,6 @@ svg {
 
 .album-page[data-presence='entered'] {
   opacity: 1;
-  transform: translate3d(0, 0, 0);
   transition:
     transform var(--motion-view-in) var(--ease-spring-in),
     opacity var(--motion-view-in) var(--ease-spring-in);
