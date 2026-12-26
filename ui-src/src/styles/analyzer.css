@@ -132,34 +132,6 @@
   color: var(--tone-gold);
 }
 
-/* ==================== Audio Engine Components ==================== */
-
-.engine-collapse-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  padding: 2px 0;
-  border: none;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-
-.engine-collapse-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
-  color: rgba(255, 255, 255, 0.46);
-  font-variant-numeric: tabular-nums;
-}
-
-.engine-collapse-meta.is-value {
-  color: rgba(255, 255, 255, 0.84);
-  font-weight: 500;
-}
-
 .spectrum-head-actions {
   display: inline-flex;
   align-items: center;

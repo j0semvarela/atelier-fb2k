@@ -1,9 +1,5 @@
 /* ==================== 3D Showcase Carousel ==================== */
 
-.library-container.is-showcase-mode {
-  background: #09090c;
-}
-
 .showcase-stage {
   position: relative;
   z-index: 1;

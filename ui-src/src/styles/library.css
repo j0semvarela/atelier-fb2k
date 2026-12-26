@@ -20,6 +20,10 @@
   background: transparent;
 }
 
+.library-container.is-showcase-mode {
+  background: #09090c;
+}
+
 .library-subbar {
   position: relative;
   z-index: 45;
