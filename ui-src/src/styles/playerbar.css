@@ -95,9 +95,9 @@
   min-width: 0;
   max-width: 100%;
   font-family: inherit;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 500;
-  line-height: 1.35;
+  line-height: 1.2;
   letter-spacing: -0.005em;
   color: color-mix(in srgb, var(--text-primary) 72%, transparent);
   opacity: 1;
@@ -122,7 +122,7 @@
 .pb-track-title-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
   max-width: 100%;
 }
@@ -133,9 +133,9 @@
   padding-block: 1px;
   margin-block: -1px;
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 700;
-  line-height: 1.35;
+  line-height: 1.25;
   letter-spacing: -0.025em;
   color: var(--bitperfect);
   opacity: 1;
@@ -148,10 +148,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 13px;
-  height: 13px;
+  width: 12px;
+  height: 12px;
   border-radius: 3px;
-  font-size: 8.5px;
+  font-size: 8px;
   font-weight: 800;
   line-height: 1;
   letter-spacing: 0;
@@ -167,9 +167,9 @@
   padding-block: 1px;
   margin-block: -1px;
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
-  line-height: 1.38;
+  line-height: 1.25;
   letter-spacing: -0.01em;
   color: color-mix(in srgb, var(--text-primary) 82%, transparent);
   opacity: 1;

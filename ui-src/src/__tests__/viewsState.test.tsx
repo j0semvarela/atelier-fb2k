@@ -3307,12 +3307,13 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       );
     });
 
-    it('enforces Now Playing typographic & WCAG AA token parity, ellipsis/badge flex guards, zero hover underline, and intact .player-bar glass in playerbar.css', () => {
+    it('enforces Now Playing typographic & WCAG AA token parity, integer-px compact scale & micro [E] badge, narrow-breakpoint hierarchy coherence, ellipsis/badge flex guards, zero hover underline, and intact .player-bar glass in playerbar.css', () => {
       const playerbarCss = readFileSync(path.resolve(__dirname, '../styles/playerbar.css'), 'utf8');
       const nowPlayingCss = readFileSync(
         path.resolve(__dirname, '../styles/now-playing.css'),
         'utf8',
       );
+      const albumCss = readFileSync(path.resolve(__dirname, '../styles/album.css'), 'utf8');
       const parseRules = (css: string) => {
         const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '');
         const out: Array<{ selector: string; body: string }> = [];
@@ -3326,13 +3327,25 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
         }
         return out;
       };
+      const parsePx = (body: string, prop: string): number => {
+        const m = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([0-9.]+)px\\b`, 'i').exec(body);
+        expect(m, `Expected ${prop} in px within "${body}"`).not.toBeNull();
+        return Number(m![1]);
+      };
+      const parseNum = (body: string, prop: string): number => {
+        const m = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([0-9.]+)\\s*(?:;|$)`, 'i').exec(body);
+        expect(m, `Expected numeric ${prop} within "${body}"`).not.toBeNull();
+        return Number(m![1]);
+      };
 
       const pbBlocks = parseRules(playerbarCss);
       const npBlocks = parseRules(nowPlayingCss);
+      const albumBlocks = parseRules(albumCss);
       const pbRule = (sel: string) => pbBlocks.find((b) => b.selector === sel);
       const npRule = (sel: string) => npBlocks.find((b) => b.selector === sel);
 
       const pbLeft = pbRule('.pb-left')!;
+      const pbCover = pbRule('.pb-cover')!;
       const pbMeta = pbRule('.pb-track-meta')!;
       const pbKicker = pbRule('.pb-album-kicker')!;
       const pbKickerName = pbRule('.pb-album-kicker-name')!;
@@ -3344,6 +3357,7 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
 
       for (const r of [
         pbLeft,
+        pbCover,
         pbMeta,
         pbKicker,
         pbKickerName,
@@ -3354,6 +3368,115 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
         pbArtist,
       ]) {
         expect(r).toBeDefined();
+      }
+
+      // Bloque 19.1: Integer-px typography scale, strict kicker < artist < title hierarchy, and stack fit within cover thumbnail
+      for (const r of [pbMeta, pbKicker, pbTitleRow, pbTitle, pbExplicit, pbArtist]) {
+        expect(r.body, `Fractional px found in ${r.selector}`).not.toMatch(/\d+\.\d+px\b/);
+      }
+
+      const coverH = parsePx(pbCover.body, 'height');
+      const metaGap = parsePx(pbMeta.body, 'gap');
+      const kickerFs = parsePx(pbKicker.body, 'font-size');
+      const kickerLh = parseNum(pbKicker.body, 'line-height');
+      const titleFs = parsePx(pbTitle.body, 'font-size');
+      const titleLh = parseNum(pbTitle.body, 'line-height');
+      const artistFs = parsePx(pbArtist.body, 'font-size');
+      const artistLh = parseNum(pbArtist.body, 'line-height');
+
+      expect(Number.isInteger(kickerFs)).toBe(true);
+      expect(Number.isInteger(artistFs)).toBe(true);
+      expect(Number.isInteger(titleFs)).toBe(true);
+      expect(Number.isInteger(metaGap)).toBe(true);
+      expect(kickerFs).toBe(10);
+      expect(artistFs).toBe(11);
+      expect(titleFs).toBe(13);
+      expect(kickerFs).toBeLessThan(artistFs);
+      expect(artistFs).toBeLessThan(titleFs);
+
+      // Descender-safe line-heights (>= 1.2 + padding-block: 1px) and total stack height comfortably inside .pb-cover (46px)
+      expect(kickerLh).toBeGreaterThanOrEqual(1.2);
+      expect(titleLh).toBeGreaterThanOrEqual(1.2);
+      expect(artistLh).toBeGreaterThanOrEqual(1.2);
+      const totalStackH =
+        kickerFs * kickerLh + titleFs * titleLh + artistFs * artistLh + 2 * metaGap;
+      expect(totalStackH).toBeLessThanOrEqual(coverH);
+
+      // Bloque 19.1: Integer-px micro [E] badge strictly smaller than Now Playing / album.css .explicit-badge & title box
+      const baseExplicit = albumBlocks.find((b) => b.selector === '.explicit-badge')!;
+      expect(baseExplicit).toBeDefined();
+      const baseBadgeW = parsePx(baseExplicit.body, 'width');
+      const baseBadgeH = parsePx(baseExplicit.body, 'height');
+      const baseBadgeFs = parsePx(baseExplicit.body, 'font-size');
+
+      const pbBadgeW = parsePx(pbExplicit.body, 'width');
+      const pbBadgeH = parsePx(pbExplicit.body, 'height');
+      const pbBadgeFs = parsePx(pbExplicit.body, 'font-size');
+      const pbBadgeRadius = parsePx(pbExplicit.body, 'border-radius');
+      const titleRowGap = parsePx(pbTitleRow.body, 'gap');
+
+      expect(Number.isInteger(pbBadgeW)).toBe(true);
+      expect(Number.isInteger(pbBadgeH)).toBe(true);
+      expect(Number.isInteger(pbBadgeFs)).toBe(true);
+      expect(Number.isInteger(pbBadgeRadius)).toBe(true);
+      expect(Number.isInteger(titleRowGap)).toBe(true);
+      expect(pbBadgeW).toBe(12);
+      expect(pbBadgeH).toBe(12);
+      expect(pbBadgeFs).toBe(8);
+      expect(pbBadgeRadius).toBe(3);
+      expect(titleRowGap).toBe(5);
+      expect(pbBadgeW).toBeLessThan(baseBadgeW);
+      expect(pbBadgeH).toBeLessThan(baseBadgeH);
+      expect(pbBadgeFs).toBeLessThan(baseBadgeFs);
+      expect(pbBadgeH).toBeLessThan(titleFs);
+      expect(pbBadgeH).toBeLessThan(titleFs * titleLh);
+
+      // Narrow breakpoint audit: any @media (max-width: ...) in playerbar.css must preserve integer px, kicker < artist < title, and stack <= cover
+      const strippedPb = playerbarCss.replace(/\/\*[\s\S]*?\*\//g, '');
+      const mediaRe = /@media\s*\([^)]*max-width\s*:[^)]*\)\s*\{/gi;
+      let mm: RegExpExecArray | null;
+      while ((mm = mediaRe.exec(strippedPb)) !== null) {
+        const open = mm.index + mm[0].length - 1;
+        let depth = 1;
+        let cursor = open + 1;
+        while (cursor < strippedPb.length && depth > 0) {
+          if (strippedPb[cursor] === '{') depth++;
+          else if (strippedPb[cursor] === '}') depth--;
+          cursor++;
+        }
+        const mediaInner = strippedPb.slice(open + 1, cursor - 1);
+        const mediaRules = parseRules(mediaInner);
+        const getEffectivePx = (sel: string, prop: string, fallback: number): number => {
+          const hit = mediaRules.find((r) => r.selector === sel);
+          if (!hit) return fallback;
+          expect(hit.body, `Fractional px in ${mm![0]} ${sel}`).not.toMatch(/\d+\.\d+px\b/);
+          const found = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([0-9.]+)px\\b`, 'i').exec(hit.body);
+          return found ? Number(found[1]) : fallback;
+        };
+        const getEffectiveNum = (sel: string, prop: string, fallback: number): number => {
+          const hit = mediaRules.find((r) => r.selector === sel);
+          if (!hit) return fallback;
+          const found = new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*([0-9.]+)\\s*(?:;|$)`, 'i').exec(
+            hit.body,
+          );
+          return found ? Number(found[1]) : fallback;
+        };
+        const effCoverH = getEffectivePx('.pb-cover', 'height', coverH);
+        const effGap = getEffectivePx('.pb-track-meta', 'gap', metaGap);
+        const effKickerFs = getEffectivePx('.pb-album-kicker', 'font-size', kickerFs);
+        const effArtistFs = getEffectivePx('.pb-track-artist', 'font-size', artistFs);
+        const effTitleFs = getEffectivePx('.pb-track-title', 'font-size', titleFs);
+        const effKickerLh = getEffectiveNum('.pb-album-kicker', 'line-height', kickerLh);
+        const effTitleLh = getEffectiveNum('.pb-track-title', 'line-height', titleLh);
+        const effArtistLh = getEffectiveNum('.pb-track-artist', 'line-height', artistLh);
+        expect(effKickerFs).toBeLessThan(effArtistFs);
+        expect(effArtistFs).toBeLessThan(effTitleFs);
+        expect(
+          effKickerFs * effKickerLh +
+            effTitleFs * effTitleLh +
+            effArtistFs * effArtistLh +
+            2 * effGap,
+        ).toBeLessThanOrEqual(effCoverH);
       }
 
       // 1:1 typographic & color token parity against now-playing.css (all >= 4.5:1 over var(--popover-glass-bg) atop #ffffff)
