@@ -91,21 +91,9 @@ combining Swiss editorial typography, artwork-calibrated dark atmosphere, and of
   </tr>
 </table>
 
-### Now Playing, Synced Lyrics & 3D Showcase
+### Synced Lyrics & 3D Showcase
 
 <table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="./docs/screenshots/now-playing-2.webp" alt="Atelier — Now Playing (Silver Obsidian)" />
-      <br/>
-      <sub><strong>Silver Obsidian</strong> — High-contrast monochrome calibration for bright &amp; translucent cover art</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="./docs/screenshots/now-playing-3.webp" alt="Atelier — Now Playing (Warm Charcoal)" />
-      <br/>
-      <sub><strong>Warm Charcoal</strong> — Low-key luminance restraint with inline lossless telemetry &amp; spring-choreographed transport</sub>
-    </td>
-  </tr>
   <tr>
     <td width="50%" align="center">
       <img src="./docs/screenshots/synced-lyrics.webp" alt="Atelier — Now Playing with Frameless Synced Lyrics" />
