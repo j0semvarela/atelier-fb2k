@@ -249,7 +249,8 @@ describe('uiPrefs — boot hydration epoch guard & persistence error handling', 
 
     const { renderHook, act } = await import('@testing-library/react');
     const uiHook = renderHook(() => prefsMod2.useUiPrefs());
-    const scrubHook = renderHook(() => scrubMod2.useScrubberMode());
+    const barScrubHook = renderHook(() => scrubMod2.useScrubberMode('bar'));
+    const npScrubHook = renderHook(() => scrubMod2.useScrubberMode('now-playing'));
 
     act(() => {
       window.dispatchEvent(
@@ -265,7 +266,13 @@ describe('uiPrefs — boot hydration epoch guard & persistence error handling', 
       );
       window.dispatchEvent(
         new StorageEvent('storage', {
-          key: 'atelier.scrubberMode',
+          key: 'atelier.scrubberMode.bar',
+          newValue: 'waveform',
+        }),
+      );
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: 'atelier.scrubberMode.nowPlaying',
           newValue: 'minimal',
         }),
       );
@@ -277,11 +284,85 @@ describe('uiPrefs — boot hydration epoch guard & persistence error handling', 
     expect(uiHook.result.current.taskbarProgress).toBe(false);
     expect(document.documentElement.classList.contains('theme-oled')).toBe(false);
     expect(document.documentElement.classList.contains('theme-mica')).toBe(false);
-    expect(scrubHook.result.current).toBe('minimal');
+    expect(barScrubHook.result.current).toBe('waveform');
+    expect(npScrubHook.result.current).toBe('minimal');
 
     // Remote hydration must NOT echo back to localStorage or fb.config
     expect(setItemSpy).not.toHaveBeenCalled();
     expect(fbMock2.config.set).not.toHaveBeenCalled();
+  });
+
+  it('[Bloque 18] scrubberPrefs defaults bar to minimal and now-playing to waveform, ignores legacy atelier.scrubberMode="waveform", sanitizes corrupt values, and isolates variants', async () => {
+    await prepareFreshEnv();
+    const { renderHook, act } = await import('@testing-library/react');
+
+    // 1. Clean localStorage defaults
+    const cleanMod = await import('@/services/scrubberPrefs');
+    expect(cleanMod.getScrubberMode('bar')).toBe('minimal');
+    expect(cleanMod.getScrubberMode('now-playing')).toBe('waveform');
+
+    // 2. Seeding legacy key with 'waveform' must NOT overwrite bar default ('minimal')
+    window.localStorage.setItem('atelier.scrubberMode', 'waveform');
+    await prepareFreshEnv();
+    const legacyMod = await import('@/services/scrubberPrefs');
+    expect(legacyMod.getScrubberMode('bar')).toBe('minimal');
+    expect(legacyMod.getScrubberMode('now-playing')).toBe('waveform');
+
+    // Legacy storage event must also be ignored
+    const legacyBarHook = renderHook(() => legacyMod.useScrubberMode('bar'));
+    const legacyNpHook = renderHook(() => legacyMod.useScrubberMode('now-playing'));
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: 'atelier.scrubberMode',
+          newValue: 'waveform',
+        }),
+      );
+    });
+    expect(legacyBarHook.result.current).toBe('minimal');
+    expect(legacyNpHook.result.current).toBe('waveform');
+
+    // 3. Invalid / corrupt values fall back safely to each variant's respective default
+    window.localStorage.setItem('atelier.scrubberMode.bar', 'corrupt-mode');
+    window.localStorage.setItem('atelier.scrubberMode.nowPlaying', 'invalid-value');
+    await prepareFreshEnv();
+    const corruptMod = await import('@/services/scrubberPrefs');
+    expect(corruptMod.getScrubberMode('bar')).toBe('minimal');
+    expect(corruptMod.getScrubberMode('now-playing')).toBe('waveform');
+
+    // 4. Independent mutations and persistence keys
+    const barHook = renderHook(() => corruptMod.useScrubberMode('bar'));
+    const npHook = renderHook(() => corruptMod.useScrubberMode('now-playing'));
+    window.localStorage.clear();
+
+    act(() => {
+      corruptMod.setScrubberMode('bar', 'waveform');
+    });
+    expect(barHook.result.current).toBe('waveform');
+    expect(npHook.result.current).toBe('waveform');
+    expect(window.localStorage.getItem('atelier.scrubberMode.bar')).toBe('waveform');
+    expect(window.localStorage.getItem('atelier.scrubberMode.nowPlaying')).toBeNull();
+
+    act(() => {
+      corruptMod.setScrubberMode('now-playing', 'minimal');
+    });
+    expect(barHook.result.current).toBe('waveform');
+    expect(npHook.result.current).toBe('minimal');
+    expect(window.localStorage.getItem('atelier.scrubberMode.bar')).toBe('waveform');
+    expect(window.localStorage.getItem('atelier.scrubberMode.nowPlaying')).toBe('minimal');
+
+    act(() => {
+      expect(corruptMod.toggleScrubberMode('bar')).toBe('minimal');
+    });
+    expect(barHook.result.current).toBe('minimal');
+    expect(npHook.result.current).toBe('minimal');
+
+    // 5. StorageEvent with key: null (clear) resets both variants to their own defaults
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: null, newValue: null }));
+    });
+    expect(barHook.result.current).toBe('minimal');
+    expect(npHook.result.current).toBe('waveform');
   });
 
   it('[TM-054] directly exercises setThemeMode, setStartupView, setTaskbarProgress, useUiPrefs, and useShowRatings', async () => {

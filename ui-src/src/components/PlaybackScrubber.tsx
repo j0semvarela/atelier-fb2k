@@ -106,13 +106,14 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = React.memo(
     onSeek,
   }) => {
     const { position, duration: clockDuration } = usePlaybackTime();
-    const scrubberMode = useScrubberMode();
+    const scrubberMode = useScrubberMode(variant);
+    const isWaveMode = scrubberMode === 'waveform';
 
     const [isScrubbing, setIsScrubbing] = useState(false);
     const [scrubPos, setScrubPos] = useState(0);
     const [hoverRatio, setHoverRatio] = useState<number | null>(null);
     const [peaks, setPeaks] = useState<number[] | null>(() =>
-      getCachedWaveform(trackPath, trackSubsong),
+      isWaveMode ? getCachedWaveform(trackPath, trackSubsong) : null,
     );
     const [trackWidth, setTrackWidth] = useState(0);
 
@@ -122,7 +123,6 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = React.memo(
     const prevPosRef = useRef<number>(position);
     const activePointerIdRef = useRef<number | null>(null);
 
-    const isWaveMode = scrubberMode === 'waveform';
     const hasWaveform = isWaveMode && Boolean(peaks && peaks.length > 0);
     const canvasHeight = variant === 'now-playing' ? 32 : 20;
 
@@ -285,7 +285,7 @@ export const PlaybackScrubber: React.FC<PlaybackScrubberProps> = React.memo(
       },
       onContextMenu: (e: React.MouseEvent<HTMLDivElement>) => {
         e.preventDefault();
-        toggleScrubberMode();
+        toggleScrubberMode(variant);
       },
       onKeyDown: handleKeyDown,
       role: 'slider' as const,

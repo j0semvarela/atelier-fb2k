@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { useRef, useState } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
@@ -87,6 +87,8 @@ import { PlaylistsView } from '@/components/PlaylistsView';
 import { MetadataModal } from '@/components/MetadataModal';
 import { ArtworkLightbox } from '@/components/ArtworkLightbox';
 import { NowPlayingView } from '@/components/NowPlayingView';
+import { PlayerBar } from '@/components/PlayerBar';
+import { SettingsModal } from '@/components/SettingsModal';
 import { AlbumDetailPanel } from '@/components/AlbumDetailPanel';
 import { NowPlayingSidePanel } from '@/components/now-playing/NowPlayingSidePanel';
 import { SyncedLyricsPanel } from '@/components/SyncedLyricsPanel';
@@ -2680,7 +2682,8 @@ describe('Bloque 7 GPU compositor, scrubber transforms, A11y & reduced-motion re
     fbMock.isAvailable.mockReturnValue(true);
     clearAlbumExtraMetaCache();
     await clearWaveformCache();
-    setScrubberMode('minimal');
+    setScrubberMode('bar', 'minimal');
+    setScrubberMode('now-playing', 'minimal');
     playbackClock.sync({ playing: false, position: 60, duration: 240 });
     ambientThumbUrlOverride.mockReset();
     artworkOverride.mockReset();
@@ -2691,7 +2694,8 @@ describe('Bloque 7 GPU compositor, scrubber transforms, A11y & reduced-motion re
     ambientThumbUrlOverride.mockReset();
     artworkOverride.mockReset();
     waveformOverride.mockReset();
-    setScrubberMode('minimal');
+    setScrubberMode('bar', 'minimal');
+    setScrubberMode('now-playing', 'waveform');
     await clearWaveformCache();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -2902,7 +2906,7 @@ describe('Bloque 7 GPU compositor, scrubber transforms, A11y & reduced-motion re
 
     // 3. Waveform mode at 50% progress with measured width = 300px -> .wave-playhead uses translate3d(150.00px, 0, 0)
     waveformOverride.mockImplementation(() => Array.from({ length: 60 }, () => 0.5));
-    setScrubberMode('waveform');
+    setScrubberMode('now-playing', 'waveform');
     const waveRender = render(
       <PlaybackScrubber
         variant="now-playing"
@@ -4319,5 +4323,211 @@ describe('Bloque 13.2 — Dynamic alpha edge fades on Recently Added rail', () =
     expect(recentSlice).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
     expect(recentSlice).not.toMatch(/\b(?:rgba?|hsla?)\s*\(\s*\d/);
     expect(recentSlice).not.toMatch(/\d(?:\.\d+)?(?:vw|vh|dvh)\b/);
+  });
+});
+
+describe('Bloque 18 — Independent PlayerBar / NowPlayingView seekbars & waveform request gating', () => {
+  const sampleWave = Array.from({ length: 60 }, (_, idx) => 0.25 + (idx % 5) * 0.12);
+
+  beforeEach(async () => {
+    window.localStorage.clear();
+    resetMockFbSdk(fbMock);
+    fbMock.isAvailable.mockReturnValue(true);
+    fbMock.audio.generateFullWaveform.mockResolvedValue({
+      success: true,
+      status: 'ready',
+      waveform: sampleWave,
+      taskId: 'wf-b18',
+      cached: false,
+      resolution: sampleWave.length,
+      method: 'rms',
+      scale: 'linear',
+    });
+    ambientThumbUrlOverride.mockReset();
+    artworkOverride.mockReset();
+    waveformOverride.mockReset();
+    setScrubberMode('bar', 'minimal');
+    setScrubberMode('now-playing', 'waveform');
+    window.localStorage.clear();
+    await clearWaveformCache(false);
+    playbackClock.sync({ playing: true, position: 30, duration: 180 });
+  });
+
+  afterEach(async () => {
+    ambientThumbUrlOverride.mockReset();
+    artworkOverride.mockReset();
+    waveformOverride.mockReset();
+    setScrubberMode('bar', 'minimal');
+    setScrubberMode('now-playing', 'waveform');
+    window.localStorage.clear();
+    await clearWaveformCache(false);
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('defaults PlayerBar to minimal (no waveform fetch) while NowPlayingView fetches and renders RMS waveform', async () => {
+    const track = makeTrack({
+      path: 'C:\\Music\\Bloque18\\DefaultSplit.flac',
+      subsong: 0,
+      duration: 180,
+      title: 'Split Default',
+    });
+    const player = makePlayer({ state: 'playing', track, position: 30, duration: 180 });
+
+    const barRender = render(
+      <PlayerBar
+        player={player}
+        cacheVersion={0}
+        audioConsoleOpen={false}
+        onToggleAudioConsole={vi.fn()}
+        outputPopoverRequest={null}
+        onConsumeOutputPopoverRequest={vi.fn()}
+        onOpenNowPlaying={vi.fn()}
+        onOpenSettings={vi.fn()}
+      />,
+    );
+
+    expect(barRender.container.querySelector('.pb-progress-track')).not.toBeNull();
+    expect(barRender.container.querySelector('.pb-progress.is-waveform')).toBeNull();
+    expect(fbMock.audio.generateFullWaveform).not.toHaveBeenCalled();
+
+    const npRender = render(
+      <NowPlayingView
+        player={player}
+        cacheVersion={0}
+        audioConsoleOpen={false}
+        onToggleAudioConsole={vi.fn()}
+        outputPopoverRequest={null}
+        onConsumeOutputPopoverRequest={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(fbMock.audio.generateFullWaveform).toHaveBeenCalledTimes(1);
+      expect(npRender.container.querySelector('.np-progress.is-waveform')).not.toBeNull();
+      expect(npRender.container.querySelector('.wave-stack')).not.toBeNull();
+    });
+
+    // PlayerBar stays minimal even after waveform is cached in RAM
+    expect(barRender.container.querySelector('.pb-progress.is-waveform')).toBeNull();
+    expect(barRender.container.querySelector('.pb-progress-track')).not.toBeNull();
+
+    barRender.unmount();
+    npRender.unmount();
+  });
+
+  it('does not request waveform at all when both PlayerBar and NowPlayingView are set to minimal', async () => {
+    setScrubberMode('bar', 'minimal');
+    setScrubberMode('now-playing', 'minimal');
+
+    const track = makeTrack({
+      path: 'C:\\Music\\Bloque18\\BothMinimal.flac',
+      subsong: 0,
+      duration: 200,
+      title: 'Both Minimal',
+    });
+    const player = makePlayer({ state: 'playing', track, position: 20, duration: 200 });
+
+    const rendered = render(
+      <>
+        <PlayerBar
+          player={player}
+          cacheVersion={0}
+          audioConsoleOpen={false}
+          onToggleAudioConsole={vi.fn()}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={vi.fn()}
+          onOpenNowPlaying={vi.fn()}
+          onOpenSettings={vi.fn()}
+        />
+        <NowPlayingView
+          player={player}
+          cacheVersion={0}
+          audioConsoleOpen={false}
+          onToggleAudioConsole={vi.fn()}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={vi.fn()}
+        />
+      </>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(fbMock.audio.generateFullWaveform).not.toHaveBeenCalled();
+    expect(rendered.container.querySelector('.pb-progress-track')).not.toBeNull();
+    expect(rendered.container.querySelector('.np-progress-track')).not.toBeNull();
+    expect(rendered.container.querySelector('.is-waveform')).toBeNull();
+    rendered.unmount();
+  });
+
+  it('toggles PlayerBar and NowPlayingView seekbar styles independently from Settings and scrubber context menu', async () => {
+    const track = makeTrack({
+      path: 'C:\\Music\\Bloque18\\Independent.flac',
+      subsong: 0,
+      duration: 210,
+      title: 'Independent Toggle',
+    });
+    const player = makePlayer({ state: 'playing', track, position: 45, duration: 210 });
+
+    const rendered = render(
+      <>
+        <PlayerBar
+          player={player}
+          cacheVersion={0}
+          audioConsoleOpen={false}
+          onToggleAudioConsole={vi.fn()}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={vi.fn()}
+          onOpenNowPlaying={vi.fn()}
+          onOpenSettings={vi.fn()}
+        />
+        <NowPlayingView
+          player={player}
+          cacheVersion={0}
+          audioConsoleOpen={false}
+          onToggleAudioConsole={vi.fn()}
+          outputPopoverRequest={null}
+          onConsumeOutputPopoverRequest={vi.fn()}
+        />
+        <SettingsModal isOpen hasActiveTrack onClose={vi.fn()} onOpenMetadata={vi.fn()} />
+      </>,
+    );
+
+    await waitFor(() => {
+      expect(rendered.container.querySelector('.np-progress.is-waveform')).not.toBeNull();
+    });
+    expect(rendered.container.querySelector('.pb-progress.is-waveform')).toBeNull();
+
+    const playerBarGroup = screen.getByRole('radiogroup', { name: 'Player Bar seekbar style' });
+    const nowPlayingGroup = screen.getByRole('radiogroup', { name: 'Now Playing seekbar style' });
+
+    // Switch PlayerBar to Waveform -> only PlayerBar changes
+    fireEvent.click(within(playerBarGroup).getByRole('radio', { name: 'Waveform' }));
+    await waitFor(() => {
+      expect(rendered.container.querySelector('.pb-progress.is-waveform')).not.toBeNull();
+    });
+    expect(rendered.container.querySelector('.np-progress.is-waveform')).not.toBeNull();
+
+    // Switch Now Playing to Minimal -> only Now Playing changes
+    fireEvent.click(within(nowPlayingGroup).getByRole('radio', { name: 'Minimal' }));
+    await waitFor(() => {
+      expect(rendered.container.querySelector('.np-progress-track')).not.toBeNull();
+      expect(rendered.container.querySelector('.np-progress.is-waveform')).toBeNull();
+    });
+    expect(rendered.container.querySelector('.pb-progress.is-waveform')).not.toBeNull();
+
+    // Right-click on PlayerBar scrubber toggles only PlayerBar back to minimal
+    const barSlider = rendered.container.querySelector<HTMLDivElement>('.pb-progress')!;
+    fireEvent.contextMenu(barSlider);
+    await waitFor(() => {
+      expect(rendered.container.querySelector('.pb-progress-track')).not.toBeNull();
+      expect(rendered.container.querySelector('.pb-progress.is-waveform')).toBeNull();
+    });
+    expect(rendered.container.querySelector('.np-progress-track')).not.toBeNull();
+
+    rendered.unmount();
   });
 });

@@ -21,7 +21,7 @@ import {
   useUiPrefs,
   type StartupView,
 } from '@/services/uiPrefs';
-import { setScrubberMode, useScrubberMode } from '@/services/scrubberPrefs';
+import { setScrubberMode, useScrubberMode, type ScrubberMode } from '@/services/scrubberPrefs';
 import { clearAlbumExtraMetaCache, isHostAvailable, openPreferences } from '@/services/fbActions';
 import { openMiniPlayerPopup } from '@/services/windowsIntegration';
 import { artworkCache } from '@/services/artworkCache';
@@ -52,6 +52,9 @@ const SCRUBBER_OPTIONS = [
   { value: 'minimal', label: 'Minimal' },
   { value: 'waveform', label: 'Waveform' },
 ] as const;
+
+const setPlayerBarScrubberMode = (mode: ScrubberMode) => setScrubberMode('bar', mode);
+const setNowPlayingScrubberMode = (mode: ScrubberMode) => setScrubberMode('now-playing', mode);
 
 const SHORTCUT_GROUPS: Array<{
   title: string;
@@ -88,7 +91,8 @@ const SHORTCUT_GROUPS: Array<{
 export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
   ({ isOpen, hasActiveTrack, onClose, onOpenMetadata, onClearCaches, onToast }) => {
     const prefs = useUiPrefs();
-    const scrubberMode = useScrubberMode();
+    const playerBarScrubberMode = useScrubberMode('bar');
+    const nowPlayingScrubberMode = useScrubberMode('now-playing');
     const diagEntries = useDiagEntries();
     const [tab, setTab] = useState<SettingsTab>('interface');
     const [cacheCleared, setCacheCleared] = useState(false);
@@ -336,14 +340,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
 
                 <div className="settings-row">
                   <div>
-                    <div className="settings-row-title">Seekbar Style</div>
-                    <div className="settings-row-sub">Thin hairline bar or 600-pt RMS waveform</div>
+                    <div className="settings-row-title">Player Bar Seekbar</div>
+                    <div className="settings-row-sub">
+                      Bottom bar: hairline rail or 600-pt RMS waveform
+                    </div>
                   </div>
                   <SegmentedControl
                     options={SCRUBBER_OPTIONS}
-                    value={scrubberMode}
-                    onChange={setScrubberMode}
-                    ariaLabel="Seekbar style"
+                    value={playerBarScrubberMode}
+                    onChange={setPlayerBarScrubberMode}
+                    ariaLabel="Player Bar seekbar style"
+                  />
+                </div>
+
+                <div className="settings-row">
+                  <div>
+                    <div className="settings-row-title">Now Playing Seekbar</div>
+                    <div className="settings-row-sub">
+                      Now Playing: hairline rail or 600-pt RMS waveform
+                    </div>
+                  </div>
+                  <SegmentedControl
+                    options={SCRUBBER_OPTIONS}
+                    value={nowPlayingScrubberMode}
+                    onChange={setNowPlayingScrubberMode}
+                    ariaLabel="Now Playing seekbar style"
                   />
                 </div>
 
