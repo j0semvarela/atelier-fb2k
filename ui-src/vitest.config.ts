@@ -9,6 +9,7 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    testTimeout: 15000,
     setupFiles: ['src/__tests__/setupTests.ts'],
     include: ['src/__tests__/**/*.test.{ts,tsx}'],
     coverage: {

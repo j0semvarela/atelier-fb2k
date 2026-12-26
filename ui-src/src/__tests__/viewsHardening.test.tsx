@@ -3017,7 +3017,9 @@ describe('Bloque 7 GPU compositor, scrubber transforms, A11y & reduced-motion re
     detailTrigger.focus();
     fireEvent.keyDown(detailTrigger, { key: 'Enter' });
     await waitFor(() => {
-      expect(screen.getByRole('dialog', { name: /Artwork viewer/i })).toBeInTheDocument();
+      const dialog = screen.getByRole('dialog', { name: /Artwork viewer/i });
+      expect(dialog).toBeInTheDocument();
+      expect(dialog.contains(document.activeElement)).toBe(true);
     });
     fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => {
