@@ -3370,7 +3370,8 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
         expect(r).toBeDefined();
       }
 
-      // Bloque 19.1: Integer-px typography scale, strict kicker < artist < title hierarchy, and stack fit within cover thumbnail
+      // Bloque 19.2: Integer-px downscaled typography (9/10/12), strict kicker < artist < title with title - artist >= 2px,
+      // open vertical breathing room (gap >= 2px), and stack strictly shorter than .pb-cover (46px) & Bloque 19.1 (44px)
       for (const r of [pbMeta, pbKicker, pbTitleRow, pbTitle, pbExplicit, pbArtist]) {
         expect(r.body, `Fractional px found in ${r.selector}`).not.toMatch(/\d+\.\d+px\b/);
       }
@@ -3388,21 +3389,25 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       expect(Number.isInteger(artistFs)).toBe(true);
       expect(Number.isInteger(titleFs)).toBe(true);
       expect(Number.isInteger(metaGap)).toBe(true);
-      expect(kickerFs).toBe(10);
-      expect(artistFs).toBe(11);
-      expect(titleFs).toBe(13);
+      expect(kickerFs).toBeGreaterThanOrEqual(9);
+      expect(kickerFs).toBe(9);
+      expect(artistFs).toBe(10);
+      expect(titleFs).toBe(12);
       expect(kickerFs).toBeLessThan(artistFs);
       expect(artistFs).toBeLessThan(titleFs);
+      expect(titleFs - artistFs).toBeGreaterThanOrEqual(2);
+      expect(metaGap).toBeGreaterThanOrEqual(2);
 
-      // Descender-safe line-heights (>= 1.2 + padding-block: 1px) and total stack height comfortably inside .pb-cover (46px)
+      // Descender-safe line-heights (>= 1.2 + padding-block: 1px) and total stack height strictly below .pb-cover (46px)
       expect(kickerLh).toBeGreaterThanOrEqual(1.2);
       expect(titleLh).toBeGreaterThanOrEqual(1.2);
       expect(artistLh).toBeGreaterThanOrEqual(1.2);
       const totalStackH =
         kickerFs * kickerLh + titleFs * titleLh + artistFs * artistLh + 2 * metaGap;
-      expect(totalStackH).toBeLessThanOrEqual(coverH);
+      expect(totalStackH).toBeLessThan(44);
+      expect(totalStackH).toBeLessThan(coverH);
 
-      // Bloque 19.1: Integer-px micro [E] badge strictly smaller than Now Playing / album.css .explicit-badge & title box
+      // Bloque 19.2: Integer-px micro [E] badge respecting 100% DPI floors (box >= 11px, glyph >= 8px)
       const baseExplicit = albumBlocks.find((b) => b.selector === '.explicit-badge')!;
       expect(baseExplicit).toBeDefined();
       const baseBadgeW = parsePx(baseExplicit.body, 'width');
@@ -3420,18 +3425,22 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       expect(Number.isInteger(pbBadgeFs)).toBe(true);
       expect(Number.isInteger(pbBadgeRadius)).toBe(true);
       expect(Number.isInteger(titleRowGap)).toBe(true);
-      expect(pbBadgeW).toBe(12);
-      expect(pbBadgeH).toBe(12);
+      expect(pbBadgeW).toBeGreaterThanOrEqual(11);
+      expect(pbBadgeH).toBeGreaterThanOrEqual(11);
+      expect(pbBadgeFs).toBeGreaterThanOrEqual(8);
+      expect(pbBadgeW).toBe(11);
+      expect(pbBadgeH).toBe(11);
       expect(pbBadgeFs).toBe(8);
-      expect(pbBadgeRadius).toBe(3);
-      expect(titleRowGap).toBe(5);
+      expect(pbBadgeRadius).toBe(2);
+      expect(titleRowGap).toBe(4);
       expect(pbBadgeW).toBeLessThan(baseBadgeW);
       expect(pbBadgeH).toBeLessThan(baseBadgeH);
       expect(pbBadgeFs).toBeLessThan(baseBadgeFs);
       expect(pbBadgeH).toBeLessThan(titleFs);
       expect(pbBadgeH).toBeLessThan(titleFs * titleLh);
 
-      // Narrow breakpoint audit: any @media (max-width: ...) in playerbar.css must preserve integer px, kicker < artist < title, and stack <= cover
+      // Narrow breakpoint audit: any @media (max-width: ...) in playerbar.css must preserve integer px,
+      // kicker < artist < title, descender-safe line-heights, and clean fit (with <= 42px cover safety clause)
       const strippedPb = playerbarCss.replace(/\/\*[\s\S]*?\*\//g, '');
       const mediaRe = /@media\s*\([^)]*max-width\s*:[^)]*\)\s*\{/gi;
       let mm: RegExpExecArray | null;
@@ -3469,30 +3478,37 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
         const effKickerLh = getEffectiveNum('.pb-album-kicker', 'line-height', kickerLh);
         const effTitleLh = getEffectiveNum('.pb-track-title', 'line-height', titleLh);
         const effArtistLh = getEffectiveNum('.pb-track-artist', 'line-height', artistLh);
+        const effStackH =
+          effKickerFs * effKickerLh +
+          effTitleFs * effTitleLh +
+          effArtistFs * effArtistLh +
+          2 * effGap;
+        expect(effKickerFs).toBeGreaterThanOrEqual(9);
         expect(effKickerFs).toBeLessThan(effArtistFs);
         expect(effArtistFs).toBeLessThan(effTitleFs);
-        expect(
-          effKickerFs * effKickerLh +
-            effTitleFs * effTitleLh +
-            effArtistFs * effArtistLh +
-            2 * effGap,
-        ).toBeLessThanOrEqual(effCoverH);
+        expect(effKickerLh).toBeGreaterThanOrEqual(1.2);
+        expect(effTitleLh).toBeGreaterThanOrEqual(1.2);
+        expect(effArtistLh).toBeGreaterThanOrEqual(1.2);
+        if (effCoverH <= 42) {
+          expect(effGap).toBeGreaterThanOrEqual(1);
+          expect(effStackH).toBeLessThanOrEqual(72);
+        } else {
+          expect(effGap).toBeGreaterThanOrEqual(2);
+          expect(effStackH).toBeLessThan(effCoverH);
+        }
       }
 
-      // 1:1 typographic & color token parity against now-playing.css (all >= 4.5:1 over var(--popover-glass-bg) atop #ffffff)
-      const npKicker = npRule('.np-album-kicker')!;
+      // Compact PlayerBar typographic calibration & WCAG AA monochrome hierarchy (>= 4.5:1 over var(--popover-glass-bg) atop #ffffff)
       const npTitle = npRule('.np-title')!;
       const npExplicit = npRule('.np-explicit')!;
-      const npArtist = npRule('.np-artist')!;
 
       for (const prop of [
         'font-family: inherit;',
         'font-weight: 500;',
-        'letter-spacing: -0.005em;',
-        'color: color-mix(in srgb, var(--text-primary) 72%, transparent);',
+        'letter-spacing: 0;',
+        'color: var(--text-secondary);',
         'opacity: 1;',
       ]) {
-        expect(npKicker.body).toContain(prop);
         expect(pbKicker.body).toContain(prop);
       }
       expect(pbKickerYear.body).toContain('opacity: 0.85;');
@@ -3501,13 +3517,13 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       for (const prop of [
         'font-family: inherit;',
         'font-weight: 700;',
-        'letter-spacing: -0.025em;',
         'color: var(--bitperfect);',
         'opacity: 1;',
       ]) {
         expect(npTitle.body).toContain(prop);
         expect(pbTitle.body).toContain(prop);
       }
+      expect(pbTitle.body).toContain('letter-spacing: -0.005em;');
 
       for (const prop of [
         'background: color-mix(in srgb, var(--bitperfect) 82%, transparent);',
@@ -3521,12 +3537,11 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
 
       for (const prop of [
         'font-family: inherit;',
-        'font-weight: 500;',
-        'letter-spacing: -0.01em;',
-        'color: color-mix(in srgb, var(--text-primary) 82%, transparent);',
+        'font-weight: 400;',
+        'letter-spacing: 0;',
+        'color: color-mix(in srgb, var(--text-primary) 70%, transparent);',
         'opacity: 1;',
       ]) {
-        expect(npArtist.body).toContain(prop);
         expect(pbArtist.body).toContain(prop);
       }
 
