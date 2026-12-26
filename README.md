@@ -64,14 +64,24 @@ combining Swiss editorial typography, artwork-calibrated dark atmosphere, and of
   </tr>
 </table>
 
-### Album Detail & Docked Audio Console
+### Editorial Album Detail
+
+<div align="center">
+
+![Atelier — Editorial Album Detail View](./docs/screenshots/album.webp)
+
+<sub><strong>Editorial Album Detail</strong> — Artwork-tinted header, lossless tracklist badges, inline explicit markers &amp; minimalist smoked-glass <code>PlayerBar</code></sub>
+
+</div>
+
+### Docked Audio Console — Signal Path & Live Spectrum
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="./docs/screenshots/album.webp" alt="Atelier — Editorial Album Detail View" />
+      <img src="./docs/screenshots/console-signal-path.webp" alt="Atelier — Monochrome DAC Signal Path & 8s Dynamics" />
       <br/>
-      <sub><strong>Editorial Album Detail</strong> — Artwork-tinted header, lossless tracklist badges, inline explicit markers &amp; smoked-glass <code>PlayerBar</code></sub>
+      <sub><strong>Monochrome DAC Signal Path</strong> — Bit-Perfect <code>24-bit/192 kHz</code> telemetry, horizontal bus (<code>SRC → OUT</code>), Swiss grid matrix, WASAPI Exclusive &amp; 8 s stereo dynamics</sub>
     </td>
     <td width="50%" align="center">
       <img src="./docs/screenshots/console-spectrum.webp" alt="Atelier — Album Detail & Live PCHIP Monotonic FFT Spectrum" />
