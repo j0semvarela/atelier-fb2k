@@ -9,7 +9,11 @@ vi.mock('foo-webview-sdk', async () => {
 });
 
 import type { HostOutputEntry } from '@/types/models';
-import { clearHostRuntimeCapabilitiesCache, type HostVersionInfo } from '@/services/audioEngine';
+import {
+  clearHostRuntimeCapabilitiesCache,
+  fetchHostRuntimeCapabilities,
+  type HostVersionInfo,
+} from '@/services/audioEngine';
 import {
   EMPTY_SIGNAL_HOST_DATA,
   buildSignalPathReport,
@@ -19,7 +23,6 @@ import {
   findMatchingOutputEntry,
   formatBackendLabel,
   formatBackendShortBadge,
-  inspectSignalPath,
   isExclusiveBackend,
 } from '@/services/signalPath';
 
@@ -127,7 +130,39 @@ describe('classifyOutputBackend', () => {
   });
 });
 
-describe('inspectSignalPath', () => {
+async function evaluateLiveSignalPath(
+  playback: Parameters<typeof buildSignalPathReport>[0],
+  outputState: Parameters<typeof buildSignalPathReport>[1],
+  volumeState?: Parameters<typeof buildSignalPathReport>[3],
+  postDspFormat?: Parameters<typeof buildSignalPathReport>[4],
+) {
+  if (!playback.track) {
+    return buildSignalPathReport(
+      playback,
+      outputState,
+      EMPTY_SIGNAL_HOST_DATA,
+      volumeState,
+      postDspFormat,
+    );
+  }
+  const [{ hostData }, capabilities] = await Promise.all([
+    fetchAudioConsoleSnapshot(playback.track, outputState, false),
+    fetchHostRuntimeCapabilities(),
+  ]);
+  return buildSignalPathReport(
+    playback,
+    outputState,
+    {
+      ...hostData,
+      versionInfo: capabilities.available ? capabilities.versionInfo : null,
+      outputEntries: capabilities.available ? capabilities.outputEntries : [],
+    },
+    volumeState,
+    postDspFormat,
+  );
+}
+
+describe('buildSignalPathReport with live host snapshot', () => {
   beforeEach(() => {
     resetMockFbSdk(fbMock);
     clearHostRuntimeCapabilitiesCache();
@@ -139,13 +174,16 @@ describe('inspectSignalPath', () => {
   });
 
   it('returns idle when no track is loaded', async () => {
-    const report = await inspectSignalPath(makePlayback({ track: null, tech: null }), makeOutput());
+    const report = await evaluateLiveSignalPath(
+      makePlayback({ track: null, tech: null }),
+      makeOutput(),
+    );
     expect(report.verdict).toBe('idle');
     expect(report.stages).toHaveLength(0);
   });
 
   it('verifies Bit-Perfect on 24/96 FLAC with WASAPI Exclusive and unity volume across all 8 real stages without inventing 64-bit when versionInfo is absent', async () => {
-    const report = await inspectSignalPath(makePlayback(), makeOutput());
+    const report = await evaluateLiveSignalPath(makePlayback(), makeOutput());
     expect(report.verdict).toBe('bit-perfect');
     expect(report.verdictTitle).toBe('Bit-Perfect');
     expect(report.telemetryChips.some((c) => c.label === '24-bit Match')).toBe(true);
@@ -399,7 +437,7 @@ describe('inspectSignalPath', () => {
         profile: '',
       },
     });
-    const report = await inspectSignalPath(pb16, makeOutput({ bitDepth: 24 }));
+    const report = await evaluateLiveSignalPath(pb16, makeOutput({ bitDepth: 24 }));
     expect(report.verdict).toBe('bit-perfect');
     const ditherStage = report.stages.find((s) => s.id === 'dither');
     expect(ditherStage?.tone).toBe('pure');
@@ -407,7 +445,7 @@ describe('inspectSignalPath', () => {
   });
 
   it('flags OS Mixer Active on Windows Shared output', async () => {
-    const report = await inspectSignalPath(
+    const report = await evaluateLiveSignalPath(
       makePlayback(),
       makeOutput({ currentOutputModule: 'Default', currentDeviceName: 'Speakers (USB)' }),
     );
@@ -416,20 +454,20 @@ describe('inspectSignalPath', () => {
   });
 
   it('flags Bit-Depth Truncated with dedicated bit-truncated verdict when 24-bit lossless outputs to 16-bit DAC', async () => {
-    const report = await inspectSignalPath(makePlayback(), makeOutput({ bitDepth: 16 }));
+    const report = await evaluateLiveSignalPath(makePlayback(), makeOutput({ bitDepth: 16 }));
     expect(report.verdict).toBe('bit-truncated');
     expect(report.verdictTitle).toBe('Bit-Depth Truncated');
     expect(report.telemetryChips.some((c) => c.label === '24→16-bit' && c.warn)).toBe(true);
   });
 
   it('marks Enhanced Signal Path when volume is attenuated or dither/fades are active', async () => {
-    const atten = await inspectSignalPath(
+    const atten = await evaluateLiveSignalPath(
       makePlayback({ volume: 82, volumeDb: -6.5 }),
       makeOutput(),
     );
     expect(atten.verdict).toBe('enhanced');
 
-    const faded = await inspectSignalPath(makePlayback(), makeOutput({ useFades: true }));
+    const faded = await evaluateLiveSignalPath(makePlayback(), makeOutput({ useFades: true }));
     expect(faded.verdict).toBe('enhanced');
     expect(faded.verdictSubtitle).toContain('Output Fades');
   });
@@ -447,7 +485,7 @@ describe('inspectSignalPath', () => {
     };
 
     // 1) ASIO DSD64: verifiable facts only, explicitly noting SDK limitation
-    const asioReport = await inspectSignalPath(
+    const asioReport = await evaluateLiveSignalPath(
       makePlayback({ track: dsdTrack, tech: dsdTech }),
       makeOutput({ currentOutputModule: 'ASIO', currentDeviceName: 'Topping DAC', bitDepth: 32 }),
     );
@@ -460,7 +498,7 @@ describe('inspectSignalPath', () => {
     expect(asioReport.verdictSubtitle).toContain('foo_input_sacd');
 
     // 2) WASAPI Exclusive DSD64: never fabricates DoP to hardware
-    const wasapiReport = await inspectSignalPath(
+    const wasapiReport = await evaluateLiveSignalPath(
       makePlayback({ track: dsdTrack, tech: dsdTech }),
       makeOutput({ currentOutputModule: 'WASAPI (exclusive)', bitDepth: 24 }),
     );
@@ -471,7 +509,7 @@ describe('inspectSignalPath', () => {
     expect(wasapiReport.stages.find((s) => s.id === 'dither')?.badge).toBe('24-bit');
 
     // 3) Windows Shared Mixer DSD64 -> OS Mixer Active
-    const sharedReport = await inspectSignalPath(
+    const sharedReport = await evaluateLiveSignalPath(
       makePlayback({ track: dsdTrack, tech: dsdTech }),
       makeOutput({
         currentOutputModule: 'Default',
@@ -482,13 +520,13 @@ describe('inspectSignalPath', () => {
     expect(sharedReport.verdict).toBe('os-mixer');
 
     // 4) Attenuated volume / fades / dither on DSD -> Enhanced (honest, no fake 'Dither bypassed')
-    const attenDsd = await inspectSignalPath(
+    const attenDsd = await evaluateLiveSignalPath(
       makePlayback({ track: dsdTrack, tech: dsdTech, volume: 78, volumeDb: -5.4 }),
       makeOutput({ currentOutputModule: 'ASIO', currentDeviceName: 'Topping DAC', bitDepth: 32 }),
     );
     expect(attenDsd.verdict).toBe('enhanced');
 
-    const ditherDsd = await inspectSignalPath(
+    const ditherDsd = await evaluateLiveSignalPath(
       makePlayback({ track: dsdTrack, tech: dsdTech }),
       makeOutput({
         currentOutputModule: 'ASIO',
@@ -526,7 +564,7 @@ describe('inspectSignalPath', () => {
 
   it('classifies MP3 as Lossy Source', async () => {
     const mp3 = makeTrack({ codec: 'MP3', sampleRate: 44100, bitrate: 320 });
-    const report = await inspectSignalPath(
+    const report = await evaluateLiveSignalPath(
       makePlayback({
         track: mp3,
         tech: {
@@ -545,7 +583,7 @@ describe('inspectSignalPath', () => {
   });
 });
 
-describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfig)', () => {
+describe('buildSignalPathReport — live host IPC (ReplayGain, DSP, DR & OutputConfig)', () => {
   beforeEach(() => {
     resetMockFbSdk(fbMock);
     clearHostRuntimeCapabilitiesCache();
@@ -591,7 +629,7 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
       ],
     });
 
-    const shuffled = await inspectSignalPath(
+    const shuffled = await evaluateLiveSignalPath(
       makePlayback({ order: 'shuffle-tracks' }),
       makeOutput(),
     );
@@ -602,7 +640,7 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
     expect(rgShuffle?.subtitle).toContain('Track mode active');
     expect(rgShuffle?.subtitle).toContain('Peak 0.980');
 
-    const linear = await inspectSignalPath(makePlayback({ order: 'default' }), makeOutput());
+    const linear = await evaluateLiveSignalPath(makePlayback({ order: 'default' }), makeOutput());
     const rgLinear = linear.stages.find((s) => s.id === 'replaygain');
     expect(rgLinear?.badge).toBe('-3.00 dB');
     expect(rgLinear?.subtitle).toContain('Album mode active');
@@ -630,7 +668,7 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
       ],
     });
 
-    const peakReport = await inspectSignalPath(makePlayback(), makeOutput());
+    const peakReport = await evaluateLiveSignalPath(makePlayback(), makeOutput());
     const peakRg = peakReport.stages.find((s) => s.id === 'replaygain');
     expect(peakReport.verdict).toBe('enhanced');
     expect(peakRg?.badge).toBe('Limiter');
@@ -658,7 +696,7 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
       ],
     });
 
-    const gainPeakReport = await inspectSignalPath(makePlayback(), makeOutput());
+    const gainPeakReport = await evaluateLiveSignalPath(makePlayback(), makeOutput());
     const gainPeakRg = gainPeakReport.stages.find((s) => s.id === 'replaygain');
     expect(gainPeakReport.verdict).toBe('enhanced');
     expect(gainPeakRg?.subtitle).toContain('Clip prevention active');
@@ -679,7 +717,7 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
       results: [{ path: 'C:\\Music\\Test\\01 Track.flac', success: true, hasReplayGain: false }],
     });
 
-    const untagged = await inspectSignalPath(makePlayback(), makeOutput());
+    const untagged = await evaluateLiveSignalPath(makePlayback(), makeOutput());
     const rgUntagged = untagged.stages.find((s) => s.id === 'replaygain');
     expect(untagged.verdict).toBe('bit-perfect');
     expect(rgUntagged?.badge).toBe('0.00 dB');
@@ -706,7 +744,7 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
       ],
     });
 
-    const bypassed = await inspectSignalPath(makePlayback(), makeOutput());
+    const bypassed = await evaluateLiveSignalPath(makePlayback(), makeOutput());
     const rgBypassed = bypassed.stages.find((s) => s.id === 'replaygain');
     expect(rgBypassed?.tone).toBe('muted');
     expect(rgBypassed?.subtitle).toContain('Bypassed (Album -5.20 dB · Peak 0.942)');
@@ -724,7 +762,7 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
     fbMock.titleformat.eval.mockResolvedValue({ success: true, result: '13' });
 
     // 1) postDspFormat === null (paused/inactive): MUST NOT claim "Resampled"
-    const unverified = await inspectSignalPath(makePlayback(), makeOutput(), undefined, null);
+    const unverified = await evaluateLiveSignalPath(makePlayback(), makeOutput(), undefined, null);
     expect(unverified.verdict).toBe('enhanced');
     expect(unverified.telemetryChips.some((c) => c.label === 'DR13')).toBe(true);
     expect(unverified.telemetryChips.some((c) => c.label.includes('Resampled'))).toBe(false);
@@ -738,7 +776,7 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
     expect(dspStages[1].badge).toBe('In Chain');
 
     // 2) postDspFormat verifies resampling (96 kHz -> 192 kHz) and channel upmix (Stereo -> 5.1)
-    const verified = await inspectSignalPath(makePlayback(), makeOutput(), undefined, {
+    const verified = await evaluateLiveSignalPath(makePlayback(), makeOutput(), undefined, {
       sampleRate: 192000,
       channels: 6,
     });
@@ -751,7 +789,7 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
     expect(verifiedResampler.badge).toBe('192 kHz');
 
     // 3) postDspFormat matches source rate (96 kHz -> 96 kHz): verified pass-through, no Resampled chip
-    const passthrough = await inspectSignalPath(makePlayback(), makeOutput(), undefined, {
+    const passthrough = await evaluateLiveSignalPath(makePlayback(), makeOutput(), undefined, {
       sampleRate: 96000,
       channels: 2,
     });
@@ -772,7 +810,7 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
     fbMock.dsp.getChain.mockRejectedValue(new Error('IPC timeout'));
     fbMock.titleformat.eval.mockResolvedValue({ success: true, result: '?' });
 
-    const report = await inspectSignalPath(makePlayback(), makeOutput({ bitDepth: 24 }));
+    const report = await evaluateLiveSignalPath(makePlayback(), makeOutput({ bitDepth: 24 }));
     expect(report.verdict).toBe('bit-truncated');
     expect(report.verdictTitle).toBe('Bit-Depth Truncated');
     expect(report.telemetryChips.some((c) => c.label === '24→16-bit' && c.warn)).toBe(true);
@@ -807,7 +845,7 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
         useFades: false,
       });
       const outCfg = makeOutput({ currentOutputModule: 'WASAPI (exclusive)', bitDepth: depth });
-      const rep = await inspectSignalPath(dsdPlayback, outCfg);
+      const rep = await evaluateLiveSignalPath(dsdPlayback, outCfg);
       expect(rep.verdict).toBe('bit-perfect');
       expect(rep.stages.find((s) => s.id === 'dither')?.badge).toBe(`${depth}-bit`);
       expect(JSON.stringify(rep)).not.toMatch(/direct\s+1-bit\s+dsd/i);
@@ -821,13 +859,13 @@ describe('inspectSignalPath — live host IPC (ReplayGain, DSP, DR & OutputConfi
     expect(snapDspFail.failedDomains).toContain('dsp');
 
     fbMock.dsp.getChain.mockRejectedValueOnce(new Error('DSP IPC down'));
-    const dspFailReport = await inspectSignalPath(makePlayback(), makeOutput());
+    const dspFailReport = await evaluateLiveSignalPath(makePlayback(), makeOutput());
     expect(dspFailReport.verdict).not.toBe('bit-perfect');
     expect(dspFailReport.verdictTitle).toBe('Telemetry Incomplete');
     expect(dspFailReport.stages.find((s) => s.id === 'dsp')?.badge).toBe('Unavailable');
 
     fbMock.replaygain.getSettings.mockResolvedValueOnce({ success: false });
-    const rgFailReport = await inspectSignalPath(makePlayback(), makeOutput());
+    const rgFailReport = await evaluateLiveSignalPath(makePlayback(), makeOutput());
     expect(rgFailReport.verdict).not.toBe('bit-perfect');
     expect(rgFailReport.verdictTitle).toBe('Telemetry Incomplete');
     expect(rgFailReport.stages.find((s) => s.id === 'replaygain')?.badge).toBe('Unavailable');

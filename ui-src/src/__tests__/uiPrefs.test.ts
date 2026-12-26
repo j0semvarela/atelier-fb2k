@@ -298,19 +298,21 @@ describe('uiPrefs — boot hydration epoch guard & persistence error handling', 
 
     // 1. Clean localStorage defaults
     const cleanMod = await import('@/services/scrubberPrefs');
-    expect(cleanMod.getScrubberMode('bar')).toBe('minimal');
-    expect(cleanMod.getScrubberMode('now-playing')).toBe('waveform');
+    expect(renderHook(() => cleanMod.useScrubberMode('bar')).result.current).toBe('minimal');
+    expect(renderHook(() => cleanMod.useScrubberMode('now-playing')).result.current).toBe(
+      'waveform',
+    );
 
     // 2. Seeding legacy key with 'waveform' must NOT overwrite bar default ('minimal')
     window.localStorage.setItem('atelier.scrubberMode', 'waveform');
     await prepareFreshEnv();
     const legacyMod = await import('@/services/scrubberPrefs');
-    expect(legacyMod.getScrubberMode('bar')).toBe('minimal');
-    expect(legacyMod.getScrubberMode('now-playing')).toBe('waveform');
-
-    // Legacy storage event must also be ignored
     const legacyBarHook = renderHook(() => legacyMod.useScrubberMode('bar'));
     const legacyNpHook = renderHook(() => legacyMod.useScrubberMode('now-playing'));
+    expect(legacyBarHook.result.current).toBe('minimal');
+    expect(legacyNpHook.result.current).toBe('waveform');
+
+    // Legacy storage event must also be ignored
     act(() => {
       window.dispatchEvent(
         new StorageEvent('storage', {
@@ -327,12 +329,12 @@ describe('uiPrefs — boot hydration epoch guard & persistence error handling', 
     window.localStorage.setItem('atelier.scrubberMode.nowPlaying', 'invalid-value');
     await prepareFreshEnv();
     const corruptMod = await import('@/services/scrubberPrefs');
-    expect(corruptMod.getScrubberMode('bar')).toBe('minimal');
-    expect(corruptMod.getScrubberMode('now-playing')).toBe('waveform');
-
-    // 4. Independent mutations and persistence keys
     const barHook = renderHook(() => corruptMod.useScrubberMode('bar'));
     const npHook = renderHook(() => corruptMod.useScrubberMode('now-playing'));
+    expect(barHook.result.current).toBe('minimal');
+    expect(npHook.result.current).toBe('waveform');
+
+    // 4. Independent mutations and persistence keys
     window.localStorage.clear();
 
     act(() => {

@@ -4,7 +4,6 @@ import type { HostOutputEntry, PlaybackSnapshot, Track, VolumeSnapshot } from '@
 import { isUnityVolume } from '@/services/volumeStore';
 import type { OutputDeviceState } from '@/hooks/usePlayback';
 import {
-  fetchHostRuntimeCapabilities,
   INITIAL_AUDIO_ENGINE,
   type AudioEngineSnapshot,
   type HostVersionInfo,
@@ -1158,31 +1157,4 @@ export function buildSignalPathReport(
     telemetryChips,
     stages,
   };
-}
-
-export async function inspectSignalPath(
-  playback: PlaybackSnapshot,
-  outputState: OutputDeviceState,
-  volumeState?: VolumeSnapshot,
-  postDspFormat?: PostDspFormat | null,
-): Promise<SignalPathReport> {
-  if (!playback.track) {
-    return buildSignalPathReport(
-      playback,
-      outputState,
-      EMPTY_SIGNAL_HOST_DATA,
-      volumeState,
-      postDspFormat,
-    );
-  }
-  const [{ hostData }, capabilities] = await Promise.all([
-    fetchAudioConsoleSnapshot(playback.track, outputState, false),
-    fetchHostRuntimeCapabilities(),
-  ]);
-  const enrichedHostData: SignalPathHostData = {
-    ...hostData,
-    versionInfo: capabilities.available ? capabilities.versionInfo : null,
-    outputEntries: capabilities.available ? capabilities.outputEntries : [],
-  };
-  return buildSignalPathReport(playback, outputState, enrichedHostData, volumeState, postDspFormat);
 }

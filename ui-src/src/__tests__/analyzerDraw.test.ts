@@ -7,7 +7,6 @@ import {
   dbToNorm,
   drawAuditCanvas,
   drawLiveSpectrumCanvas,
-  formatDbfs,
   formatFreq,
   layoutNonOverlappingAnnotations,
   resolveSpectrogramPoint,
@@ -43,7 +42,7 @@ describe('analyzerDraw & math utilities', () => {
     clearSpectrogramCache();
     playbackClock.sync({ position: 0, duration: 0, playing: false });
   });
-  it('normalizes dB ranges and formats frequencies and dBFS cleanly', () => {
+  it('normalizes dB ranges and formats frequencies cleanly', () => {
     expect(dbToNorm(-60, -60, 0)).toBe(0);
     expect(dbToNorm(0, -60, 0)).toBe(1);
     expect(dbToNorm(-30, -60, 0)).toBeCloseTo(0.5);
@@ -52,10 +51,6 @@ describe('analyzerDraw & math utilities', () => {
     expect(formatFreq(440)).toBe('440 Hz');
     expect(formatFreq(2500)).toBe('2.50 kHz');
     expect(formatFreq(22050)).toBe('22.1 kHz');
-
-    expect(formatDbfs(-12.34)).toBe('-12.3 dB');
-    expect(formatDbfs(-95)).toBe('−∞ dB');
-    expect(formatDbfs(Number.NEGATIVE_INFINITY)).toBe('−∞ dB');
   });
 
   it('inverts Linear and Logarithmic audit frequency mappings accurately', () => {
@@ -1149,10 +1144,9 @@ describe('analyzerDraw & math utilities', () => {
   });
 
   // --- Ola 3A: EM-110 ---
-  it('[EM-110] handles +Infinity/non-finite inputs in dbToNorm/formatDbfs/formatFreq, bounds low-nyquist log mapping, and avoids stacking overflow annotations on row 2', () => {
+  it('[EM-110] handles +Infinity/non-finite inputs in dbToNorm/formatFreq, bounds low-nyquist log mapping, and avoids stacking overflow annotations on row 2', () => {
     expect(dbToNorm(Number.POSITIVE_INFINITY, -60, 0)).toBe(1);
     expect(dbToNorm(Number.NEGATIVE_INFINITY, -60, 0)).toBe(0);
-    expect(formatDbfs(Number.POSITIVE_INFINITY)).toBe('+∞ dB');
     expect(formatFreq(Number.NaN)).toBe('—');
     expect(formatFreq(Number.POSITIVE_INFINITY)).toBe('—');
     expect(formatFreq(-10)).toBe('—');

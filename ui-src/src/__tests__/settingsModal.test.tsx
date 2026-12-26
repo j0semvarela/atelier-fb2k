@@ -47,7 +47,7 @@ import { artworkCache } from '@/services/artworkCache';
 import { clearDiagLog, getDiagEntries, logDiag } from '@/services/diagLog';
 import * as fbActions from '@/services/fbActions';
 import { clearWaveformCache } from '@/services/waveformCache';
-import { getScrubberMode, setScrubberMode } from '@/services/scrubberPrefs';
+import { setScrubberMode } from '@/services/scrubberPrefs';
 import * as windowsIntegration from '@/services/windowsIntegration';
 import type { AlbumGroup, Track } from '@/types/models';
 import { clearAmbientThumbCache } from '@/utils/ambientThumb';
@@ -923,8 +923,6 @@ describe('SettingsModal (TM-012)', () => {
       expect(barMinimal).toHaveAttribute('aria-checked', 'false');
       expect(npWaveform).toHaveAttribute('aria-checked', 'true');
       expect(npMinimal).toHaveAttribute('aria-checked', 'false');
-      expect(getScrubberMode('bar')).toBe('waveform');
-      expect(getScrubberMode('now-playing')).toBe('waveform');
       expect(localStorage.getItem('atelier.scrubberMode.bar')).toBe('waveform');
       expect(localStorage.getItem('atelier.scrubberMode.nowPlaying')).toBeNull();
 
@@ -933,8 +931,6 @@ describe('SettingsModal (TM-012)', () => {
       expect(npMinimal).toHaveAttribute('aria-checked', 'true');
       expect(npWaveform).toHaveAttribute('aria-checked', 'false');
       expect(barWaveform).toHaveAttribute('aria-checked', 'true');
-      expect(getScrubberMode('bar')).toBe('waveform');
-      expect(getScrubberMode('now-playing')).toBe('minimal');
       expect(localStorage.getItem('atelier.scrubberMode.bar')).toBe('waveform');
       expect(localStorage.getItem('atelier.scrubberMode.nowPlaying')).toBe('minimal');
     });

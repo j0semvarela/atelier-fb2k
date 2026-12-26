@@ -5,7 +5,6 @@ import {
   LOSSLESS_CODEC_RE,
   applyBitDepthsToAlbums,
   buildAlbumGroups,
-  checkLosslessCodec,
   extractYear,
   formatBitrate,
   formatChannels,
@@ -176,38 +175,38 @@ describe('buildAlbumGroups & applyBitDepthsToAlbums', () => {
 describe('lossless classification, mixed albums & honest Hi-Res rules', () => {
   it('prioritizes $info(encoding) over codec name and uses strict word-boundary fallback regex', () => {
     // Priority to host encoding: WavPack lossy/hybrid MUST be false
-    expect(checkLosslessCodec('WavPack', 'lossy')).toBe(false);
-    expect(checkLosslessCodec('WavPack', 'lossless')).toBe(true);
+    expect(isLosslessCodec('WavPack', 'lossy')).toBe(false);
+    expect(isLosslessCodec('WavPack', 'lossless')).toBe(true);
     expect(isLosslessCodec('FLAC', 'lossy')).toBe(false);
     expect(isLosslessCodec('UnknownContainer', 'lossless')).toBe(true);
 
     // No false positives on ADPCM / DPCM / lossy WMA / lossy DTS
-    expect(checkLosslessCodec('ADPCM')).toBe(false);
-    expect(checkLosslessCodec('IMA ADPCM')).toBe(false);
-    expect(checkLosslessCodec('MS-ADPCM')).toBe(false);
-    expect(checkLosslessCodec('DPCM')).toBe(false);
-    expect(checkLosslessCodec('WMA')).toBe(false);
-    expect(checkLosslessCodec('WMA Pro')).toBe(false);
-    expect(checkLosslessCodec('DTS')).toBe(false);
-    expect(checkLosslessCodec('DTS-HD HRA')).toBe(false);
-    expect(checkLosslessCodec('MP3')).toBe(false);
-    expect(checkLosslessCodec('AAC')).toBe(false);
-    expect(checkLosslessCodec('Opus')).toBe(false);
+    expect(isLosslessCodec('ADPCM')).toBe(false);
+    expect(isLosslessCodec('IMA ADPCM')).toBe(false);
+    expect(isLosslessCodec('MS-ADPCM')).toBe(false);
+    expect(isLosslessCodec('DPCM')).toBe(false);
+    expect(isLosslessCodec('WMA')).toBe(false);
+    expect(isLosslessCodec('WMA Pro')).toBe(false);
+    expect(isLosslessCodec('DTS')).toBe(false);
+    expect(isLosslessCodec('DTS-HD HRA')).toBe(false);
+    expect(isLosslessCodec('MP3')).toBe(false);
+    expect(isLosslessCodec('AAC')).toBe(false);
+    expect(isLosslessCodec('Opus')).toBe(false);
 
     // Recognizes genuine lossless codecs when encoding is unavailable
-    expect(checkLosslessCodec('WMA Lossless')).toBe(true);
-    expect(checkLosslessCodec('WMA 9.2 Lossless')).toBe(true);
-    expect(checkLosslessCodec('OptimFROG')).toBe(true);
-    expect(checkLosslessCodec('MLP')).toBe(true);
-    expect(checkLosslessCodec('TrueHD')).toBe(true);
-    expect(checkLosslessCodec('Dolby TrueHD')).toBe(true);
-    expect(checkLosslessCodec('ALS')).toBe(true);
-    expect(checkLosslessCodec('MPEG-4 ALS')).toBe(true);
-    expect(checkLosslessCodec('DTS-HD MA')).toBe(true);
-    expect(checkLosslessCodec('DTS-HD Master Audio')).toBe(true);
-    expect(checkLosslessCodec('PCM')).toBe(true);
-    expect(checkLosslessCodec('LPCM')).toBe(true);
-    expect(checkLosslessCodec("Monkey's Audio")).toBe(true);
+    expect(isLosslessCodec('WMA Lossless')).toBe(true);
+    expect(isLosslessCodec('WMA 9.2 Lossless')).toBe(true);
+    expect(isLosslessCodec('OptimFROG')).toBe(true);
+    expect(isLosslessCodec('MLP')).toBe(true);
+    expect(isLosslessCodec('TrueHD')).toBe(true);
+    expect(isLosslessCodec('Dolby TrueHD')).toBe(true);
+    expect(isLosslessCodec('ALS')).toBe(true);
+    expect(isLosslessCodec('MPEG-4 ALS')).toBe(true);
+    expect(isLosslessCodec('DTS-HD MA')).toBe(true);
+    expect(isLosslessCodec('DTS-HD Master Audio')).toBe(true);
+    expect(isLosslessCodec('PCM')).toBe(true);
+    expect(isLosslessCodec('LPCM')).toBe(true);
+    expect(isLosslessCodec("Monkey's Audio")).toBe(true);
   });
 
   it('never marks a mixed lossless + lossy album as Lossless or Hi-Res', () => {

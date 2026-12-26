@@ -44,7 +44,6 @@ export {
   auditFreqToNorm,
   auditNormToFreq,
   dbToNorm,
-  formatDbfs,
   formatFreq,
   layoutNonOverlappingAnnotations,
   resolveSpectrogramPoint,

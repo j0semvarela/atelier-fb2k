@@ -146,8 +146,6 @@ export function isLosslessCodec(
   return Boolean(codec && LOSSLESS_CODEC_RE.test(codec));
 }
 
-export const checkLosslessCodec = isLosslessCodec;
-
 export function isDsdCodec(codec: string | undefined | null): boolean {
   return Boolean(codec && DSD_CODEC_RE.test(codec));
 }

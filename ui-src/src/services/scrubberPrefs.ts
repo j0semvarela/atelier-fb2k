@@ -78,10 +78,6 @@ if (typeof window !== 'undefined') {
   window.addEventListener('storage', onStorage);
 }
 
-export function getScrubberMode(variant: ScrubberVariant): ScrubberMode {
-  return currentModes[variant];
-}
-
 export function setScrubberMode(variant: ScrubberVariant, mode: ScrubberMode): void {
   const safeMode = sanitizeMode(mode, DEFAULT_SCRUBBER_MODES[variant]);
   if (safeMode === currentModes[variant]) return;

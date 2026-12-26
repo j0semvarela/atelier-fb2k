@@ -104,12 +104,6 @@ export function formatFreq(hz: number): string {
   return `${Math.round(hz)} Hz`;
 }
 
-export function formatDbfs(db: number): string {
-  if (db === Number.POSITIVE_INFINITY) return '+∞ dB';
-  if (!Number.isFinite(db) || db <= -90) return '−∞ dB';
-  return `${db.toFixed(1)} dB`;
-}
-
 const RESPONSE_FLOOR_DB = -120;
 
 export function dbToLinearPower(db: number, floorDb = RESPONSE_FLOOR_DB): number {
