@@ -54,11 +54,20 @@ describe('uiPrefs — boot hydration epoch guard & persistence error handling', 
 
     const prefsMod = await import('@/services/uiPrefs');
 
-    // User mutates theme & ratings locally before host hydration returns
-    prefsMod.updateUiPrefs({ themeMode: 'oled-black', showRatings: true });
-    expect(document.documentElement.classList.contains('theme-oled')).toBe(true);
+    // User mutates ratings locally before host hydration returns (legacy themeMode coerced to liquid-dark)
+    prefsMod.updateUiPrefs({
+      themeMode: 'oled-black' as unknown as 'liquid-dark',
+      showRatings: true,
+    });
+    expect(fbMock.ui.setMica).toHaveBeenCalledWith({
+      enabled: false,
+      variant: 'mica-alt',
+      darkMode: true,
+    });
+    expect(document.documentElement.classList.contains('theme-oled')).toBe(false);
+    expect(document.documentElement.classList.contains('theme-mica')).toBe(false);
 
-    // Deferred host hydration resolves with stale values -> must be ignored!
+    // Deferred host hydration resolves with stale legacy values -> must be ignored!
     resolveHostGet({
       success: true,
       found: true,
@@ -72,7 +81,7 @@ describe('uiPrefs — boot hydration epoch guard & persistence error handling', 
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(document.documentElement.classList.contains('theme-oled')).toBe(true);
+    expect(document.documentElement.classList.contains('theme-oled')).toBe(false);
     expect(document.documentElement.classList.contains('theme-mica')).toBe(false);
     expect(prefsMod.getInitialStartupView()).toBe('library');
   });
@@ -114,8 +123,13 @@ describe('uiPrefs — boot hydration epoch guard & persistence error handling', 
     });
 
     const prefsMod = await import('@/services/uiPrefs');
-    prefsMod.setThemeMode('mica');
+    prefsMod.setShowRatings(true);
 
+    expect(fbMock.ui.setMica).toHaveBeenCalledWith({
+      enabled: false,
+      variant: 'mica-alt',
+      darkMode: true,
+    });
     expect(fbMock.config.set).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => {
       const entries = diagMod.getDiagEntries();
@@ -138,7 +152,8 @@ describe('uiPrefs — boot hydration epoch guard & persistence error handling', 
     });
   });
 
-  it('[EM-079] rejects string booleans and arrays in sanitizePrefs and isolates throwing listeners', async () => {
+  it('[EM-079] coerces legacy localStorage theme values silently, rejects string booleans/arrays, and isolates throwing listeners', async () => {
+    document.documentElement.classList.add('theme-oled', 'theme-mica');
     window.localStorage.setItem(
       'atelier.uiPrefs.v1',
       JSON.stringify({
@@ -148,12 +163,20 @@ describe('uiPrefs — boot hydration epoch guard & persistence error handling', 
         taskbarProgress: 'false',
       }),
     );
-    await prepareFreshEnv();
+    const { fbMock } = await prepareFreshEnv();
     const prefsMod = await import('@/services/uiPrefs');
     const { renderHook, act } = await import('@testing-library/react');
     const { result } = renderHook(() => prefsMod.useUiPrefs());
+    expect(result.current.themeMode).toBe('liquid-dark');
     expect(result.current.showRatings).toBe(false);
     expect(result.current.taskbarProgress).toBe(true);
+    expect(document.documentElement.classList.contains('theme-oled')).toBe(false);
+    expect(document.documentElement.classList.contains('theme-mica')).toBe(false);
+    expect(fbMock.ui.setMica).toHaveBeenCalledWith({
+      enabled: false,
+      variant: 'mica-alt',
+      darkMode: true,
+    });
 
     // Array payload falls back to defaults
     window.localStorage.setItem('atelier.uiPrefs.v1', JSON.stringify(['bad']));
@@ -226,7 +249,8 @@ describe('uiPrefs — boot hydration epoch guard & persistence error handling', 
 
     const { renderHook, act } = await import('@testing-library/react');
     const uiHook = renderHook(() => prefsMod2.useUiPrefs());
-    const scrubHook = renderHook(() => scrubMod2.useScrubberMode());
+    const barScrubHook = renderHook(() => scrubMod2.useScrubberMode('bar'));
+    const npScrubHook = renderHook(() => scrubMod2.useScrubberMode('now-playing'));
 
     act(() => {
       window.dispatchEvent(
@@ -242,22 +266,105 @@ describe('uiPrefs — boot hydration epoch guard & persistence error handling', 
       );
       window.dispatchEvent(
         new StorageEvent('storage', {
-          key: 'atelier.scrubberMode',
+          key: 'atelier.scrubberMode.bar',
+          newValue: 'waveform',
+        }),
+      );
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: 'atelier.scrubberMode.nowPlaying',
           newValue: 'minimal',
         }),
       );
     });
 
-    expect(uiHook.result.current.themeMode).toBe('oled-black');
+    expect(uiHook.result.current.themeMode).toBe('liquid-dark');
     expect(uiHook.result.current.startupView).toBe('now-playing');
     expect(uiHook.result.current.showRatings).toBe(true);
     expect(uiHook.result.current.taskbarProgress).toBe(false);
-    expect(document.documentElement.classList.contains('theme-oled')).toBe(true);
-    expect(scrubHook.result.current).toBe('minimal');
+    expect(document.documentElement.classList.contains('theme-oled')).toBe(false);
+    expect(document.documentElement.classList.contains('theme-mica')).toBe(false);
+    expect(barScrubHook.result.current).toBe('waveform');
+    expect(npScrubHook.result.current).toBe('minimal');
 
     // Remote hydration must NOT echo back to localStorage or fb.config
     expect(setItemSpy).not.toHaveBeenCalled();
     expect(fbMock2.config.set).not.toHaveBeenCalled();
+  });
+
+  it('[Bloque 18] scrubberPrefs defaults bar to minimal and now-playing to waveform, ignores legacy atelier.scrubberMode="waveform", sanitizes corrupt values, and isolates variants', async () => {
+    await prepareFreshEnv();
+    const { renderHook, act } = await import('@testing-library/react');
+
+    // 1. Clean localStorage defaults
+    const cleanMod = await import('@/services/scrubberPrefs');
+    expect(renderHook(() => cleanMod.useScrubberMode('bar')).result.current).toBe('minimal');
+    expect(renderHook(() => cleanMod.useScrubberMode('now-playing')).result.current).toBe(
+      'waveform',
+    );
+
+    // 2. Seeding legacy key with 'waveform' must NOT overwrite bar default ('minimal')
+    window.localStorage.setItem('atelier.scrubberMode', 'waveform');
+    await prepareFreshEnv();
+    const legacyMod = await import('@/services/scrubberPrefs');
+    const legacyBarHook = renderHook(() => legacyMod.useScrubberMode('bar'));
+    const legacyNpHook = renderHook(() => legacyMod.useScrubberMode('now-playing'));
+    expect(legacyBarHook.result.current).toBe('minimal');
+    expect(legacyNpHook.result.current).toBe('waveform');
+
+    // Legacy storage event must also be ignored
+    act(() => {
+      window.dispatchEvent(
+        new StorageEvent('storage', {
+          key: 'atelier.scrubberMode',
+          newValue: 'waveform',
+        }),
+      );
+    });
+    expect(legacyBarHook.result.current).toBe('minimal');
+    expect(legacyNpHook.result.current).toBe('waveform');
+
+    // 3. Invalid / corrupt values fall back safely to each variant's respective default
+    window.localStorage.setItem('atelier.scrubberMode.bar', 'corrupt-mode');
+    window.localStorage.setItem('atelier.scrubberMode.nowPlaying', 'invalid-value');
+    await prepareFreshEnv();
+    const corruptMod = await import('@/services/scrubberPrefs');
+    const barHook = renderHook(() => corruptMod.useScrubberMode('bar'));
+    const npHook = renderHook(() => corruptMod.useScrubberMode('now-playing'));
+    expect(barHook.result.current).toBe('minimal');
+    expect(npHook.result.current).toBe('waveform');
+
+    // 4. Independent mutations and persistence keys
+    window.localStorage.clear();
+
+    act(() => {
+      corruptMod.setScrubberMode('bar', 'waveform');
+    });
+    expect(barHook.result.current).toBe('waveform');
+    expect(npHook.result.current).toBe('waveform');
+    expect(window.localStorage.getItem('atelier.scrubberMode.bar')).toBe('waveform');
+    expect(window.localStorage.getItem('atelier.scrubberMode.nowPlaying')).toBeNull();
+
+    act(() => {
+      corruptMod.setScrubberMode('now-playing', 'minimal');
+    });
+    expect(barHook.result.current).toBe('waveform');
+    expect(npHook.result.current).toBe('minimal');
+    expect(window.localStorage.getItem('atelier.scrubberMode.bar')).toBe('waveform');
+    expect(window.localStorage.getItem('atelier.scrubberMode.nowPlaying')).toBe('minimal');
+
+    act(() => {
+      expect(corruptMod.toggleScrubberMode('bar')).toBe('minimal');
+    });
+    expect(barHook.result.current).toBe('minimal');
+    expect(npHook.result.current).toBe('minimal');
+
+    // 5. StorageEvent with key: null (clear) resets both variants to their own defaults
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: null, newValue: null }));
+    });
+    expect(barHook.result.current).toBe('minimal');
+    expect(npHook.result.current).toBe('waveform');
   });
 
   it('[TM-054] directly exercises setThemeMode, setStartupView, setTaskbarProgress, useUiPrefs, and useShowRatings', async () => {
@@ -281,10 +388,11 @@ describe('uiPrefs — boot hydration epoch guard & persistence error handling', 
     expect(ratingsHook.result.current).toBe(false);
 
     act(() => {
-      prefsMod.setThemeMode('oled-black');
+      prefsMod.setThemeMode('oled-black' as unknown as 'liquid-dark');
     });
-    expect(prefsHook.result.current.themeMode).toBe('oled-black');
-    expect(document.documentElement.classList.contains('theme-oled')).toBe(true);
+    expect(prefsHook.result.current.themeMode).toBe('liquid-dark');
+    expect(document.documentElement.classList.contains('theme-oled')).toBe(false);
+    expect(document.documentElement.classList.contains('theme-mica')).toBe(false);
 
     act(() => {
       prefsMod.setStartupView('now-playing');

@@ -1,4 +1,6 @@
 import React, {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -11,20 +13,27 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { AlertTriangle, FolderPlus, Music2, Play, RefreshCw, Shuffle } from 'lucide-react';
 import type { AlbumGroup, AlbumSortMode, SidebarFilter, Track } from '@/types/models';
 import { CoverArt } from '@/components/CoverArt';
-import { AlbumShowcaseCarousel } from '@/components/AlbumShowcaseCarousel';
 import { AlbumCard } from '@/components/library/AlbumCard';
-import { LibraryHeroStage } from '@/components/library/LibraryHeroStage';
+import { LibraryHeroStage, type HeroAmbientSnapshot } from '@/components/library/LibraryHeroStage';
 import { LibrarySubbar, type LibraryDisplayMode } from '@/components/library/LibrarySubbar';
 import { useSmoothWheelScroll } from '@/hooks/useSmoothWheelScroll';
 import { formatDuration, trackKey } from '@/utils/format';
 import { shuffleCopy } from '@/utils/math';
 import { usePersistedState } from '@/utils/storage';
+import { createIdempotentLoader } from '@/utils/viewPreload';
 import {
   openLibraryPreferences,
   playAlbumTracks,
   showNativeContextMenu,
 } from '@/services/fbActions';
 import { ALPHABET, getBucketLetter } from '@/utils/libraryQueries';
+
+const loadAlbumShowcaseCarousel = createIdempotentLoader(() =>
+  import('@/components/AlbumShowcaseCarousel').then((m) => ({
+    default: m.AlbumShowcaseCarousel,
+  })),
+);
+const AlbumShowcaseCarousel = lazy(loadAlbumShowcaseCarousel);
 
 const LIB_VIEW_MODE_KEY = 'atelier.libraryViewMode';
 const LIB_PURE_ART_KEY = 'atelier.libraryPureArt';
@@ -55,7 +64,11 @@ interface LibraryViewProps {
   error?: string | null;
   cacheVersion: number;
   onSelectAlbum: (album: AlbumGroup) => void;
+  onPreloadAlbumDetail?: () => void;
   onReloadLibrary: () => void;
+  heroAmbientStageRef?: React.RefObject<HTMLDivElement | null>;
+  isHeroAmbientMounted?: boolean;
+  onHeroAmbientChange?: (ambient: HeroAmbientSnapshot | null) => void;
 }
 
 const GRID_GAP = 28;
@@ -214,7 +227,11 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(
     error = null,
     cacheVersion,
     onSelectAlbum,
+    onPreloadAlbumDetail,
     onReloadLibrary,
+    heroAmbientStageRef,
+    isHeroAmbientMounted = false,
+    onHeroAmbientChange,
   }) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
@@ -383,6 +400,70 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(
     const hasAlbums = albums.length > 0;
     const heroAlbumId = heroAlbum?.id ?? null;
 
+    useEffect(() => {
+      if (!onHeroAmbientChange) return;
+      if (!showEditorialHero || !heroAlbum) {
+        onHeroAmbientChange(null);
+      }
+    }, [onHeroAmbientChange, showEditorialHero, heroAlbum]);
+
+    const applyHeroAmbientScroll = useCallback(
+      (scrollTop: number) => {
+        const stageEl = heroAmbientStageRef?.current;
+        if (!stageEl) return;
+        const range = showRecentShelf ? 540 : 360;
+        const clampedY = Math.min(Math.max(0, scrollTop), range);
+        const nextOpacity = Math.max(0, 1 - clampedY / range);
+        stageEl.style.transform = `translate3d(0, ${-clampedY}px, 0)`;
+        stageEl.style.opacity = nextOpacity.toFixed(3);
+      },
+      [heroAmbientStageRef, showRecentShelf],
+    );
+
+    const heroAmbientRafRef = useRef(0);
+
+    const cancelHeroAmbientRaf = useCallback(() => {
+      if (heroAmbientRafRef.current !== 0) {
+        cancelAnimationFrame(heroAmbientRafRef.current);
+        heroAmbientRafRef.current = 0;
+      }
+    }, []);
+
+    useLayoutEffect(() => {
+      if (!scrollEl || !showEditorialHero || !isHeroAmbientMounted) return;
+      cancelHeroAmbientRaf();
+      applyHeroAmbientScroll(scrollEl.scrollTop);
+    }, [
+      scrollEl,
+      showEditorialHero,
+      isHeroAmbientMounted,
+      applyHeroAmbientScroll,
+      cancelHeroAmbientRaf,
+    ]);
+
+    useEffect(() => {
+      if (!scrollEl || !heroAmbientStageRef || !showEditorialHero) return;
+      const targetEl = scrollEl;
+      const onLibraryScroll = () => {
+        if (heroAmbientRafRef.current !== 0) return;
+        heroAmbientRafRef.current = requestAnimationFrame(() => {
+          heroAmbientRafRef.current = 0;
+          applyHeroAmbientScroll(targetEl.scrollTop);
+        });
+      };
+      targetEl.addEventListener('scroll', onLibraryScroll, { passive: true });
+      return () => {
+        targetEl.removeEventListener('scroll', onLibraryScroll);
+        cancelHeroAmbientRaf();
+      };
+    }, [
+      scrollEl,
+      heroAmbientStageRef,
+      showEditorialHero,
+      applyHeroAmbientScroll,
+      cancelHeroAmbientRaf,
+    ]);
+
     const syncGridOffsetTop = useCallback(() => {
       const top = gridCanvasRef.current?.offsetTop ?? 0;
       setGridOffsetTop((prev) => (prev === top ? prev : top));
@@ -498,10 +579,31 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(
       ],
     );
 
+    const handleContainerIntent = useCallback(
+      (event: React.SyntheticEvent<HTMLDivElement>) => {
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+        if (target.closest('.view-options-trigger, .view-opt-seg-btn')) {
+          void loadAlbumShowcaseCarousel();
+        }
+        if (
+          onPreloadAlbumDetail &&
+          target.closest(
+            '.album-card, .lib-hero-art-wrap, .lib-hero-title-btn, .lib-hero-secondary-btn, .showcase-sleeve',
+          )
+        ) {
+          onPreloadAlbumDetail();
+        }
+      },
+      [onPreloadAlbumDetail],
+    );
+
     return (
       <div
         ref={containerRef}
         className={`library-container ${isShowcaseActive ? 'is-showcase-mode' : ''} ${showEditorialHero ? 'has-editorial-hero' : ''}`}
+        onMouseOver={handleContainerIntent}
+        onFocus={handleContainerIntent}
       >
         {/* Top subbar only when Hero is NOT shown (Search / Filter / Showcase / Empty) */}
         {!showEditorialHero && <LibrarySubbar {...subbarSharedProps} inline={false} />}
@@ -567,17 +669,22 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(
             </div>
           </div>
         ) : isShowcaseActive ? (
-          <AlbumShowcaseCarousel
-            albums={albums}
-            encodingByPath={encodingByPath}
-            sortMode={sortMode}
-            playingAlbumKey={playingAlbumKey}
-            isPlaying={isPlaying}
-            cacheVersion={cacheVersion}
-            onSelectAlbum={onSelectAlbum}
-          />
+          <Suspense fallback={null}>
+            <AlbumShowcaseCarousel
+              albums={albums}
+              encodingByPath={encodingByPath}
+              sortMode={sortMode}
+              playingAlbumKey={playingAlbumKey}
+              isPlaying={isPlaying}
+              cacheVersion={cacheVersion}
+              onSelectAlbum={onSelectAlbum}
+            />
+          </Suspense>
         ) : (
-          <div className="library-body-wrap">
+          <div
+            className="library-body-wrap"
+            style={{ '--lib-right-pad': `${rightPad}px` } as React.CSSProperties}
+          >
             <div ref={setScrollEl} className="library-scroll">
               <div ref={gridHeaderRef} className="library-grid-header">
                 {showEditorialHero && heroAlbum && (
@@ -597,6 +704,7 @@ export const LibraryView: React.FC<LibraryViewProps> = React.memo(
                     onShuffleHeroPick={handleShuffleHeroPick}
                     onCardHoverStart={handleCardHoverStart}
                     onRailMouseLeave={handleGridMouseLeave}
+                    onHeroAmbientChange={onHeroAmbientChange}
                   />
                 )}
 

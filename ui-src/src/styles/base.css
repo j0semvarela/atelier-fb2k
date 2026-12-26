@@ -1,6 +1,6 @@
 :root {
-  /* Obsidian Dark-Cinema Matte palette */
-  --bg-base: #0d0d0f;
+  /* Single Obsidian Dark-Cinema Matte palette */
+  --bg-base: #09090b;
   --bg-hover: rgba(255, 255, 255, 0.08);
   --bg-selected: rgba(255, 255, 255, 0.14);
 
@@ -23,28 +23,42 @@
   --glow-3: rgba(56, 56, 62, 0.14);
   --surface-tint: rgba(255, 255, 255, 0.06);
 
-  /* Monochrome Bit-Perfect & Hi-Res acoustic tokens */
+  /* Monochrome Bit-Perfect & Hi-Res light hierarchy + sober differentiated alert tone */
   --bitperfect: #ffffff;
-  --tone-gold: rgba(246, 224, 174, 0.92);
-  --tone-gold-bg: rgba(246, 224, 174, 0.13);
-  --tone-warn: #ebb878;
-  --tone-warn-bg: rgba(235, 184, 120, 0.14);
+  --tone-gold: rgba(255, 255, 255, 0.92);
+  --tone-warn: #e09f97;
+  --tone-warn-bg: rgba(224, 159, 151, 0.13);
 
   /* Live album ambient anchors (overridden inline on .app-shell) */
   --ambient-top: #242428;
   --ambient-mid: #1a1a1e;
   --ambient-bottom: #121215;
 
-  /* Unified Dark-Cinema Matte floating surfaces (subtle live album tint, zero glass blur) */
-  --surface-modal: color-mix(in srgb, var(--ambient-bottom) 38%, #121216);
-  --surface-popover: color-mix(in srgb, var(--ambient-mid) 34%, #131317);
-  --surface-menu: color-mix(in srgb, var(--ambient-mid) 30%, #15151a);
-  --surface-control-track: color-mix(in srgb, var(--ambient-bottom) 24%, #0d0d10);
-  --surface-control-active: color-mix(in srgb, var(--ambient-top) 36%, #202026);
-  --border-floating: rgba(255, 255, 255, 0.09);
-  --border-floating-subtle: rgba(255, 255, 255, 0.065);
+  /* Unified Obsidian Matte floating surfaces (subtle live album tint, zero glass blur) */
+  --surface-modal: color-mix(in srgb, var(--ambient-bottom) 24%, #0c0c0f);
+  --surface-popover: color-mix(in srgb, var(--ambient-mid) 22%, #0e0e12);
+  --surface-menu: color-mix(in srgb, var(--ambient-mid) 20%, #101014);
+  --surface-control-track: color-mix(in srgb, var(--ambient-bottom) 18%, #070709);
+  --surface-control-active: color-mix(in srgb, var(--ambient-top) 24%, #1a1a20);
+  --border-floating: rgba(255, 255, 255, 0.085);
+  --border-floating-subtle: rgba(255, 255, 255, 0.055);
   --shadow-popover: 0 22px 54px rgba(0, 0, 0, 0.72);
   --shadow-modal: 0 28px 80px rgba(0, 0, 0, 0.78);
+
+  /* Smoked obsidian glass material (strictly scoped to ephemeral floating popovers) */
+  --popover-glass-bg: color-mix(in srgb, var(--bg-base) 84%, transparent);
+  --popover-glass-bg-solid: color-mix(in srgb, var(--bg-base) 96%, var(--surface-popover));
+  --popover-glass-blur: blur(16px) saturate(130%);
+  --popover-glass-border: color-mix(in srgb, var(--text-primary) 12%, transparent);
+  --popover-glass-shadow:
+    var(--shadow-popover), inset 0 1px 0 color-mix(in srgb, var(--text-primary) 9%, transparent);
+
+  /* Now Playing smoked obsidian glass (same pure obsidian base as PlayerBar, calibrated for dark-cinema stage) */
+  --np-popover-glass-bg: color-mix(in srgb, var(--bg-base) 76%, transparent);
+  --np-popover-glass-blur: blur(20px) saturate(165%);
+  --np-popover-glass-border: color-mix(in srgb, var(--text-primary) 16%, transparent);
+  --np-popover-glass-shadow:
+    var(--shadow-popover), inset 0 1px 0 color-mix(in srgb, var(--text-primary) 14%, transparent);
 
   --titlebar-h: 52px;
   --playerbar-h: 72px;
@@ -95,6 +109,7 @@
     0.99 88%,
     1
   );
+  --ease-spring: cubic-bezier(0.22, 1.35, 0.36, 1);
   --ease-silky: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-out-soft: cubic-bezier(0.16, 1, 0.3, 1);
 
@@ -311,17 +326,7 @@ svg {
   background: transparent;
 }
 
-.app-shell.has-album-theme .sidebar {
-  background: linear-gradient(180deg, rgba(8, 9, 13, 0.2) 0%, rgba(8, 9, 13, 0.34) 100%);
-}
-
 .app-shell.has-album-theme .player-bar {
-  background: linear-gradient(
-    180deg,
-    rgba(8, 9, 13, 0) 0%,
-    rgba(8, 9, 13, 0.62) 32%,
-    rgba(8, 9, 13, 0.86) 100%
-  );
   border-top: none;
   box-shadow: none;
 }
@@ -440,34 +445,6 @@ svg {
 
 .icon-btn:active {
   transform: scale(0.94);
-}
-
-.search-icon {
-  color: rgba(255, 255, 255, 0.36);
-  flex-shrink: 0;
-  margin-right: 8px;
-  transition: color 0.16s ease;
-}
-
-.search-clear {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: rgba(255, 255, 255, 0.48);
-  cursor: pointer;
-  transition:
-    background-color 0.14s ease,
-    color 0.14s ease;
-}
-
-.search-clear:hover {
-  background: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
 }
 
 .window-controls {
@@ -644,7 +621,7 @@ svg {
 
 .now-playing-overlay[data-presence='entered'] {
   opacity: 1;
-  transform: translate3d(0, 0, 0);
+  transform: none;
   transition:
     transform var(--motion-sheet-in) var(--ease-spring-in),
     opacity var(--motion-sheet-in) var(--ease-spring-in);
@@ -666,7 +643,6 @@ svg {
 
 .album-page[data-presence='entered'] {
   opacity: 1;
-  transform: translate3d(0, 0, 0);
   transition:
     transform var(--motion-view-in) var(--ease-spring-in),
     opacity var(--motion-view-in) var(--ease-spring-in);
@@ -869,6 +845,240 @@ svg {
   background: rgba(255, 255, 255, 0.9);
 }
 
+/* ==================== Unified Playback Control Micro-Animations (GPU-Only) ==================== */
+
+button.pb-ctl,
+button.pb-output-btn,
+button.pb-ctrl-btn,
+button.apple-white-play-pill,
+button.liquid-circle-action,
+button.liquid-pill-icon,
+button.album-sticky-play {
+  transition:
+    transform var(--motion-base) var(--ease-silky),
+    opacity var(--motion-fast) var(--ease-silky);
+}
+
+button.pb-ctl.pb-ctl--play:hover:not(:disabled),
+button.pb-ctl.pb-ctl--skip:hover:not(:disabled) {
+  transform: scale(1.06);
+}
+
+button.pb-ctl.pb-ctl--play:active:not(:disabled),
+button.pb-ctl.pb-ctl--skip:active:not(:disabled) {
+  transform: scale(0.92);
+  opacity: 0.86;
+  transition-duration: var(--motion-press);
+}
+
+button.pb-ctl.pb-ctl--aux:hover:not(:disabled),
+button.pb-output-btn:hover:not(:disabled),
+button.pb-ctrl-btn.sm:hover:not(:disabled),
+button.liquid-circle-action:hover:not(:disabled),
+button.liquid-pill-icon:hover:not(:disabled) {
+  transform: scale(1.05);
+}
+
+button.pb-ctl.pb-ctl--aux:active:not(:disabled),
+button.pb-output-btn:active:not(:disabled),
+button.pb-ctrl-btn.sm:active:not(:disabled),
+button.liquid-circle-action:active:not(:disabled),
+button.liquid-pill-icon:active:not(:disabled) {
+  transform: scale(0.93);
+  opacity: 0.84;
+  transition-duration: var(--motion-press);
+}
+
+button.apple-white-play-pill:hover:not(:disabled),
+button.album-sticky-play:hover:not(:disabled) {
+  transform: scale(1.025);
+  opacity: 0.94;
+}
+
+button.apple-white-play-pill:active:not(:disabled),
+button.album-sticky-play:active:not(:disabled) {
+  transform: scale(0.96);
+  opacity: 0.88;
+  transition-duration: var(--motion-press);
+}
+
+.pb-ctl-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform var(--motion-fast) var(--ease-silky);
+}
+
+.pb-ctl-play-glyph,
+.pb-ctl-aux-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+button.pb-ctl.pb-ctl--prev:hover:not(:disabled) .pb-ctl-glyph {
+  transform: translate3d(-0.75px, 0, 0);
+}
+
+button.pb-ctl.pb-ctl--next:hover:not(:disabled) .pb-ctl-glyph {
+  transform: translate3d(0.75px, 0, 0);
+}
+
+button.pb-ctl.pb-ctl--prev:active:not(:disabled) .pb-ctl-glyph {
+  transform: translate3d(-2.25px, 0, 0);
+}
+
+button.pb-ctl.pb-ctl--next:active:not(:disabled) .pb-ctl-glyph {
+  transform: translate3d(2.25px, 0, 0);
+}
+
+@keyframes pbPlaySpringScale {
+  0% {
+    transform: scale(0.82);
+  }
+  58% {
+    transform: scale(1.04);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes pbPlaySpringOpacity {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes pbSkipPrevKick {
+  0% {
+    transform: translate3d(-3.5px, 0, 0) scale(0.95);
+  }
+  58% {
+    transform: translate3d(0.75px, 0, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes pbSkipNextKick {
+  0% {
+    transform: translate3d(3.5px, 0, 0) scale(0.95);
+  }
+  58% {
+    transform: translate3d(-0.75px, 0, 0) scale(1);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes pbAuxPop {
+  0% {
+    transform: scale(0.88);
+  }
+  55% {
+    transform: scale(1.08);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.pb-ctl-play-glyph.is-animating {
+  animation:
+    pbPlaySpringScale 220ms var(--ease-silky) 1 backwards,
+    pbPlaySpringOpacity 160ms var(--ease-silky) 1 backwards;
+}
+
+button.pb-ctl.pb-ctl--prev .pb-ctl-glyph.is-kicking {
+  animation: pbSkipPrevKick 240ms var(--ease-silky) 1 backwards;
+}
+
+button.pb-ctl.pb-ctl--next .pb-ctl-glyph.is-kicking {
+  animation: pbSkipNextKick 240ms var(--ease-silky) 1 backwards;
+}
+
+.pb-ctl-aux-glyph.is-popping {
+  animation: pbAuxPop 220ms var(--ease-silky) 1 backwards;
+}
+
+.pb-play-morph {
+  display: inline-grid;
+  place-items: center;
+}
+
+.pb-play-morph-layer {
+  grid-area: 1 / 1;
+  transition:
+    transform 220ms var(--ease-spring),
+    opacity var(--motion-fast) var(--ease-silky);
+}
+
+.pb-play-morph.is-paused .pb-play-morph-play,
+.pb-play-morph.is-playing .pb-play-morph-pause {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.pb-play-morph.is-playing .pb-play-morph-play,
+.pb-play-morph.is-paused .pb-play-morph-pause {
+  opacity: 0;
+  transform: scale(0.82);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button.pb-ctl,
+  button.pb-output-btn,
+  button.pb-ctrl-btn,
+  button.apple-white-play-pill,
+  button.liquid-circle-action,
+  button.liquid-pill-icon,
+  button.album-sticky-play,
+  .pb-ctl-glyph,
+  .pb-play-morph-layer {
+    transition: none;
+  }
+
+  .pb-ctl-play-glyph.is-animating,
+  button.pb-ctl.pb-ctl--prev .pb-ctl-glyph.is-kicking,
+  button.pb-ctl.pb-ctl--next .pb-ctl-glyph.is-kicking,
+  .pb-ctl-aux-glyph.is-popping {
+    animation: none;
+  }
+
+  button.pb-ctl.pb-ctl--play:hover:not(:disabled),
+  button.pb-ctl.pb-ctl--play:active:not(:disabled),
+  button.pb-ctl.pb-ctl--skip:hover:not(:disabled),
+  button.pb-ctl.pb-ctl--skip:active:not(:disabled),
+  button.pb-ctl.pb-ctl--aux:hover:not(:disabled),
+  button.pb-ctl.pb-ctl--aux:active:not(:disabled),
+  button.pb-output-btn:hover:not(:disabled),
+  button.pb-output-btn:active:not(:disabled),
+  button.pb-ctrl-btn.sm:hover:not(:disabled),
+  button.pb-ctrl-btn.sm:active:not(:disabled),
+  button.apple-white-play-pill:hover:not(:disabled),
+  button.apple-white-play-pill:active:not(:disabled),
+  button.liquid-circle-action:hover:not(:disabled),
+  button.liquid-circle-action:active:not(:disabled),
+  button.liquid-pill-icon:hover:not(:disabled),
+  button.liquid-pill-icon:active:not(:disabled),
+  button.album-sticky-play:hover:not(:disabled),
+  button.album-sticky-play:active:not(:disabled),
+  button.pb-ctl.pb-ctl--prev:hover:not(:disabled) .pb-ctl-glyph,
+  button.pb-ctl.pb-ctl--prev:active:not(:disabled) .pb-ctl-glyph,
+  button.pb-ctl.pb-ctl--next:hover:not(:disabled) .pb-ctl-glyph,
+  button.pb-ctl.pb-ctl--next:active:not(:disabled) .pb-ctl-glyph,
+  .pb-play-morph.is-playing .pb-play-morph-play,
+  .pb-play-morph.is-paused .pb-play-morph-pause {
+    transform: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   :root {
     --motion-fast: 0.01ms;
@@ -907,10 +1117,8 @@ svg {
   }
 
   .album-card:hover .album-card-art-wrap,
-  .album-card.is-spotlight .album-card-art-wrap,
   .album-card:active .album-card-art-wrap,
   .album-card:hover .album-card-meta,
-  .album-card.is-spotlight .album-card-meta,
   .album-card:hover .album-card-play,
   .album-card:focus-within .album-card-play,
   .album-card-play:focus-visible,
@@ -936,5 +1144,24 @@ svg {
   .eq-bars i,
   .spin-icon {
     animation: none !important;
+  }
+}
+
+/* Centralized popover glass degradation (unsupported backdrop-filter or reduced transparency) */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root {
+    --popover-glass-bg: var(--popover-glass-bg-solid);
+    --popover-glass-blur: none;
+    --np-popover-glass-bg: var(--popover-glass-bg-solid);
+    --np-popover-glass-blur: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --popover-glass-bg: var(--popover-glass-bg-solid);
+    --popover-glass-blur: none;
+    --np-popover-glass-bg: var(--popover-glass-bg-solid);
+    --np-popover-glass-blur: none;
   }
 }

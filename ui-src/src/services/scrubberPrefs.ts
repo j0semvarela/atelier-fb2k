@@ -2,23 +2,41 @@ import { useSyncExternalStore } from 'react';
 import { readStorage, writeStorage } from '@/utils/storage';
 
 export type ScrubberMode = 'waveform' | 'minimal';
+export type ScrubberVariant = 'bar' | 'now-playing';
 
-const STORAGE_KEY = 'atelier.scrubberMode';
+export const DEFAULT_SCRUBBER_MODES: Readonly<Record<ScrubberVariant, ScrubberMode>> = {
+  bar: 'minimal',
+  'now-playing': 'waveform',
+};
+
+const STORAGE_KEYS: Readonly<Record<ScrubberVariant, string>> = {
+  bar: 'atelier.scrubberMode.bar',
+  'now-playing': 'atelier.scrubberMode.nowPlaying',
+};
+
 const STORAGE_HANDLER_KEY = Symbol.for('atelier.scrubberPrefs.storageHandler');
-const listeners = new Set<() => void>();
 
-function sanitizeMode(raw: string | null): ScrubberMode {
-  return raw === 'minimal' ? 'minimal' : 'waveform';
+const listeners: Record<ScrubberVariant, Set<() => void>> = {
+  bar: new Set(),
+  'now-playing': new Set(),
+};
+
+function sanitizeMode(raw: unknown, fallback: ScrubberMode): ScrubberMode {
+  if (raw === 'minimal' || raw === 'waveform') return raw;
+  return fallback;
 }
 
-function readInitialMode(): ScrubberMode {
-  return sanitizeMode(readStorage(STORAGE_KEY));
+function readInitialMode(variant: ScrubberVariant): ScrubberMode {
+  return sanitizeMode(readStorage(STORAGE_KEYS[variant]), DEFAULT_SCRUBBER_MODES[variant]);
 }
 
-let currentMode: ScrubberMode = readInitialMode();
+const currentModes: Record<ScrubberVariant, ScrubberMode> = {
+  bar: readInitialMode('bar'),
+  'now-playing': readInitialMode('now-playing'),
+};
 
-function emit(): void {
-  for (const l of Array.from(listeners)) {
+function emit(variant: ScrubberVariant): void {
+  for (const l of Array.from(listeners[variant])) {
     try {
       l();
     } catch {
@@ -34,38 +52,64 @@ if (typeof window !== 'undefined') {
     window.removeEventListener('storage', prevHandler);
   }
   const onStorage = (event: StorageEvent) => {
-    if (event.key !== STORAGE_KEY && event.key !== null) return;
-    const next = sanitizeMode(event.newValue);
-    if (next === currentMode) return;
-    currentMode = next;
-    emit();
+    if (event.key === null) {
+      for (const variant of ['bar', 'now-playing'] as const) {
+        const next = DEFAULT_SCRUBBER_MODES[variant];
+        if (next !== currentModes[variant]) {
+          currentModes[variant] = next;
+          emit(variant);
+        }
+      }
+      return;
+    }
+    const variant: ScrubberVariant | null =
+      event.key === STORAGE_KEYS.bar
+        ? 'bar'
+        : event.key === STORAGE_KEYS['now-playing']
+          ? 'now-playing'
+          : null;
+    if (!variant) return;
+    const next = sanitizeMode(event.newValue, DEFAULT_SCRUBBER_MODES[variant]);
+    if (next === currentModes[variant]) return;
+    currentModes[variant] = next;
+    emit(variant);
   };
   host[STORAGE_HANDLER_KEY] = onStorage;
   window.addEventListener('storage', onStorage);
 }
 
-export function setScrubberMode(mode: ScrubberMode): void {
-  if (mode === currentMode) return;
-  currentMode = mode;
-  writeStorage(STORAGE_KEY, mode);
-  emit();
+export function setScrubberMode(variant: ScrubberVariant, mode: ScrubberMode): void {
+  const safeMode = sanitizeMode(mode, DEFAULT_SCRUBBER_MODES[variant]);
+  if (safeMode === currentModes[variant]) return;
+  currentModes[variant] = safeMode;
+  writeStorage(STORAGE_KEYS[variant], safeMode);
+  emit(variant);
 }
 
-export function toggleScrubberMode(): ScrubberMode {
-  const next: ScrubberMode = currentMode === 'waveform' ? 'minimal' : 'waveform';
-  setScrubberMode(next);
+export function toggleScrubberMode(variant: ScrubberVariant): ScrubberMode {
+  const next: ScrubberMode = currentModes[variant] === 'waveform' ? 'minimal' : 'waveform';
+  setScrubberMode(variant, next);
   return next;
 }
 
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
+const subscribeByVariant: Record<ScrubberVariant, (listener: () => void) => () => void> = {
+  bar: (listener) => {
+    listeners.bar.add(listener);
+    return () => listeners.bar.delete(listener);
+  },
+  'now-playing': (listener) => {
+    listeners['now-playing'].add(listener);
+    return () => listeners['now-playing'].delete(listener);
+  },
+};
 
-function getSnapshot(): ScrubberMode {
-  return currentMode;
-}
+const snapshotByVariant: Record<ScrubberVariant, () => ScrubberMode> = {
+  bar: () => currentModes.bar,
+  'now-playing': () => currentModes['now-playing'],
+};
 
-export function useScrubberMode(): ScrubberMode {
+export function useScrubberMode(variant: ScrubberVariant): ScrubberMode {
+  const subscribe = subscribeByVariant[variant];
+  const getSnapshot = snapshotByVariant[variant];
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

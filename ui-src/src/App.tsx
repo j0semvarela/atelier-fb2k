@@ -12,6 +12,7 @@ import type {
   AlbumGroup,
   AlbumSortMode,
   DynamicPalette,
+  PlaylistInfo,
   SidebarFilter,
   SidebarMode,
   Track,
@@ -33,10 +34,17 @@ import { createIdempotentLoader, scheduleIdlePreload } from '@/utils/viewPreload
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { Titlebar } from '@/components/Titlebar';
 import { Sidebar } from '@/components/Sidebar';
-import { AudioConsole, type AudioConsoleTab } from '@/components/AudioConsole';
+import type { AudioConsoleTab } from '@/components/AudioConsole';
 import { LibraryView } from '@/components/LibraryView';
-import { AlbumDetailPanel } from '@/components/AlbumDetailPanel';
+import type { HeroAmbientSnapshot } from '@/components/library/LibraryHeroStage';
 import { PlayerBar } from '@/components/PlayerBar';
+import {
+  getAllPlaylists,
+  isHostAvailable,
+  isInternalPlaylist,
+  setActivePlaylist,
+  subscribePlaylistEvents,
+} from '@/services/fbActions';
 import { getInitialStartupView, useUiPrefs } from '@/services/uiPrefs';
 import {
   registerReservedKeysWhenReady,
@@ -49,8 +57,16 @@ const loadNowPlayingView = createIdempotentLoader(() =>
 const loadPlaylistsView = createIdempotentLoader(() =>
   import('@/components/PlaylistsView').then((m) => ({ default: m.PlaylistsView })),
 );
+const loadAudioConsole = createIdempotentLoader(() =>
+  import('@/components/AudioConsole').then((m) => ({ default: m.AudioConsole })),
+);
+const loadAlbumDetailPanel = createIdempotentLoader(() =>
+  import('@/components/AlbumDetailPanel').then((m) => ({ default: m.AlbumDetailPanel })),
+);
 const PlaylistsView = lazy(loadPlaylistsView);
 const NowPlayingView = lazy(loadNowPlayingView);
+const AudioConsole = lazy(loadAudioConsole);
+const AlbumDetailPanel = lazy(loadAlbumDetailPanel);
 
 const ALBUM_EXIT_MS = 200;
 const PLAYLISTS_EXIT_MS = 200;
@@ -86,6 +102,7 @@ const sanitizeSidebarMode = (v: unknown): SidebarMode =>
 const sanitizeSortMode = (v: unknown): AlbumSortMode =>
   SORT_MODES.includes(v as AlbumSortMode) ? (v as AlbumSortMode) : 'album-asc';
 const sanitizeCoverSize = (v: unknown): number => clamp(typeof v === 'number' ? v : 216, 156, 284);
+const getPlaylistKey = (pl: PlaylistInfo): string => pl.guid || `idx:${pl.index}`;
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<ViewTab>(() => getInitialStartupView());
@@ -110,6 +127,7 @@ export const App: React.FC = () => {
   const [activeFilter, setActiveFilter] = useState<SidebarFilter | null>(null);
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
   const [albumTheme, setAlbumTheme] = useState<DynamicPalette | null>(null);
+  const [heroAmbient, setHeroAmbient] = useState<HeroAmbientSnapshot | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [metadataOpen, setMetadataOpen] = useState(false);
@@ -117,15 +135,22 @@ export const App: React.FC = () => {
   const [audioConsoleTab, setAudioConsoleTab] = useState<AudioConsoleTab>('signal');
   const [outputPopoverRequest, setOutputPopoverRequest] = useState<number | null>(null);
   const [sidebarSearchRequest, setSidebarSearchRequest] = useState(false);
+  const [sidebarPlaylists, setSidebarPlaylists] = useState<PlaylistInfo[]>([]);
+  const [selectedPlaylistKey, setSelectedPlaylistKey] = useState<string | null>(null);
+  const [playlistsViewNonce, setPlaylistsViewNonce] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const heroAmbientStageRef = useRef<HTMLDivElement>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const playlistsSeqRef = useRef(0);
+  const playlistsRefreshTimerRef = useRef<number | null>(null);
   const prevFocusBeforeNpRef = useRef<HTMLElement | null>(null);
   const wasNowPlayingOpenRef = useRef(false);
   const uiPrefs = useUiPrefs();
   const [nowPlayingReady, setNowPlayingReady] = useState(false);
   const [playlistsReady, setPlaylistsReady] = useState(false);
+  const [albumDetailReady, setAlbumDetailReady] = useState(false);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -145,6 +170,62 @@ export const App: React.FC = () => {
   const library = useLibrary(showToast);
   const player = usePlayback(library.cacheVersion);
   useWindowsIntegration(player.playback, uiPrefs.taskbarProgress);
+
+  const refreshSidebarPlaylists = useCallback(async () => {
+    if (!isHostAvailable()) return;
+    const seq = ++playlistsSeqRef.current;
+    const res = await getAllPlaylists();
+    if (seq !== playlistsSeqRef.current || !res.success) return;
+    const visible = res.playlists.filter((p) => !isInternalPlaylist(p.name));
+    setSidebarPlaylists(visible);
+    const active = visible.find((p) => p.isActive) ?? null;
+    setSelectedPlaylistKey((prev) => {
+      if (active) return getPlaylistKey(active);
+      if (prev && visible.some((p) => getPlaylistKey(p) === prev)) return prev;
+      return visible[0] ? getPlaylistKey(visible[0]) : null;
+    });
+  }, []);
+
+  useEffect(() => {
+    void refreshSidebarPlaylists();
+    if (!isHostAvailable()) return;
+    const scheduleRefresh = () => {
+      if (playlistsRefreshTimerRef.current !== null) {
+        window.clearTimeout(playlistsRefreshTimerRef.current);
+      }
+      playlistsRefreshTimerRef.current = window.setTimeout(() => {
+        playlistsRefreshTimerRef.current = null;
+        void refreshSidebarPlaylists();
+      }, 150);
+    };
+    const handleImmediateRefresh = () => {
+      if (playlistsRefreshTimerRef.current !== null) {
+        window.clearTimeout(playlistsRefreshTimerRef.current);
+        playlistsRefreshTimerRef.current = null;
+      }
+      void refreshSidebarPlaylists();
+    };
+    const unsub = subscribePlaylistEvents({
+      onChange: scheduleRefresh,
+      onActivated: handleImmediateRefresh,
+      onLockChanged: handleImmediateRefresh,
+      onReordered: scheduleRefresh,
+      onAutoplaylistConfigChanged: scheduleRefresh,
+    });
+    return () => {
+      if (playlistsRefreshTimerRef.current !== null) {
+        window.clearTimeout(playlistsRefreshTimerRef.current);
+        playlistsRefreshTimerRef.current = null;
+      }
+      unsub();
+    };
+  }, [refreshSidebarPlaylists]);
+
+  useEffect(() => {
+    if (activeTab === 'playlists') {
+      void refreshSidebarPlaylists();
+    }
+  }, [activeTab, refreshSidebarPlaylists]);
 
   useEffect(() => {
     const id = window.setTimeout(() => setDebouncedQuery(searchInput), 90);
@@ -173,10 +254,50 @@ export const App: React.FC = () => {
     setOutputPopoverRequest(null);
   }, [activeTab]);
 
+  // Always close Audio Console whenever Now Playing is active so it never overlays Now Playing
+  useEffect(() => {
+    if (activeTab === 'now-playing') {
+      setAudioConsoleOpen(false);
+    }
+  }, [activeTab]);
+
+  const handleTabChange = useCallback((nextTab: ViewTab) => {
+    if (nextTab === 'now-playing') {
+      setAudioConsoleOpen(false);
+    }
+    setActiveTab(nextTab);
+  }, []);
+
+  const handleShortcutSetActiveTab = useCallback<React.Dispatch<React.SetStateAction<ViewTab>>>(
+    (next) => {
+      if (typeof next === 'function') {
+        setActiveTab(next);
+        return;
+      }
+      if (next === 'now-playing') {
+        setAudioConsoleOpen(false);
+      }
+      setActiveTab(next);
+    },
+    [],
+  );
+
+  const handleShortcutSetAudioConsoleOpen = useCallback<
+    React.Dispatch<React.SetStateAction<boolean>>
+  >(
+    (next) => {
+      setAudioConsoleOpen((prev) => {
+        const resolved = typeof next === 'function' ? next(prev) : next;
+        return activeTab === 'now-playing' ? false : resolved;
+      });
+    },
+    [activeTab],
+  );
+
   useGlobalShortcuts({
     player,
     activeTab,
-    setActiveTab,
+    setActiveTab: handleShortcutSetActiveTab,
     setSidebarOpen,
     triggerSidebarSearch,
     searchInputRef,
@@ -186,8 +307,8 @@ export const App: React.FC = () => {
     setSelectedAlbumId,
     activeFilter,
     setActiveFilter,
-    audioConsoleOpen,
-    setAudioConsoleOpen,
+    audioConsoleOpen: audioConsoleOpen && activeTab !== 'now-playing',
+    setAudioConsoleOpen: handleShortcutSetAudioConsoleOpen,
     anyModalOpen,
   });
 
@@ -238,15 +359,38 @@ export const App: React.FC = () => {
     setSelectedAlbumId(null);
   }, []);
 
+  const handleSidebarPlaylistSelect = useCallback(
+    (playlist: PlaylistInfo) => {
+      const nextKey = getPlaylistKey(playlist);
+      setSelectedPlaylistKey(nextKey);
+      setActiveTab('playlists');
+      void setActivePlaylist(playlist.guid || playlist.index).then((ok) => {
+        if (!ok) {
+          showToast(`Failed to activate playlist “${playlist.name}”`);
+          return;
+        }
+        setPlaylistsViewNonce((n) => n + 1);
+        void refreshSidebarPlaylists();
+      });
+    },
+    [refreshSidebarPlaylists, showToast],
+  );
+
   const handleToggleSidebar = useCallback(() => setSidebarOpen((v) => !v), [setSidebarOpen]);
   const handleClearFilter = useCallback(() => setActiveFilter(null), []);
   const handleSelectGridAlbum = useCallback((album: AlbumGroup) => {
     setSelectedAlbumId((prev) => (prev === album.id ? null : album.id));
   }, []);
   const handleCloseAlbum = useCallback(() => setSelectedAlbumId(null), []);
-  const handleOpenNowPlaying = useCallback(() => setActiveTab('now-playing'), []);
+  const handleOpenNowPlaying = useCallback(() => handleTabChange('now-playing'), [handleTabChange]);
   const handlePreloadNowPlaying = useCallback(() => {
     void loadNowPlayingView();
+  }, []);
+  const handlePreloadAudioConsole = useCallback(() => {
+    void loadAudioConsole();
+  }, []);
+  const handlePreloadAlbumDetail = useCallback(() => {
+    void loadAlbumDetailPanel();
   }, []);
   const handleOpenStudioAnalyzer = useCallback(() => setStudioOpen(true), []);
   const handleCloseStudioAnalyzer = useCallback(() => setStudioOpen(false), []);
@@ -254,7 +398,13 @@ export const App: React.FC = () => {
   const handleCloseSettings = useCallback(() => setSettingsOpen(false), []);
   const handleOpenMetadata = useCallback(() => setMetadataOpen(true), []);
   const handleCloseMetadata = useCallback(() => setMetadataOpen(false), []);
-  const handleToggleAudioConsole = useCallback(() => setAudioConsoleOpen((v) => !v), []);
+  const handleToggleAudioConsole = useCallback(() => {
+    if (activeTab === 'now-playing') {
+      setAudioConsoleOpen(false);
+      return;
+    }
+    setAudioConsoleOpen((v) => !v);
+  }, [activeTab]);
   const handleCloseAudioConsole = useCallback(() => setAudioConsoleOpen(false), []);
   const handleRequestOutputPopover = useCallback(
     () => setOutputPopoverRequest((n) => (n ?? 0) + 1),
@@ -327,9 +477,12 @@ export const App: React.FC = () => {
   );
 
   const nowPlayingOpen = activeTab === 'now-playing';
+  const isAudioConsoleVisible = audioConsoleOpen && !nowPlayingOpen;
   const playlistsOpen = activeTab === 'playlists';
 
-  const albumPresence = useAnimatedPresence(selectedAlbum !== null, ALBUM_EXIT_MS);
+  const albumPresence = useAnimatedPresence(selectedAlbum !== null, ALBUM_EXIT_MS, {
+    ready: albumDetailReady,
+  });
   const retainedAlbum = useRetainedValue(selectedAlbum, albumPresence.mounted);
 
   const playlistsPresence = useAnimatedPresence(playlistsOpen, PLAYLISTS_EXIT_MS, {
@@ -383,11 +536,13 @@ export const App: React.FC = () => {
   } as React.CSSProperties;
 
   const showPlayerBar = !nowPlayingOpen && Boolean(player.playback.track);
+  const showWorkspaceHeroAmbient =
+    activeTab === 'library' && selectedAlbum === null && heroAmbient !== null;
 
   return (
     <AppActionsProvider value={appActionsValue}>
       <div
-        className={`app-shell ${nowPlayingOpen ? 'is-now-playing' : ''} ${nowPlayingPresence.phase === 'entered' ? 'is-now-playing-settled' : ''} ${hasAlbumTheme ? 'has-album-theme' : ''} ${sidebarOpen && !nowPlayingOpen ? 'has-sidebar-open' : ''} ${showPlayerBar ? 'has-player-bar' : ''}`}
+        className={`app-shell ${nowPlayingOpen ? 'is-now-playing' : ''} ${nowPlayingPresence.phase === 'entered' ? 'is-now-playing-settled' : ''} ${hasAlbumTheme ? 'has-album-theme' : ''} ${showWorkspaceHeroAmbient ? 'has-hero-ambient' : ''} ${sidebarOpen && !nowPlayingOpen ? 'has-sidebar-open' : ''} ${showPlayerBar ? 'has-player-bar' : ''}`}
         style={shellStyle}
         {...dragHandlers}
       >
@@ -410,21 +565,54 @@ export const App: React.FC = () => {
         </div>
 
         <div className="workspace-body">
+          {showWorkspaceHeroAmbient && (
+            <div
+              className={`lib-hero-ambient ${heroAmbient.hasRecentShelf ? 'has-recent-shelf' : ''}`}
+              aria-hidden="true"
+            >
+              <div ref={heroAmbientStageRef} className="lib-hero-ambient-stage">
+                <div
+                  className="lib-hero-backdrop-layer"
+                  data-phase={heroAmbient.phases[0]}
+                  data-key={heroAmbient.slots[0]?.key ?? ''}
+                  style={
+                    heroAmbient.slots[0]
+                      ? { backgroundImage: heroAmbient.slots[0].gradient }
+                      : undefined
+                  }
+                />
+                <div
+                  className="lib-hero-backdrop-layer"
+                  data-phase={heroAmbient.phases[1]}
+                  data-key={heroAmbient.slots[1]?.key ?? ''}
+                  style={
+                    heroAmbient.slots[1]
+                      ? { backgroundImage: heroAmbient.slots[1].gradient }
+                      : undefined
+                  }
+                />
+                <div className="lib-hero-ambient-scrim" />
+              </div>
+            </div>
+          )}
+
           <Sidebar
             isOpen={sidebarOpen && activeTab !== 'now-playing'}
             activeTab={activeTab}
-            onTabChange={setActiveTab}
+            onTabChange={handleTabChange}
             onToggleSidebar={handleToggleSidebar}
             mode={sidebarMode}
             onModeChange={setSidebarMode}
             rawAlbums={library.albums}
             albums={sortedAllAlbums}
+            playlists={sidebarPlaylists}
+            selectedPlaylistKey={selectedPlaylistKey}
+            onSelectPlaylist={handleSidebarPlaylistSelect}
             selectedAlbumId={selectedAlbumId}
             activeFilter={activeFilter}
             playingAlbumKey={playingAlbumKey}
             playingArtistKey={playingArtistKey}
             isPlayingNow={player.playback.state === 'playing'}
-            nowPlayingTitle={player.playback.track?.title}
             cacheVersion={library.cacheVersion}
             searchQuery={searchInput}
             onSearchChange={setSearchInput}
@@ -440,7 +628,7 @@ export const App: React.FC = () => {
           <div className="app-content-column">
             <Titlebar
               activeTab={activeTab}
-              onTabChange={setActiveTab}
+              onTabChange={handleTabChange}
               sidebarOpen={sidebarOpen}
               onToggleSidebar={handleToggleSidebar}
             />
@@ -478,22 +666,29 @@ export const App: React.FC = () => {
                       error={library.error}
                       cacheVersion={library.cacheVersion}
                       onSelectAlbum={handleSelectGridAlbum}
+                      onPreloadAlbumDetail={handlePreloadAlbumDetail}
                       onReloadLibrary={handleReloadLibrary}
+                      heroAmbientStageRef={heroAmbientStageRef}
+                      isHeroAmbientMounted={showWorkspaceHeroAmbient}
+                      onHeroAmbientChange={setHeroAmbient}
                     />
                   </div>
 
                   {albumPresence.mounted && retainedAlbum && (
-                    <AlbumDetailPanel
-                      album={retainedAlbum}
-                      currentTrack={player.playback.track}
-                      isPlaying={player.playback.state === 'playing'}
-                      cacheVersion={library.cacheVersion}
-                      onClose={handleCloseAlbum}
-                      onNavigateToArtist={handleNavigateToArtist}
-                      onPaletteChange={setAlbumTheme}
-                      onToast={showToast}
-                      presencePhase={albumPresence.phase}
-                    />
+                    <Suspense fallback={null}>
+                      <AlbumDetailPanel
+                        album={retainedAlbum}
+                        currentTrack={player.playback.track}
+                        isPlaying={player.playback.state === 'playing'}
+                        cacheVersion={library.cacheVersion}
+                        onClose={handleCloseAlbum}
+                        onNavigateToArtist={handleNavigateToArtist}
+                        onPaletteChange={setAlbumTheme}
+                        onToast={showToast}
+                        presencePhase={albumPresence.phase}
+                      />
+                      <PresenceReadySignal onReadyChange={setAlbumDetailReady} />
+                    </Suspense>
                   )}
                 </div>
               </div>
@@ -507,6 +702,7 @@ export const App: React.FC = () => {
                   <ErrorBoundary label="Playlists" resetKey="playlists">
                     <Suspense fallback={null}>
                       <PlaylistsView
+                        key={playlistsViewNonce}
                         currentTrack={player.playback.track}
                         currentTrackEncoding={player.playback.tech?.encoding}
                         encodingByPath={library.encodingByPath}
@@ -524,31 +720,35 @@ export const App: React.FC = () => {
             </main>
           </div>
 
-          <ErrorBoundary
-            label="Audio Console"
-            compact
-            resetKey={`${audioConsoleTab}:${audioConsoleOpen}`}
-            onDismiss={handleCloseAudioConsole}
-          >
-            <AudioConsole
-              isOpen={audioConsoleOpen}
-              variant={activeTab === 'now-playing' ? 'now-playing' : 'docked'}
-              activeTab={audioConsoleTab}
-              onTabChange={setAudioConsoleTab}
-              playback={player.playback}
-              outputState={player.outputState}
-              albumTrackPaths={playingAlbumTrackPaths}
-              onClose={handleCloseAudioConsole}
-              onLockBitPerfectVolume={player.setBitPerfectVolume}
-              onSetPlaybackOrder={player.setPlaybackOrder}
-              onToggleStopAfterCurrent={player.toggleStopAfterCurrent}
-              onSetOutputBufferMs={player.setOutputBufferMs}
-              onOpenStudioAnalyzer={handleOpenStudioAnalyzer}
-              onOpenMetadata={handleOpenMetadata}
-              onOpenOutputDevice={handleConsoleOpenOutputDevice}
-              onToast={showToast}
-            />
-          </ErrorBoundary>
+          {isAudioConsoleVisible && (
+            <ErrorBoundary
+              label="Audio Console"
+              compact
+              resetKey={`${audioConsoleTab}:${isAudioConsoleVisible}`}
+              onDismiss={handleCloseAudioConsole}
+            >
+              <Suspense fallback={null}>
+                <AudioConsole
+                  isOpen={isAudioConsoleVisible}
+                  variant="docked"
+                  activeTab={audioConsoleTab}
+                  onTabChange={setAudioConsoleTab}
+                  playback={player.playback}
+                  outputState={player.outputState}
+                  albumTrackPaths={playingAlbumTrackPaths}
+                  onClose={handleCloseAudioConsole}
+                  onLockBitPerfectVolume={player.setBitPerfectVolume}
+                  onSetPlaybackOrder={player.setPlaybackOrder}
+                  onToggleStopAfterCurrent={player.toggleStopAfterCurrent}
+                  onSetOutputBufferMs={player.setOutputBufferMs}
+                  onOpenStudioAnalyzer={handleOpenStudioAnalyzer}
+                  onOpenMetadata={handleOpenMetadata}
+                  onOpenOutputDevice={handleConsoleOpenOutputDevice}
+                  onToast={showToast}
+                />
+              </Suspense>
+            </ErrorBoundary>
+          )}
         </div>
 
         {nowPlayingPresence.mounted && (
@@ -566,7 +766,7 @@ export const App: React.FC = () => {
                 <NowPlayingView
                   player={player}
                   cacheVersion={library.cacheVersion}
-                  audioConsoleOpen={audioConsoleOpen}
+                  audioConsoleOpen={isAudioConsoleVisible}
                   onToggleAudioConsole={handleToggleAudioConsole}
                   onCloseAudioConsole={handleCloseAudioConsole}
                   outputPopoverRequest={outputPopoverRequest}
@@ -588,6 +788,7 @@ export const App: React.FC = () => {
             cacheVersion={library.cacheVersion}
             audioConsoleOpen={audioConsoleOpen}
             onToggleAudioConsole={handleToggleAudioConsole}
+            onPreloadAudioConsole={handlePreloadAudioConsole}
             outputPopoverRequest={outputPopoverRequest}
             onConsumeOutputPopoverRequest={handleConsumeOutputPopoverRequest}
             onOpenNowPlaying={handleOpenNowPlaying}

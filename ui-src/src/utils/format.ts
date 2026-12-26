@@ -146,10 +146,124 @@ export function isLosslessCodec(
   return Boolean(codec && LOSSLESS_CODEC_RE.test(codec));
 }
 
-export const checkLosslessCodec = isLosslessCodec;
-
 export function isDsdCodec(codec: string | undefined | null): boolean {
   return Boolean(codec && DSD_CODEC_RE.test(codec));
+}
+
+export function isEffectiveLossless(
+  codec: string | undefined | null,
+  encoding?: string | null,
+  isDsd = isDsdCodec(codec),
+): boolean {
+  return isLosslessCodec(codec, encoding) || (isDsd && encoding?.trim().toLowerCase() !== 'lossy');
+}
+
+export interface TrackQualityInput {
+  codec?: string | null;
+  fallbackCodec?: string | null;
+  encoding?: string | null;
+  sampleRate?: number | null;
+  fallbackSampleRate?: number | null;
+  bitDepth?: number | null;
+}
+
+export interface TrackQualityInfo {
+  isDsd: boolean;
+  isLossless: boolean;
+  qualityTierLabel: string;
+  qualitySpecLabel: string;
+}
+
+export function getTrackQualityInfo(input: TrackQualityInput): TrackQualityInfo {
+  const codec = input.codec || input.fallbackCodec?.toUpperCase() || '';
+  const encoding = input.encoding;
+  const sampleRate = input.sampleRate || input.fallbackSampleRate || 0;
+  const bitDepth = input.bitDepth || null;
+  const isDsd = isDsdCodec(codec) || sampleRate >= 2_000_000;
+  const isLossless = isEffectiveLossless(codec, encoding, isDsd);
+  const qualityTierLabel = codec
+    ? isDsd
+      ? 'DSD'
+      : isLossless
+        ? sampleRate > 48000
+          ? 'Hi-Res Lossless'
+          : 'Lossless'
+        : codec
+    : '';
+  const qualitySpecLabel =
+    codec && sampleRate > 0
+      ? `${bitDepth ? `${bitDepth}-bit/` : ''}${formatSampleRate(sampleRate)}`
+      : '';
+  return { isDsd, isLossless, qualityTierLabel, qualitySpecLabel };
+}
+
+export type EncodingLookup = ReadonlyMap<string, string> | Readonly<Record<string, string>>;
+
+export interface AlbumEncodingQualityOptions {
+  fallbackToCoverEncoding?: boolean;
+}
+
+function isEncodingMap(value: EncodingLookup): value is ReadonlyMap<string, string> {
+  return value instanceof Map;
+}
+
+export function resolveAlbumQualityWithEncodings<T extends AlbumGroup>(
+  album: T,
+  encodingByPath: EncodingLookup | null | undefined,
+  options?: AlbumEncodingQualityOptions,
+): T {
+  if (!encodingByPath) return album;
+  const isMap = isEncodingMap(encodingByPath);
+  const hasEntries = isMap ? encodingByPath.size > 0 : Object.keys(encodingByPath).length > 0;
+  if (!hasEntries) return album;
+
+  const lookup = isMap
+    ? (key: string) => encodingByPath.get(key)
+    : (key: string) => encodingByPath[key];
+
+  const useCoverFallback = Boolean(options?.fallbackToCoverEncoding);
+  const coverEnc = useCoverFallback
+    ? lookup(trackKey({ path: album.coverTrackPath, subsong: album.coverTrackSubsong }))
+    : undefined;
+
+  let matched = false;
+  let losslessCount = 0;
+  let lossyCount = 0;
+  let dsdCount = 0;
+
+  for (let i = 0; i < album.tracks.length; i++) {
+    const tr = album.tracks[i];
+    const key = trackKey(tr);
+    let effectiveEnc: string | undefined;
+    if (useCoverFallback) {
+      const trEnc = lookup(key) ?? (i === 0 ? coverEnc : undefined);
+      if (trEnc !== undefined) matched = true;
+      effectiveEnc = trEnc ?? coverEnc;
+    } else {
+      effectiveEnc = lookup(key) ?? lookup(tr.path);
+    }
+    const trDsd = isDsdCodec(tr.codec);
+    const trLossless = isEffectiveLossless(tr.codec, effectiveEnc, trDsd);
+    if (trDsd) dsdCount++;
+    if (trLossless) losslessCount++;
+    else lossyCount++;
+  }
+
+  if (useCoverFallback && (!matched || album.tracks.length === 0)) return album;
+
+  const nextIsLossless = album.tracks.length > 0 && losslessCount === album.tracks.length;
+  const nextIsMixedQuality = losslessCount > 0 && lossyCount > 0;
+  const nextIsDsd = nextIsLossless && dsdCount === album.tracks.length;
+  const nextIsHiRes =
+    nextIsLossless && (nextIsDsd || (album.isHiRes && album.maxSampleRate > 48000));
+
+  return {
+    ...album,
+    isLossless: nextIsLossless,
+    isMixedQuality: nextIsMixedQuality,
+    isDsd: nextIsDsd,
+    isHiRes: nextIsHiRes,
+  };
 }
 
 export function isHiResQuality(

@@ -1118,4 +1118,79 @@ describe('usePlayback', () => {
     expect(result.current.playback.tech?.bitrate).toBe(2444);
     expect(result.current.playback.tech?.bitDepth).toBe(24);
   });
+
+  it('[AUD-029] removes and re-attaches playbackClock visibilitychange listener idempotently with a stable handler reference', () => {
+    const addSpy = vi.spyOn(document, 'addEventListener');
+    const removeSpy = vi.spyOn(document, 'removeEventListener');
+    const clearIntervalSpy = vi.spyOn(window, 'clearInterval');
+    const hiddenDescriptor = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden');
+    let isHidden = false;
+    Object.defineProperty(document, 'hidden', {
+      configurable: true,
+      get: () => isHidden,
+    });
+
+    const listener = vi.fn();
+    const unsub = playbackClock.subscribe(listener);
+
+    try {
+      // Idempotent attach while already attached must not register a duplicate listener
+      playbackClock.attachVisibilityListener();
+      expect(addSpy.mock.calls.filter(([evt]) => evt === 'visibilitychange')).toHaveLength(0);
+
+      // Start playing so the active interval timer is running before dispose()
+      playbackClock.sync({ position: 20, duration: 180, playing: true });
+      listener.mockClear();
+
+      // Visibility change while attached: hidden pauses timer, visible resumes and emits
+      isHidden = true;
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(listener).not.toHaveBeenCalled();
+
+      isHidden = false;
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(listener).toHaveBeenCalledTimes(1);
+      listener.mockClear();
+
+      // First dispose() clears active timer and removes visibilitychange listener once
+      clearIntervalSpy.mockClear();
+      playbackClock.dispose();
+      const removedCalls = removeSpy.mock.calls.filter(([evt]) => evt === 'visibilitychange');
+      expect(removedCalls).toHaveLength(1);
+      expect(typeof removedCalls[0][1]).toBe('function');
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
+
+      // Second dispose() is strictly idempotent (no duplicate removeEventListener / clearInterval)
+      playbackClock.dispose();
+      expect(removeSpy.mock.calls.filter(([evt]) => evt === 'visibilitychange')).toHaveLength(1);
+      expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
+
+      // Events fired while disposed must not emit
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(listener).not.toHaveBeenCalled();
+
+      // Re-attaching uses the exact same stable handler reference and is idempotent
+      playbackClock.attachVisibilityListener();
+      playbackClock.attachVisibilityListener();
+      const addedCalls = addSpy.mock.calls.filter(([evt]) => evt === 'visibilitychange');
+      expect(addedCalls).toHaveLength(1);
+      expect(addedCalls[0][1]).toBe(removedCalls[0][1]);
+
+      // Visibility listener works again after re-attach
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(listener).toHaveBeenCalledTimes(1);
+    } finally {
+      unsub();
+      playbackClock.sync({ position: 0, duration: 0, playing: false });
+      playbackClock.attachVisibilityListener();
+      if (hiddenDescriptor) {
+        Object.defineProperty(document, 'hidden', hiddenDescriptor);
+      } else {
+        delete (document as unknown as Record<string, unknown>).hidden;
+      }
+      addSpy.mockRestore();
+      removeSpy.mockRestore();
+      clearIntervalSpy.mockRestore();
+    }
+  });
 });

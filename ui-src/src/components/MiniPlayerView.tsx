@@ -23,18 +23,108 @@ import {
 } from '@/services/windowsIntegration';
 import { CoverArt } from '@/components/CoverArt';
 import { VolumeIcon } from '@/components/VolumeControls';
+import { fetchTrackExplicit } from '@/services/fbActions';
 import { stepVolume, useVolumeState } from '@/services/volumeStore';
 import {
   getStoredMiniMode,
+  getStoredMiniSquareRestText,
   MINI_MIN_SIZE,
   MINI_MODE_DIMS,
   resolveHostDpiScale,
   saveMiniMode,
+  saveMiniSquareRestText,
   type MiniMode,
 } from '@/services/miniPlayerLayout';
-import { formatDuration } from '@/utils/format';
+import { formatDuration, getTrackQualityInfo } from '@/utils/format';
 import { clamp, clamp01 } from '@/utils/math';
 import { useAmbientThumbUrl } from '@/utils/ambientThumb';
+import '../styles/mini-player.css';
+
+const MiniMuteIcon: React.FC<{ isMuted: boolean; volume: number }> = ({ isMuted, volume }) => {
+  const silent = isMuted || volume === 0;
+  return (
+    <svg
+      width={15}
+      height={15}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d="M11 5.6L6.8 9.1H4.5A1.2 1.2 0 0 0 3.3 10.3V13.7A1.2 1.2 0 0 0 4.5 14.9H6.8L11 18.4V5.6Z" />
+      {silent ? (
+        <>
+          <path d="M15.2 9.4L20.4 14.6" />
+          <path d="M20.4 9.4L15.2 14.6" />
+        </>
+      ) : volume < 50 ? (
+        <path d="M14.8 9.2A4.2 4.2 0 0 1 14.8 14.8" />
+      ) : (
+        <>
+          <path d="M14.8 9.2A4.2 4.2 0 0 1 14.8 14.8" />
+          <path d="M17.8 6.4A8 8 0 0 1 17.8 17.6" />
+        </>
+      )}
+    </svg>
+  );
+};
+
+const MiniQualityWaveIcon: React.FC = () => (
+  <svg
+    className="mini-quality-wave"
+    width={14}
+    height={14}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    focusable="false"
+  >
+    <path d="M2 12C3.8 7.4 6.2 7.4 8 12C9.8 16.6 12.2 16.6 14 12C15.8 7.4 18.2 7.4 20 12" />
+    <path
+      d="M4.2 12C6 16.6 8.4 16.6 10.2 12C12 7.4 14.4 7.4 16.2 12C18 16.6 20.4 16.6 22.2 12"
+      opacity="0.6"
+    />
+  </svg>
+);
+
+const MiniSquareTextIcon: React.FC<{ visible: boolean }> = ({ visible }) => (
+  <svg
+    width={13}
+    height={13}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+    focusable="false"
+  >
+    {visible ? (
+      <>
+        <path d="M4 7h8" />
+        <path d="M4 12h16" />
+        <path d="M4 17h12" />
+      </>
+    ) : (
+      <>
+        <path d="M4 7h4" />
+        <path d="M4 12h6" />
+        <path d="M15 12h5" />
+        <path d="M4 17h10" />
+        <path d="M3 3l18 18" />
+      </>
+    )}
+  </svg>
+);
 
 export const MiniPlayerView: React.FC = () => {
   const player = usePlayback(0);
@@ -43,8 +133,12 @@ export const MiniPlayerView: React.FC = () => {
   const volumeState = useVolumeState();
 
   const [mode, setMode] = useState<MiniMode>(getStoredMiniMode);
+  const [showSquareRestText, setShowSquareRestText] = useState<boolean>(
+    getStoredMiniSquareRestText,
+  );
   const bgThumbUrl = useAmbientThumbUrl(mode === 'horizontal' ? coverUrl : null);
   const [volToast, setVolToast] = useState<string | null>(null);
+  const [isExplicit, setIsExplicit] = useState(false);
   const volTimerRef = useRef<number | null>(null);
   const resizeSeqRef = useRef(0);
 
@@ -80,6 +174,14 @@ export const MiniPlayerView: React.FC = () => {
     const next: MiniMode = mode === 'horizontal' ? 'square' : 'horizontal';
     setMode(next);
     saveMiniMode(next);
+  };
+
+  const toggleSquareRestText = () => {
+    setShowSquareRestText((prev) => {
+      const next = !prev;
+      saveMiniSquareRestText(next);
+      return next;
+    });
   };
 
   const totalDur = duration || playback.duration || playback.track?.duration || 0;
@@ -123,12 +225,105 @@ export const MiniPlayerView: React.FC = () => {
   };
 
   const track = playback.track;
+  const trackPath = track?.path;
+  const trackSubsong = track?.subsong ?? 0;
+
+  useEffect(() => {
+    let active = true;
+    if (!trackPath || !isHostAvailable()) {
+      setIsExplicit(false);
+      return;
+    }
+    setIsExplicit(false);
+    void fetchTrackExplicit({ path: trackPath, subsong: trackSubsong }).then((ex) => {
+      if (active) setIsExplicit(ex);
+    });
+    return () => {
+      active = false;
+    };
+  }, [trackPath, trackSubsong]);
+
+  const tech = playback.tech;
   const isPlaying = playback.state === 'playing';
-  const titleText = track?.title || 'Ready to play';
-  const artistText = track?.artist || 'foobar2000 Portable';
+  const isStopped = playback.state === 'stopped';
+  const hasActiveTrack = Boolean(track && !isStopped);
+  const albumName = track?.album?.trim() || '';
+  const releaseYear = track?.date ? String(track.date).match(/\d{4}/)?.[0] || '' : '';
+  const hasKicker = Boolean(track && (albumName || releaseYear));
+  const kickerTooltip =
+    albumName && releaseYear ? `${albumName} · ${releaseYear}` : albumName || releaseYear;
+  const titleText = track ? track.title || 'Untitled Track' : 'Ready to play';
+  const artistText = track ? track.artist || 'Unknown Artist' : 'foobar2000 Portable';
+
+  const { isLossless, qualityTierLabel, qualitySpecLabel } = getTrackQualityInfo({
+    codec: tech?.codec,
+    fallbackCodec: track?.codec,
+    encoding: tech?.encoding,
+    sampleRate: tech?.sampleRate,
+    fallbackSampleRate: track?.sampleRate,
+    bitDepth: tech?.bitDepth,
+  });
+  const qualityFullLabel =
+    qualityTierLabel && qualitySpecLabel
+      ? `${qualityTierLabel} · ${qualitySpecLabel}`
+      : qualityTierLabel;
+  const showQuality = Boolean(track && !isStopped && qualityTierLabel);
+
+  const isMuted = volumeState.isMuted;
+  const isMutedVisual = isMuted || volumeState.volume === 0;
+  const muteLabel = isMuted ? 'Unmute' : 'Mute';
+
+  const editorialMetadata = (
+    <>
+      {hasKicker && (
+        <div className="mini-kicker" title={kickerTooltip}>
+          {albumName && <span className="mini-kicker-album">{albumName}</span>}
+          {releaseYear && (
+            <span className="mini-kicker-year">{albumName ? `· ${releaseYear}` : releaseYear}</span>
+          )}
+        </div>
+      )}
+      <div className="mini-title-row">
+        <span className="mini-title" title={titleText}>
+          {titleText}
+        </span>
+        {track && isExplicit && (
+          <span className="explicit-badge mini-explicit" title="Explicit" aria-label="Explicit">
+            E
+          </span>
+        )}
+      </div>
+      <div className="mini-artist" title={artistText}>
+        {artistText}
+      </div>
+    </>
+  );
+
+  const squareRestTextLabel = showSquareRestText ? 'Hide cover text' : 'Show cover text';
 
   const windowActions = (
     <div className="mini-win-actions" data-no-drag="true">
+      {mode === 'square' && (
+        <button
+          type="button"
+          className={`mini-icon-btn mini-text-toggle-btn ${showSquareRestText ? 'is-active' : ''}`}
+          data-no-drag="true"
+          aria-pressed={showSquareRestText}
+          aria-label={squareRestTextLabel}
+          title={squareRestTextLabel}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onDoubleClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+          onClick={toggleSquareRestText}
+        >
+          <MiniSquareTextIcon visible={showSquareRestText} />
+        </button>
+      )}
       <button
         type="button"
         className="mini-icon-btn"
@@ -185,7 +380,7 @@ export const MiniPlayerView: React.FC = () => {
   if (mode === 'square') {
     return (
       <div
-        className="mini-player-shell is-square"
+        className={`mini-player-shell is-square ${showSquareRestText ? 'has-rest-text' : 'is-clean-rest'}`}
         onMouseDown={handleDragMouseDown}
         onWheel={handleWheelVolume}
       >
@@ -196,12 +391,12 @@ export const MiniPlayerView: React.FC = () => {
           iconSize={64}
         />
 
-        {/* Rest state: whisper-subtle bottom gradient + pure title + 2.5px edge progress */}
-        <div className="mini-square-rest-caption">
-          <div className="mini-square-rest-title">{titleText}</div>
-        </div>
+        {/* Rest state bottom WCAG AA scrim: only when resting text is enabled and a track is active */}
+        {hasActiveTrack && showSquareRestText && (
+          <div className="mini-square-rest-scrim" aria-hidden="true" />
+        )}
 
-        {/* Hover overlay: matte cinema controls */}
+        {/* Hover overlay: matte cinema blur + top actions + center transport */}
         <div className="mini-square-overlay">
           <div className="mini-square-top">{windowActions}</div>
 
@@ -238,20 +433,14 @@ export const MiniPlayerView: React.FC = () => {
               <SkipForward size={20} fill="currentColor" strokeWidth={1.5} />
             </button>
           </div>
+        </div>
 
-          <div className="mini-square-bottom">
-            <div className="mini-square-meta">
-              <div className="mini-title" title={titleText}>
-                {titleText}
-              </div>
-              <div className="mini-artist" title={artistText}>
-                {artistText}
-              </div>
-            </div>
-            <span className="mini-time">
-              {formatDuration(position)} / {formatDuration(totalDur)}
-            </span>
-          </div>
+        {/* Unified 3-line editorial metadata above the hover blur layer (zero jump on hover) */}
+        <div className="mini-square-bottom">
+          <div className="mini-square-meta">{editorialMetadata}</div>
+          <span className="mini-time">
+            {formatDuration(position)} / {formatDuration(totalDur)}
+          </span>
         </div>
 
         {volPill}
@@ -309,14 +498,7 @@ export const MiniPlayerView: React.FC = () => {
 
         <div className="mini-body">
           <div className="mini-top-row">
-            <div className="mini-meta">
-              <div className="mini-title" title={titleText}>
-                {titleText}
-              </div>
-              <div className="mini-artist" title={artistText}>
-                {artistText}
-              </div>
-            </div>
+            <div className="mini-meta">{editorialMetadata}</div>
 
             {windowActions}
           </div>
@@ -354,11 +536,38 @@ export const MiniPlayerView: React.FC = () => {
               >
                 <SkipForward size={16} fill="currentColor" strokeWidth={1.5} />
               </button>
+              <button
+                type="button"
+                className={`mini-trans-btn mini-mute-btn ${isMutedVisual ? 'is-muted' : ''}`}
+                data-no-drag="true"
+                aria-pressed={isMuted}
+                aria-label={muteLabel}
+                title={muteLabel}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onDoubleClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onClick={() => void player.toggleMute()}
+              >
+                <MiniMuteIcon isMuted={isMuted} volume={volumeState.volume} />
+              </button>
             </div>
 
-            <span className="mini-time">
-              {formatDuration(position)} / {formatDuration(totalDur)}
-            </span>
+            <div className="mini-telemetry">
+              {showQuality && (
+                <div className="mini-quality" title={qualityFullLabel}>
+                  {isLossless && <MiniQualityWaveIcon />}
+                  <span className="mini-quality-text">{qualityFullLabel}</span>
+                </div>
+              )}
+              <span className="mini-time">
+                {formatDuration(position)} / {formatDuration(totalDur)}
+              </span>
+            </div>
           </div>
         </div>
       </div>

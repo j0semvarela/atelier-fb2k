@@ -317,7 +317,7 @@ function Show-AtelierInstallerGui {
                     Padding="10,4"
                     VerticalAlignment="Center">
                 <TextBlock x:Name="VersionBadge"
-                           Text="v1.7.0"
+                           Text="v1.8.0"
                            FontSize="11.5"
                            FontWeight="SemiBold"
                            Foreground="{StaticResource AccentBrush}"/>

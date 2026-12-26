@@ -21,15 +21,11 @@ export {
   auditPcmWindows,
   buildFullTrackWindows,
   buildQuickWindows,
-  type AuditAccumulatorOptions,
   type AuditMode,
-  type AuditPassageMeta,
   type AuditProgress,
   type HiResAuditOptions,
   type HiResAuditReport,
-  type HiResAuditVerdict,
   type PcmAuditWindow,
-  type ScheduledWindow,
   type TonalBand,
 } from '@/utils/hiresAuditCore';
 

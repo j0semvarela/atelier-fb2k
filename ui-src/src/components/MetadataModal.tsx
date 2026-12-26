@@ -1,14 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import {
-  AlertTriangle,
-  Check,
-  Copy,
-  FolderOpen,
-  RefreshCw,
-  RotateCcw,
-  Save,
-  Tag,
-} from 'lucide-react';
+import { AlertTriangle, Check, Copy, FolderOpen, RefreshCw, RotateCcw, Tag } from 'lucide-react';
 import type { Track } from '@/types/models';
 import {
   formatBitrate,
@@ -67,6 +58,23 @@ function extractTagEntry(
     }
   }
   return { value: '', isArray: false };
+}
+
+const FULL_WIDTH_FIELDS = new Set(['COMPOSER', 'COMMENT']);
+
+function fieldInputId(key: string): string {
+  return `metadata-field-${key.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+}
+
+function getInvalidFieldKeys(values: Record<string, string>): Set<string> {
+  const invalid = new Set<string>();
+  const trackNum = (values.TRACKNUMBER ?? '').trim();
+  if (trackNum && !TRACK_OR_DISC_RE.test(trackNum)) invalid.add('TRACKNUMBER');
+  const discNum = (values.DISCNUMBER ?? '').trim();
+  if (discNum && !TRACK_OR_DISC_RE.test(discNum)) invalid.add('DISCNUMBER');
+  const dateVal = (values.DATE ?? '').trim();
+  if (dateVal && !DATE_RE.test(dateVal)) invalid.add('DATE');
+  return invalid;
 }
 
 function validateMetadataFields(values: Record<string, string>): string | null {
@@ -261,6 +269,7 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
       }
     }
     const dirtyCount = Object.keys(dirtyEntries).length;
+    const invalidFields = validationError ? getInvalidFieldKeys(values) : new Set<string>();
     const filePath = track.absolutePath || track.path;
 
     const handleCopyPath = () => {
@@ -375,7 +384,8 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
         onClose={handleRequestClose}
         ariaLabel="Track Metadata Inspector"
         cardClassName="metadata-modal-card"
-        kickerIcon={<Tag size={12} />}
+        glassSurface
+        kickerIcon={<Tag size={12} strokeWidth={1.8} aria-hidden="true" />}
         kickerText="Track Tag Editor"
         title={track.title || track.path}
         subtitle={techLine || undefined}
@@ -393,7 +403,7 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
         headerRight={
           <button
             type="button"
-            className="engine-mini-btn"
+            className="metadata-explorer-btn"
             disabled={!hostAvailable || isRemoteStream}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => void handleOpenExplorer()}
@@ -405,7 +415,7 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
                   : 'Show file in Windows Explorer'
             }
           >
-            <FolderOpen size={12} />
+            <FolderOpen size={13} strokeWidth={1.8} aria-hidden="true" />
             <span>Explorer</span>
           </button>
         }
@@ -447,24 +457,34 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
 
           {loading ? (
             <div className="output-empty">
-              <RefreshCw size={15} className="spin-icon" /> Reading file tags…
+              <RefreshCw size={14} strokeWidth={1.8} className="spin-icon" aria-hidden="true" />{' '}
+              Reading file tags…
             </div>
           ) : (
             <div className="metadata-grid">
               {EDITABLE_FIELDS.map((f) => {
+                const inputId = fieldInputId(f.key);
                 const isDirty = (values[f.key] ?? '') !== (initialValues[f.key] ?? '');
+                const isInvalid = invalidFields.has(f.key);
                 return (
                   <label
                     key={f.key}
-                    className={`metadata-field ${f.key === 'COMMENT' ? 'is-full' : ''}`}
+                    htmlFor={inputId}
+                    className={`metadata-field ${FULL_WIDTH_FIELDS.has(f.key) ? 'is-full' : ''}`}
                   >
-                    <span className={`metadata-label ${isDirty ? 'is-dirty' : ''}`}>{f.label}</span>
+                    <span
+                      className={`metadata-label ${isDirty ? 'is-dirty' : ''} ${isInvalid ? 'is-invalid' : ''}`}
+                    >
+                      {f.label}
+                    </span>
                     <input
+                      id={inputId}
                       type="text"
-                      className={`metadata-input ${isDirty ? 'is-dirty' : ''}`}
+                      className={`metadata-input ${isDirty ? 'is-dirty' : ''} ${isInvalid ? 'is-invalid' : ''}`}
                       value={values[f.key] ?? ''}
                       disabled={saving || isReadOnly}
                       placeholder={f.placeholder}
+                      aria-invalid={isInvalid || undefined}
                       onChange={(e) => {
                         setValues((prev) => ({ ...prev, [f.key]: e.target.value }));
                         if (validationError) setValidationError(null);
@@ -476,93 +496,99 @@ export const MetadataModal: React.FC<MetadataModalProps> = React.memo(
             </div>
           )}
 
-          {confirmDiscardOpen && !saving && (
-            <div
-              className="engine-confirm-bar"
-              role="alertdialog"
-              aria-label="Discard unsaved changes"
-            >
-              <span className="engine-confirm-text">
-                Discard {dirtyCount} unsaved change{dirtyCount > 1 ? 's' : ''}?
-              </span>
-              <div className="engine-confirm-actions">
-                <button
-                  type="button"
-                  className="engine-confirm-btn"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => setConfirmDiscardOpen(false)}
-                >
-                  Keep editing
-                </button>
-                <button
-                  type="button"
-                  className="engine-confirm-btn is-danger"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => {
-                    setConfirmDiscardOpen(false);
-                    onClose();
-                  }}
-                >
-                  Discard
-                </button>
-              </div>
-            </div>
-          )}
-
           <div className="metadata-path-wrap">
             <span className="metadata-path-bar" title={filePath}>
               {filePath}
             </span>
             <button
               type="button"
-              className="metadata-copy-btn"
+              className={`metadata-copy-btn ${copiedPath ? 'is-copied' : ''}`}
               onMouseDown={(e) => e.preventDefault()}
               onClick={handleCopyPath}
               title="Copy file path"
               aria-label="Copy file path"
             >
-              {copiedPath ? <Check size={12} /> : <Copy size={12} />}
+              {copiedPath ? (
+                <Check size={13} strokeWidth={1.8} aria-hidden="true" />
+              ) : (
+                <Copy size={13} strokeWidth={1.8} aria-hidden="true" />
+              )}
             </button>
           </div>
 
           <footer className="metadata-footer">
-            <span className={`metadata-dirty-note ${dirtyCount > 0 ? 'is-dirty' : ''}`}>
-              {dirtyCount > 0
-                ? `${dirtyCount} unsaved change${dirtyCount > 1 ? 's' : ''}`
-                : 'No unsaved changes'}
-            </span>
-            <div className="metadata-footer-btns">
-              {dirtyCount > 0 && (
-                <button
-                  type="button"
-                  className="btn-ghost-sm"
-                  disabled={loading || saving || isReadOnly}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={handleRevert}
-                  title="Discard unsaved edits"
-                >
-                  <RotateCcw size={12} />
-                  <span>Revert</span>
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn-secondary-sm"
-                disabled={saving}
-                onMouseDown={(e) => e.preventDefault()}
-                onClick={handleRequestClose}
+            {confirmDiscardOpen && !saving ? (
+              <div
+                className="metadata-confirm-inline"
+                role="alertdialog"
+                aria-label="Discard unsaved changes"
               >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="btn-primary-sm"
-                disabled={loading || dirtyCount === 0 || saving || isReadOnly}
-              >
-                <Save size={12} />
-                <span>{saving ? 'Writing…' : 'Write Tags'}</span>
-              </button>
-            </div>
+                <span className="metadata-confirm-text">
+                  Discard {dirtyCount} unsaved change{dirtyCount > 1 ? 's' : ''}?
+                </span>
+                <div className="metadata-footer-btns">
+                  <button
+                    type="button"
+                    className="btn-ghost-sm"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setConfirmDiscardOpen(false)}
+                  >
+                    Keep editing
+                  </button>
+                  <button
+                    type="button"
+                    className="metadata-btn-danger"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      setConfirmDiscardOpen(false);
+                      onClose();
+                    }}
+                  >
+                    Discard
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <span className={`metadata-dirty-note ${dirtyCount > 0 ? 'is-dirty' : ''}`}>
+                  {dirtyCount > 0
+                    ? `${dirtyCount} unsaved change${dirtyCount > 1 ? 's' : ''}`
+                    : 'No unsaved changes'}
+                </span>
+                <div className="metadata-footer-btns">
+                  {dirtyCount > 0 && (
+                    <button
+                      type="button"
+                      className="btn-ghost-sm"
+                      disabled={loading || saving || isReadOnly}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={handleRevert}
+                      title="Discard unsaved edits"
+                    >
+                      <RotateCcw size={12} strokeWidth={1.8} aria-hidden="true" />
+                      <span>Revert</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-secondary-sm"
+                    disabled={saving}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={handleRequestClose}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn-primary-sm"
+                    disabled={loading || dirtyCount === 0 || saving || isReadOnly}
+                  >
+                    <Check size={13} strokeWidth={1.8} aria-hidden="true" />
+                    <span>{saving ? 'Writing…' : 'Write Tags'}</span>
+                  </button>
+                </div>
+              </>
+            )}
           </footer>
         </form>
       </ModalShell>

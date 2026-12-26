@@ -1,16 +1,13 @@
 import type { ConfigOutputDevice } from 'foo-webview-sdk';
 import type { HostOutputDevice, HostOutputEntry } from '@/types/models';
-import type { OutputDeviceState } from '@/hooks/usePlayback';
 import {
   classifyOutputBackend,
-  formatBackendLabel,
   isExclusiveBackend,
   isNullOutputDevice,
   stripOutputDeviceAffixes,
   type OutputBackendKind,
   type OutputEntryCapabilityFlags,
 } from '@/services/signalPath';
-import { normalizeBufferMs } from '@/utils/format';
 
 export type OutputDeviceIconKind = 'speaker' | 'headphones' | 'tv' | 'dac' | 'bluetooth' | 'null';
 
@@ -195,13 +192,6 @@ function parseOutputDeviceWithIndex(
   };
 }
 
-export function parseOutputDevice(
-  device: ConfigOutputDevice,
-  context?: OutputDeviceLookupContext,
-): ParsedOutputDevice {
-  return parseOutputDeviceWithIndex(device, buildOutputLookupIndex(context));
-}
-
 export function groupOutputDevices(
   devices: ConfigOutputDevice[],
   context?: OutputDeviceLookupContext,
@@ -234,28 +224,4 @@ export function groupOutputDevices(
     groups.push({ id: 'virtual', label: 'Virtual', items: virtual });
   }
   return groups;
-}
-
-export function formatOutputTelemetry(
-  outputState: Pick<
-    OutputDeviceState,
-    'currentOutputModule' | 'currentDeviceName' | 'currentOutputName' | 'bitDepth' | 'bufferLength'
-  >,
-  activeEntry?: OutputEntryCapabilityFlags | null,
-): string {
-  const backend = classifyOutputBackend(
-    outputState.currentOutputModule,
-    outputState.currentDeviceName || outputState.currentOutputName,
-    activeEntry,
-  );
-  const parts: string[] = [formatBackendLabel(backend)];
-  const supportsBitDepth = activeEntry ? activeEntry.needsBitdepthConfig : true;
-  if (supportsBitDepth && outputState.bitDepth > 0) {
-    parts.push(`${outputState.bitDepth}-bit`);
-  }
-  const ms = normalizeBufferMs(outputState.bufferLength);
-  if (ms > 0) {
-    parts.push(`${ms} ms`);
-  }
-  return parts.join(' · ');
 }

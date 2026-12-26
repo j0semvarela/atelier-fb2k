@@ -20,6 +20,7 @@ import {
 } from '@/utils/analyzerDraw';
 import { dbToLinearPower, linearPowerToDb } from '@/utils/analyzerMath';
 import { clamp } from '@/utils/math';
+import '../styles/analyzer.css';
 
 export type SpectrumTapMode = 'pcm' | 'spectrum-fallback' | 'unavailable';
 

@@ -98,13 +98,15 @@ interface ModalShellProps {
   onClose: () => void;
   ariaLabel: string;
   cardClassName: string;
-  kickerIcon: React.ReactNode;
-  kickerText: string;
-  title: string;
+  kickerIcon?: React.ReactNode;
+  kickerText?: string;
+  title?: string;
   subtitle?: string;
   headerLeading?: React.ReactNode;
   headerRight?: React.ReactNode;
+  headerContent?: React.ReactNode;
   subheader?: React.ReactNode;
+  glassSurface?: boolean;
   closeAriaLabel?: string;
   children: React.ReactNode;
 }
@@ -120,7 +122,9 @@ export const ModalShell: React.FC<ModalShellProps> = ({
   subtitle,
   headerLeading,
   headerRight,
+  headerContent,
   subheader,
+  glassSurface = false,
   closeAriaLabel = 'Close dialog',
   children,
 }) => {
@@ -164,7 +168,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
 
   return createPortal(
     <div
-      className="modal-backdrop"
+      className={`modal-backdrop${glassSurface ? ' modal-backdrop--glass' : ''}`}
       role="dialog"
       aria-modal="true"
       aria-label={ariaLabel}
@@ -173,38 +177,59 @@ export const ModalShell: React.FC<ModalShellProps> = ({
       inert={isExiting}
       {...backdropHandlers}
     >
+      {glassSurface && <div className="modal-glass-scrim" aria-hidden="true" />}
       <div
         ref={cardRef}
         tabIndex={-1}
         className={`modal-card ${cardClassName}`}
         onClick={(e) => e.stopPropagation()}
       >
-        <header className={`modal-header ${subheader ? 'has-subheader' : ''}`}>
-          <div className="modal-header-main">
-            {headerLeading}
-            <div className="modal-title-wrap">
-              <div className="modal-kicker">
-                {kickerIcon}
-                <span>{kickerText}</span>
+        <header
+          className={`modal-header${subheader ? ' has-subheader' : ''}${headerContent ? ' modal-header--compact' : ''}`}
+        >
+          {headerContent ? (
+            <>
+              {headerContent}
+              <button
+                type="button"
+                className="modal-close-btn"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={safeClose}
+                title="Close (Esc)"
+                aria-label={closeAriaLabel}
+              >
+                <X size={16} strokeWidth={1.75} />
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="modal-header-main">
+                {headerLeading}
+                <div className="modal-title-wrap">
+                  <div className="modal-kicker">
+                    {kickerIcon}
+                    <span>{kickerText}</span>
+                  </div>
+                  <h2 className="modal-title">{title}</h2>
+                  {subtitle && <div className="modal-subtitle">{subtitle}</div>}
+                </div>
               </div>
-              <h2 className="modal-title">{title}</h2>
-              {subtitle && <div className="modal-subtitle">{subtitle}</div>}
-            </div>
-          </div>
 
-          <div className="modal-header-actions">
-            {headerRight}
-            <button
-              type="button"
-              className="modal-close-btn"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={safeClose}
-              title="Close (Esc)"
-              aria-label={closeAriaLabel}
-            >
-              <X size={16} strokeWidth={1.75} />
-            </button>
-          </div>
+              <div className="modal-header-actions">
+                {headerRight}
+                <button
+                  type="button"
+                  className="modal-close-btn"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={safeClose}
+                  title="Close (Esc)"
+                  aria-label={closeAriaLabel}
+                >
+                  <X size={16} strokeWidth={1.75} />
+                </button>
+              </div>
+            </>
+          )}
         </header>
 
         {subheader}

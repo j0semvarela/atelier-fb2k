@@ -246,3 +246,11 @@
   border-color: rgba(255, 255, 255, 0.92);
   color: #0e0e11;
 }
+
+@media (prefers-reduced-transparency: reduce) {
+  .lightbox-backdrop {
+    background: rgb(8, 8, 12);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}

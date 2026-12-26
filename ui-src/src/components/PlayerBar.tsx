@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { Track } from 'foo-webview-sdk';
-import { ListOrdered, Play, Settings, Trash2, X } from 'lucide-react';
+import { Settings, Trash2, X } from 'lucide-react';
+import { PlayIcon, QueueIcon } from '@/components/PlaybackIcons';
 import type { PlaybackHookResult } from '@/hooks/usePlayback';
+import { useAnimatedPresence } from '@/hooks/useAnimatedPresence';
 import { useDismissable } from '@/hooks/useDismissable';
 import { useQueueData } from '@/hooks/useQueueData';
 import { CoverArt } from '@/components/CoverArt';
@@ -9,10 +11,12 @@ import { PlaybackScrubber } from '@/components/PlaybackScrubber';
 import { OutputDevicePopover } from '@/components/OutputDevicePopover';
 import { SignalPathPopover } from '@/components/SignalPathPopover';
 import { TransportControls } from '@/components/TransportControls';
-import { VolumeIcon, VolumePopoverContent } from '@/components/VolumeControls';
+import { VolumeIcon, VolumeInlineTray } from '@/components/VolumeControls';
 import { isUnityVolume, stepVolume, useVolumeState } from '@/services/volumeStore';
 import { formatDuration, trackKey } from '@/utils/format';
 import {
+  fetchTrackExplicit,
+  isHostAvailable,
   openPreferences,
   playPlaylistTrack,
   playQueueItemNow,
@@ -25,6 +29,7 @@ interface PlayerBarProps {
   cacheVersion: number;
   audioConsoleOpen: boolean;
   onToggleAudioConsole: () => void;
+  onPreloadAudioConsole?: () => void;
   outputPopoverRequest: number | null;
   onConsumeOutputPopoverRequest: () => void;
   onOpenNowPlaying: () => void;
@@ -39,6 +44,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
     cacheVersion,
     audioConsoleOpen,
     onToggleAudioConsole,
+    onPreloadAudioConsole,
     outputPopoverRequest,
     onConsumeOutputPopoverRequest,
     onOpenNowPlaying,
@@ -51,9 +57,40 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
     const [outputOpen, setOutputOpen] = useState(false);
     const [queueOpen, setQueueOpen] = useState(false);
     const [volumeOpen, setVolumeOpen] = useState(false);
+    const [isExplicit, setIsExplicit] = useState(false);
+    const volumeTrayId = useId();
+    const volumePresence = useAnimatedPresence(volumeOpen, 160);
 
     const queuePopoverRef = useRef<HTMLDivElement>(null);
     const volumePopoverRef = useRef<HTMLDivElement>(null);
+
+    const track = playback.track;
+    const trackPath = track?.path;
+    const trackSubsong = track?.subsong ?? 0;
+
+    useEffect(() => {
+      let active = true;
+      if (!trackPath || !isHostAvailable()) {
+        setIsExplicit(false);
+        return;
+      }
+      setIsExplicit(false);
+      void fetchTrackExplicit({ path: trackPath, subsong: trackSubsong }).then((ex) => {
+        if (active) setIsExplicit(ex);
+      });
+      return () => {
+        active = false;
+      };
+    }, [trackPath, trackSubsong]);
+
+    const albumName = track?.album?.trim() || '';
+    const releaseYear = track?.date ? String(track.date).match(/\d{4}/)?.[0] || '' : '';
+    const hasKicker = Boolean(track && (albumName || releaseYear));
+    const kickerTooltip =
+      albumName && releaseYear ? `${albumName} · ${releaseYear}` : albumName || releaseYear;
+    const titleText = track ? track.title || 'Untitled Track' : 'Ready to play';
+    const artistText = track ? track.artist || 'Unknown Artist' : 'foobar2000 Portable x64';
+    const artistTooltip = track ? track.artist || 'Unknown Artist' : 'foobar2000 x64';
 
     const {
       queueItems,
@@ -76,6 +113,13 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
       }
       setOutputOpen(next);
     }, []);
+
+    const handleToggleAudioConsole = useCallback(() => {
+      setQueueOpen(false);
+      setOutputOpen(false);
+      setVolumeOpen(false);
+      onToggleAudioConsole();
+    }, [onToggleAudioConsole]);
 
     useEffect(() => {
       if (outputPopoverRequest === null) return;
@@ -135,16 +179,28 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
           </button>
 
           <div className="pb-track-meta">
-            <div className="pb-track-title" title={playback.track?.title || 'Ready to play'}>
-              {playback.track?.title || 'Ready to play'}
+            {hasKicker && (
+              <div className="pb-album-kicker" title={kickerTooltip}>
+                {albumName && <span className="pb-album-kicker-name">{albumName}</span>}
+                {releaseYear && (
+                  <span className="pb-album-kicker-year">
+                    {albumName ? `· ${releaseYear}` : releaseYear}
+                  </span>
+                )}
+              </div>
+            )}
+            <div className="pb-track-title-row">
+              <span className="pb-track-title" title={titleText}>
+                {titleText}
+              </span>
+              {track && isExplicit && (
+                <span className="explicit-badge pb-explicit" title="Explicit">
+                  E
+                </span>
+              )}
             </div>
-            <div
-              className="pb-track-sub"
-              title={playback.track ? playback.track.artist || 'Unknown Artist' : 'foobar2000 x64'}
-            >
-              {playback.track
-                ? `${playback.track.artist || 'Unknown Artist'}${playback.track.album ? ` — ${playback.track.album}` : ''}`
-                : 'foobar2000 Portable x64'}
+            <div className="pb-track-artist" title={artistTooltip}>
+              {artistText}
             </div>
           </div>
         </div>
@@ -162,9 +218,13 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
           <TransportControls player={player} variant="bar" />
         </div>
 
-        {/* Right: Collapsible Volume Popover, Up Next Queue, Signal Path, Output & Settings */}
+        {/* Right: Inline Volume Tray, Up Next Queue, Signal Path, Output & Settings */}
         <div className="pb-right">
-          <div className="pb-popover-wrap" ref={volumePopoverRef} onWheel={handleVolumeWheel}>
+          <div
+            className="pb-popover-wrap pb-volume-wrap"
+            ref={volumePopoverRef}
+            onWheel={handleVolumeWheel}
+          >
             <button
               type="button"
               className={`pb-output-btn ${volumeOpen ? 'is-open' : ''}`}
@@ -176,19 +236,18 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
               }}
               title={`Volume: ${volumeState.isMuted ? 'Muted' : `${Math.round(volumeState.volume)}% (${isBitPerfectVol ? '0.00' : volumeState.volumeDb.toFixed(1)} dB)`} · Scroll to adjust`}
               aria-label="Volume"
-              aria-haspopup="dialog"
+              aria-controls={volumePresence.mounted ? volumeTrayId : undefined}
               aria-expanded={volumeOpen}
             >
               <VolumeIcon isMuted={volumeState.isMuted} volume={volumeState.volume} size={15} />
             </button>
 
-            {volumeOpen && (
-              <VolumePopoverContent
+            {volumePresence.mounted && (
+              <VolumeInlineTray
+                id={volumeTrayId}
                 player={player}
-                popoverClassName="pb-volume-popover"
-                muteBtnClassName="pb-ctrl-btn sm"
-                sliderClassName="pb-vol-popover-slider"
-                pillAttenuatedClass="is-attenuated"
+                isOpen={volumeOpen}
+                presencePhase={volumePresence.phase}
               />
             )}
           </div>
@@ -209,7 +268,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
               aria-haspopup="dialog"
               aria-expanded={queueOpen}
             >
-              <ListOrdered size={15} />
+              <QueueIcon size={15} />
               {queueItems.length > 0 && (
                 <span className="queue-count-dot">
                   {queueItems.length > 9 ? '9+' : queueItems.length}
@@ -301,7 +360,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
                               iconSize={13}
                             />
                             <span className="queue-thumb-overlay" aria-hidden="true">
-                              <Play size={11} fill="currentColor" />
+                              <PlayIcon size={11} />
                             </span>
                           </button>
                           <div className="queue-pop-meta">
@@ -365,7 +424,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
                                 iconSize={13}
                               />
                               <span className="queue-thumb-overlay" aria-hidden="true">
-                                <Play size={11} fill="currentColor" />
+                                <PlayIcon size={11} />
                               </span>
                             </button>
                             <div className="queue-pop-meta">
@@ -389,12 +448,8 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
             playback={playback}
             outputState={outputState}
             isOpen={audioConsoleOpen}
-            onToggle={() => {
-              setQueueOpen(false);
-              setOutputOpen(false);
-              setVolumeOpen(false);
-              onToggleAudioConsole();
-            }}
+            onToggle={handleToggleAudioConsole}
+            onPreload={onPreloadAudioConsole}
           />
 
           {/* Shared Safe Audio Output Device Popover */}

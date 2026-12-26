@@ -22,16 +22,33 @@ class PlaybackClockStore {
   private cachedSnapshot: PlaybackTimeSnapshot = { position: 0, duration: 0 };
   private listeners = new Set<TimeListener>();
   private timerId: number | null = null;
+  private visibilityAttached = false;
+
+  private readonly handleVisibilityChange = (): void => {
+    this.updateTimer();
+    if (!document.hidden) {
+      this.emit();
+    }
+  };
 
   constructor() {
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', () => {
-        this.updateTimer();
-        if (!document.hidden) {
-          this.emit();
-        }
-      });
+    this.attachVisibilityListener();
+  }
+
+  attachVisibilityListener(): void {
+    if (this.visibilityAttached || typeof document === 'undefined') return;
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    this.visibilityAttached = true;
+  }
+
+  dispose(): void {
+    if (this.timerId !== null) {
+      window.clearInterval(this.timerId);
+      this.timerId = null;
     }
+    if (!this.visibilityAttached) return;
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    this.visibilityAttached = false;
   }
 
   getSnapshot(): PlaybackTimeSnapshot {

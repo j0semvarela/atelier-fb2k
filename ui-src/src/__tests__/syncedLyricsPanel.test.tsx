@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -197,6 +199,7 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
   it('[EM-005] queries fb.lyrics.exists before save, requires inline confirmation on existing sidecar or ambiguous check, and resets on track change', async () => {
     const user = userEvent.setup();
     const onToast = vi.fn();
+    const onLyricsFetched = vi.fn();
     const trackA = makeTrack({
       path: 'C:\\Music\\Overwrite\\01.flac',
       title: 'Song A',
@@ -223,14 +226,20 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
         track={trackA}
         lyricsText=""
         onSeek={vi.fn(async () => {})}
+        onLyricsFetched={onLyricsFetched}
         onToast={onToast}
       />,
     );
 
     await user.click(screen.getByRole('button', { name: 'Fetch Synced Lyrics (LRCLIB)' }));
     await waitFor(() => {
-      expect(onToast).toHaveBeenCalledWith('Lyrics fetched from LRCLIB');
+      expect(onLyricsFetched).toHaveBeenCalledWith(
+        '[00:03.00]Fetched line',
+        'LRCLIB · Synced',
+        trackA.path,
+      );
     });
+    expect(onToast).not.toHaveBeenCalled();
 
     // Parent supplies fetched lyricsText so Save .lrc button appears
     rerender(
@@ -374,6 +383,7 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
   it('[EM-090] guards handleSaveSidecar against A->B->A stale toasts and duplicate concurrent saves', async () => {
     const user = userEvent.setup();
     const onToast = vi.fn();
+    const onLyricsFetched = vi.fn();
     const trackA = makeTrack({
       path: 'C:\\Music\\SaveRace\\A.flac',
       title: 'Track A',
@@ -399,15 +409,20 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
         track={trackA}
         lyricsText=""
         onSeek={vi.fn(async () => {})}
+        onLyricsFetched={onLyricsFetched}
         onToast={onToast}
       />,
     );
 
     await user.click(screen.getByRole('button', { name: 'Fetch Synced Lyrics (LRCLIB)' }));
     await waitFor(() => {
-      expect(onToast).toHaveBeenCalledWith('Lyrics fetched from LRCLIB');
+      expect(onLyricsFetched).toHaveBeenCalledWith(
+        '[00:01.00]Track A lyric',
+        'LRCLIB · Synced',
+        trackA.path,
+      );
     });
-    onToast.mockClear();
+    expect(onToast).not.toHaveBeenCalled();
 
     rerender(
       <SyncedLyricsPanel
@@ -970,5 +985,275 @@ describe('SyncedLyricsPanel — LRCLIB errors, CUE subsong isolation, and overwr
       unmount();
       expect(vi.getTimerCount()).toBe(0);
     }
+  });
+
+  it('omits visible LRCLIB origin label and dividers while mounting frameless tools outside .np-lyrics-body', () => {
+    const track = makeTrack({ path: 'C:\\Music\\Origin\\01.flac', title: 'Origin Song' });
+
+    const { container, rerender } = render(
+      <SyncedLyricsPanel
+        track={track}
+        lyricsText={'[00:01.00]First line\n[00:05.00]Second line'}
+        sourceLabel="LRCLIB · Synced"
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+
+    expect(container.querySelector('.lyrics-subtle-origin')).toBeNull();
+    expect(container.querySelector('.lyrics-tool-divider')).toBeNull();
+    expect(screen.queryByText(/LRCLIB\s*·\s*Synced/i)).not.toBeInTheDocument();
+
+    const body = container.querySelector('.np-lyrics-body');
+    const footer = container.querySelector('.lyrics-tools-footer');
+    expect(body).not.toBeNull();
+    expect(footer).not.toBeNull();
+    expect(body?.contains(footer)).toBe(false);
+    expect(footer).not.toHaveClass('is-pinned');
+    expect(screen.getByRole('button', { name: 'Delay lyrics by 100ms' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '0.0s' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Advance lyrics by 100ms' })).toBeInTheDocument();
+
+    rerender(
+      <SyncedLyricsPanel
+        track={track}
+        lyricsText={'[00:01.00]<00:01.00>Hello <00:01.50>world\n[00:05.00]<00:05.00>Again'}
+        sourceLabel="LRCLIB · Synced"
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+    expect(container.querySelector('.lyrics-subtle-origin')).toBeNull();
+    expect(screen.queryByText(/LRCLIB\s*·\s*Karaoke/i)).not.toBeInTheDocument();
+
+    rerender(
+      <SyncedLyricsPanel
+        track={track}
+        lyricsText={'[00:01.00]First line\n[00:05.00]Second line'}
+        sourceLabel="Embedded"
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+    expect(container.querySelector('.lyrics-subtle-origin')).toBeNull();
+    expect(screen.queryByText(/Embedded\s*·\s*Synced/i)).not.toBeInTheDocument();
+
+    rerender(
+      <SyncedLyricsPanel
+        track={track}
+        lyricsText={'Plain lyric line'}
+        sourceLabel="Sidecar File"
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+    expect(container.querySelector('.lyrics-subtle-origin')).toBeNull();
+    expect(screen.queryByText(/Sidecar File/i)).not.toBeInTheDocument();
+  });
+
+  it('auto-hides LRCLIB bar after offset changes and fetch, pinning only during active transient states', async () => {
+    const user = userEvent.setup();
+    const track = makeTrack({
+      path: 'C:\\Music\\AutoHide\\01.flac',
+      title: 'Auto Hide Track',
+      artist: 'Artist',
+      album: 'Album',
+      duration: 180,
+    });
+
+    // 1) Synced lyrics: adjusting offset must NOT pin the bar or footer veil
+    const { container, rerender } = render(
+      <SyncedLyricsPanel
+        track={track}
+        lyricsText={'[00:01.00]First line\n[00:05.00]Second line'}
+        sourceLabel="Embedded"
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+    const footer = () => container.querySelector('.lyrics-tools-footer');
+    const bar = () => container.querySelector('.lyrics-floating-tools');
+    expect(footer()).not.toHaveClass('is-pinned');
+    expect(bar()).not.toHaveClass('is-pinned');
+
+    await user.click(screen.getByRole('button', { name: 'Advance lyrics by 100ms' }));
+    expect(screen.getByText('+0.1s')).toBeInTheDocument();
+    expect(footer()).not.toHaveClass('is-pinned');
+    expect(bar()).not.toHaveClass('is-pinned');
+
+    // 2) Plain lyrics -> Find Synced: pins while fetchingOnline, unpins once fetchedOnline is true
+    let resolveSearch!: (val: { success: boolean; status: number; body: string }) => void;
+    fbMock.http.get.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSearch = resolve;
+        }),
+    );
+
+    rerender(
+      <SyncedLyricsPanel
+        track={track}
+        lyricsText={'Plain lyric line'}
+        sourceLabel="Embedded"
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+    expect(footer()).not.toHaveClass('is-pinned');
+    expect(bar()).not.toHaveClass('is-pinned');
+
+    await user.click(screen.getByRole('button', { name: 'Find Synced' }));
+    expect(footer()).toHaveClass('is-pinned');
+    expect(bar()).toHaveClass('is-pinned');
+
+    await act(async () => {
+      resolveSearch({
+        success: true,
+        status: 200,
+        body: JSON.stringify({
+          syncedLyrics: '[00:01.00]Fetched line',
+        }),
+      });
+    });
+
+    await waitFor(() => {
+      expect(footer()).not.toHaveClass('is-pinned');
+      expect(bar()).not.toHaveClass('is-pinned');
+    });
+
+    // Rerender with fetched lyricsText (fetchedOnline remains true): still NOT pinned and no LRCLIB · Synced label
+    rerender(
+      <SyncedLyricsPanel
+        track={track}
+        lyricsText={'[00:01.00]Fetched line'}
+        sourceLabel="LRCLIB · Synced"
+        onSeek={vi.fn(async () => {})}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Save .lrc' })).toBeInTheDocument();
+    expect(screen.queryByText(/LRCLIB\s*·\s*Synced/i)).not.toBeInTheDocument();
+    expect(footer()).not.toHaveClass('is-pinned');
+    expect(bar()).not.toHaveClass('is-pinned');
+
+    // 3) Transient overwrite confirmation MUST pin the bar and footer veil
+    fbMock.lyrics.exists.mockResolvedValueOnce({
+      success: true,
+      exists: true,
+      sources: ['file:01.lrc'],
+    });
+    await user.click(screen.getByRole('button', { name: 'Save .lrc' }));
+    expect(await screen.findByRole('button', { name: 'Overwrite' })).toBeInTheDocument();
+    expect(screen.getByText('Existing .lrc — overwrite?')).toBeInTheDocument();
+    expect(footer()).toHaveClass('is-pinned');
+    expect(bar()).toHaveClass('is-pinned');
+
+    // 4) Transient save in progress MUST pin the bar, then unpin after completion
+    let resolveSave!: (val: { success: boolean }) => void;
+    fbMock.lyrics.save.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSave = resolve;
+        }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Overwrite' }));
+    expect(footer()).toHaveClass('is-pinned');
+    expect(bar()).toHaveClass('is-pinned');
+
+    await act(async () => {
+      resolveSave({ success: true });
+    });
+    await waitFor(() => {
+      expect(footer()).not.toHaveClass('is-pinned');
+      expect(bar()).not.toHaveClass('is-pinned');
+    });
+  });
+
+  it('omits the LRCLIB fetch success toast while preserving Save .lrc toast and aligns .lyrics-action-btn with Save .lrc ghost styling', async () => {
+    const user = userEvent.setup();
+    const onToast = vi.fn();
+    const onLyricsFetched = vi.fn();
+    const track = makeTrack({
+      path: 'C:\\Music\\Bloque17\\01.flac',
+      title: 'Minimal Fetch',
+      artist: 'Artist',
+      album: 'Album',
+      duration: 195,
+    });
+
+    fbMock.http.get.mockResolvedValueOnce({
+      success: true,
+      status: 200,
+      body: JSON.stringify({ syncedLyrics: '[00:02.00]Clean lyric line' }),
+    });
+
+    const { rerender } = render(
+      <SyncedLyricsPanel
+        track={track}
+        lyricsText=""
+        onSeek={vi.fn(async () => {})}
+        onLyricsFetched={onLyricsFetched}
+        onToast={onToast}
+      />,
+    );
+
+    const fetchBtn = screen.getByRole('button', { name: 'Fetch Synced Lyrics (LRCLIB)' });
+    expect(fetchBtn).toHaveClass('lyrics-action-btn');
+
+    await user.click(fetchBtn);
+    await waitFor(() => {
+      expect(onLyricsFetched).toHaveBeenCalledWith(
+        '[00:02.00]Clean lyric line',
+        'LRCLIB · Synced',
+        track.path,
+      );
+    });
+    expect(onToast).not.toHaveBeenCalledWith('Lyrics fetched from LRCLIB');
+    expect(onToast).not.toHaveBeenCalled();
+
+    rerender(
+      <SyncedLyricsPanel
+        track={track}
+        lyricsText="[00:02.00]Clean lyric line"
+        sourceLabel="LRCLIB · Synced"
+        onSeek={vi.fn(async () => {})}
+        onLyricsFetched={onLyricsFetched}
+        onToast={onToast}
+      />,
+    );
+
+    fbMock.lyrics.exists.mockResolvedValueOnce({
+      success: true,
+      exists: false,
+      sources: [],
+    });
+    fbMock.lyrics.save.mockResolvedValueOnce({ success: true });
+
+    await user.click(screen.getByRole('button', { name: 'Save .lrc' }));
+    await waitFor(() => {
+      expect(onToast).toHaveBeenCalledWith('Saved sidecar .lrc next to audio file');
+    });
+
+    const desktopExtCss = readFileSync(
+      path.resolve(__dirname, '../styles/desktop-extensions.css'),
+      'utf8',
+    );
+    const actionRuleMatch = desktopExtCss.match(/\.lyrics-action-btn\s*\{([^}]*)\}/);
+    expect(actionRuleMatch).not.toBeNull();
+    const actionBody = actionRuleMatch![1];
+    expect(actionBody).toContain('border: none;');
+    expect(actionBody).toContain('background: transparent;');
+    expect(actionBody).toContain('cursor: pointer;');
+    expect(actionBody).not.toMatch(/transition\s*:\s*all/i);
+    expect(actionBody).not.toMatch(/backdrop-filter/i);
+    expect(actionBody).not.toMatch(/!important/);
+    expect(actionBody).not.toMatch(/#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?)\s*\(\s*\d/);
+
+    expect(desktopExtCss).toMatch(/\.lyrics-action-btn::before\s*\{[^}]*opacity:\s*0;/s);
+    expect(desktopExtCss).toMatch(
+      /\.lyrics-action-btn:hover:not\(:disabled\)\s*\{[^}]*color:\s*var\(--text-primary\);/s,
+    );
+    expect(desktopExtCss).toMatch(
+      /\.lyrics-action-btn:hover:not\(:disabled\)::before\s*\{[^}]*opacity:\s*1;/s,
+    );
+    expect(desktopExtCss).toMatch(
+      /\.lyrics-action-btn:focus-visible\s*\{[^}]*outline:\s*2px solid/s,
+    );
+    expect(desktopExtCss).toMatch(
+      /\.lyrics-action-btn:disabled\s*\{[^}]*opacity:\s*0\.45;[^}]*cursor:\s*default;/s,
+    );
   });
 });

@@ -4,10 +4,13 @@ import type { HostOutputDevice, HostOutputEntry } from '@/types/models';
 import {
   classifyOutputDeviceIcon,
   formatCleanModeTag,
-  formatOutputTelemetry,
   groupOutputDevices,
-  parseOutputDevice,
+  type OutputDeviceLookupContext,
 } from '@/utils/outputDevices';
+
+function parseDeviceViaGroup(device: ConfigOutputDevice, context?: OutputDeviceLookupContext) {
+  return groupOutputDevices([device], context)[0].items[0];
+}
 
 function makeDev(
   name: string,
@@ -27,7 +30,7 @@ function makeDev(
 
 describe('outputDevices utils', () => {
   it('strips redundant [exclusive] suffix and separates hardware secondary label', () => {
-    const parsed = parseOutputDevice(makeDev('Speakers (Realtek(R) Audio) [exclusive]', true));
+    const parsed = parseDeviceViaGroup(makeDev('Speakers (Realtek(R) Audio) [exclusive]', true));
     expect(parsed.isExclusive).toBe(true);
     expect(parsed.primaryLabel).toBe('Speakers');
     expect(parsed.secondaryLabel).toBe('Realtek(R) Audio');
@@ -39,7 +42,7 @@ describe('outputDevices utils', () => {
   });
 
   it('strips leading ASIO prefix and classifies USB DAC icon', () => {
-    const parsed = parseOutputDevice(makeDev('ASIO : Topping USB Audio Device'));
+    const parsed = parseDeviceViaGroup(makeDev('ASIO : Topping USB Audio Device'));
     expect(parsed.isExclusive).toBe(true);
     expect(parsed.backend).toBe('asio');
     expect(parsed.primaryLabel).toBe('Topping USB Audio Device');
@@ -61,9 +64,9 @@ describe('outputDevices utils', () => {
 
     // Personal/arbitrary strings like "sala" or bare vendor names MUST NOT map to TV
     expect(classifyOutputDeviceIcon('Sala', 'shared')).toBe('speaker');
-    expect(parseOutputDevice(makeDev('LG SALA')).iconKind).toBe('speaker');
+    expect(parseDeviceViaGroup(makeDev('LG SALA')).iconKind).toBe('speaker');
 
-    const nullDev = parseOutputDevice(makeDev('Null Output'));
+    const nullDev = parseDeviceViaGroup(makeDev('Null Output'));
     expect(nullDev.isNull).toBe(true);
     expect(nullDev.iconKind).toBe('null');
   });
@@ -265,68 +268,14 @@ describe('outputDevices utils', () => {
     expect(groups[3].items.map((i) => i.primaryLabel)).toEqual(['Null Output']);
   });
 
-  it('formats output telemetry cleanly and omits bit depth when active OutputEntry has needsBitdepthConfig === false', () => {
-    expect(
-      formatOutputTelemetry({
-        currentOutputModule: 'WASAPI (exclusive)',
-        currentDeviceName: 'Speakers (Realtek(R) Audio)',
-        currentOutputName: 'Speakers',
-        bitDepth: 24,
-        bufferLength: 1000,
-      }),
-    ).toBe('WASAPI Exclusive · 24-bit · 1000 ms');
-
-    expect(
-      formatOutputTelemetry(
-        {
-          currentOutputModule: 'Default',
-          currentDeviceName: 'Speakers (Realtek(R) Audio)',
-          currentOutputName: 'Speakers (Realtek(R) Audio)',
-          bitDepth: 16,
-          bufferLength: 1000,
-        },
-        {
-          needsBitdepthConfig: false,
-          needsDitherConfig: false,
-          supportsMultipleStreams: true,
-        },
-      ),
-    ).toBe('Windows Shared Mixer · 1000 ms');
-
-    expect(
-      formatOutputTelemetry(
-        {
-          currentOutputModule: 'Default',
-          currentDeviceName: 'Speakers (Realtek(R) Audio)',
-          currentOutputName: 'Speakers (Realtek(R) Audio)',
-          bitDepth: 24,
-          bufferLength: 500,
-        },
-        {
-          needsBitdepthConfig: true,
-          needsDitherConfig: true,
-          supportsMultipleStreams: false,
-        },
-      ),
-    ).toBe('WASAPI Exclusive · 24-bit · 500 ms');
-
-    expect(
-      formatOutputTelemetry({
-        currentOutputModule: 'Default',
-        currentDeviceName: 'HDMI Output',
-        currentOutputName: 'HDMI Output',
-        bitDepth: 0,
-        bufferLength: 0.25,
-      }),
-    ).toBe('Windows Shared Mixer · 250 ms');
-
-    expect(parseOutputDevice(makeDev('Speakers (Exclusive Audio DAC)')).isExclusive).toBe(false);
-    expect(parseOutputDevice(makeDev('KS : USB Audio Interface')).backend).toBe('ks');
+  it('rejects false-positive "(Exclusive ...)" device names and detects KS prefix via groupOutputDevices', () => {
+    expect(parseDeviceViaGroup(makeDev('Speakers (Exclusive Audio DAC)')).isExclusive).toBe(false);
+    expect(parseDeviceViaGroup(makeDev('KS : USB Audio Interface')).backend).toBe('ks');
   });
 
   // --- Ola 4A: EM-008, EM-041, TM-051 ---
   it('[EM-008] enforces isNull precedence before KS/ASIO and rejects negated Exclusive labels', () => {
-    const nullKs = parseOutputDevice(
+    const nullKs = parseDeviceViaGroup(
       makeDev('Null Output', false, 0, { id: 'ks-null', outputId: 'ks-null' }),
       {
         outputEntries: [
@@ -347,7 +296,7 @@ describe('outputDevices utils', () => {
     expect(nullKs.backend).toBe('null');
     expect(nullKs.iconKind).toBe('null');
 
-    const nonExcl = parseOutputDevice(makeDev('Non-Exclusive Output'));
+    const nonExcl = parseDeviceViaGroup(makeDev('Non-Exclusive Output'));
     expect(nonExcl.isExclusive).toBe(false);
     expect(nonExcl.backend).toBe('shared');
   });
@@ -392,7 +341,7 @@ describe('outputDevices utils', () => {
       },
     ];
 
-    const nullEmptyName = parseOutputDevice(
+    const nullEmptyName = parseDeviceViaGroup(
       makeDev('Silent Sink', false, 0, {
         outputId: '{eeeb07de-c2c8-44c2-985c-c85856d96da1}',
         deviceId: '{null-dev}',
@@ -404,7 +353,7 @@ describe('outputDevices utils', () => {
     expect(nullEmptyName.backend).toBe('null');
     expect(nullEmptyName.iconKind).toBe('null');
 
-    const realtekExcl = parseOutputDevice(
+    const realtekExcl = parseDeviceViaGroup(
       makeDev('Speakers (Realtek(R) Audio) [exclusive]', true, 1, {
         outputId: '{0dd9b977-765b-4804-bf2d-b28ebf0c510d}',
         deviceId: '{6cd21323-34e1-4343-8941-a3d6c4fb37f5}',
@@ -414,7 +363,7 @@ describe('outputDevices utils', () => {
     expect(realtekExcl.isExclusive).toBe(true);
     expect(realtekExcl.backend).toBe('wasapi-exclusive');
 
-    const realtekShared = parseOutputDevice(
+    const realtekShared = parseDeviceViaGroup(
       makeDev('Speakers (Realtek(R) Audio)', false, 2, {
         outputId: '{d41d2423-fbb0-4635-b233-7054f79814ab}',
         deviceId: '{6cd21323-34e1-4343-8941-a3d6c4fb37f5}',
@@ -424,7 +373,7 @@ describe('outputDevices utils', () => {
     expect(realtekShared.isExclusive).toBe(false);
     expect(realtekShared.backend).toBe('shared');
 
-    const upnp = parseOutputDevice(
+    const upnp = parseDeviceViaGroup(
       makeDev('UPnP : Living Room Renderer', false, 3, {
         outputId: '{9900b4f6-8431-4b0a-9556-a7fcb95b7403}',
       }),
@@ -434,9 +383,9 @@ describe('outputDevices utils', () => {
     expect(upnp.backend).toBe('shared');
     expect(upnp.primaryLabel).toBe('Living Room Renderer');
 
-    expect(parseOutputDevice(makeDev('Default : Speakers (USB)')).primaryLabel).toBe('Speakers');
-    expect(parseOutputDevice(makeDev('WASAPI (event) : DAC')).backend).toBe('wasapi-exclusive');
-    expect(parseOutputDevice(makeDev('WASAPI (push) : DAC')).backend).toBe('wasapi-exclusive');
+    expect(parseDeviceViaGroup(makeDev('Default : Speakers (USB)')).primaryLabel).toBe('Speakers');
+    expect(parseDeviceViaGroup(makeDev('WASAPI (event) : DAC')).backend).toBe('wasapi-exclusive');
+    expect(parseDeviceViaGroup(makeDev('WASAPI (push) : DAC')).backend).toBe('wasapi-exclusive');
   });
 
   it('[TM-051] formats clean mode tags for all OutputBackendKind variants', () => {

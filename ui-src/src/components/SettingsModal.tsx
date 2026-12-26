@@ -8,7 +8,6 @@ import {
   PictureInPicture2,
   RotateCw,
   Settings,
-  Sliders,
   Tag,
   Trash2,
   Wrench,
@@ -19,12 +18,10 @@ import {
   setShowRatings,
   setStartupView,
   setTaskbarProgress,
-  setThemeMode,
   useUiPrefs,
   type StartupView,
-  type ThemeMode,
 } from '@/services/uiPrefs';
-import { setScrubberMode, useScrubberMode } from '@/services/scrubberPrefs';
+import { setScrubberMode, useScrubberMode, type ScrubberMode } from '@/services/scrubberPrefs';
 import { clearAlbumExtraMetaCache, isHostAvailable, openPreferences } from '@/services/fbActions';
 import { openMiniPlayerPopup } from '@/services/windowsIntegration';
 import { artworkCache } from '@/services/artworkCache';
@@ -43,31 +40,7 @@ interface SettingsModalProps {
 
 type SettingsTab = 'interface' | 'tools' | 'shortcuts';
 
-const THEME_OPTIONS: Array<{
-  value: ThemeMode;
-  label: string;
-  caption: string;
-  swatchClass: string;
-}> = [
-  {
-    value: 'liquid-dark',
-    label: 'Obsidian Matte',
-    caption: 'Solid cinema dark',
-    swatchClass: 'is-obsidian',
-  },
-  {
-    value: 'oled-black',
-    label: 'OLED Black',
-    caption: 'Pure #000 canvas',
-    swatchClass: 'is-oled',
-  },
-  {
-    value: 'mica',
-    label: 'Win 11 Mica',
-    caption: 'Desktop tint',
-    swatchClass: 'is-mica',
-  },
-];
+const SETTINGS_TAB_ORDER: readonly SettingsTab[] = ['interface', 'tools', 'shortcuts'];
 
 const STARTUP_VIEW_OPTIONS: ReadonlyArray<{ value: StartupView; label: string }> = [
   { value: 'library', label: 'Library' },
@@ -79,6 +52,9 @@ const SCRUBBER_OPTIONS = [
   { value: 'minimal', label: 'Minimal' },
   { value: 'waveform', label: 'Waveform' },
 ] as const;
+
+const setPlayerBarScrubberMode = (mode: ScrubberMode) => setScrubberMode('bar', mode);
+const setNowPlayingScrubberMode = (mode: ScrubberMode) => setScrubberMode('now-playing', mode);
 
 const SHORTCUT_GROUPS: Array<{
   title: string;
@@ -115,7 +91,8 @@ const SHORTCUT_GROUPS: Array<{
 export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
   ({ isOpen, hasActiveTrack, onClose, onOpenMetadata, onClearCaches, onToast }) => {
     const prefs = useUiPrefs();
-    const scrubberMode = useScrubberMode();
+    const playerBarScrubberMode = useScrubberMode('bar');
+    const nowPlayingScrubberMode = useScrubberMode('now-playing');
     const diagEntries = useDiagEntries();
     const [tab, setTab] = useState<SettingsTab>('interface');
     const [cacheCleared, setCacheCleared] = useState(false);
@@ -128,6 +105,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
     const clearingCachesRef = useRef(false);
     const miniPlayerOpeningRef = useRef(false);
     const openingPreferencesRef = useRef(false);
+    const tabRefs = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
 
     useEffect(() => {
       mountedRef.current = true;
@@ -260,9 +238,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
       }
     };
 
+    const handleTabKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') {
+        return;
+      }
+      e.preventDefault();
+      const idx = SETTINGS_TAB_ORDER.indexOf(tab);
+      let nextIdx: number;
+      if (e.key === 'Home') {
+        nextIdx = 0;
+      } else if (e.key === 'End') {
+        nextIdx = SETTINGS_TAB_ORDER.length - 1;
+      } else if (e.key === 'ArrowRight') {
+        nextIdx = (idx + 1) % SETTINGS_TAB_ORDER.length;
+      } else {
+        nextIdx = (idx - 1 + SETTINGS_TAB_ORDER.length) % SETTINGS_TAB_ORDER.length;
+      }
+      const nextTab = SETTINGS_TAB_ORDER[nextIdx];
+      setTab(nextTab);
+      tabRefs.current[nextTab]?.focus();
+    };
+
     const tabBar = (
-      <nav className="modal-tabs" role="tablist" aria-label="Preference sections">
+      <nav
+        className="modal-tabs"
+        role="tablist"
+        aria-label="Settings sections"
+        onKeyDown={handleTabKeyDown}
+      >
         <button
+          ref={(el) => {
+            tabRefs.current.interface = el;
+          }}
           type="button"
           role="tab"
           aria-selected={tab === 'interface'}
@@ -270,10 +277,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => setTab('interface')}
         >
-          <Palette size={13} strokeWidth={1.85} />
+          <Palette size={13} strokeWidth={1.8} aria-hidden="true" />
           <span>Interface</span>
         </button>
         <button
+          ref={(el) => {
+            tabRefs.current.tools = el;
+          }}
           type="button"
           role="tab"
           aria-selected={tab === 'tools'}
@@ -281,10 +291,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => setTab('tools')}
         >
-          <Wrench size={13} strokeWidth={1.85} />
+          <Wrench size={13} strokeWidth={1.8} aria-hidden="true" />
           <span>Tools &amp; System</span>
         </button>
         <button
+          ref={(el) => {
+            tabRefs.current.shortcuts = el;
+          }}
           type="button"
           role="tab"
           aria-selected={tab === 'shortcuts'}
@@ -292,7 +305,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => setTab('shortcuts')}
         >
-          <Keyboard size={13} strokeWidth={1.85} />
+          <Keyboard size={13} strokeWidth={1.8} aria-hidden="true" />
           <span>Shortcuts</span>
         </button>
       </nav>
@@ -302,117 +315,88 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
       <ModalShell
         isOpen={isOpen}
         onClose={onClose}
-        ariaLabel="Atelier Preferences"
+        ariaLabel="Atelier Settings"
         cardClassName="settings-modal-card"
-        kickerIcon={<Sliders size={12} />}
-        kickerText="Preferences"
-        title="Atelier Settings"
-        subheader={tabBar}
+        headerContent={tabBar}
+        glassSurface
         closeAriaLabel="Close Settings"
       >
         <div className="settings-modal-body">
           {tab === 'interface' && (
-            <>
-              {/* Theme Surface Swatch Picker */}
-              <section className="settings-group">
-                <div className="settings-group-title">
-                  <span>Surface Theme</span>
+            <section className="settings-group">
+              <div className="settings-rows">
+                <div className="settings-row">
+                  <div>
+                    <div className="settings-row-title">Startup View</div>
+                    <div className="settings-row-sub">Initial workspace when Atelier opens</div>
+                  </div>
+                  <SegmentedControl
+                    options={STARTUP_VIEW_OPTIONS}
+                    value={prefs.startupView}
+                    onChange={setStartupView}
+                    ariaLabel="Startup view"
+                  />
                 </div>
-                <div className="theme-card-grid" role="radiogroup" aria-label="Surface theme">
-                  {THEME_OPTIONS.map((opt) => {
-                    const selected = prefs.themeMode === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        role="radio"
-                        aria-checked={selected}
-                        className={`theme-card ${selected ? 'is-active' : ''}`}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => setThemeMode(opt.value)}
-                      >
-                        <span className={`theme-swatch ${opt.swatchClass}`} aria-hidden="true">
-                          <span className="theme-swatch-bar" />
-                        </span>
-                        <span className="theme-card-copy">
-                          <span className="theme-card-label">{opt.label}</span>
-                          <span className="theme-card-caption">{opt.caption}</span>
-                        </span>
-                        {selected && (
-                          <Check
-                            size={13}
-                            strokeWidth={2.2}
-                            className="theme-card-check"
-                            aria-hidden="true"
-                          />
-                        )}
-                      </button>
-                    );
-                  })}
+
+                <div className="settings-row">
+                  <div>
+                    <div className="settings-row-title">Player Bar Seekbar</div>
+                    <div className="settings-row-sub">
+                      Bottom bar: hairline rail or 600-pt RMS waveform
+                    </div>
+                  </div>
+                  <SegmentedControl
+                    options={SCRUBBER_OPTIONS}
+                    value={playerBarScrubberMode}
+                    onChange={setPlayerBarScrubberMode}
+                    ariaLabel="Player Bar seekbar style"
+                  />
                 </div>
-              </section>
 
-              {/* Hairline Interface Preferences */}
-              <section className="settings-group">
-                <div className="settings-rows">
-                  <div className="settings-row">
-                    <div>
-                      <div className="settings-row-title">Startup View</div>
-                      <div className="settings-row-sub">Initial workspace when Atelier opens</div>
+                <div className="settings-row">
+                  <div>
+                    <div className="settings-row-title">Now Playing Seekbar</div>
+                    <div className="settings-row-sub">
+                      Now Playing: hairline rail or 600-pt RMS waveform
                     </div>
-                    <SegmentedControl
-                      options={STARTUP_VIEW_OPTIONS}
-                      value={prefs.startupView}
-                      onChange={setStartupView}
-                      ariaLabel="Startup view"
-                    />
                   </div>
-
-                  <div className="settings-row">
-                    <div>
-                      <div className="settings-row-title">Seekbar Style</div>
-                      <div className="settings-row-sub">
-                        Thin hairline bar or 600-pt RMS waveform
-                      </div>
-                    </div>
-                    <SegmentedControl
-                      options={SCRUBBER_OPTIONS}
-                      value={scrubberMode}
-                      onChange={setScrubberMode}
-                      ariaLabel="Seekbar style"
-                    />
-                  </div>
-
-                  <div className="settings-row">
-                    <div>
-                      <div className="settings-row-title">Track Star Ratings</div>
-                      <div className="settings-row-sub">
-                        Opt-in 1–5★ controls &amp; Favorites filter
-                      </div>
-                    </div>
-                    <ToggleSwitch
-                      checked={prefs.showRatings}
-                      onChange={setShowRatings}
-                      ariaLabel="Track star ratings"
-                    />
-                  </div>
-
-                  <div className="settings-row">
-                    <div>
-                      <div className="settings-row-title">Windows Taskbar Progress</div>
-                      <div className="settings-row-sub">
-                        Show live playback progress on taskbar icon
-                      </div>
-                    </div>
-                    <ToggleSwitch
-                      checked={prefs.taskbarProgress}
-                      onChange={setTaskbarProgress}
-                      ariaLabel="Windows taskbar progress"
-                    />
-                  </div>
+                  <SegmentedControl
+                    options={SCRUBBER_OPTIONS}
+                    value={nowPlayingScrubberMode}
+                    onChange={setNowPlayingScrubberMode}
+                    ariaLabel="Now Playing seekbar style"
+                  />
                 </div>
-              </section>
-            </>
+
+                <div className="settings-row">
+                  <div>
+                    <div className="settings-row-title">Track Star Ratings</div>
+                    <div className="settings-row-sub">
+                      Opt-in 1–5★ controls &amp; Favorites filter
+                    </div>
+                  </div>
+                  <ToggleSwitch
+                    checked={prefs.showRatings}
+                    onChange={setShowRatings}
+                    ariaLabel="Track star ratings"
+                  />
+                </div>
+
+                <div className="settings-row">
+                  <div>
+                    <div className="settings-row-title">Windows Taskbar Progress</div>
+                    <div className="settings-row-sub">
+                      Show live playback progress on taskbar icon
+                    </div>
+                  </div>
+                  <ToggleSwitch
+                    checked={prefs.taskbarProgress}
+                    onChange={setTaskbarProgress}
+                    ariaLabel="Windows taskbar progress"
+                  />
+                </div>
+              </div>
+            </section>
           )}
 
           {tab === 'tools' && (
@@ -426,7 +410,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                   onClick={() => void handleOpenMiniPlayer()}
                 >
                   <span className="settings-tool-icon" aria-hidden="true">
-                    <PictureInPicture2 size={15} strokeWidth={1.75} />
+                    <PictureInPicture2 size={15} strokeWidth={1.8} aria-hidden="true" />
                   </span>
                   <span className="settings-tool-copy">
                     <span className="settings-row-title">Floating Mini Player</span>
@@ -436,7 +420,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                         : 'Connect to foobar2000 to open the Floating Mini Player'}
                     </span>
                   </span>
-                  <ChevronRight size={14} className="settings-tool-chevron" />
+                  <ChevronRight
+                    size={14}
+                    strokeWidth={1.8}
+                    className="settings-tool-chevron"
+                    aria-hidden="true"
+                  />
                 </button>
 
                 <button
@@ -450,7 +439,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                   }}
                 >
                   <span className="settings-tool-icon" aria-hidden="true">
-                    <Tag size={15} strokeWidth={1.75} />
+                    <Tag size={15} strokeWidth={1.8} aria-hidden="true" />
                   </span>
                   <span className="settings-tool-copy">
                     <span className="settings-row-title">Track Tag Editor</span>
@@ -460,7 +449,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                         : 'Play a track first to edit its file tags'}
                     </span>
                   </span>
-                  <ChevronRight size={14} className="settings-tool-chevron" />
+                  <ChevronRight
+                    size={14}
+                    strokeWidth={1.8}
+                    className="settings-tool-chevron"
+                    aria-hidden="true"
+                  />
                 </button>
 
                 <button
@@ -472,7 +466,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                   onClick={() => void handleClearCache()}
                 >
                   <span className="settings-tool-icon" aria-hidden="true">
-                    <Trash2 size={15} strokeWidth={1.75} />
+                    <Trash2 size={15} strokeWidth={1.8} aria-hidden="true" />
                   </span>
                   <span className="settings-tool-copy">
                     <span className="settings-row-title">Clear Local Caches</span>
@@ -482,11 +476,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                   </span>
                   {cacheCleared ? (
                     <span className="settings-tool-done">
-                      <Check size={13} strokeWidth={2.2} />
+                      <Check size={13} strokeWidth={1.8} aria-hidden="true" />
                       <span>Cleared</span>
                     </span>
                   ) : (
-                    <ChevronRight size={14} className="settings-tool-chevron" />
+                    <ChevronRight
+                      size={14}
+                      strokeWidth={1.8}
+                      className="settings-tool-chevron"
+                      aria-hidden="true"
+                    />
                   )}
                 </button>
 
@@ -497,7 +496,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                   onClick={() => void handleCopyDiagLog()}
                 >
                   <span className="settings-tool-icon" aria-hidden="true">
-                    <FileText size={15} strokeWidth={1.75} />
+                    <FileText size={15} strokeWidth={1.8} aria-hidden="true" />
                   </span>
                   <span className="settings-tool-copy">
                     <span className="settings-row-title">Copy Diagnostic Log</span>
@@ -509,11 +508,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                   </span>
                   {diagCopied ? (
                     <span className="settings-tool-done">
-                      <Check size={13} strokeWidth={2.2} />
+                      <Check size={13} strokeWidth={1.8} aria-hidden="true" />
                       <span>Copied</span>
                     </span>
                   ) : (
-                    <ChevronRight size={14} className="settings-tool-chevron" />
+                    <ChevronRight
+                      size={14}
+                      strokeWidth={1.8}
+                      className="settings-tool-chevron"
+                      aria-hidden="true"
+                    />
                   )}
                 </button>
 
@@ -524,7 +528,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                   onClick={() => window.location.reload()}
                 >
                   <span className="settings-tool-icon" aria-hidden="true">
-                    <RotateCw size={15} strokeWidth={1.75} />
+                    <RotateCw size={15} strokeWidth={1.8} aria-hidden="true" />
                   </span>
                   <span className="settings-tool-copy">
                     <span className="settings-row-title">Reload Interface</span>
@@ -532,7 +536,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                       Refresh WebView2 without restarting foobar2000
                     </span>
                   </span>
-                  <ChevronRight size={14} className="settings-tool-chevron" />
+                  <ChevronRight
+                    size={14}
+                    strokeWidth={1.8}
+                    className="settings-tool-chevron"
+                    aria-hidden="true"
+                  />
                 </button>
 
                 <button
@@ -543,7 +552,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                   onClick={() => void handleOpenPreferences()}
                 >
                   <span className="settings-tool-icon" aria-hidden="true">
-                    <Settings size={15} strokeWidth={1.75} />
+                    <Settings size={15} strokeWidth={1.8} aria-hidden="true" />
                   </span>
                   <span className="settings-tool-copy">
                     <span className="settings-row-title">foobar2000 Native Preferences</span>
@@ -553,7 +562,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                         : 'Connect to foobar2000 to open native preferences'}
                     </span>
                   </span>
-                  <ChevronRight size={14} className="settings-tool-chevron" />
+                  <ChevronRight
+                    size={14}
+                    strokeWidth={1.8}
+                    className="settings-tool-chevron"
+                    aria-hidden="true"
+                  />
                 </button>
               </div>
 

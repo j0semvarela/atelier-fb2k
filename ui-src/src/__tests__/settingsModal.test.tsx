@@ -1,5 +1,15 @@
 // @vitest-environment happy-dom
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDeferred, settleAsync } from '@/__tests__/helpers/asyncTestUtils';
 import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
@@ -28,6 +38,8 @@ vi.mock('foo-webview-sdk', async () => {
 });
 vi.mock('@/services/artworkDb', () => idbMock);
 
+import { MetadataModal } from '@/components/MetadataModal';
+import { ModalShell } from '@/components/ModalShell';
 import { SettingsModal } from '@/components/SettingsModal';
 import { useLibrary } from '@/hooks/useLibrary';
 import { useLibraryDerived } from '@/hooks/useLibraryDerived';
@@ -35,6 +47,7 @@ import { artworkCache } from '@/services/artworkCache';
 import { clearDiagLog, getDiagEntries, logDiag } from '@/services/diagLog';
 import * as fbActions from '@/services/fbActions';
 import { clearWaveformCache } from '@/services/waveformCache';
+import { setScrubberMode } from '@/services/scrubberPrefs';
 import * as windowsIntegration from '@/services/windowsIntegration';
 import type { AlbumGroup, Track } from '@/types/models';
 import { clearAmbientThumbCache } from '@/utils/ambientThumb';
@@ -124,6 +137,9 @@ describe('SettingsModal (TM-012)', () => {
     resetIdbMocks();
     clearPaletteCache();
     clearAmbientThumbCache();
+    setScrubberMode('bar', 'minimal');
+    setScrubberMode('now-playing', 'waveform');
+    localStorage.clear();
     vi.spyOn(artworkCache, 'scheduleBackgroundPrewarm').mockImplementation(() => {});
   });
 
@@ -134,6 +150,8 @@ describe('SettingsModal (TM-012)', () => {
     resetMockFbSdk(fbMock);
     clearPaletteCache();
     clearAmbientThumbCache();
+    setScrubberMode('bar', 'minimal');
+    setScrubberMode('now-playing', 'waveform');
     localStorage.clear();
     restoreClipboard();
     vi.restoreAllMocks();
@@ -622,7 +640,7 @@ describe('SettingsModal (TM-012)', () => {
   });
 
   describe('Interface & Shortcuts tabs', () => {
-    it('switches theme, startup view, seekbar mode, toggles, and renders shortcut groups', () => {
+    it('omits Surface Theme picker, switches startup view, seekbar mode, toggles, and renders shortcut groups', () => {
       const onClose = vi.fn();
       const onOpenMetadata = vi.fn();
 
@@ -636,25 +654,315 @@ describe('SettingsModal (TM-012)', () => {
         />,
       );
 
-      fireEvent.click(screen.getByRole('radio', { name: /OLED Black/i }));
-      expect(screen.getByRole('radio', { name: /OLED Black/i })).toHaveAttribute(
-        'aria-checked',
-        'true',
-      );
+      expect(screen.queryByText('Surface Theme')).not.toBeInTheDocument();
+      expect(screen.queryByRole('radiogroup', { name: /Surface theme/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('radio', { name: /Obsidian Matte/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('radio', { name: /OLED Black/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('radio', { name: /Win 11 Mica/i })).not.toBeInTheDocument();
+      expect(document.querySelectorAll('.theme-card-grid')).toHaveLength(0);
+      expect(document.querySelectorAll('.theme-swatch')).toHaveLength(0);
 
       fireEvent.click(screen.getByRole('radio', { name: 'Playlists' }));
-      fireEvent.click(screen.getByRole('radio', { name: 'Waveform' }));
+      const playerBarGroup = screen.getByRole('radiogroup', { name: 'Player Bar seekbar style' });
+      const nowPlayingGroup = screen.getByRole('radiogroup', {
+        name: 'Now Playing seekbar style',
+      });
+      fireEvent.click(within(playerBarGroup).getByRole('radio', { name: 'Waveform' }));
+      fireEvent.click(within(nowPlayingGroup).getByRole('radio', { name: 'Minimal' }));
       fireEvent.click(screen.getByRole('switch', { name: /Track star ratings/i }));
       fireEvent.click(screen.getByRole('switch', { name: /Windows taskbar progress/i }));
 
       fireEvent.click(screen.getByRole('tab', { name: /Shortcuts/i }));
       expect(screen.getByText('Play / Pause')).toBeInTheDocument();
       expect(screen.getByText('Ctrl + Shift + M')).toBeInTheDocument();
+      expect(screen.getByText('Ctrl + Shift + M').tagName).toBe('KBD');
 
       openToolsTab();
+      const toolIcons = document.querySelectorAll('.settings-tool-row svg');
+      expect(toolIcons.length).toBeGreaterThan(0);
+      for (const svg of toolIcons) {
+        expect(svg).toHaveAttribute('aria-hidden', 'true');
+        expect(svg).toHaveAttribute('stroke-width', '1.8');
+      }
       fireEvent.click(screen.getByRole('button', { name: /Track Tag Editor/i }));
       expect(onClose).toHaveBeenCalledTimes(1);
       expect(onOpenMetadata).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('Bloque 15 — Smoked glass modals & streamlined Settings header', () => {
+    function extractRuleBlocks(css: string): Array<{ selector: string; body: string }> {
+      const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '');
+      const blocks: Array<{ selector: string; body: string }> = [];
+      const re = /([^{}@]+)\{([^{}]+)\}/g;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(stripped)) !== null) {
+        blocks.push({
+          selector: m[1].trim().replace(/\s+/g, ' '),
+          body: m[2].trim(),
+        });
+      }
+      return blocks;
+    }
+
+    it('removes visible Preferences and Atelier Settings header text, keeps accessible dialog name, places close button as external sibling of tablist, and supports keyboard nav & Escape', () => {
+      const onClose = vi.fn();
+
+      render(
+        <SettingsModal
+          isOpen
+          hasActiveTrack
+          onClose={onClose}
+          onOpenMetadata={vi.fn()}
+          onToast={vi.fn()}
+        />,
+      );
+
+      const dialog = screen.getByRole('dialog', { name: 'Atelier Settings' });
+      expect(dialog).toHaveAttribute('aria-modal', 'true');
+      expect(dialog).toHaveAttribute('aria-label', 'Atelier Settings');
+      expect(dialog).not.toHaveAttribute('aria-labelledby');
+      expect(dialog).toHaveClass('modal-backdrop--glass');
+      expect(dialog.querySelector('.modal-glass-scrim')).not.toBeNull();
+
+      // Visible kicker "Preferences" and heading "Atelier Settings" are removed
+      expect(screen.queryByText('Preferences')).not.toBeInTheDocument();
+      expect(screen.queryByText('Atelier Settings')).not.toBeInTheDocument();
+      expect(dialog.querySelector('.modal-kicker')).toBeNull();
+      expect(dialog.querySelector('.modal-title')).toBeNull();
+
+      // Single compact top header row: role="tablist" + external sibling close button
+      const header = dialog.querySelector('header.modal-header.modal-header--compact');
+      expect(header).not.toBeNull();
+      const tablist = screen.getByRole('tablist', { name: 'Settings sections' });
+      const closeBtn = screen.getByRole('button', { name: 'Close Settings' });
+      expect(tablist.parentElement).toBe(header);
+      expect(closeBtn.parentElement).toBe(header);
+      expect(tablist.contains(closeBtn)).toBe(false);
+      expect(closeBtn.closest('[role="tablist"]')).toBeNull();
+
+      // ArrowRight / ArrowLeft / Home / End keyboard navigation across all 3 tabs
+      const interfaceTab = screen.getByRole('tab', { name: /Interface/i });
+      const toolsTab = screen.getByRole('tab', { name: /Tools & System/i });
+      const shortcutsTab = screen.getByRole('tab', { name: /Shortcuts/i });
+
+      interfaceTab.focus();
+      expect(interfaceTab).toHaveAttribute('aria-selected', 'true');
+
+      fireEvent.keyDown(tablist, { key: 'ArrowRight' });
+      expect(toolsTab).toHaveAttribute('aria-selected', 'true');
+      expect(document.activeElement).toBe(toolsTab);
+
+      fireEvent.keyDown(tablist, { key: 'End' });
+      expect(shortcutsTab).toHaveAttribute('aria-selected', 'true');
+      expect(document.activeElement).toBe(shortcutsTab);
+
+      fireEvent.keyDown(tablist, { key: 'ArrowLeft' });
+      expect(toolsTab).toHaveAttribute('aria-selected', 'true');
+      expect(document.activeElement).toBe(toolsTab);
+
+      fireEvent.keyDown(tablist, { key: 'Home' });
+      expect(interfaceTab).toHaveAttribute('aria-selected', 'true');
+      expect(document.activeElement).toBe(interfaceTab);
+
+      // Close via × button and Escape
+      fireEvent.click(closeBtn);
+      expect(onClose).toHaveBeenCalledTimes(1);
+
+      fireEvent.keyDown(window, { key: 'Escape' });
+      expect(onClose).toHaveBeenCalledTimes(2);
+    });
+
+    it('opts Track Tag Editor into glassSurface without altering its header while keeping default ModalShell untouched', () => {
+      const tr = makeTrack({
+        path: 'C:\\Music\\Test\\01.flac',
+        title: 'Midnight Echo',
+        artist: 'Test Artist',
+      });
+
+      const metaRender = render(
+        <MetadataModal isOpen track={tr} onClose={vi.fn()} onToast={vi.fn()} />,
+      );
+      const metaDialog = screen.getByRole('dialog', { name: 'Track Metadata Inspector' });
+      expect(metaDialog).toHaveClass('modal-backdrop--glass');
+      expect(metaDialog.querySelector('.modal-glass-scrim')).not.toBeNull();
+      expect(screen.getByText('Track Tag Editor')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Midnight Echo' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Explorer/i })).toBeInTheDocument();
+      metaRender.unmount();
+
+      // Default ModalShell (without glassSurface or headerContent) keeps standard matte markup
+      const defaultRender = render(
+        <ModalShell
+          isOpen
+          onClose={vi.fn()}
+          ariaLabel="Generic Modal"
+          cardClassName="generic-modal-card"
+          kickerIcon={<span />}
+          kickerText="Generic"
+          title="Default Modal"
+        >
+          <div>Body</div>
+        </ModalShell>,
+      );
+      const genericDialog = screen.getByRole('dialog', { name: 'Generic Modal' });
+      expect(genericDialog).not.toHaveClass('modal-backdrop--glass');
+      expect(genericDialog.querySelector('.modal-glass-scrim')).toBeNull();
+      expect(genericDialog.querySelector('.modal-header--compact')).toBeNull();
+      expect(screen.getByText('Generic')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Default Modal' })).toBeInTheDocument();
+      defaultRender.unmount();
+    });
+
+    it('strictly scopes smoked-glass rules, decoupled scrim, and focus-visible protection in modals.css to Settings and Track Tag Editor only', () => {
+      const modalsCss = readFileSync(path.resolve(__dirname, '../styles/modals.css'), 'utf8');
+      const blocks = extractRuleBlocks(modalsCss);
+
+      // 1. backdrop-filter allowlist: strictly .settings-modal-card, .metadata-modal-card only
+      const backdropBlocks = blocks.filter((b) => /(?:-webkit-)?backdrop-filter\s*:/i.test(b.body));
+      expect(backdropBlocks.map((b) => b.selector)).toEqual([
+        '.settings-modal-card, .metadata-modal-card',
+      ]);
+
+      const glassCardRule = backdropBlocks[0];
+      expect(glassCardRule.body).toContain('overflow: hidden;');
+      expect(glassCardRule.body).toContain('isolation: isolate;');
+      expect(glassCardRule.body).toContain('background: var(--popover-glass-bg);');
+      expect(glassCardRule.body).toContain('backdrop-filter: var(--popover-glass-blur);');
+      expect(glassCardRule.body).toContain('-webkit-backdrop-filter: var(--popover-glass-blur);');
+      expect(glassCardRule.body).toContain('border-color: var(--popover-glass-border);');
+      expect(glassCardRule.body).toContain('box-shadow: var(--popover-glass-shadow);');
+      expect(glassCardRule.body).not.toMatch(/overflow-y\s*:\s*auto/);
+
+      // 2. Generic .modal-backdrop & .modal-card stay untouched (0 impact on shared/other modals)
+      const genericBackdrop = blocks.find((b) => b.selector === '.modal-backdrop');
+      const genericCard = blocks.find((b) => b.selector === '.modal-card');
+      expect(genericBackdrop?.body).not.toMatch(/backdrop-filter|popover-glass/i);
+      expect(genericCard?.body).not.toMatch(/backdrop-filter|popover-glass/i);
+
+      // 3. Decoupled glass scrim has 0 backdrop-filter and keeps ancestor .modal-backdrop--glass at opacity: 1
+      const glassScrimRule = blocks.find(
+        (b) => b.selector === '.modal-backdrop.modal-backdrop--glass .modal-glass-scrim',
+      );
+      expect(glassScrimRule).toBeDefined();
+      expect(glassScrimRule!.body).not.toMatch(/backdrop-filter/i);
+      expect(glassScrimRule!.body).toContain('pointer-events: none;');
+
+      const glassPresenceRule = blocks.find(
+        (b) =>
+          b.selector.includes(".modal-backdrop.modal-backdrop--glass[data-presence='entering']") &&
+          b.selector.includes(".modal-backdrop.modal-backdrop--glass[data-presence='entered']"),
+      );
+      expect(glassPresenceRule).toBeDefined();
+      expect(glassPresenceRule!.body).toContain('opacity: 1;');
+
+      // 4. Scroll lives exclusively in inner bodies with padding/scroll-margin protecting :focus-visible
+      const settingsBody = blocks.find((b) => b.selector === '.settings-modal-body');
+      const metadataForm = blocks.find((b) => b.selector === '.metadata-form');
+      expect(settingsBody?.body).toContain('overflow-y: auto;');
+      expect(settingsBody?.body).not.toMatch(/backdrop-filter/i);
+      expect(metadataForm?.body).toContain('overflow-y: auto;');
+      expect(metadataForm?.body).toContain('scroll-padding-block: 10px;');
+      expect(metadataForm?.body).not.toMatch(/backdrop-filter/i);
+
+      const metadataFooterBtns = blocks.find(
+        (b) => b.selector === '.metadata-footer button, .metadata-confirm-inline button',
+      );
+      expect(metadataFooterBtns?.body).toContain('scroll-margin-block: 10px;');
+
+      // 5. No duplicated @supports not / prefers-reduced-transparency in modals.css (inherited from base.css)
+      expect(modalsCss).not.toMatch(/@supports\s+not/);
+      expect(modalsCss).not.toMatch(/prefers-reduced-transparency/);
+    });
+  });
+
+  describe('Bloque 18 — Independent Player Bar & Now Playing seekbar preferences', () => {
+    it('renders independent Player Bar Seekbar (Minimal default) and Now Playing Seekbar (Waveform default) with unique ARIA radiogroup labels and external close button', () => {
+      render(
+        <SettingsModal
+          isOpen
+          hasActiveTrack
+          onClose={vi.fn()}
+          onOpenMetadata={vi.fn()}
+          onToast={vi.fn()}
+        />,
+      );
+
+      // Single legacy Seekbar Style row is replaced by the two independent rows
+      expect(screen.queryByText('Seekbar Style')).not.toBeInTheDocument();
+      expect(screen.queryByRole('radiogroup', { name: 'Seekbar style' })).not.toBeInTheDocument();
+      expect(screen.getByText('Player Bar Seekbar')).toBeInTheDocument();
+      expect(screen.getByText('Now Playing Seekbar')).toBeInTheDocument();
+
+      // Both radiogroups exist with unique accessible labels and replicate SegmentedControl ARIA pattern
+      const playerBarGroup = screen.getByRole('radiogroup', { name: 'Player Bar seekbar style' });
+      const nowPlayingGroup = screen.getByRole('radiogroup', {
+        name: 'Now Playing seekbar style',
+      });
+      expect(playerBarGroup).not.toBe(nowPlayingGroup);
+
+      const barMinimal = within(playerBarGroup).getByRole('radio', { name: 'Minimal' });
+      const barWaveform = within(playerBarGroup).getByRole('radio', { name: 'Waveform' });
+      const npMinimal = within(nowPlayingGroup).getByRole('radio', { name: 'Minimal' });
+      const npWaveform = within(nowPlayingGroup).getByRole('radio', { name: 'Waveform' });
+
+      expect(barMinimal).toHaveAttribute('aria-checked', 'true');
+      expect(barWaveform).toHaveAttribute('aria-checked', 'false');
+      expect(npMinimal).toHaveAttribute('aria-checked', 'false');
+      expect(npWaveform).toHaveAttribute('aria-checked', 'true');
+
+      // Compact header close button remains an external sibling of role="tablist"
+      const tablist = screen.getByRole('tablist', { name: 'Settings sections' });
+      const closeBtn = screen.getByRole('button', { name: 'Close Settings' });
+      expect(tablist.contains(closeBtn)).toBe(false);
+      expect(closeBtn.parentElement).toBe(tablist.parentElement);
+
+      // Toggling Player Bar Seekbar persists only bar key and never modifies Now Playing
+      fireEvent.click(barWaveform);
+      expect(barWaveform).toHaveAttribute('aria-checked', 'true');
+      expect(barMinimal).toHaveAttribute('aria-checked', 'false');
+      expect(npWaveform).toHaveAttribute('aria-checked', 'true');
+      expect(npMinimal).toHaveAttribute('aria-checked', 'false');
+      expect(localStorage.getItem('atelier.scrubberMode.bar')).toBe('waveform');
+      expect(localStorage.getItem('atelier.scrubberMode.nowPlaying')).toBeNull();
+
+      // Toggling Now Playing Seekbar persists only nowPlaying key and never modifies Player Bar
+      fireEvent.click(npMinimal);
+      expect(npMinimal).toHaveAttribute('aria-checked', 'true');
+      expect(npWaveform).toHaveAttribute('aria-checked', 'false');
+      expect(barWaveform).toHaveAttribute('aria-checked', 'true');
+      expect(localStorage.getItem('atelier.scrubberMode.bar')).toBe('waveform');
+      expect(localStorage.getItem('atelier.scrubberMode.nowPlaying')).toBe('minimal');
+    });
+
+    it('keeps Player Bar Seekbar on Minimal even when legacy atelier.scrubberMode="waveform" is seeded in localStorage', async () => {
+      localStorage.clear();
+      localStorage.setItem('atelier.scrubberMode', 'waveform');
+      vi.resetModules();
+
+      const { SettingsModal: FreshSettingsModal } = await import('@/components/SettingsModal');
+      render(
+        <FreshSettingsModal
+          isOpen
+          hasActiveTrack
+          onClose={vi.fn()}
+          onOpenMetadata={vi.fn()}
+          onToast={vi.fn()}
+        />,
+      );
+
+      const playerBarGroup = screen.getByRole('radiogroup', { name: 'Player Bar seekbar style' });
+      const nowPlayingGroup = screen.getByRole('radiogroup', {
+        name: 'Now Playing seekbar style',
+      });
+      expect(within(playerBarGroup).getByRole('radio', { name: 'Minimal' })).toHaveAttribute(
+        'aria-checked',
+        'true',
+      );
+      expect(within(nowPlayingGroup).getByRole('radio', { name: 'Waveform' })).toHaveAttribute(
+        'aria-checked',
+        'true',
+      );
     });
   });
 });

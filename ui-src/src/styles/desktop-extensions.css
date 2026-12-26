@@ -75,11 +75,11 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: color 0.16s ease;
+  transition: opacity var(--motion-fast) var(--ease-silky);
 }
 
 .np-link-btn:hover {
-  color: #ffffff;
+  opacity: 0.78;
 }
 
 .np-stars-inline {
@@ -121,25 +121,49 @@
 }
 
 .np-vol-icon {
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   border: none;
   border-radius: 50%;
   background: transparent;
-  color: rgba(255, 255, 255, 0.65);
+  color: var(--text-secondary);
   cursor: pointer;
   flex-shrink: 0;
-  transition:
-    color 0.14s ease,
-    background-color 0.14s ease;
+  transition: transform var(--motion-press) var(--ease-silky);
+}
+
+.np-vol-icon::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--bg-hover);
+  opacity: 0;
+  z-index: -1;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-silky);
 }
 
 .np-vol-icon:hover {
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-primary);
+  background: transparent;
+}
+
+.np-vol-icon:hover::before {
+  opacity: 1;
+}
+
+.np-vol-icon:active {
+  transform: scale(0.92);
+}
+
+.np-vol-icon.is-muted {
+  color: var(--text-muted);
 }
 
 .np-vol-slider {
@@ -161,114 +185,289 @@
 }
 
 .lyrics-action-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 14px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  transition:
-    background-color 0.14s ease,
-    transform 0.12s ease;
-}
-
-.lyrics-action-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.18);
-}
-
-/* Hover-only Minimal Floating Tools inside Frameless Lyrics Stage */
-.lyrics-floating-tools {
-  position: absolute;
-  right: 8px;
-  bottom: 8px;
-  z-index: 6;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 8px;
-  border-radius: 10px;
-  background: rgba(20, 20, 24, 0.88);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
-  opacity: 0;
-  transform: translateY(4px);
-  pointer-events: none;
-  transition:
-    opacity 0.22s ease,
-    transform 0.22s ease;
-}
-
-.lyrics-stage:hover .lyrics-floating-tools,
-.lyrics-floating-tools:focus-within,
-.lyrics-floating-tools.is-pinned {
-  opacity: 1;
-  transform: translateY(0);
-  pointer-events: auto;
-}
-
-.lyrics-subtle-origin {
-  padding: 0 4px 0 6px;
-  font-size: 10.5px;
-  font-weight: 500;
-  color: rgba(255, 255, 255, 0.52);
-  white-space: nowrap;
-}
-
-.lyrics-offset-pill {
-  display: inline-flex;
-  align-items: center;
-  height: 24px;
-  padding: 0 3px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.09);
-}
-
-.lyrics-offset-pill button {
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 20px;
-  padding: 0 5px;
+  gap: 6px;
+  min-height: 32px;
+  padding: 6px 12px;
   border: none;
+  border-radius: 999px;
   background: transparent;
-  color: rgba(255, 255, 255, 0.78);
-  font-size: 10.5px;
+  color: color-mix(in srgb, var(--text-primary) 82%, transparent);
+  font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
-  font-variant-numeric: tabular-nums;
+  transition:
+    color var(--motion-fast) var(--ease-silky),
+    opacity var(--motion-fast) var(--ease-silky),
+    transform var(--motion-press) var(--ease-silky);
 }
 
-.lyrics-offset-pill button:hover {
-  color: #ffffff;
+.lyrics-action-btn::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  opacity: 0;
+  z-index: -1;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-silky);
+}
+
+.lyrics-action-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.lyrics-action-btn:hover:not(:disabled)::before {
+  opacity: 1;
+}
+
+.lyrics-action-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.lyrics-action-btn:focus-visible {
+  color: var(--text-primary);
+  outline: 2px solid color-mix(in srgb, var(--text-primary) 72%, transparent);
+  outline-offset: 2px;
+}
+
+.lyrics-action-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* Dedicated Footer Hover Zone & Frameless Typographic Lyrics Controls */
+.lyrics-tools-footer {
+  position: relative;
+  isolation: isolate;
+  z-index: 2;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 6px 8px 0;
+  background: transparent;
+}
+
+.lyrics-floating-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 28px;
+  padding: 2px 4px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: hidden;
+  opacity: 0;
+  transform: translate3d(0, 6px, 0);
+  pointer-events: none;
+  text-shadow: 0 1px 6px color-mix(in srgb, var(--bg-base) 72%, transparent);
+  transition:
+    opacity var(--motion-base) var(--ease-silky),
+    transform var(--motion-base) var(--ease-silky);
+}
+
+.lyrics-tools-footer:hover .lyrics-floating-tools,
+.lyrics-tools-footer:focus-within .lyrics-floating-tools,
+.lyrics-floating-tools:focus-within,
+.lyrics-floating-tools.is-pinned {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  pointer-events: auto;
+}
+
+.lyrics-overwrite-prompt {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.005em;
+  color: color-mix(in srgb, var(--text-primary) 76%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lyrics-offset-group {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 1px;
+  min-width: 0;
+}
+
+.lyrics-offset-group button {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  min-width: 22px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: color-mix(in srgb, var(--text-primary) 76%, transparent);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  transition: transform var(--motion-press) var(--ease-silky);
+}
+
+.lyrics-offset-group button::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  opacity: 0;
+  z-index: -1;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-silky);
+}
+
+.lyrics-offset-group button.lyrics-offset-val {
+  min-width: 38px;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.lyrics-offset-group button:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.lyrics-offset-group button:hover:not(:disabled)::before {
+  opacity: 1;
+}
+
+.lyrics-offset-group button:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.lyrics-overwrite-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 0 1 auto;
 }
 
 .lyrics-mini-btn {
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  flex-shrink: 0;
+  gap: 5px;
   height: 24px;
-  padding: 0 10px;
+  padding: 0 8px;
   border: none;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.11);
-  color: rgba(255, 255, 255, 0.88);
+  background: transparent;
+  color: color-mix(in srgb, var(--text-primary) 76%, transparent);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
+  transition:
+    opacity var(--motion-fast) var(--ease-silky),
+    transform var(--motion-press) var(--ease-silky);
 }
 
-.lyrics-mini-btn:hover {
-  background: rgba(255, 255, 255, 0.2);
+.lyrics-mini-btn::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+  opacity: 0;
+  z-index: -1;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-silky);
+}
+
+.lyrics-mini-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.lyrics-mini-btn:hover:not(:disabled)::before {
+  opacity: 1;
+}
+
+.lyrics-mini-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.lyrics-mini-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 .lyrics-mini-btn.is-accent {
-  background: rgba(255, 255, 255, 0.92);
-  color: #101014;
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+@media (max-width: 720px) {
+  .lyrics-tools-footer {
+    justify-content: center;
+    padding: 6px 4px 0;
+  }
+
+  .lyrics-floating-tools {
+    gap: 7px;
+    padding: 2px;
+  }
+
+  .lyrics-mini-btn {
+    padding: 0 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lyrics-action-btn,
+  .lyrics-action-btn::before,
+  .lyrics-floating-tools,
+  .lyrics-offset-group button,
+  .lyrics-offset-group button::before,
+  .lyrics-mini-btn,
+  .lyrics-mini-btn::before,
+  .np-vol-icon,
+  .np-vol-icon::before,
+  .album-artist-link,
+  .np-link-btn {
+    transition: none;
+    transform: none;
+  }
+
+  .np-vol-popover {
+    animation: none;
+  }
+
+  .np-vol-icon:active,
+  .lyrics-tools-footer:hover .lyrics-floating-tools,
+  .lyrics-tools-footer:focus-within .lyrics-floating-tools,
+  .lyrics-floating-tools:focus-within,
+  .lyrics-floating-tools.is-pinned {
+    transform: none;
+  }
 }
 
 .lrc-line.is-far {
@@ -314,11 +513,12 @@
   padding: 0;
   cursor: pointer;
   text-align: left;
+  transition: opacity var(--motion-fast) var(--ease-silky);
 }
 
 .album-artist-link:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  text-decoration: none;
+  opacity: 0.78;
 }
 
 .apple-meta-badge {
@@ -511,36 +711,7 @@
   color: rgba(255, 255, 255, 0.92);
 }
 
-/* ==================== Phase 4: NowPlaying Volume HUD/Popover, Themes, Mini-Player, Settings & Metadata ==================== */
-
-/* Theme Modes: OLED Pure Black & Windows 11 Mica */
-html.theme-oled {
-  --bg-base: #000000;
-  --bg-sidebar: rgba(255, 255, 255, 0.035);
-  --bg-bar: rgba(12, 12, 14, 0.86);
-  --bg-elevated: rgba(16, 16, 18, 0.96);
-  --border-hairline: rgba(255, 255, 255, 0.07);
-  --surface-modal: #0c0c0f;
-  --surface-popover: #0e0e12;
-  --surface-menu: #111115;
-  --surface-control-track: #070709;
-  --surface-control-active: #1c1c22;
-}
-
-html.theme-oled .audio-console.is-docked {
-  background: rgba(0, 0, 0, 0.65);
-}
-
-html.theme-mica,
-html.theme-mica body,
-html.theme-mica #root,
-html.theme-mica .app-shell:not(.has-album-theme):not(.is-now-playing) {
-  background: transparent;
-}
-
-html.theme-mica .titlebar {
-  background: rgba(16, 16, 20, 0.34);
-}
+/* ==================== Phase 4: NowPlaying Volume HUD & Popover ==================== */
 
 /* Transient Volume HUD in NowPlayingView (floats cleanly near bottom, zero overlap with auto-hide bar) */
 .np-volume-hud {
@@ -596,34 +767,63 @@ html.theme-mica .titlebar {
   text-align: right;
 }
 
-/* Discreet Volume Popover in NowPlayingView bottom utility strip */
+/* Discreet Volume Popover in NowPlayingView bottom utility strip (opens below strip to guarantee zero transport overlap) */
 .np-vol-attenuated-dot {
-  position: absolute;
-  top: 7px;
-  right: 7px;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #f0b86e;
-  box-shadow: 0 0 6px rgba(240, 184, 110, 0.7);
+  display: none;
 }
 
 .np-vol-popover {
+  --np-vol-width: min(232px, calc(100vw - 32px));
   position: absolute;
-  bottom: calc(100% + 10px);
-  left: 50%;
-  transform: translateX(-50%);
-  width: 256px;
-  height: 42px;
+  top: calc(100% + 8px);
+  left: calc(50% - var(--np-vol-width) / 2);
+  width: var(--np-vol-width);
+  height: 36px;
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 0 12px 0 8px;
-  border-radius: 11px;
-  background: var(--surface-popover);
-  border: 1px solid var(--border-floating);
-  box-shadow: var(--shadow-popover);
+  gap: 8px;
+  padding: 0 12px 0 6px;
+  border-radius: 999px;
+  isolation: isolate;
+  background: var(--np-popover-glass-bg);
+  backdrop-filter: var(--np-popover-glass-blur);
+  -webkit-backdrop-filter: var(--np-popover-glass-blur);
+  border: 1px solid var(--np-popover-glass-border);
+  box-shadow: var(--np-popover-glass-shadow);
   z-index: var(--z-popover);
-  transition: background-color 0.45s ease;
-  animation: fadeInFast 0.14s ease;
+  animation:
+    npVolPopoverTransformIn 260ms var(--ease-spring) 1 backwards,
+    npVolPopoverOpacityIn 160ms var(--ease-silky) 1 backwards;
+}
+
+@keyframes npVolPopoverTransformIn {
+  from {
+    transform: translate3d(0, -6px, 0) scale(0.95);
+  }
+  to {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes npVolPopoverOpacityIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 520px) {
+  .np-vol-popover {
+    left: -40px;
+  }
+}
+
+@media (max-height: 620px) {
+  .np-vol-popover {
+    --np-vol-width: min(220px, calc(100vw - 120px));
+    top: calc(50% - 18px);
+    left: calc(100% + 8px);
+  }
 }
