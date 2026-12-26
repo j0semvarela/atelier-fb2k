@@ -34,6 +34,7 @@ import {
   getAlbumQualityInfo,
   isDsdCodec,
   isLosslessCodec,
+  resolveAlbumQualityWithEncodings,
   trackKey,
 } from '@/utils/format';
 import { shuffleCopy } from '@/utils/math';
@@ -239,33 +240,8 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
     }, [album]);
 
     const effectiveAlbum = useMemo(() => {
-      if (!album || !extraMeta || Object.keys(extraMeta.encodingByPath).length === 0) return album;
-      let losslessCount = 0;
-      let lossyCount = 0;
-      let dsdCount = 0;
-      for (let i = 0; i < album.tracks.length; i++) {
-        const tr = album.tracks[i];
-        const k = trackKey(tr);
-        const enc = extraMeta.encodingByPath[k] ?? extraMeta.encodingByPath[tr.path];
-        const trDsd = isDsdCodec(tr.codec);
-        const trLossless = isLosslessCodec(tr.codec, enc);
-        if (trDsd) dsdCount++;
-        if (trLossless) losslessCount++;
-        else lossyCount++;
-      }
-      const nextIsLossless = album.tracks.length > 0 && losslessCount === album.tracks.length;
-      const nextIsMixedQuality = losslessCount > 0 && lossyCount > 0;
-      const nextIsDsd =
-        nextIsLossless && album.tracks.length > 0 && dsdCount === album.tracks.length;
-      const nextIsHiRes =
-        nextIsLossless && (nextIsDsd || (album.isHiRes && album.maxSampleRate > 48000));
-      return {
-        ...album,
-        isLossless: nextIsLossless,
-        isMixedQuality: nextIsMixedQuality,
-        isDsd: nextIsDsd,
-        isHiRes: nextIsHiRes,
-      };
+      if (!album || !extraMeta) return album;
+      return resolveAlbumQualityWithEncodings(album, extraMeta.encodingByPath);
     }, [album, extraMeta]);
 
     if (!album) return null;

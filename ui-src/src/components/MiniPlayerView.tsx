@@ -35,7 +35,7 @@ import {
   saveMiniSquareRestText,
   type MiniMode,
 } from '@/services/miniPlayerLayout';
-import { formatDuration, formatSampleRate, isDsdCodec, isLosslessCodec } from '@/utils/format';
+import { formatDuration, getTrackQualityInfo } from '@/utils/format';
 import { clamp, clamp01 } from '@/utils/math';
 import { useAmbientThumbUrl } from '@/utils/ambientThumb';
 
@@ -254,26 +254,14 @@ export const MiniPlayerView: React.FC = () => {
   const titleText = track ? track.title || 'Untitled Track' : 'Ready to play';
   const artistText = track ? track.artist || 'Unknown Artist' : 'foobar2000 Portable';
 
-  const codec = tech?.codec || track?.codec?.toUpperCase() || '';
-  const encoding = tech?.encoding;
-  const sampleRate = tech?.sampleRate || track?.sampleRate || 0;
-  const bitDepth = tech?.bitDepth || null;
-  const isDsd = isDsdCodec(codec) || sampleRate >= 2_000_000;
-  const isLossless =
-    isLosslessCodec(codec, encoding) || (isDsd && encoding?.trim().toLowerCase() !== 'lossy');
-  const qualityTierLabel = codec
-    ? isDsd
-      ? 'DSD'
-      : isLossless
-        ? sampleRate > 48000
-          ? 'Hi-Res Lossless'
-          : 'Lossless'
-        : codec
-    : '';
-  const qualitySpecLabel =
-    codec && sampleRate > 0
-      ? `${bitDepth ? `${bitDepth}-bit/` : ''}${formatSampleRate(sampleRate)}`
-      : '';
+  const { isLossless, qualityTierLabel, qualitySpecLabel } = getTrackQualityInfo({
+    codec: tech?.codec,
+    fallbackCodec: track?.codec,
+    encoding: tech?.encoding,
+    sampleRate: tech?.sampleRate,
+    fallbackSampleRate: track?.sampleRate,
+    bitDepth: tech?.bitDepth,
+  });
   const qualityFullLabel =
     qualityTierLabel && qualitySpecLabel
       ? `${qualityTierLabel} · ${qualitySpecLabel}`

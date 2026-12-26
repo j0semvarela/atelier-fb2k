@@ -19,7 +19,7 @@ import {
   useAmbientBackdrop,
 } from '@/components/now-playing/NowPlayingBackdrop';
 import { NowPlayingSidePanel } from '@/components/now-playing/NowPlayingSidePanel';
-import { formatSampleRate, isDsdCodec, isLosslessCodec, trackKey } from '@/utils/format';
+import { getTrackQualityInfo, trackKey } from '@/utils/format';
 import {
   fetchTrackExplicit,
   getTrackRating,
@@ -262,26 +262,14 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
     const tech = playback.tech;
     const currentKey = track ? trackKey(track) : null;
 
-    const codec = tech?.codec || track?.codec?.toUpperCase() || '';
-    const encoding = tech?.encoding;
-    const sampleRate = tech?.sampleRate || track?.sampleRate || 0;
-    const bitDepth = tech?.bitDepth || null;
-    const isDsd = isDsdCodec(codec) || sampleRate >= 2_000_000;
-    const isLossless =
-      isLosslessCodec(codec, encoding) || (isDsd && encoding?.trim().toLowerCase() !== 'lossy');
-    const qualityTierLabel = codec
-      ? isDsd
-        ? 'DSD'
-        : isLossless
-          ? sampleRate > 48000
-            ? 'Hi-Res Lossless'
-            : 'Lossless'
-          : codec
-      : '';
-    const qualitySpecLabel =
-      codec && sampleRate > 0
-        ? `${bitDepth ? `${bitDepth}-bit/` : ''}${formatSampleRate(sampleRate)}`
-        : '';
+    const { isLossless, qualityTierLabel, qualitySpecLabel } = getTrackQualityInfo({
+      codec: tech?.codec,
+      fallbackCodec: track?.codec,
+      encoding: tech?.encoding,
+      sampleRate: tech?.sampleRate,
+      fallbackSampleRate: track?.sampleRate,
+      bitDepth: tech?.bitDepth,
+    });
 
     const handleClearQueue = async () => {
       try {

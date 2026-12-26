@@ -17,10 +17,13 @@ import {
   getAlbumQualityInfo,
   getArtistKey,
   getParentDir,
+  getTrackQualityInfo,
   isDsdCodec,
+  isEffectiveLossless,
   isHiResQuality,
   isLosslessCodec,
   normalizeBufferMs,
+  resolveAlbumQualityWithEncodings,
   sortAlbums,
   trackKey,
   trackToContextHandle,
@@ -587,5 +590,245 @@ describe('lossless classification, mixed albums & honest Hi-Res rules', () => {
     expect(twice.map((a) => `${a.title}|${a.artist}`)).toEqual(
       once.map((a) => `${a.title}|${a.artist}`),
     );
+  });
+});
+
+describe('track and album quality helpers (AUD-014 / AUD-015)', () => {
+  it('evaluates isEffectiveLossless across native DSD, lossy-tagged DSD, lossless, and lossy tracks', () => {
+    expect(isEffectiveLossless('DSD64')).toBe(true);
+    expect(isEffectiveLossless('DSD64', 'lossless')).toBe(true);
+    expect(isEffectiveLossless('DSD64', ' lossy ')).toBe(false);
+    expect(isEffectiveLossless('RAW', undefined, true)).toBe(true);
+    expect(isEffectiveLossless('RAW', 'LOSSY', true)).toBe(false);
+    expect(isEffectiveLossless('FLAC')).toBe(true);
+    expect(isEffectiveLossless('MP3')).toBe(false);
+    expect(isEffectiveLossless('M4A', 'lossless')).toBe(true);
+    expect(isEffectiveLossless('FLAC', 'lossy')).toBe(false);
+  });
+
+  it('derives TrackQualityInfo for DSD, Hi-Res Lossless, standard Lossless, lossy, and empty/fallback inputs', () => {
+    expect(
+      getTrackQualityInfo({
+        codec: 'DSD64',
+        sampleRate: 2_822_400,
+        bitDepth: 1,
+      }),
+    ).toEqual({
+      isDsd: true,
+      isLossless: true,
+      qualityTierLabel: 'DSD',
+      qualitySpecLabel: '1-bit/2.82 MHz (DSD64)',
+    });
+
+    expect(
+      getTrackQualityInfo({
+        codec: 'PCM',
+        sampleRate: 2_822_400,
+        bitDepth: null,
+      }),
+    ).toEqual({
+      isDsd: true,
+      isLossless: true,
+      qualityTierLabel: 'DSD',
+      qualitySpecLabel: '2.82 MHz (DSD64)',
+    });
+
+    expect(
+      getTrackQualityInfo({
+        codec: 'DSD128',
+        encoding: 'lossy',
+        sampleRate: 5_644_800,
+      }),
+    ).toEqual({
+      isDsd: true,
+      isLossless: false,
+      qualityTierLabel: 'DSD',
+      qualitySpecLabel: '5.64 MHz (DSD128)',
+    });
+
+    expect(
+      getTrackQualityInfo({
+        codec: 'FLAC',
+        sampleRate: 96000,
+        bitDepth: 24,
+      }),
+    ).toEqual({
+      isDsd: false,
+      isLossless: true,
+      qualityTierLabel: 'Hi-Res Lossless',
+      qualitySpecLabel: '24-bit/96 kHz',
+    });
+
+    expect(
+      getTrackQualityInfo({
+        fallbackCodec: 'flac',
+        fallbackSampleRate: 44100,
+        bitDepth: 0,
+      }),
+    ).toEqual({
+      isDsd: false,
+      isLossless: true,
+      qualityTierLabel: 'Lossless',
+      qualitySpecLabel: '44.1 kHz',
+    });
+
+    expect(
+      getTrackQualityInfo({
+        codec: 'MP3',
+        encoding: 'lossy',
+        sampleRate: 44100,
+      }),
+    ).toEqual({
+      isDsd: false,
+      isLossless: false,
+      qualityTierLabel: 'MP3',
+      qualitySpecLabel: '44.1 kHz',
+    });
+
+    expect(getTrackQualityInfo({ sampleRate: 44100 })).toEqual({
+      isDsd: false,
+      isLossless: false,
+      qualityTierLabel: '',
+      qualitySpecLabel: '',
+    });
+
+    expect(getTrackQualityInfo({ codec: 'FLAC', sampleRate: 0 })).toEqual({
+      isDsd: false,
+      isLossless: true,
+      qualityTierLabel: 'Lossless',
+      qualitySpecLabel: '',
+    });
+  });
+
+  it('resolves album quality with Record encodingByPath (lossless, mixed, DSD, Hi-Res, path fallback, empty tracks)', () => {
+    const t1 = makeTrack({
+      path: 'C:\\Music\\Alac\\1.m4a',
+      album: 'ALAC Album',
+      codec: 'AAC',
+      sampleRate: 96000,
+    });
+    const t2 = makeTrack({
+      path: 'C:\\Music\\Alac\\2.m4a',
+      album: 'ALAC Album',
+      codec: 'AAC',
+      sampleRate: 96000,
+    });
+    const [baseAlbum] = buildAlbumGroups([t1, t2]);
+
+    // No-op when encoding map/record is missing or empty
+    expect(resolveAlbumQualityWithEncodings(baseAlbum, undefined)).toBe(baseAlbum);
+    expect(resolveAlbumQualityWithEncodings(baseAlbum, {})).toBe(baseAlbum);
+    expect(resolveAlbumQualityWithEncodings(baseAlbum, new Map())).toBe(baseAlbum);
+
+    // 100% lossless via trackKey + raw track.path fallback, preserving Hi-Res flag when album.isHiRes
+    const hiResBase = { ...baseAlbum, isHiRes: true };
+    const resolvedAllLossless = resolveAlbumQualityWithEncodings(hiResBase, {
+      [trackKey(t1)]: 'lossless',
+      [t2.path]: 'lossless',
+    });
+    expect(resolvedAllLossless.isLossless).toBe(true);
+    expect(resolvedAllLossless.isMixedQuality).toBe(false);
+    expect(resolvedAllLossless.isDsd).toBe(false);
+    expect(resolvedAllLossless.isHiRes).toBe(true);
+
+    // Standard-rate lossless is not Hi-Res even if album.isHiRes was set
+    const stdRateBase = { ...hiResBase, maxSampleRate: 44100 };
+    const resolvedStdRate = resolveAlbumQualityWithEncodings(stdRateBase, {
+      [trackKey(t1)]: 'lossless',
+      [trackKey(t2)]: 'lossless',
+    });
+    expect(resolvedStdRate.isLossless).toBe(true);
+    expect(resolvedStdRate.isHiRes).toBe(false);
+
+    // Mixed quality album when one track is overridden as lossy
+    const resolvedMixed = resolveAlbumQualityWithEncodings(hiResBase, {
+      [trackKey(t1)]: 'lossless',
+      [trackKey(t2)]: 'lossy',
+    });
+    expect(resolvedMixed.isLossless).toBe(false);
+    expect(resolvedMixed.isMixedQuality).toBe(true);
+    expect(resolvedMixed.isDsd).toBe(false);
+    expect(resolvedMixed.isHiRes).toBe(false);
+
+    // 100% DSD album
+    const dsdTrack = makeTrack({
+      path: 'C:\\Music\\Dsd\\1.dsf',
+      album: 'DSD Album',
+      codec: 'DSD64',
+      sampleRate: 2_822_400,
+    });
+    const [dsdAlbum] = buildAlbumGroups([dsdTrack]);
+    const resolvedDsd = resolveAlbumQualityWithEncodings(dsdAlbum, {
+      [trackKey(dsdTrack)]: 'lossless',
+    });
+    expect(resolvedDsd.isLossless).toBe(true);
+    expect(resolvedDsd.isDsd).toBe(true);
+    expect(resolvedDsd.isHiRes).toBe(true);
+    expect(resolvedDsd.isMixedQuality).toBe(false);
+
+    // Empty tracks in non-coverFallback mode recomputes all flags to false
+    const emptyAlbum = { ...hiResBase, tracks: [] };
+    const resolvedEmpty = resolveAlbumQualityWithEncodings(emptyAlbum, {
+      'C:\\Other\\1.flac': 'lossless',
+    });
+    expect(resolvedEmpty).not.toBe(emptyAlbum);
+    expect(resolvedEmpty.isLossless).toBe(false);
+    expect(resolvedEmpty.isMixedQuality).toBe(false);
+    expect(resolvedEmpty.isDsd).toBe(false);
+    expect(resolvedEmpty.isHiRes).toBe(false);
+  });
+
+  it('resolves album quality with ReadonlyMap and fallbackToCoverEncoding parity', () => {
+    const t1 = makeTrack({
+      path: 'C:\\Music\\Carousel\\1.m4a',
+      album: 'Carousel Album',
+      codec: 'AAC',
+      sampleRate: 48000,
+    });
+    const t2 = makeTrack({
+      path: 'C:\\Music\\Carousel\\2.m4a',
+      album: 'Carousel Album',
+      codec: 'AAC',
+      sampleRate: 48000,
+    });
+    const [album] = buildAlbumGroups([t1, t2]);
+
+    // Unmatched map or empty tracks returns original album reference unchanged
+    const unmatchedMap = new Map([['C:\\Unrelated\\1.flac#0', 'lossless']]);
+    expect(
+      resolveAlbumQualityWithEncodings(album, unmatchedMap, { fallbackToCoverEncoding: true }),
+    ).toBe(album);
+
+    const emptyAlbum = { ...album, tracks: [] };
+    const coverMap = new Map([[trackKey(t1), 'lossless']]);
+    expect(
+      resolveAlbumQualityWithEncodings(emptyAlbum, coverMap, { fallbackToCoverEncoding: true }),
+    ).toBe(emptyAlbum);
+
+    // Cover encoding propagates to subsequent tracks without explicit entries
+    const resolvedViaCover = resolveAlbumQualityWithEncodings(album, coverMap, {
+      fallbackToCoverEncoding: true,
+    });
+    expect(resolvedViaCover.isLossless).toBe(true);
+    expect(resolvedViaCover.isMixedQuality).toBe(false);
+
+    // Per-track entry overrides cover encoding and marks mixed quality
+    const mixedMap = new Map([
+      [trackKey(t1), 'lossless'],
+      [trackKey(t2), 'lossy'],
+    ]);
+    const resolvedMixed = resolveAlbumQualityWithEncodings(album, mixedMap, {
+      fallbackToCoverEncoding: true,
+    });
+    expect(resolvedMixed.isLossless).toBe(false);
+    expect(resolvedMixed.isMixedQuality).toBe(true);
+
+    // Match on non-first track without cover entry still resolves
+    const secondOnlyMap = new Map([[trackKey(t2), 'lossless']]);
+    const resolvedSecondOnly = resolveAlbumQualityWithEncodings(album, secondOnlyMap, {
+      fallbackToCoverEncoding: true,
+    });
+    expect(resolvedSecondOnly.isLossless).toBe(false);
+    expect(resolvedSecondOnly.isMixedQuality).toBe(true);
   });
 });

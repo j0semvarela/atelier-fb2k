@@ -14,7 +14,7 @@ import {
   formatDuration,
   formatSampleRate,
   isDsdCodec,
-  isLosslessCodec,
+  isEffectiveLossless,
   trackKey,
 } from '@/utils/format';
 import {
@@ -151,9 +151,7 @@ const PlaylistVirtualTracklist: React.FC<PlaylistVirtualTracklistProps> = React.
             (isCurr ? currentTrackEncoding : undefined);
           const codecUpper = (track.codec || '').toUpperCase();
           const isTrackDsd = isDsdCodec(codecUpper);
-          const isTrackLossless =
-            isLosslessCodec(codecUpper, trackEncoding) ||
-            (isTrackDsd && trackEncoding?.trim().toLowerCase() !== 'lossy');
+          const isTrackLossless = isEffectiveLossless(codecUpper, trackEncoding, isTrackDsd);
           const isTrackHiRes = isTrackDsd || (isTrackLossless && (track.sampleRate || 0) > 48000);
           const rateLabel =
             track.sampleRate && track.sampleRate > 0 ? formatSampleRate(track.sampleRate) : '';
