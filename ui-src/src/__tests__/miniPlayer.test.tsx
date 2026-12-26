@@ -431,7 +431,8 @@ describe('MiniPlayerView Bloque 20 metadata parity, Mute toggle & static quality
     // Zero fractional pixels anywhere in mini-player.css
     expect(miniCss).not.toMatch(/\d+\.\d+px/);
 
-    // Horizontal mode scale: kicker (10) < artist (12) < title (14), floors >=9px, [E] >=11px box / >=8px glyph
+    // Horizontal mode scale: kicker (10) < artist (11) < title (14), title - artist >= 3px,
+    // floors >=9px, [E] 11px box / 8px glyph / 2px radius (< title)
     const hKicker = parsePx(
       getCssDeclaration(getCssRuleBody(miniCss, '.mini-kicker'), 'font-size'),
     );
@@ -440,9 +441,14 @@ describe('MiniPlayerView Bloque 20 metadata parity, Mute toggle & static quality
     );
     const hTitle = parsePx(getCssDeclaration(getCssRuleBody(miniCss, '.mini-title'), 'font-size'));
     const hBadgeW = parsePx(getCssDeclaration(getCssRuleBody(miniCss, '.mini-explicit'), 'width'));
+    const hBadgeH = parsePx(getCssDeclaration(getCssRuleBody(miniCss, '.mini-explicit'), 'height'));
+    const hBadgeRadius = parsePx(
+      getCssDeclaration(getCssRuleBody(miniCss, '.mini-explicit'), 'border-radius'),
+    );
     const hBadgeFont = parsePx(
       getCssDeclaration(getCssRuleBody(miniCss, '.mini-explicit'), 'font-size'),
     );
+    const hTitleGap = parsePx(getCssDeclaration(getCssRuleBody(miniCss, '.mini-title-row'), 'gap'));
     const qualityFont = parsePx(
       getCssDeclaration(getCssRuleBody(miniCss, '.mini-quality'), 'font-size'),
     );
@@ -451,12 +457,22 @@ describe('MiniPlayerView Bloque 20 metadata parity, Mute toggle & static quality
     expect(hKicker).toBeGreaterThanOrEqual(9);
     expect(hKicker).toBeLessThan(hArtist);
     expect(hArtist).toBeLessThan(hTitle);
+    expect(hTitle - hArtist).toBeGreaterThanOrEqual(hTitle >= 13 ? 3 : 2);
     expect(hBadgeW).toBeGreaterThanOrEqual(11);
+    expect(hBadgeW).toBe(hBadgeH);
+    expect(hBadgeW).toBeLessThan(hTitle);
+    expect(hBadgeRadius).toBe(2);
     expect(hBadgeFont).toBeGreaterThanOrEqual(8);
+    expect(hTitleGap).toBe(4);
+    expect(getCssDeclaration(getCssRuleBody(miniCss, '.mini-artist'), 'font-weight')).toBe('400');
+    expect(getCssDeclaration(getCssRuleBody(miniCss, '.mini-artist'), 'color')).toBe(
+      'color-mix(in srgb, var(--text-primary) 70%, transparent)',
+    );
     expect(qualityFont).toBeGreaterThanOrEqual(9);
     expect(timeFont).toBeGreaterThanOrEqual(9);
 
-    // Square mode scale: kicker (11) < artist (13) < title (16), strictly larger than horizontal
+    // Square mode scale: kicker (11) < artist (12) < title (16), title - artist >= 3px,
+    // [E] 12px box / 8px glyph / 2px radius (< title), strictly larger than horizontal
     const sKicker = parsePx(
       getCssDeclaration(getCssRuleBody(miniCss, '.mini-square-meta .mini-kicker'), 'font-size'),
     );
@@ -469,12 +485,66 @@ describe('MiniPlayerView Bloque 20 metadata parity, Mute toggle & static quality
     const sBadgeW = parsePx(
       getCssDeclaration(getCssRuleBody(miniCss, '.mini-square-meta .mini-explicit'), 'width'),
     );
+    const sBadgeH = parsePx(
+      getCssDeclaration(getCssRuleBody(miniCss, '.mini-square-meta .mini-explicit'), 'height'),
+    );
+    const sBadgeRadius = parsePx(
+      getCssDeclaration(
+        getCssRuleBody(miniCss, '.mini-square-meta .mini-explicit'),
+        'border-radius',
+      ),
+    );
+    const sBadgeFont = parsePx(
+      getCssDeclaration(getCssRuleBody(miniCss, '.mini-square-meta .mini-explicit'), 'font-size'),
+    );
+    const sTitleGap = parsePx(
+      getCssDeclaration(getCssRuleBody(miniCss, '.mini-square-meta .mini-title-row'), 'gap'),
+    );
 
     expect(sKicker).toBeGreaterThanOrEqual(9);
     expect(sKicker).toBeLessThan(sArtist);
     expect(sArtist).toBeLessThan(sTitle);
+    expect(sTitle - sArtist).toBeGreaterThanOrEqual(sTitle >= 13 ? 3 : 2);
     expect(sTitle).toBeGreaterThan(hTitle);
     expect(sBadgeW).toBeGreaterThanOrEqual(11);
+    expect(sBadgeW).toBe(sBadgeH);
+    expect(sBadgeW).toBeLessThan(sTitle);
+    expect(sBadgeRadius).toBe(2);
+    expect(sBadgeFont).toBeGreaterThanOrEqual(8);
+    expect(sTitleGap).toBe(5);
+    expect(
+      getCssDeclaration(getCssRuleBody(miniCss, '.mini-square-meta .mini-artist'), 'color'),
+    ).toBe('color-mix(in srgb, var(--text-primary) 70%, transparent)');
+
+    // Compact breakpoints maintain conditional step (>=3px when title>=13px, >=2px when title<=12px) and >=11px [E] floor
+    for (const [media, prefix] of [
+      ['@media (max-width: 340px)', '.mini-player-shell.is-horizontal'],
+      ['@media (max-width: 280px)', '.mini-player-shell.is-horizontal'],
+      ['@media (max-height: 180px)', '.mini-square-meta'],
+    ] as const) {
+      const bpKicker = parsePx(
+        getCssDeclaration(getCssRuleBody(miniCss, `${prefix} .mini-kicker`, media), 'font-size'),
+      );
+      const bpArtist = parsePx(
+        getCssDeclaration(getCssRuleBody(miniCss, `${prefix} .mini-artist`, media), 'font-size'),
+      );
+      const bpTitle = parsePx(
+        getCssDeclaration(getCssRuleBody(miniCss, `${prefix} .mini-title`, media), 'font-size'),
+      );
+      const bpBadgeW = parsePx(
+        getCssDeclaration(getCssRuleBody(miniCss, `${prefix} .mini-explicit`, media), 'width'),
+      );
+      const bpBadgeFont = parsePx(
+        getCssDeclaration(getCssRuleBody(miniCss, `${prefix} .mini-explicit`, media), 'font-size'),
+      );
+      expect(bpKicker).toBeGreaterThanOrEqual(9);
+      expect(bpKicker).toBeLessThan(bpArtist);
+      expect(bpArtist).toBeLessThan(bpTitle);
+      expect(bpTitle - bpArtist).toBeGreaterThanOrEqual(bpTitle >= 13 ? 3 : 2);
+      expect(bpBadgeW).toBeGreaterThanOrEqual(11);
+      expect(bpBadgeW).toBeLessThan(bpTitle);
+      expect(bpBadgeFont).toBeGreaterThanOrEqual(8);
+    }
 
     // flex-shrink: 0 on [E] badge and 4-button transport block
     expect(getCssDeclaration(getCssRuleBody(miniCss, '.mini-explicit'), 'flex-shrink')).toBe('0');
@@ -669,6 +739,29 @@ describe('MiniPlayerView Bloque 20 metadata parity, Mute toggle & static quality
     expect(miniKickerLh).toBeGreaterThanOrEqual(1.2);
     expect(miniTitleLh).toBeGreaterThanOrEqual(1.2);
     expect(miniArtistLh).toBeGreaterThanOrEqual(1.2);
+
+    // Reference playerbar.css scale (9/10/12, [E] 11px/8px/2px, artist 70%) stays untouched
+    expect(
+      parsePx(getCssDeclaration(getCssRuleBody(playerbarCss, '.pb-album-kicker'), 'font-size')),
+    ).toBe(9);
+    expect(
+      parsePx(getCssDeclaration(getCssRuleBody(playerbarCss, '.pb-track-artist'), 'font-size')),
+    ).toBe(10);
+    expect(
+      parsePx(getCssDeclaration(getCssRuleBody(playerbarCss, '.pb-track-title'), 'font-size')),
+    ).toBe(12);
+    expect(parsePx(getCssDeclaration(getCssRuleBody(playerbarCss, '.pb-explicit'), 'width'))).toBe(
+      11,
+    );
+    expect(
+      parsePx(getCssDeclaration(getCssRuleBody(playerbarCss, '.pb-explicit'), 'font-size')),
+    ).toBe(8);
+    expect(
+      parsePx(getCssDeclaration(getCssRuleBody(playerbarCss, '.pb-explicit'), 'border-radius')),
+    ).toBe(2);
+    expect(getCssDeclaration(getCssRuleBody(playerbarCss, '.pb-track-artist'), 'color')).toBe(
+      'color-mix(in srgb, var(--text-primary) 70%, transparent)',
+    );
 
     // 2. Rectangular vertical drop: positive integer top offset on .mini-body (both base & max-height: 180px)
     const bodyBasePad = getCssDeclaration(getCssRuleBody(miniCss, '.mini-body'), 'padding');
