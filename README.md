@@ -2,7 +2,7 @@
 
 # Atelier
 
-**Dark-cinema matte WebView2 interface for foobar2000 v2.x (x64)**
+**Monochrome dark & smoked-glass WebView2 interface for foobar2000 v2.x (x64)**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/j0semvarela/atelier-fb2k/ci.yml?branch=main&style=flat-square&label=CI&labelColor=09090b)](https://github.com/j0semvarela/atelier-fb2k/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/j0semvarela/atelier-fb2k?style=flat-square&label=release&color=18181b&labelColor=09090b)](https://github.com/j0semvarela/atelier-fb2k/releases/latest)
@@ -11,7 +11,7 @@
 [![foo_ui_webview2](https://img.shields.io/badge/foo__ui__webview2-2.2%2B-18181b?style=flat-square&labelColor=09090b)](https://github.com/NereaFantasia/foo_ui_webview2)
 
 Built with **React 19**, **TypeScript**, and [`foo_ui_webview2`](https://github.com/NereaFantasia/foo_ui_webview2) for large local lossless libraries —<br/>
-combining editorial typography, artwork-calibrated dark atmosphere, and off-main-thread forensic audio inspection.
+combining Swiss editorial typography, artwork-calibrated dark atmosphere, and off-main-thread forensic audio inspection.
 
 [Screenshots](#screenshots) · [Highlights](#highlights) · [Installation](#installation) · [Shortcuts](#keyboard-shortcuts) · [Development](#development) · [Changelog](./CHANGELOG.md)
 
@@ -119,14 +119,56 @@ combining editorial typography, artwork-calibrated dark atmosphere, and off-main
 
 ## Highlights
 
-- **Editorial Library & 3D Showcase** — Transparent left `Sidebar` (search moved to top, *Playlists* integrated into the view dropdown), full-bleed *Rediscover / Now Playing* hero whose artwork-calibrated ambient tint extends behind both side panels, contained *Recently Added* rail with rAF-coalesced dynamic alpha edge fades, virtualized album grid scaling smoothly across thousands of albums, full-frame spring-physics `AlbumCard` hover lift, 3-tier zero-flicker HiDPI artwork pipeline backed by a queued `32×32` WebP ambient cache, and a 3D perspective *Showcase* view with drag scrubbing and A–Z jumping.
-- **Monochrome Dark Visual System & Smoked-Glass Surfaces** — Single consolidated monochrome dark theme (`liquid-dark`) paired with calibrated smoked-glass (`backdrop-filter`) overlays with WCAG AA contrast across `PlayerBar` (non-nested backdrop layer with crisp top rim), floating popovers (*Audio Output*, *Up Next*, *Volume*), Sidebar/Library dropdowns, `AlbumDetailPanel` sticky header, and Settings/Tag Editor modals — with complete `prefers-reduced-transparency: reduce` solid fallbacks.
-- **Fluid Motion, Code-Split Startup & GPU-Only Architecture** — Critically damped mass-spring-damper (MSD) wheel scrolling across all five scrollable views (respecting `prefers-reduced-motion: reduce`), `linear()` spring physics tokens, unified transport icons (`PlaybackIcons`) with tactile spring choreography, symmetric GPU-only `translate3d` + `opacity` enter/exit transitions (`NowPlayingView`, `AlbumDetailPanel`, `PlaylistsView`, modals, and toasts), lazy-split `AudioConsole` / `AlbumDetailPanel` / `AlbumShowcaseCarousel` chunks plus 4 code-split view stylesheets (`showcase.css`, `playlists.css`, `analyzer.css`, `mini-player.css`) reducing the initial critical-path payload by `-24.30%` raw / `-24.53%` gzip, isolated memoized virtualizers with trimmed overscan, rAF-coalesced scroll listeners, passive synced-lyrics scrolling, and clean `playbackClock.dispose()` teardown.
-- **Dark-Cinema Now Playing & Minimalist Player Bar** — Luminance-calibrated blurred artwork backdrop with micro-grain, split independent seekbar style settings (*Minimal* hairline default in `PlayerBar`, 600-pt RMS *Waveform* default in `Now Playing`), mirrored compact metadata typography and explicit badge sizing, inline click-to-expand `PlayerBar` volume slider tray with `0.00 dB` unity pill, *Up Next* and *Audio Output* popovers anchored above `PlayerBar` (opening downward with proportional windowed scaling in `Now Playing`), frameless synced `.lrc` lyrics (embedded tags, sidecar files, and optional on-demand [LRCLIB](https://lrclib.net) lookup with ghost-style Fetch/Save controls and auto-hiding bar), virtualized *Playing Next* queue, Zen idle mode, and full-resolution artwork/booklet lightbox.
-- **Docked Audio Console (Signal Path, Engine & Spectrum)** — Persistent side console across all views (auto-dismissed when entering `Now Playing`) backed by deduplicated host snapshot polling and `SignalPathPopover` state isolation, monochrome DAC schematic `Signal Path` with horizontal bus, 2×2 Swiss grid matrix, unified Output row, expanded DAC hero display, and symmetrical **8-second dynamic range meter** aligned with Spectrum, **Host Runtime & Capabilities** inspection, **Safe DSP A/B** (preserves saved presets and prompts for confirmation before clearing unsaved DSP chains), 1-click *Restore Bit-Perfect* / *Lock 0 dB* controls, live ReplayGain/DSP/buffer/output switching (monochrome *Audio Output* popover with mode switcher), and a **Single-Source Post-DSP · Pre-RG / Pre-Vol** live spectrum with a **PCHIP monotonic FFT** curve, EBU R128 LUFS, **4× / 2× True Peak**, and **PSR (3 s)**.
-- **Forensic Spectral Audit Lab** — Double-buffered host-decode + off-main-thread **Web Worker** PCM auditor for high-resolution FFT inspection, **Spectral Profile** classification, **4× / 2× True Peak**, ITU-R BS.1770-4 LUFS/LRA, AES17 TT-DR dynamic range, **PCM Bit-Plane Occupancy**, and **Octave Energy Distribution (0 dB/oct = Pink Slope)**. Includes `Quick (5 Passages)` vs. exact `Full Track` scan modes, `Lin / Log` scales, `Silver / Thermal` spectrograms, and 1-click `1600×900` PNG dossier export.
-- **Dual-Mode Floating Mini-Player** — DPI-aware *Cinema Pill* and square *Album Jewel* popup modes (`Ctrl+Shift+M`) with aligned `Now Playing` / `PlayerBar` metadata typography and badges, compact-mode mute toggle and quality readout, resting text toggle in square mode, and `prefers-reduced-transparency: reduce` fallbacks.
-- **Unified Playlists & Album Detail** — 2×2 mosaic covers, smart autoplaylists with locked/autoplaylist edit guards, optimistic `contentVersion` playlist checks and declarative delete confirmation dialogs, track reordering, hardened metadata/tag editor (multi-value `string[]` round-tripping, scalar semicolon preservation, inline `TRACKNUMBER`/`DISCNUMBER`/`DATE` validation, async write-completion error reporting, save reentrancy lock, and an unsaved-changes discard confirmation dialog), atomic awaited **Clear Local Caches** and **Copy Diagnostic Log** in Settings, recoverable view Error Boundaries, and native foobar2000 context menus (Convert, Properties, File Operations).
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Monochrome Dark &amp; Smoked-Glass System</strong>
+      <br/>
+      Single consolidated monochrome dark theme (<code>liquid-dark</code>) with calibrated WCAG AA smoked-glass (<code>backdrop-filter</code>) surfaces across <code>PlayerBar</code>, floating popovers, Sidebar/Library menus, sticky headers, and modals — plus complete <code>prefers-reduced-transparency: reduce</code> solid fallbacks.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Editorial Library &amp; 3D Showcase</strong>
+      <br/>
+      Transparent left <code>Sidebar</code> with top search and integrated <em>Playlists</em> dropdown, full-bleed <em>Rediscover / Now Playing</em> hero tint behind both side panels, <em>Recently Added</em> rail with dynamic alpha fades, virtualized album grid, <code>32×32</code> WebP ambient cache, and 3D perspective <em>Showcase</em>.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Dark-Cinema Now Playing &amp; Player Bar</strong>
+      <br/>
+      Independent seekbar styles (<em>Minimal</em> default in <code>PlayerBar</code>, 600-pt RMS <em>Waveform</em> default in <em>Now Playing</em>), inline expandable volume tray with <code>0.00 dB</code> unity pill, anchored <em>Up Next</em> &amp; <em>Audio Output</em> popovers, frameless synced <code>.lrc</code> lyrics with optional <a href="https://lrclib.net">LRCLIB</a> lookup, Zen idle mode, and full-res artwork lightbox.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Monochrome DAC Audio Console</strong>
+      <br/>
+      Docked <em>Signal / Engine / Spectrum</em> console (auto-dismissed in <em>Now Playing</em>): 8-stage horizontal-bus DAC schematic with 2×2 Swiss grid and symmetrical <strong>8-second dynamic range meter</strong>, <strong>Host Runtime &amp; Capabilities</strong>, <strong>Safe DSP A/B</strong>, 1-click <em>Restore Bit-Perfect</em> / <em>Lock 0 dB</em>, and live <strong>PCHIP monotonic FFT</strong> spectrum with EBU R128 LUFS, <strong>4× / 2× True Peak</strong> &amp; <strong>PSR (3 s)</strong>.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Forensic Spectral Audit Lab</strong>
+      <br/>
+      Double-buffered host decode + off-main-thread <strong>Web Worker</strong> PCM auditor with <strong>Spectral Profile</strong> classification, <strong>4× / 2× True Peak</strong>, ITU-R BS.1770-4 LUFS/LRA, AES17 TT-DR, <strong>PCM Bit-Plane Occupancy</strong>, and <strong>Octave Energy Distribution</strong>. Includes <code>Quick (5 Passages)</code> vs. <code>Full Track</code> scans, <code>Lin / Log</code> scales, <code>Silver / Thermal</code> waterfalls, and <code>1600×900</code> PNG dossier export.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Fluid Motion &amp; Code-Split Startup</strong>
+      <br/>
+      Critically damped mass-spring-damper wheel scrolling across all 5 views (<code>prefers-reduced-motion: reduce</code>), tactile spring transport choreography, GPU-only <code>translate3d</code> + <code>opacity</code> presence transitions, rAF scroll coalescing, and lazy-split JS/CSS views cutting initial critical-path payload by <strong>&minus;24.30% raw / &minus;24.53% gzip</strong>.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>Dual-Mode Floating Mini-Player</strong>
+      <br/>
+      DPI-aware <em>Cinema Pill</em> and square <em>Album Jewel</em> popup modes (<code>Ctrl+Shift+M</code>) with aligned metadata typography and badges, compact-mode mute toggle and quality readout, resting text toggle in square mode, and reduced-transparency fallbacks.
+    </td>
+    <td width="50%" valign="top">
+      <strong>Playlists, Tag Editor &amp; Reliability</strong>
+      <br/>
+      2×2 mosaic covers, smart autoplaylists with optimistic <code>contentVersion</code> guards, hardened multi-value Tag Editor with inline validation and unsaved-changes confirmation, atomic <strong>Clear Local Caches</strong>, <strong>Copy Diagnostic Log</strong>, recoverable Error Boundaries, and native foobar2000 context menus.
+    </td>
+  </tr>
+</table>
 
 <details>
 <summary>Technical DSP &amp; Forensic Audit Specifications</summary>
