@@ -376,8 +376,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 11px;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
+}
+
+.sidebar-cat-option:hover .sidebar-cat-option-count,
+.sidebar-cat-option.is-selected .sidebar-cat-option-count {
+  color: color-mix(in srgb, var(--text-primary) 78%, transparent);
 }
 
 .sidebar-cat-option-check {

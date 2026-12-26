@@ -3584,4 +3584,137 @@ describe('Views state & signal regressions (NowPlayingView, PlayerBar, Sidebar)'
       }
     });
   });
+
+  describe('Bloque 21 Library dropdown harmonization & Sidebar menu smoked glass parity', () => {
+    function extractRuleBlocks(css: string): Array<{ selector: string; body: string }> {
+      const stripped = css.replace(/\/\*[\s\S]*?\*\//g, '');
+      const blocks: Array<{ selector: string; body: string }> = [];
+      const re = /([^{}@]+)\{([^{}]+)\}/g;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(stripped)) !== null) {
+        blocks.push({
+          selector: m[1].trim().replace(/\s+/g, ' '),
+          body: m[2].trim(),
+        });
+      }
+      return blocks;
+    }
+
+    it('harmonizes Library Sort & Display Options popovers with --popover-glass-* tokens without combining backdrop-filter and overflow-y: auto, preserves Sidebar 1:1 glass parity and WCAG AA contrast on white covers, and keeps 0 Backdrop Roots', () => {
+      const libraryCss = readFileSync(path.resolve(__dirname, '../styles/library.css'), 'utf8');
+      const sidebarCss = readFileSync(path.resolve(__dirname, '../styles/sidebar.css'), 'utf8');
+      const desktopExtCss = readFileSync(
+        path.resolve(__dirname, '../styles/desktop-extensions.css'),
+        'utf8',
+      );
+      const baseCss = readFileSync(path.resolve(__dirname, '../styles/base.css'), 'utf8');
+      const playerbarCss = readFileSync(path.resolve(__dirname, '../styles/playerbar.css'), 'utf8');
+
+      const libBlocks = extractRuleBlocks(libraryCss);
+      const sbBlocks = extractRuleBlocks(sidebarCss);
+      const libRule = (sel: string) => libBlocks.find((b) => b.selector === sel);
+      const sbRule = (sel: string) => sbBlocks.find((b) => b.selector === sel);
+
+      // 1) Library Sort & Display Options keep overflow-y: auto decoupled from backdrop-filter and harmonize to smoked obsidian tokens
+      for (const sel of ['.sort-dropdown-menu', '.view-options-menu']) {
+        const rule = libRule(sel);
+        expect(rule, `Expected ${sel} in library.css`).toBeDefined();
+        expect(rule!.body).toContain('overflow-y: auto;');
+        expect(rule!.body).toContain('background: var(--popover-glass-bg-solid);');
+        expect(rule!.body).toContain('border: 1px solid var(--popover-glass-border);');
+        expect(rule!.body).toContain('box-shadow: var(--popover-glass-shadow);');
+        expect(rule!.body).not.toMatch(/(?:-webkit-)?backdrop-filter\s*:/i);
+        expect(rule!.body).not.toMatch(/var\(--surface-menu\)/);
+        expect(rule!.body).not.toMatch(/will-change\s*:/i);
+        expect(rule!.body).not.toContain('!important');
+      }
+
+      // Focus-visible clearance (>= 4px for 2px outline + 2px offset) and zero cascade overrides in desktop-extensions.css
+      expect(libRule('.sort-dropdown-menu')!.body).toContain('padding: 6px;');
+      expect(libRule('.view-options-menu')!.body).toContain('padding: 12px;');
+      expect(desktopExtCss).not.toMatch(
+        /\.(?:sort-dropdown-menu|view-options-menu|sidebar-cat-menu)\b/,
+      );
+
+      // 2) Zero blocking Chromium Backdrop Roots in resting Library & Sidebar ancestor chains
+      for (const ancSel of [
+        '.library-stage',
+        '.library-container',
+        '.library-body-wrap',
+        '.library-scroll',
+        '.library-grid-header',
+        '.library-subbar',
+        '.library-subbar-right',
+        '.sort-dropdown',
+        '.view-options-wrap',
+      ]) {
+        const anc = libRule(ancSel);
+        expect(anc, `Expected Library ancestor ${ancSel}`).toBeDefined();
+        expect(anc!.body).not.toMatch(
+          /\b(?:opacity|filter|backdrop-filter|-webkit-backdrop-filter|mask-image|-webkit-mask-image|clip-path|mix-blend-mode|will-change)\s*:/i,
+        );
+        expect(anc!.body).not.toMatch(/\bcontain\s*:\s*(?:paint|strict|content)/i);
+      }
+
+      // 3) WCAG AA contrast tokens (>= 4.5:1 text & >= 3:1 Artwork Scale rail / Pure Art switch) over #ffffff
+      expect(libRule('.view-opt-label')!.body).toContain('color: var(--text-secondary);');
+      expect(libRule('.view-opt-val')!.body).toContain(
+        'color: color-mix(in srgb, var(--text-primary) 78%, transparent);',
+      );
+      expect(libRule('.view-opt-segment')!.body).toContain(
+        'background: color-mix(in srgb, var(--bg-base) 38%, transparent);',
+      );
+      expect(libRule('.view-opt-seg-btn')!.body).toContain('color: var(--text-secondary);');
+      expect(libRule('.view-opt-seg-btn.is-active')!.body).toContain(
+        'background: color-mix(in srgb, var(--text-primary) 14%, transparent);',
+      );
+      expect(libRule('.view-opt-seg-btn.is-active')!.body).toContain('color: var(--bitperfect);');
+      expect(libRule('.view-opt-slider .thin-slider-rail')!.body).toContain(
+        'background: color-mix(in srgb, var(--text-primary) 38%, transparent);',
+      );
+      expect(
+        libRule(
+          '.view-opt-slider:hover .thin-slider-rail, .view-opt-slider.is-dragging .thin-slider-rail, .view-opt-slider:focus-visible .thin-slider-rail',
+        )!.body,
+      ).toContain('background: color-mix(in srgb, var(--text-primary) 48%, transparent);');
+      expect(libRule('.view-opt-slider .thin-slider-fill')!.body).toContain(
+        'background: var(--bitperfect);',
+      );
+      expect(libRule('.view-opt-toggle-sub')!.body).toContain('color: var(--text-secondary);');
+      expect(libRule('.view-switch')!.body).toContain(
+        'background: color-mix(in srgb, var(--text-primary) 40%, transparent);',
+      );
+      expect(libRule('.view-switch.is-on')!.body).toContain(
+        'background: color-mix(in srgb, var(--text-primary) 88%, transparent);',
+      );
+      expect(libRule('.view-switch-thumb')!.body).toContain('background: var(--bitperfect);');
+      expect(libRule('.view-switch.is-on .view-switch-thumb')!.body).toContain(
+        'background: var(--bg-base);',
+      );
+
+      // 4) Sidebar .sidebar-cat-menu keeps 1:1 glass parity, 0 backdrop-filter on .sidebar / .sidebar::before, and WCAG AA counters
+      const sbBackdrop = sbBlocks.filter((b) => /(?:-webkit-)?backdrop-filter\s*:/i.test(b.body));
+      expect(sbBackdrop.map((b) => b.selector)).toEqual(['.sidebar-cat-menu']);
+      expect(sbRule('.sidebar')!.body).not.toMatch(/backdrop-filter/i);
+      expect(sbRule('.sidebar::before')).toBeUndefined();
+      expect(sbRule('.sidebar-cat-menu-scroll')!.body).not.toMatch(/background|backdrop-filter/i);
+      expect(sbRule('.sidebar-cat-option-count')!.body).toContain('color: var(--text-secondary);');
+      expect(
+        sbRule(
+          '.sidebar-cat-option:hover .sidebar-cat-option-count, .sidebar-cat-option.is-selected .sidebar-cat-option-count',
+        )!.body,
+      ).toContain('color: color-mix(in srgb, var(--text-primary) 78%, transparent);');
+
+      // 5) Base tokens, PlayerBar glass, Recently Added fades, and zero bottom masks stay intact
+      expect(baseCss).toContain(
+        '--popover-glass-bg: color-mix(in srgb, var(--bg-base) 84%, transparent);',
+      );
+      expect(playerbarCss).toContain('backdrop-filter: var(--popover-glass-blur);');
+      expect(libRule('.library-scroll')!.body).not.toMatch(/mask-image\s*:/i);
+      expect(sbRule('.sidebar-list')!.body).not.toMatch(/mask-image:[^;]*--playerbar-offset/s);
+      expect(libraryCss).toMatch(
+        /\.lib-recent-rail\[data-fade-right='true'\]\s*\{[^}]*mask-image:/s,
+      );
+    });
+  });
 });
