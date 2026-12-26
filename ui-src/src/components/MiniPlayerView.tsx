@@ -38,6 +38,7 @@ import {
 import { formatDuration, getTrackQualityInfo } from '@/utils/format';
 import { clamp, clamp01 } from '@/utils/math';
 import { useAmbientThumbUrl } from '@/utils/ambientThumb';
+import '../styles/mini-player.css';
 
 const MiniMuteIcon: React.FC<{ isMuted: boolean; volume: number }> = ({ isMuted, volume }) => {
   const silent = isMuted || volume === 0;

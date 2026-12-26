@@ -2,14 +2,10 @@
 @import './base.css';
 @import './sidebar.css';
 @import './library.css';
-@import './showcase.css';
 @import './album.css';
-@import './playlists.css';
 @import './now-playing.css';
 @import './playerbar.css';
 @import './signal-path.css';
 @import './lyrics-lightbox.css';
-@import './analyzer.css';
 @import './desktop-extensions.css';
-@import './mini-player.css';
 @import './modals.css';

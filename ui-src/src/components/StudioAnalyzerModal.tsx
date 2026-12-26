@@ -28,6 +28,7 @@ import { exportAuditReportPng } from '@/utils/auditExport';
 import { readStorage, writeStorage } from '@/utils/storage';
 import { fetchTrackTechInfo } from '@/services/fbActions';
 import { logDiag } from '@/services/diagLog';
+import '../styles/analyzer.css';
 
 interface StudioAnalyzerModalProps {
   isOpen: boolean;

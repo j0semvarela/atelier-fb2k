@@ -38,6 +38,7 @@ import {
   showNativeContextMenu,
   subscribePlaylistEvents,
 } from '@/services/fbActions';
+import '../styles/playlists.css';
 
 interface PlaylistsViewProps {
   currentTrack: Track | null;

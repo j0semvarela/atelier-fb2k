@@ -13,6 +13,7 @@ import {
 import { ALPHABET, getBucketLetter } from '@/utils/libraryQueries';
 import { clamp, clamp01, shuffleCopy } from '@/utils/math';
 import { playAlbumTracks, showNativeContextMenu } from '@/services/fbActions';
+import '../styles/showcase.css';
 
 interface AlbumShowcaseCarouselProps {
   albums: AlbumGroup[];
