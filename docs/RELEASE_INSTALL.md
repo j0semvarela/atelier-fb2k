@@ -72,7 +72,7 @@ powershell -ExecutionPolicy Bypass -File .\Install.ps1 -TargetDir "D:\Portable\f
 
 ```powershell
 Get-FileHash .\atelier-ui.zip -Algorithm SHA256
-Get-FileHash .\atelier-v1.7.0-theme.zip -Algorithm SHA256
+Get-FileHash .\atelier-v1.8.0-theme.zip -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 

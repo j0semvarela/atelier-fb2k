@@ -179,7 +179,7 @@ Releases from `v1.6.0` onward include `SHA256SUMS.txt` alongside `atelier-ui.zip
 ```powershell
 # Compare against the hash listed in SHA256SUMS.txt
 Get-FileHash .\atelier-ui.zip -Algorithm SHA256
-Get-FileHash .\atelier-v1.7.0-theme.zip -Algorithm SHA256
+Get-FileHash .\atelier-v1.8.0-theme.zip -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 

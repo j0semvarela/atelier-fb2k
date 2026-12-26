@@ -8,6 +8,18 @@ All notable changes to **Atelier for foobar2000** are documented in this file.
 
 ---
 
+## [1.8.0] - 2026-12-26
+
+### Changed
+- **Monochrome Dark Visual Polish & Refined Surfaces (`feat/v1.8-visual-polish`):**
+  - Refined the monochrome dark visual language across the interface with a transparent `Sidebar`, WCAG AA smoked-glass overlays, a minimalist `PlayerBar` with expandable volume control, and a polished `Mini Player`.
+  - Redesigned the `Signal Path` popover and 8-second dynamic range meter, adding automatic dismissal when opening `Now Playing`.
+- **Certified Startup & Runtime Performance Optimization:**
+  - Reduced the initial critical-path bundle by `-24.30%` raw / `-24.53%` gzip (`index-*.js` `-27.47%`, `index-*.css` `-19.32%`) via lazy-splitting `AudioConsole`, `AlbumDetailPanel`, and `AlbumShowcaseCarousel`, plus splitting 4 CSS stylesheets with zero duplicated rules.
+  - Isolated `SignalPathPopover` state/rendering, added complete `prefers-reduced-transparency: reduce` fallback styling, coalesced scroll updates via `requestAnimationFrame`, and added `playbackClock.dispose()` teardown cleanup.
+
+---
+
 ## [1.7.0] - 2026-12-22
 
 ### Added
@@ -212,7 +224,8 @@ All notable changes to **Atelier for foobar2000** are documented in this file.
 
 - Initial open-source release of **Atelier for foobar2000** (Dark-Cinema Matte React 19 + TypeScript UI for `foo_ui_webview2` v2.2.0+, editorial Library & 3D Showcase, synced `.lrc` lyrics, Studio Analyzer, floating Mini-Player, and universal `Install.ps1` / CI release packaging).
 
-[Unreleased]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.8.0...HEAD
+[1.8.0]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.4.0...v1.5.0
