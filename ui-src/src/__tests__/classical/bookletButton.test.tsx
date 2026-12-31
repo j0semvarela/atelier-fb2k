@@ -54,8 +54,8 @@ describe('BookletButton & useAlbumBooklets', () => {
 
     render(<BookletButton albumDir={'D:\\Classical\\Beethoven9'} onToast={onToast} />);
 
-    const btn = await screen.findByRole('button', { name: 'Booklet / Notas' });
-    expect(btn).toHaveAttribute('title', 'Abrir Digital Booklet.pdf');
+    const btn = await screen.findByRole('button', { name: 'Booklet / Notes' });
+    expect(btn).toHaveAttribute('title', 'Open Digital Booklet.pdf');
 
     fireEvent.click(btn);
     await waitFor(() => {
@@ -69,7 +69,7 @@ describe('BookletButton & useAlbumBooklets', () => {
     fbMock.shell.openWith.mockResolvedValueOnce({ success: false, error: 'No PDF viewer' });
     fireEvent.click(btn);
     await waitFor(() => {
-      expect(onToast).toHaveBeenCalledWith('No se pudo abrir el libreto PDF');
+      expect(onToast).toHaveBeenCalledWith('Could not open PDF booklet');
     });
   });
 
@@ -91,13 +91,13 @@ describe('BookletButton & useAlbumBooklets', () => {
       </div>,
     );
 
-    const trigger = await screen.findByRole('button', { name: 'Booklet / Notas' });
+    const trigger = await screen.findByRole('button', { name: 'Booklet' });
     expect(trigger).toHaveAttribute('aria-haspopup', 'menu');
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
 
     // Open menu
     fireEvent.click(trigger);
-    const menu = screen.getByRole('menu', { name: 'Booklet / Notas' });
+    const menu = screen.getByRole('menu', { name: 'Booklet / Notes' });
     expect(menu).toHaveClass('output-popover', 'booklet-popover', 'booklet-popover--compact');
 
     const items = screen.getAllByRole('menuitem');
@@ -108,13 +108,13 @@ describe('BookletButton & useAlbumBooklets', () => {
 
     // Dismiss via Escape
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(screen.queryByRole('menu', { name: 'Booklet / Notas' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menu', { name: 'Booklet / Notes' })).not.toBeInTheDocument();
 
     // Reopen and dismiss via outside mousedown
     fireEvent.click(trigger);
-    expect(screen.getByRole('menu', { name: 'Booklet / Notas' })).toBeInTheDocument();
+    expect(screen.getByRole('menu', { name: 'Booklet / Notes' })).toBeInTheDocument();
     fireEvent.mouseDown(screen.getByTestId('outside-el'));
-    expect(screen.queryByRole('menu', { name: 'Booklet / Notas' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menu', { name: 'Booklet / Notes' })).not.toBeInTheDocument();
 
     // Reopen and select second PDF
     fireEvent.click(trigger);
@@ -124,7 +124,7 @@ describe('BookletButton & useAlbumBooklets', () => {
         'D:\\Classical\\DonGiovanni\\02 Libretto.pdf',
       );
     });
-    expect(screen.queryByRole('menu', { name: 'Booklet / Notas' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menu', { name: 'Booklet / Notes' })).not.toBeInTheDocument();
   });
 
   it('guards against rapid albumDir switches and invalidates cache when cacheVersion changes', async () => {
@@ -159,7 +159,7 @@ describe('BookletButton & useAlbumBooklets', () => {
       directories: [],
       items: ['AlbumB.pdf'],
     });
-    expect(await screen.findByTitle('Abrir AlbumB.pdf')).toBeInTheDocument();
+    expect(await screen.findByTitle('Open AlbumB.pdf')).toBeInTheDocument();
 
     slowA.resolve({
       success: true,
@@ -168,9 +168,9 @@ describe('BookletButton & useAlbumBooklets', () => {
       items: ['AlbumA.pdf'],
     });
     await waitFor(() => {
-      expect(screen.getByTitle('Abrir AlbumB.pdf')).toBeInTheDocument();
+      expect(screen.getByTitle('Open AlbumB.pdf')).toBeInTheDocument();
     });
-    expect(screen.queryByTitle('Abrir AlbumA.pdf')).not.toBeInTheDocument();
+    expect(screen.queryByTitle('Open AlbumA.pdf')).not.toBeInTheDocument();
 
     // Re-rendering with same cacheVersion hits memory cache (no extra IPC call)
     const callsBefore = fbMock.file.list.mock.calls.length;
@@ -185,6 +185,6 @@ describe('BookletButton & useAlbumBooklets', () => {
       items: ['UpdatedB.pdf'],
     });
     rerender(<BookletButton albumDir={'D:\\Classical\\AlbumB'} cacheVersion={1} />);
-    expect(await screen.findByTitle('Abrir UpdatedB.pdf')).toBeInTheDocument();
+    expect(await screen.findByTitle('Open UpdatedB.pdf')).toBeInTheDocument();
   });
 });

@@ -554,12 +554,12 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
 
     const isClassicalMode = libraryMode === 'classical';
     const searchPlaceholder = isClassicalMode
-      ? 'Buscar en Opus…'
+      ? 'Search Opus…'
       : isPlaylistsTab
         ? 'Search playlists…'
         : 'Search library…';
     const searchAriaLabel = isClassicalMode
-      ? 'Buscar en Opus'
+      ? 'Search Opus'
       : isPlaylistsTab
         ? 'Search playlists'
         : 'Search library';
@@ -585,20 +585,20 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
     }> = [
       {
         id: 'explore',
-        label: 'Explorar',
+        label: 'Explore',
         icon: (
           <Compass size={14} strokeWidth={1.8} className="sidebar-cat-icon" aria-hidden="true" />
         ),
       },
       {
         id: 'composers',
-        label: 'Compositores',
+        label: 'Composers',
         count: classicalIndex?.composerCount ?? 0,
         icon: <Users size={14} strokeWidth={1.8} className="sidebar-cat-icon" aria-hidden="true" />,
       },
       {
         id: 'works',
-        label: 'Obras',
+        label: 'Works',
         count: classicalIndex?.workCount ?? 0,
         icon: (
           <BookOpen size={14} strokeWidth={1.8} className="sidebar-cat-icon" aria-hidden="true" />
@@ -606,13 +606,13 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
       },
       {
         id: 'performers',
-        label: 'Intérpretes',
+        label: 'Performers',
         count: classicalPerformerCount,
         icon: <Mic2 size={14} strokeWidth={1.8} className="sidebar-cat-icon" aria-hidden="true" />,
       },
       {
         id: 'albums',
-        label: 'Álbumes y Box Sets',
+        label: 'Albums & Box Sets',
         count: classicalIndex?.albums.length ?? 0,
         icon: <Disc3 size={14} strokeWidth={1.8} className="sidebar-cat-icon" aria-hidden="true" />,
       },
@@ -799,7 +799,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
               options={LIBRARY_MODE_OPTIONS}
               value={libraryMode}
               onChange={(next) => onLibraryModeChange?.(next)}
-              ariaLabel="Modo de biblioteca"
+              ariaLabel="Library mode"
             />
           </div>
         </div>
@@ -854,7 +854,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
 
         {/* 3. Classical Navigation (Opus Mode) or Unified Category Dropdown + List (Atelier Mode) */}
         {isClassicalMode ? (
-          <nav className="opus-sidebar-nav" aria-label="Secciones de Opus">
+          <nav className="opus-sidebar-nav" aria-label="Opus sections">
             {classicalNavItems.map((item) => {
               const isSelected = isLibraryTab && classicalSection === item.id;
               return (

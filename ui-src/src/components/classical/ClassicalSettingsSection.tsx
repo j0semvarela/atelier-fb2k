@@ -24,8 +24,8 @@ interface ClassicalSettingsSectionProps {
 }
 
 const PRIORITY_OPTIONS: ReadonlyArray<{ value: PartitionPriority; label: string }> = [
-  { value: 'folder-first', label: 'Carpetas primero' },
-  { value: 'metadata-first', label: 'Metadatos primero' },
+  { value: 'folder-first', label: 'Folders first' },
+  { value: 'metadata-first', label: 'Metadata first' },
 ];
 
 export const ClassicalSettingsSection: React.FC<ClassicalSettingsSectionProps> = React.memo(
@@ -82,12 +82,12 @@ export const ClassicalSettingsSection: React.FC<ClassicalSettingsSectionProps> =
       setPickingFolder('root');
       try {
         const chosen = await pickClassicalFolder({
-          title: 'Seleccionar carpeta raíz de Opus',
+          title: 'Select Opus root folder',
         });
         if (!mountedRef.current || !chosen) return;
         const norm = normalizeWindowsPath(chosen);
         if (partition.folderRoots.some((p) => normalizeWindowsPath(p) === norm)) {
-          onToast?.('Esa carpeta ya forma parte de Opus');
+          onToast?.('That folder is already included in Opus');
           return;
         }
         updatePartitionConfig({ folderRoots: [...partition.folderRoots, chosen] });
@@ -114,12 +114,12 @@ export const ClassicalSettingsSection: React.FC<ClassicalSettingsSectionProps> =
       setPickingFolder('excluded');
       try {
         const chosen = await pickClassicalFolder({
-          title: 'Excluir carpeta de Opus',
+          title: 'Exclude folder from Opus',
         });
         if (!mountedRef.current || !chosen) return;
         const norm = normalizeWindowsPath(chosen);
         if (partition.excludedFolders.some((p) => normalizeWindowsPath(p) === norm)) {
-          onToast?.('Esa carpeta ya está excluida');
+          onToast?.('That folder is already excluded');
           return;
         }
         updatePartitionConfig({ excludedFolders: [...partition.excludedFolders, chosen] });
@@ -188,13 +188,13 @@ export const ClassicalSettingsSection: React.FC<ClassicalSettingsSectionProps> =
         {summary && (
           <div className="opus-settings-summary" aria-live="polite">
             <span>
-              {summary.classicalCount} {summary.classicalCount === 1 ? 'pista' : 'pistas'} en Opus
+              {summary.classicalCount} {summary.classicalCount === 1 ? 'track' : 'tracks'} in Opus
             </span>
             <span className="opus-meta-dot" aria-hidden="true">
               ·
             </span>
             <span>
-              {summary.standardCount} {summary.standardCount === 1 ? 'pista' : 'pistas'} en Atelier
+              {summary.standardCount} {summary.standardCount === 1 ? 'track' : 'tracks'} in Atelier
             </span>
           </div>
         )}
@@ -203,25 +203,25 @@ export const ClassicalSettingsSection: React.FC<ClassicalSettingsSectionProps> =
           <div className="settings-rows">
             <div className="settings-row">
               <div>
-                <div className="settings-row-title">Prioridad de partición</div>
+                <div className="settings-row-title">Partition Priority</div>
                 <div className="settings-row-sub">
-                  Regla predominante al separar Opus de Atelier en memoria
+                  Precedence rule when separating Opus from Atelier in memory
                 </div>
               </div>
               <SegmentedControl
                 options={PRIORITY_OPTIONS}
                 value={partition.priority}
                 onChange={handlePriorityChange}
-                ariaLabel="Prioridad de partición"
+                ariaLabel="Partition priority"
               />
             </div>
 
             <div className="settings-row opus-settings-block">
               <div className="opus-settings-block-head">
                 <div>
-                  <div className="settings-row-title">Carpetas raíz de Opus</div>
+                  <div className="settings-row-title">Root Folders</div>
                   <div className="settings-row-sub">
-                    Las pistas dentro de estas rutas se asignan al catálogo clásico
+                    Tracks inside these folders are assigned to the classical catalog
                   </div>
                 </div>
                 <button
@@ -232,12 +232,12 @@ export const ClassicalSettingsSection: React.FC<ClassicalSettingsSectionProps> =
                   onClick={() => void handleAddRootFolder()}
                 >
                   <FolderPlus size={13} strokeWidth={1.8} aria-hidden="true" />
-                  <span>Añadir carpeta</span>
+                  <span>Add Folder</span>
                 </button>
               </div>
 
               {partition.folderRoots.length > 0 ? (
-                <ul className="opus-path-list" aria-label="Carpetas raíz configuradas">
+                <ul className="opus-path-list" aria-label="Configured root folders">
                   {partition.folderRoots.map((folder) => (
                     <li key={folder} className="opus-path-row">
                       <span className="opus-path-text" title={folder}>
@@ -248,8 +248,8 @@ export const ClassicalSettingsSection: React.FC<ClassicalSettingsSectionProps> =
                         className="opus-path-remove"
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => handleRemoveRootFolder(folder)}
-                        aria-label={`Eliminar carpeta ${folder}`}
-                        title="Eliminar carpeta"
+                        aria-label={`Remove folder ${folder}`}
+                        title="Remove folder"
                       >
                         <X size={12} strokeWidth={1.8} aria-hidden="true" />
                       </button>
@@ -258,14 +258,14 @@ export const ClassicalSettingsSection: React.FC<ClassicalSettingsSectionProps> =
                 </ul>
               ) : (
                 <div className="opus-settings-hint">
-                  Sin carpetas raíz configuradas. Se usarán los géneros clásicos y{' '}
-                  <code>%ATELIER_MODE%</code>.
+                  No root folders configured. Classical genres and <code>%ATELIER_MODE%</code> will
+                  be used.
                 </div>
               )}
 
               {suggestedRoots.length > 0 && (
                 <div className="opus-suggestions-row">
-                  <span className="opus-suggestions-label">Sugerencias de la biblioteca:</span>
+                  <span className="opus-suggestions-label">Library suggestions:</span>
                   <div className="opus-chip-list">
                     {suggestedRoots.map((root) => {
                       const pathLabel = root.absolutePath || root.rawPath;
@@ -291,9 +291,9 @@ export const ClassicalSettingsSection: React.FC<ClassicalSettingsSectionProps> =
             <div className="settings-row opus-settings-block">
               <div className="opus-settings-block-head">
                 <div>
-                  <div className="settings-row-title">Géneros clásicos</div>
+                  <div className="settings-row-title">Classical Genres</div>
                   <div className="settings-row-sub">
-                    Respaldo por etiqueta %genre% cuando la pista no está en una carpeta raíz
+                    Fallback via %genre% tag when a track is outside a root folder
                   </div>
                 </div>
                 <button
@@ -304,11 +304,11 @@ export const ClassicalSettingsSection: React.FC<ClassicalSettingsSectionProps> =
                   onClick={handleRestoreDefaultGenres}
                 >
                   <RotateCcw size={12} strokeWidth={1.8} aria-hidden="true" />
-                  <span>Restaurar predeterminados</span>
+                  <span>Restore Defaults</span>
                 </button>
               </div>
 
-              <div className="opus-chip-list" role="list" aria-label="Géneros clásicos activos">
+              <div className="opus-chip-list" role="list" aria-label="Active classical genres">
                 {partition.classicalGenres.map((genre) => (
                   <span key={genre} role="listitem" className="opus-chip">
                     <span>{genre}</span>
@@ -317,7 +317,7 @@ export const ClassicalSettingsSection: React.FC<ClassicalSettingsSectionProps> =
                       className="opus-chip-remove"
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => handleRemoveClassicalGenre(genre)}
-                      aria-label={`Eliminar género ${genre}`}
+                      aria-label={`Remove genre ${genre}`}
                     >
                       <X size={11} strokeWidth={1.8} aria-hidden="true" />
                     </button>
@@ -331,13 +331,13 @@ export const ClassicalSettingsSection: React.FC<ClassicalSettingsSectionProps> =
                   className="opus-inline-input"
                   value={genreInput}
                   onChange={(e) => setGenreInput(e.target.value)}
-                  placeholder="Añadir género clásico…"
-                  aria-label="Añadir género clásico"
+                  placeholder="Add classical genre…"
+                  aria-label="Add classical genre"
                   spellCheck={false}
                 />
                 <button type="submit" className="opus-inline-action" disabled={!genreInput.trim()}>
                   <Plus size={12} strokeWidth={1.8} aria-hidden="true" />
-                  <span>Añadir</span>
+                  <span>Add</span>
                 </button>
               </form>
             </div>
@@ -345,9 +345,10 @@ export const ClassicalSettingsSection: React.FC<ClassicalSettingsSectionProps> =
             <div className="settings-row opus-settings-block">
               <div className="opus-settings-block-head">
                 <div>
-                  <div className="settings-row-title">Exclusiones manuales (OST / crossover)</div>
+                  <div className="settings-row-title">Manual Exclusions</div>
                   <div className="settings-row-sub">
-                    Carpetas y géneros que permanecerán en Atelier aunque coincidan con Opus
+                    Folders and genres that stay in Atelier even if they match Opus (OST /
+                    crossover)
                   </div>
                 </div>
                 <button
@@ -356,15 +357,15 @@ export const ClassicalSettingsSection: React.FC<ClassicalSettingsSectionProps> =
                   disabled={!hostConnected || pickingFolder !== null}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => void handleAddExcludedFolder()}
-                  aria-label="Añadir carpeta excluida"
+                  aria-label="Add excluded folder"
                 >
                   <FolderPlus size={13} strokeWidth={1.8} aria-hidden="true" />
-                  <span>Excluir carpeta</span>
+                  <span>Exclude Folder</span>
                 </button>
               </div>
 
               {partition.excludedFolders.length > 0 && (
-                <ul className="opus-path-list" aria-label="Carpetas excluidas">
+                <ul className="opus-path-list" aria-label="Excluded folders">
                   {partition.excludedFolders.map((folder) => (
                     <li key={folder} className="opus-path-row">
                       <span className="opus-path-text" title={folder}>
@@ -375,8 +376,8 @@ export const ClassicalSettingsSection: React.FC<ClassicalSettingsSectionProps> =
                         className="opus-path-remove"
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => handleRemoveExcludedFolder(folder)}
-                        aria-label={`Quitar exclusión de carpeta ${folder}`}
-                        title="Quitar exclusión"
+                        aria-label={`Remove folder exclusion ${folder}`}
+                        title="Remove exclusion"
                       >
                         <X size={12} strokeWidth={1.8} aria-hidden="true" />
                       </button>
@@ -386,7 +387,7 @@ export const ClassicalSettingsSection: React.FC<ClassicalSettingsSectionProps> =
               )}
 
               {partition.excludedGenres.length > 0 && (
-                <div className="opus-chip-list" role="list" aria-label="Géneros excluidos">
+                <div className="opus-chip-list" role="list" aria-label="Excluded genres">
                   {partition.excludedGenres.map((genre) => (
                     <span key={genre} role="listitem" className="opus-chip">
                       <span>{genre}</span>
@@ -395,7 +396,7 @@ export const ClassicalSettingsSection: React.FC<ClassicalSettingsSectionProps> =
                         className="opus-chip-remove"
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => handleRemoveExcludedGenre(genre)}
-                        aria-label={`Eliminar género excluido ${genre}`}
+                        aria-label={`Remove excluded genre ${genre}`}
                       >
                         <X size={11} strokeWidth={1.8} aria-hidden="true" />
                       </button>
@@ -410,8 +411,8 @@ export const ClassicalSettingsSection: React.FC<ClassicalSettingsSectionProps> =
                   className="opus-inline-input"
                   value={excludedGenreInput}
                   onChange={(e) => setExcludedGenreInput(e.target.value)}
-                  placeholder="Excluir género (ej. Soundtrack, OST)…"
-                  aria-label="Añadir género excluido"
+                  placeholder="Exclude genre (e.g. Soundtrack, OST)…"
+                  aria-label="Add excluded genre"
                   spellCheck={false}
                 />
                 <button
@@ -420,7 +421,7 @@ export const ClassicalSettingsSection: React.FC<ClassicalSettingsSectionProps> =
                   disabled={!excludedGenreInput.trim()}
                 >
                   <Plus size={12} strokeWidth={1.8} aria-hidden="true" />
-                  <span>Añadir</span>
+                  <span>Add</span>
                 </button>
               </form>
             </div>

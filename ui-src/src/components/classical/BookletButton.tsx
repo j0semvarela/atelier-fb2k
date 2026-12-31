@@ -42,12 +42,12 @@ export const BookletButton: React.FC<BookletButtonProps> = React.memo(
       async (filePath: string) => {
         setMenuOpen(false);
         if (!PDF_EXT_RE.test(filePath.trim())) {
-          onToast?.('No se pudo abrir el libreto PDF');
+          onToast?.('Could not open PDF booklet');
           return;
         }
         const ok = await openBooklet(filePath);
         if (!ok) {
-          onToast?.('No se pudo abrir el libreto PDF');
+          onToast?.('Could not open PDF booklet');
         }
       },
       [openBooklet, onToast],
@@ -56,6 +56,7 @@ export const BookletButton: React.FC<BookletButtonProps> = React.memo(
     if (pdfBooklets.length === 0) return null;
 
     const iconSize = variant === 'compact' ? 13 : 14;
+    const buttonLabel = variant === 'compact' ? 'Booklet' : 'Booklet / Notes';
 
     if (pdfBooklets.length === 1) {
       const singlePath = pdfBooklets[0];
@@ -66,11 +67,11 @@ export const BookletButton: React.FC<BookletButtonProps> = React.memo(
           className={`booklet-btn booklet-btn--${variant}`}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => void handleOpenPdf(singlePath)}
-          title={`Abrir ${fileName}`}
-          aria-label="Booklet / Notas"
+          title={`Open ${fileName}`}
+          aria-label={buttonLabel}
         >
           <BookOpen size={iconSize} strokeWidth={1.75} aria-hidden="true" />
-          <span>Booklet / Notas</span>
+          <span>{buttonLabel}</span>
         </button>
       );
     }
@@ -82,13 +83,13 @@ export const BookletButton: React.FC<BookletButtonProps> = React.memo(
           className={`booklet-btn booklet-btn--${variant} ${menuOpen ? 'is-open' : ''}`}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => setMenuOpen((prev) => !prev)}
-          title="Booklet / Notas"
-          aria-label="Booklet / Notas"
+          title={buttonLabel}
+          aria-label={buttonLabel}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
         >
           <BookOpen size={iconSize} strokeWidth={1.75} aria-hidden="true" />
-          <span>Booklet / Notas</span>
+          <span>{buttonLabel}</span>
           <ChevronDown size={12} strokeWidth={1.8} className="booklet-chevron" aria-hidden="true" />
         </button>
 
@@ -96,11 +97,11 @@ export const BookletButton: React.FC<BookletButtonProps> = React.memo(
           <div
             className={`output-popover booklet-popover booklet-popover--${variant}`}
             role="menu"
-            aria-label="Booklet / Notas"
+            aria-label="Booklet / Notes"
           >
             <div className="output-popover-header booklet-popover-header">
               <div className="output-popover-heading">
-                <div className="output-popover-title">Booklet / Notas</div>
+                <div className="output-popover-title">Booklet / Notes</div>
                 <div className="output-popover-sub">{pdfBooklets.length} PDF</div>
               </div>
             </div>

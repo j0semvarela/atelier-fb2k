@@ -78,7 +78,7 @@ describe('resolveClassicalPlaybackMeta', () => {
     expect(resolveClassicalPlaybackMeta(standardTrack, null, null)).toBeNull();
   });
 
-  it('resolves O(1) indexed classical tracks with movement progress, work, composer, and deduplicated credits', () => {
+  it('resolves O(1) indexed classical tracks with clean movement title (no Mov. X of/de Y) and credits ordered soloists -> conductors -> ensembles', () => {
     const tracks = makeBeethovenNineTracks();
     const rawTags = new Map<string, ClassicalRawTags>(
       tracks.map((tr) => [
@@ -103,15 +103,62 @@ describe('resolveClassicalPlaybackMeta', () => {
     expect(meta?.movementTitle).toBe('II. Molto vivace');
     expect(meta?.movementPosition).toBe(2);
     expect(meta?.movementTotal).toBe(4);
-    expect(meta?.movementProgressLabel).toBe('II. Molto vivace · Mov. 2 de 4');
+    expect(meta?.movementProgressLabel).toBe('II. Molto vivace');
+    expect(meta?.movementProgressLabel).not.toMatch(/Mov\.\s*\d+/i);
+    expect(meta?.creditsList).toEqual([
+      'Gundula Janowitz',
+      'Herbert von Karajan',
+      'Berliner Philharmoniker',
+    ]);
+    expect(meta?.primaryCredits).toEqual([
+      'Gundula Janowitz',
+      'Herbert von Karajan',
+      'Berliner Philharmoniker',
+    ]);
+    expect(meta?.overflowCreditsCount).toBe(0);
     expect(meta?.creditsLine).toBe(
-      'Berliner Philharmoniker · Herbert von Karajan · Gundula Janowitz',
+      'Gundula Janowitz · Herbert von Karajan · Berliner Philharmoniker',
     );
     expect(meta?.creditsLine).not.toContain('Beethoven');
     expect(meta?.albumDir).toBe('D:\\Classical\\Beethoven9');
   });
 
-  it('omits "Mov. 1 de 1" for single-movement works and omits redundant movement title equal to workTitle', () => {
+  it('caps primaryCredits at 3 and reports exact overflowCreditsCount for large ensembles', () => {
+    const tracks = makeBeethovenNineTracks();
+    const rawTags = new Map<string, ClassicalRawTags>(
+      tracks.map((tr) => [
+        trackKey(tr),
+        {
+          composer: 'Ludwig van Beethoven',
+          work: 'Symphony No. 9 in D minor, Op. 125',
+          movementName: tr.title,
+          orchestra: 'Berliner Philharmoniker',
+          conductor: 'Herbert von Karajan',
+          performer: 'Gundula Janowitz; Hilde Rössl-Majdan; Waldemar Kmentt; Walter Berry',
+        },
+      ]),
+    );
+
+    const index = buildClassicalIndex(normalizeClassicalTracks(tracks, rawTags));
+    const meta = resolveClassicalPlaybackMeta(tracks[3], index);
+
+    expect(meta?.creditsList).toEqual([
+      'Gundula Janowitz',
+      'Hilde Rössl-Majdan',
+      'Waldemar Kmentt',
+      'Walter Berry',
+      'Herbert von Karajan',
+      'Berliner Philharmoniker',
+    ]);
+    expect(meta?.primaryCredits).toEqual([
+      'Gundula Janowitz',
+      'Hilde Rössl-Majdan',
+      'Waldemar Kmentt',
+    ]);
+    expect(meta?.overflowCreditsCount).toBe(3);
+  });
+
+  it('keeps clean movement title for single-movement excerpts and returns empty label when movement matches workTitle or is not a real movement', () => {
     const singleTrackDistinct = makeTrack({
       path: 'D:\\Classical\\Debussy\\01.flac',
       absolutePath: 'D:\\Classical\\Debussy\\01.flac',
@@ -136,6 +183,18 @@ describe('resolveClassicalPlaybackMeta', () => {
       genre: 'Classical',
       trackNumber: 1,
     });
+    const singleTrackNonMovement = makeTrack({
+      path: 'D:\\Classical\\Satie\\01.flac',
+      absolutePath: 'D:\\Classical\\Satie\\01.flac',
+      title: 'Bonus Track Version',
+      artist: 'Alexandre Tharaud',
+      artists: ['Alexandre Tharaud'],
+      album: 'Satie: Avant-dernières pensées',
+      albumArtist: 'Erik Satie',
+      albumArtists: ['Erik Satie'],
+      genre: 'Classical',
+      trackNumber: 1,
+    });
 
     const rawTags = new Map<string, ClassicalRawTags>([
       [
@@ -157,22 +216,37 @@ describe('resolveClassicalPlaybackMeta', () => {
           conductor: 'Leonard Bernstein',
         },
       ],
+      [
+        trackKey(singleTrackNonMovement),
+        {
+          composer: 'Erik Satie',
+          work: 'Gymnopédie No. 1',
+          movementName: 'Remastered Edition',
+          performer: 'Alexandre Tharaud',
+        },
+      ],
     ]);
 
     const index = buildClassicalIndex(
-      normalizeClassicalTracks([singleTrackDistinct, singleTrackSame], rawTags),
+      normalizeClassicalTracks(
+        [singleTrackDistinct, singleTrackSame, singleTrackNonMovement],
+        rawTags,
+      ),
     );
 
     const distinctMeta = resolveClassicalPlaybackMeta(singleTrackDistinct, index);
     expect(distinctMeta?.movementPosition).toBe(1);
     expect(distinctMeta?.movementTotal).toBe(1);
     expect(distinctMeta?.movementProgressLabel).toBe('III. Clair de lune');
-    expect(distinctMeta?.movementProgressLabel).not.toContain('Mov. 1 de 1');
 
     const sameMeta = resolveClassicalPlaybackMeta(singleTrackSame, index);
     expect(sameMeta?.movementTotal).toBe(1);
     expect(sameMeta?.movementProgressLabel).toBe('');
-    expect(sameMeta?.creditsLine).toBe('New York Philharmonic · Leonard Bernstein');
+    expect(sameMeta?.creditsList).toEqual(['Leonard Bernstein', 'New York Philharmonic']);
+    expect(sameMeta?.creditsLine).toBe('Leonard Bernstein · New York Philharmonic');
+
+    const nonMovMeta = resolveClassicalPlaybackMeta(singleTrackNonMovement, index);
+    expect(nonMovMeta?.movementProgressLabel).toBe('');
   });
 
   it('falls back cleanly to single-track normalization when classified as classical but not yet in classicalIndex', () => {
@@ -201,6 +275,9 @@ describe('resolveClassicalPlaybackMeta', () => {
     expect(meta?.movementPosition).toBe(1);
     expect(meta?.movementTotal).toBe(1);
     expect(meta?.movementProgressLabel).toBe('I. Allegro vivace');
+    expect(meta?.creditsList).toEqual(['Wiener Philharmoniker']);
+    expect(meta?.primaryCredits).toEqual(['Wiener Philharmoniker']);
+    expect(meta?.overflowCreditsCount).toBe(0);
     expect(meta?.creditsLine).toBe('Wiener Philharmoniker');
     expect(meta?.albumDir).toBe('D:\\Classical\\Mozart');
   });

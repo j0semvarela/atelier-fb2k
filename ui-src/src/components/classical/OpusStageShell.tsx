@@ -27,17 +27,17 @@ export interface OpusStageShellProps {
 }
 
 const SECTION_TITLES: Record<ClassicalSection, string> = {
-  explore: 'Explorar',
-  composers: 'Compositores',
-  works: 'Obras',
-  performers: 'Intérpretes',
-  albums: 'Álbumes y Box Sets',
+  explore: 'Explore',
+  composers: 'Composers',
+  works: 'Works',
+  performers: 'Performers',
+  albums: 'Albums & Box Sets',
 };
 
 const PERFORMER_ROLE_LABELS: Record<ClassicalPerformerRole, string> = {
-  conductor: 'Director',
-  ensemble: 'Orquesta / Ensamble',
-  soloist: 'Solista',
+  conductor: 'Conductor',
+  ensemble: 'Orchestra / Ensemble',
+  soloist: 'Soloist',
 };
 
 function formatRecordingCredits(rec: ClassicalRecordingEntry): string {
@@ -142,8 +142,8 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
             className="opus-row-play-btn"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => handlePlayRecording(rec)}
-            aria-label={`Reproducir ${rec.workTitle}`}
-            title={`Reproducir ${rec.workTitle}`}
+            aria-label={`Play ${rec.workTitle}`}
+            title={`Play ${rec.workTitle}`}
           >
             <Play size={13} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />
           </button>
@@ -186,7 +186,7 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
       const subtitleParts = [
         album.composerNames.slice(0, 2).join(', ') || album.albumArtist,
         album.year,
-        album.discCount > 1 ? `${album.discCount} discos` : '',
+        album.discCount > 1 ? `${album.discCount} discs` : '',
       ].filter(Boolean);
 
       return (
@@ -199,8 +199,8 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
             className="opus-row-play-btn"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => handlePlayAlbum(album)}
-            aria-label={`Reproducir álbum ${album.title}`}
-            title={`Reproducir ${album.title}`}
+            aria-label={`Play album ${album.title}`}
+            title={`Play ${album.title}`}
           >
             <Play size={13} fill="currentColor" strokeWidth={1.8} aria-hidden="true" />
           </button>
@@ -220,7 +220,7 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
           <div className="opus-row-tech">
             {spec && <span className="opus-tech-meta">{spec}</span>}
             <span className="opus-tech-dur">
-              {pluralize(album.trackCount, 'pista', 'pistas')} ·{' '}
+              {pluralize(album.trackCount, 'track', 'tracks')} ·{' '}
               {formatDuration(album.totalDuration)}
             </span>
           </div>
@@ -229,10 +229,10 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
     };
 
     const headingTitle = trimmedQuery
-      ? `Resultados para “${trimmedQuery}”`
+      ? `Results for “${trimmedQuery}”`
       : SECTION_TITLES[activeSection];
 
-    const summaryLine = `${pluralize(classicalIndex.composerCount, 'compositor', 'compositores')} · ${pluralize(classicalIndex.workCount, 'obra', 'obras')} · ${pluralize(classicalIndex.recordingCount, 'grabación', 'grabaciones')}`;
+    const summaryLine = `${pluralize(classicalIndex.composerCount, 'composer', 'composers')} · ${pluralize(classicalIndex.workCount, 'work', 'works')} · ${pluralize(classicalIndex.recordingCount, 'recording', 'recordings')}`;
 
     const isEmpty = classicalIndex.trackCount === 0;
 
@@ -251,7 +251,7 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                         ·
                       </span>
                       <RefreshCw size={12} className="spin-icon" aria-hidden="true" />
-                      <span>Indexando metadatos clásicos…</span>
+                      <span>Indexing classical metadata…</span>
                     </span>
                   )}
                 </div>
@@ -265,7 +265,7 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                   onClick={onOpenOpusSettings}
                 >
                   <SlidersHorizontal size={13} strokeWidth={1.8} aria-hidden="true" />
-                  <span>Configurar Opus</span>
+                  <span>Configure Opus</span>
                 </button>
               )}
             </header>
@@ -275,15 +275,15 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                 {isHydrating ? (
                   <>
                     <RefreshCw size={24} className="spin-icon muted-icon" aria-hidden="true" />
-                    <h2 className="opus-empty-title">Indexando biblioteca clásica…</h2>
-                    <p>Leyendo etiquetas de compositor, obra y movimiento desde foobar2000.</p>
+                    <h2 className="opus-empty-title">Indexing classical library…</h2>
+                    <p>Reading composer, work, and movement tags from foobar2000.</p>
                   </>
                 ) : (
                   <>
-                    <h2 className="opus-empty-title">Tu biblioteca de Opus está vacía</h2>
+                    <h2 className="opus-empty-title">Your Opus library is empty</h2>
                     <p>
-                      Asigna tus carpetas de música clásica o ajusta los géneros incluidos para
-                      separar tu repertorio clásico sin duplicar la biblioteca de foobar2000.
+                      Assign your classical music folders or adjust included genres to separate your
+                      classical repertoire without duplicating your foobar2000 library.
                     </p>
                     <div className="empty-actions">
                       <button
@@ -293,7 +293,7 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                         onClick={onOpenOpusSettings}
                       >
                         <SlidersHorizontal size={14} strokeWidth={1.8} aria-hidden="true" />
-                        <span>Configurar Opus</span>
+                        <span>Configure Opus</span>
                       </button>
                     </div>
                   </>
@@ -302,18 +302,15 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
             ) : trimmedQuery && searchResult ? (
               searchResult.totalMatches === 0 ? (
                 <div className="empty-state compact opus-empty-state">
-                  <h2 className="opus-empty-title">Sin coincidencias</h2>
-                  <p>
-                    No se encontraron compositores, obras, intérpretes ni grabaciones para “
-                    {trimmedQuery}”.
-                  </p>
+                  <h2 className="opus-empty-title">No matches</h2>
+                  <p>No composers, works, performers, or recordings found for “{trimmedQuery}”.</p>
                 </div>
               ) : (
                 <div className="opus-sections-stack">
                   {searchResult.composers.length > 0 && (
-                    <section className="opus-list-section" aria-label="Compositores coincidentes">
+                    <section className="opus-list-section" aria-label="Matching composers">
                       <div className="opus-section-heading">
-                        <span>Compositores</span>
+                        <span>Composers</span>
                         <span className="opus-section-count">{searchResult.composers.length}</span>
                       </div>
                       <div className="opus-list">
@@ -327,8 +324,8 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                             </div>
                             <div className="opus-row-tech">
                               <span className="opus-tech-dur">
-                                {pluralize(composer.workCount, 'obra', 'obras')} ·{' '}
-                                {pluralize(composer.recordingCount, 'grabación', 'grabaciones')}
+                                {pluralize(composer.workCount, 'work', 'works')} ·{' '}
+                                {pluralize(composer.recordingCount, 'recording', 'recordings')}
                               </span>
                             </div>
                           </div>
@@ -338,9 +335,9 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                   )}
 
                   {searchResult.works.length > 0 && (
-                    <section className="opus-list-section" aria-label="Obras coincidentes">
+                    <section className="opus-list-section" aria-label="Matching works">
                       <div className="opus-section-heading">
-                        <span>Obras</span>
+                        <span>Works</span>
                         <span className="opus-section-count">{searchResult.works.length}</span>
                       </div>
                       <div className="opus-list">
@@ -354,7 +351,7 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                                   className="opus-row-play-btn"
                                   onMouseDown={(e) => e.preventDefault()}
                                   onClick={() => handlePlayRecording(firstRec)}
-                                  aria-label={`Reproducir ${work.title}`}
+                                  aria-label={`Play ${work.title}`}
                                 >
                                   <Play
                                     size={13}
@@ -370,7 +367,7 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                               </div>
                               <div className="opus-row-tech">
                                 <span className="opus-tech-dur">
-                                  {pluralize(work.recordingCount, 'grabación', 'grabaciones')}
+                                  {pluralize(work.recordingCount, 'recording', 'recordings')}
                                 </span>
                               </div>
                             </div>
@@ -381,9 +378,9 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                   )}
 
                   {searchResult.recordings.length > 0 && (
-                    <section className="opus-list-section" aria-label="Grabaciones coincidentes">
+                    <section className="opus-list-section" aria-label="Matching recordings">
                       <div className="opus-section-heading">
-                        <span>Grabaciones</span>
+                        <span>Recordings</span>
                         <span className="opus-section-count">{searchResult.recordings.length}</span>
                       </div>
                       <div className="opus-list">
@@ -393,9 +390,9 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                   )}
 
                   {searchResult.performers.length > 0 && (
-                    <section className="opus-list-section" aria-label="Intérpretes coincidentes">
+                    <section className="opus-list-section" aria-label="Matching performers">
                       <div className="opus-section-heading">
-                        <span>Intérpretes</span>
+                        <span>Performers</span>
                         <span className="opus-section-count">{searchResult.performers.length}</span>
                       </div>
                       <div className="opus-list">
@@ -409,7 +406,7 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                             </div>
                             <div className="opus-row-tech">
                               <span className="opus-tech-dur">
-                                {pluralize(performer.recordingCount, 'grabación', 'grabaciones')}
+                                {pluralize(performer.recordingCount, 'recording', 'recordings')}
                               </span>
                             </div>
                           </div>
@@ -419,9 +416,9 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                   )}
 
                   {searchResult.albums.length > 0 && (
-                    <section className="opus-list-section" aria-label="Álbumes coincidentes">
+                    <section className="opus-list-section" aria-label="Matching albums">
                       <div className="opus-section-heading">
-                        <span>Álbumes</span>
+                        <span>Albums</span>
                         <span className="opus-section-count">{searchResult.albums.length}</span>
                       </div>
                       <div className="opus-list">
@@ -434,9 +431,9 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
             ) : (
               <div className="opus-sections-stack">
                 {activeSection === 'composers' && (
-                  <section className="opus-list-section" aria-label="Catálogo de compositores">
+                  <section className="opus-list-section" aria-label="Composers catalog">
                     <div className="opus-section-heading">
-                      <span>Compositores</span>
+                      <span>Composers</span>
                       <span className="opus-section-count">{composersList.length}</span>
                     </div>
                     <div className="opus-list">
@@ -450,8 +447,8 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                           </div>
                           <div className="opus-row-tech">
                             <span className="opus-tech-dur">
-                              {pluralize(composer.workCount, 'obra', 'obras')} ·{' '}
-                              {pluralize(composer.recordingCount, 'grabación', 'grabaciones')}
+                              {pluralize(composer.workCount, 'work', 'works')} ·{' '}
+                              {pluralize(composer.recordingCount, 'recording', 'recordings')}
                             </span>
                           </div>
                         </div>
@@ -461,9 +458,9 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                 )}
 
                 {activeSection === 'works' && (
-                  <section className="opus-list-section" aria-label="Catálogo de obras">
+                  <section className="opus-list-section" aria-label="Works catalog">
                     <div className="opus-section-heading">
-                      <span>Obras</span>
+                      <span>Works</span>
                       <span className="opus-section-count">{worksList.length}</span>
                     </div>
                     <div className="opus-list">
@@ -477,7 +474,7 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                                 className="opus-row-play-btn"
                                 onMouseDown={(e) => e.preventDefault()}
                                 onClick={() => handlePlayRecording(firstRec)}
-                                aria-label={`Reproducir ${work.title}`}
+                                aria-label={`Play ${work.title}`}
                               >
                                 <Play
                                   size={13}
@@ -493,7 +490,7 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                             </div>
                             <div className="opus-row-tech">
                               <span className="opus-tech-dur">
-                                {pluralize(work.recordingCount, 'grabación', 'grabaciones')}
+                                {pluralize(work.recordingCount, 'recording', 'recordings')}
                               </span>
                             </div>
                           </div>
@@ -504,9 +501,9 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                 )}
 
                 {activeSection === 'performers' && (
-                  <section className="opus-list-section" aria-label="Directorio de intérpretes">
+                  <section className="opus-list-section" aria-label="Performers directory">
                     <div className="opus-section-heading">
-                      <span>Intérpretes</span>
+                      <span>Performers</span>
                       <span className="opus-section-count">{performersList.length}</span>
                     </div>
                     <div className="opus-list">
@@ -520,7 +517,7 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                           </div>
                           <div className="opus-row-tech">
                             <span className="opus-tech-dur">
-                              {pluralize(performer.recordingCount, 'grabación', 'grabaciones')}
+                              {pluralize(performer.recordingCount, 'recording', 'recordings')}
                             </span>
                           </div>
                         </div>
@@ -530,9 +527,9 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                 )}
 
                 {activeSection === 'albums' && (
-                  <section className="opus-list-section" aria-label="Álbumes y Box Sets">
+                  <section className="opus-list-section" aria-label="Albums & Box Sets">
                     <div className="opus-section-heading">
-                      <span>Álbumes y Box Sets</span>
+                      <span>Albums &amp; Box Sets</span>
                       <span className="opus-section-count">{classicalIndex.albums.length}</span>
                     </div>
                     <div className="opus-list">
@@ -544,9 +541,9 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                 {activeSection === 'explore' && (
                   <>
                     {allRecordings.length > 0 && (
-                      <section className="opus-list-section" aria-label="Grabaciones recientes">
+                      <section className="opus-list-section" aria-label="Recent recordings">
                         <div className="opus-section-heading">
-                          <span>Grabaciones</span>
+                          <span>Recordings</span>
                           <span className="opus-section-count">{allRecordings.length}</span>
                         </div>
                         <div className="opus-list">
@@ -556,9 +553,9 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                     )}
 
                     {classicalIndex.albums.length > 0 && (
-                      <section className="opus-list-section" aria-label="Álbumes clásicos">
+                      <section className="opus-list-section" aria-label="Classical albums">
                         <div className="opus-section-heading">
-                          <span>Álbumes</span>
+                          <span>Albums</span>
                           <span className="opus-section-count">{classicalIndex.albums.length}</span>
                         </div>
                         <div className="opus-list">

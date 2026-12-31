@@ -30,6 +30,13 @@ export {
   resolveComposer,
 } from './composerDictionary';
 export {
+  KNOWN_CONDUCTORS,
+  getKnownConductorCount,
+  isKnownConductor,
+  parseConductorHint,
+} from './performerRoles';
+export type { ConductorHintResult } from './performerRoles';
+export {
   buildCanonicalWorkKey,
   extractCatalogNumber,
   extractPerformers,
@@ -38,6 +45,7 @@ export {
   normalizeClassicalTrack,
   normalizeClassicalTracks,
   parseMovementInfo,
+  stripStructuralDivisionSuffix,
 } from './normalizer';
 export type { CatalogExtraction, ExtractedPerformers, ParsedMovementInfo } from './normalizer';
 export { buildClassicalIndex } from './classicalIndex';

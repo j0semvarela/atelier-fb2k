@@ -35,6 +35,13 @@ const ArtworkLightbox = lazy(() =>
   import('@/components/ArtworkLightbox').then((m) => ({ default: m.ArtworkLightbox })),
 );
 
+function getWorkTitleDensity(workTitle: string): 'short' | 'medium' | 'long' {
+  const len = workTitle.trim().length;
+  if (len <= 32) return 'short';
+  if (len <= 58) return 'medium';
+  return 'long';
+}
+
 export interface NowPlayingViewProps {
   player: PlaybackHookResult;
   cacheVersion: number;
@@ -76,10 +83,12 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
     const [trackRating, setTrackRating] = useState<number>(0);
     const [volOpen, setVolOpen] = useState(false);
     const [outputOpen, setOutputOpen] = useState(false);
+    const [creditsPopoverOpen, setCreditsPopoverOpen] = useState(false);
     const [volHudVisible, setVolHudVisible] = useState(false);
     const [isZenIdle, setIsZenIdle] = useState(false);
 
     const volPopoverRef = useRef<HTMLDivElement>(null);
+    const creditsPopoverRef = useRef<HTMLDivElement>(null);
     const volHudTimerRef = useRef<number | null>(null);
     const zenTimerRef = useRef<number | null>(null);
     const lastZenResetRef = useRef(0);
@@ -119,6 +128,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
         sidePanel !== 'none' ||
         volOpen ||
         outputOpen ||
+        creditsPopoverOpen ||
         audioConsoleOpen ||
         lightboxOpen ||
         playback.state !== 'playing'
@@ -158,16 +168,33 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
         window.removeEventListener('mousedown', onActiveInput);
         window.removeEventListener('keydown', onActiveInput);
       };
-    }, [isExiting, sidePanel, volOpen, outputOpen, audioConsoleOpen, lightboxOpen, playback.state]);
+    }, [
+      isExiting,
+      sidePanel,
+      volOpen,
+      outputOpen,
+      creditsPopoverOpen,
+      audioConsoleOpen,
+      lightboxOpen,
+      playback.state,
+    ]);
 
     useEffect(() => {
       if (!isExiting) return;
       setVolOpen(false);
       setOutputOpen(false);
+      setCreditsPopoverOpen(false);
       setLightboxOpen(false);
     }, [isExiting]);
 
+    useEffect(() => {
+      setCreditsPopoverOpen(false);
+    }, [trackSig]);
+
     useDismissable(volOpen && !isExiting, volPopoverRef, () => setVolOpen(false));
+    useDismissable(creditsPopoverOpen && !isExiting, creditsPopoverRef, () =>
+      setCreditsPopoverOpen(false),
+    );
 
     const closeAudioConsoleIfOpen = useCallback(() => {
       if (!audioConsoleOpen) return;
@@ -319,6 +346,14 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
     const releaseYear = track?.date ? String(track.date).match(/\d{4}/)?.[0] || '' : '';
     const stageStyle = computeBackdropStageStyle(ambientBackdrop);
     const activeClassical = track && classicalMeta ? classicalMeta : null;
+    const classicalTitleDensity = activeClassical
+      ? getWorkTitleDensity(activeClassical.workTitle)
+      : 'short';
+    const classicalPrimaryCreditsText = activeClassical
+      ? activeClassical.primaryCredits.length > 0
+        ? activeClassical.primaryCredits.join(' · ')
+        : activeClassical.creditsLine
+      : '';
     const bookletAlbumDir = track
       ? activeClassical?.albumDir || getParentDir(track.absolutePath || track.path)
       : '';
@@ -401,7 +436,9 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                         void showNowPlayingContextMenu();
                       }}
                     >
-                      <div className="np-track-headings">
+                      <div
+                        className={`np-track-headings ${activeClassical ? 'np-track-headings--classical' : ''}`}
+                      >
                         {activeClassical ? (
                           <>
                             {activeClassical.composerName && (
@@ -416,6 +453,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                             <div className="np-title-line">
                               <h1
                                 className="np-title np-classical-work"
+                                data-title-density={classicalTitleDensity}
                                 title={activeClassical.workTitle}
                               >
                                 {activeClassical.workTitle}
@@ -436,12 +474,53 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                               </div>
                             )}
 
-                            {activeClassical.creditsLine && (
-                              <div
-                                className="np-classical-credits"
-                                title={activeClassical.creditsLine}
-                              >
-                                {activeClassical.creditsLine}
+                            {classicalPrimaryCreditsText && (
+                              <div className="np-classical-credits-row" ref={creditsPopoverRef}>
+                                <div
+                                  className="np-classical-credits"
+                                  title={activeClassical.creditsLine}
+                                >
+                                  {classicalPrimaryCreditsText}
+                                </div>
+                                {activeClassical.overflowCreditsCount > 0 && (
+                                  <div className="np-credits-overflow-wrap">
+                                    <button
+                                      type="button"
+                                      className={`np-credits-overflow-btn ${creditsPopoverOpen ? 'is-open' : ''}`}
+                                      onMouseDown={(e) => e.preventDefault()}
+                                      onClick={() => setCreditsPopoverOpen((prev) => !prev)}
+                                      title={activeClassical.creditsLine}
+                                      aria-label={`Show all ${activeClassical.creditsList.length} performers`}
+                                      aria-haspopup="dialog"
+                                      aria-expanded={creditsPopoverOpen}
+                                    >
+                                      +{activeClassical.overflowCreditsCount}
+                                    </button>
+                                    {creditsPopoverOpen && (
+                                      <div
+                                        className="output-popover np-credits-popover"
+                                        role="dialog"
+                                        aria-label="Full performer credits"
+                                      >
+                                        <div className="output-popover-header np-credits-popover-header">
+                                          <div className="output-popover-heading">
+                                            <div className="output-popover-title">Performers</div>
+                                            <div className="output-popover-sub">
+                                              {activeClassical.creditsList.length} credited
+                                            </div>
+                                          </div>
+                                        </div>
+                                        <ul className="np-credits-popover-list">
+                                          {activeClassical.creditsList.map((credit) => (
+                                            <li key={credit} className="np-credits-popover-item">
+                                              {credit}
+                                            </li>
+                                          ))}
+                                        </ul>
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
                               </div>
                             )}
                           </>

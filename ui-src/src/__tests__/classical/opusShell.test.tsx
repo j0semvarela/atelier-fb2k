@@ -176,7 +176,7 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
       />,
     );
 
-    const switcher = screen.getByRole('radiogroup', { name: 'Modo de biblioteca' });
+    const switcher = screen.getByRole('radiogroup', { name: 'Library mode' });
     const atelierOpt = within(switcher).getByRole('radio', { name: 'Atelier' });
     const opusOpt = within(switcher).getByRole('radio', { name: 'Opus' });
 
@@ -219,18 +219,18 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
       />,
     );
 
-    expect(screen.getByPlaceholderText('Buscar en Opus…')).toBeInTheDocument();
-    const nav = screen.getByRole('navigation', { name: 'Secciones de Opus' });
-    expect(within(nav).getByRole('button', { name: /Explorar/i })).toHaveAttribute(
+    expect(screen.getByPlaceholderText('Search Opus…')).toBeInTheDocument();
+    const nav = screen.getByRole('navigation', { name: 'Opus sections' });
+    expect(within(nav).getByRole('button', { name: /Explore/i })).toHaveAttribute(
       'aria-current',
       'page',
     );
-    expect(within(nav).getByRole('button', { name: /Compositores/i })).toHaveTextContent('2');
-    expect(within(nav).getByRole('button', { name: /Obras/i })).toHaveTextContent('2');
-    expect(within(nav).getByRole('button', { name: /Intérpretes/i })).toBeInTheDocument();
-    expect(within(nav).getByRole('button', { name: /Álbumes y Box Sets/i })).toHaveTextContent('2');
+    expect(within(nav).getByRole('button', { name: /Composers/i })).toHaveTextContent('2');
+    expect(within(nav).getByRole('button', { name: /Works/i })).toHaveTextContent('2');
+    expect(within(nav).getByRole('button', { name: /Performers/i })).toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: /Albums & Box Sets/i })).toHaveTextContent('2');
 
-    fireEvent.click(within(nav).getByRole('button', { name: /Obras/i }));
+    fireEvent.click(within(nav).getByRole('button', { name: /Works/i }));
     expect(onClassicalSectionChange).toHaveBeenCalledWith('works');
   });
 
@@ -279,7 +279,7 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
     fbMock.player.toggle.mockClear();
     fbMock.queue.clear.mockClear();
 
-    const switcher = screen.getByRole('radiogroup', { name: 'Modo de biblioteca' });
+    const switcher = screen.getByRole('radiogroup', { name: 'Library mode' });
     fireEvent.click(within(switcher).getByRole('radio', { name: 'Opus' }));
 
     await waitFor(() => {
@@ -288,7 +288,7 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
         'classical',
       );
     });
-    expect(screen.getByText('Tu biblioteca de Opus está vacía')).toBeInTheDocument();
+    expect(screen.getByText('Your Opus library is empty')).toBeInTheDocument();
 
     // Audio continuity invariants: playback & queue untouched
     expect(fbMock.player.stop).not.toHaveBeenCalled();
@@ -342,8 +342,8 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
     );
 
     expect(screen.getByRole('tab', { name: /Opus/i })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByText('18 pistas en Opus')).toBeInTheDocument();
-    expect(screen.getByText('120 pistas en Atelier')).toBeInTheDocument();
+    expect(screen.getByText('18 tracks in Opus')).toBeInTheDocument();
+    expect(screen.getByText('120 tracks in Atelier')).toBeInTheDocument();
 
     // Wait for suggested library roots to appear and add one
     const suggestionBtn = await screen.findByRole('button', { name: /Classical Archive/i });
@@ -351,27 +351,27 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
     expect(getClassicalPrefs().partition.folderRoots).toContain('D:\\Music\\Classical Archive');
 
     // Add folder via native dialog
-    fireEvent.click(screen.getByRole('button', { name: /Añadir carpeta$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Add Folder$/i }));
     await waitFor(() => {
       expect(getClassicalPrefs().partition.folderRoots).toContain('E:\\Opus\\FLAC');
     });
 
     // Switch partition priority to metadata-first
-    const priorityGroup = screen.getByRole('radiogroup', { name: 'Prioridad de partición' });
-    fireEvent.click(within(priorityGroup).getByRole('radio', { name: 'Metadatos primero' }));
+    const priorityGroup = screen.getByRole('radiogroup', { name: 'Partition priority' });
+    fireEvent.click(within(priorityGroup).getByRole('radio', { name: 'Metadata first' }));
     expect(getClassicalPrefs().partition.priority).toBe('metadata-first');
 
     // Add a custom classical genre and remove an existing one
-    const genreInput = screen.getByLabelText('Añadir género clásico');
+    const genreInput = screen.getByLabelText('Add classical genre');
     fireEvent.change(genreInput, { target: { value: 'Lieder' } });
     fireEvent.submit(genreInput.closest('form')!);
     expect(getClassicalPrefs().partition.classicalGenres).toContain('Lieder');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Eliminar género Baroque' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove genre Baroque' }));
     expect(getClassicalPrefs().partition.classicalGenres).not.toContain('Baroque');
 
     // Add excluded genre (OST)
-    const excludedInput = screen.getByLabelText('Añadir género excluido');
+    const excludedInput = screen.getByLabelText('Add excluded genre');
     fireEvent.change(excludedInput, { target: { value: 'Soundtrack' } });
     fireEvent.submit(excludedInput.closest('form')!);
     expect(getClassicalPrefs().partition.excludedGenres).toEqual(['Soundtrack']);
@@ -395,8 +395,8 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
       />,
     );
 
-    expect(screen.getByText('Tu biblioteca de Opus está vacía')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Configurar Opus/i }));
+    expect(screen.getByText('Your Opus library is empty')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Configure Opus/i }));
     expect(onOpenOpusSettings).toHaveBeenCalledTimes(1);
 
     // Populated view with summary line and playable recording
@@ -417,13 +417,13 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
       />,
     );
 
-    expect(screen.getByText('2 compositores · 2 obras · 2 grabaciones')).toBeInTheDocument();
+    expect(screen.getByText('2 composers · 2 works · 2 recordings')).toBeInTheDocument();
     expect(screen.getByText('Symphony No. 9 in D minor, Op. 125')).toBeInTheDocument();
     expect(screen.getAllByText('FLAC · 24-bit / 96 kHz').length).toBeGreaterThanOrEqual(1);
 
     act(() => {
       fireEvent.click(
-        screen.getByRole('button', { name: /Reproducir Symphony No\. 9 in D minor, Op\. 125/i }),
+        screen.getByRole('button', { name: /Play Symphony No\. 9 in D minor, Op\. 125/i }),
       );
     });
     expect(playSpy).toHaveBeenCalledTimes(1);
@@ -445,7 +445,7 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
       />,
     );
 
-    expect(screen.getByText('Resultados para “Beethoven 9 Karajan”')).toBeInTheDocument();
+    expect(screen.getByText('Results for “Beethoven 9 Karajan”')).toBeInTheDocument();
     expect(screen.getAllByText('Symphony No. 9 in D minor, Op. 125').length).toBeGreaterThanOrEqual(
       1,
     );

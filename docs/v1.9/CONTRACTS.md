@@ -599,6 +599,7 @@ export function extractPerformers(
   composerName: string,
   rawComposerName: string,
 ): ExtractedPerformers;
+export function stripStructuralDivisionSuffix(workTitle: string): string;
 export function buildCanonicalWorkKey(
   composerId: string,
   workTitle: string,
@@ -612,6 +613,20 @@ export function normalizeClassicalTracks(
   tracks: readonly Track[],
   rawTagsByKey?: ReadonlyMap<string, ClassicalRawTags>,
 ): NormalizedClassicalTrack[];
+```
+
+### `ui-src/src/classical/performerRoles.ts` (`ola-5b`)
+```ts
+export interface ConductorHintResult {
+  isConductor: boolean;
+  cleanName: string;
+  hasExplicitRole: boolean;
+}
+
+export const KNOWN_CONDUCTORS: readonly string[]; // 190 directores clásicos curados
+export function getKnownConductorCount(): number;
+export function isKnownConductor(rawName: string): boolean;
+export function parseConductorHint(token: string): ConductorHintResult;
 ```
 
 ---
@@ -814,7 +829,7 @@ export function searchClassicalIndex(
 ```
 
 ### `ui-src/src/classical/index.ts` (Barrel público `@/classical`)
-Re-exporta la API pública completa de `types`, `partition`, `bridge`, `composerDictionary`, `normalizer`, `classicalIndex` (`buildClassicalIndex`), `search` (`searchClassicalIndex`), `classicalPrefs`, `useClassicalLibrary`, `playbackDisplay` y `useAlbumBooklets`.
+Re-exporta la API pública completa de `types`, `partition`, `bridge`, `composerDictionary`, `performerRoles`, `normalizer`, `classicalIndex` (`buildClassicalIndex`), `search` (`searchClassicalIndex`), `classicalPrefs`, `useClassicalLibrary`, `playbackDisplay` y `useAlbumBooklets`.
 
 ---
 
@@ -922,7 +937,7 @@ export function useClassicalLibrary(
 
 ---
 
-## 11. Reproducción Clásica en `PlayerBar` / `NowPlayingView` y Booklet PDF (`ola-5`)
+## 11. Reproducción Clásica en `PlayerBar` / `NowPlayingView` y Booklet PDF (`ola-5` + `ola-5b`)
 
 ### `ui-src/src/classical/playbackDisplay.ts`
 ```ts
@@ -932,8 +947,11 @@ export interface ClassicalPlaybackMeta {
   movementTitle: string;
   movementPosition: number;
   movementTotal: number;
-  movementProgressLabel: string;
-  creditsLine: string;
+  movementProgressLabel: string; // título limpio del movimiento sin "Mov. X of/de Y"; '' en piezas individuales sin movimiento real
+  creditsList: string[]; // orden: soloists -> conductors -> ensembles (deduplicado, sin compositor)
+  primaryCredits: string[]; // máximo 3 créditos principales
+  overflowCreditsCount: number; // Math.max(0, creditsList.length - 3)
+  creditsLine: string; // creditsList.join(' · ')
   albumDir: string;
 }
 

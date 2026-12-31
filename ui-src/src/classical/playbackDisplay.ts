@@ -6,7 +6,7 @@ import {
   normalizeLookupText,
   resolveComposer,
 } from './composerDictionary';
-import { normalizeClassicalTrack } from './normalizer';
+import { normalizeClassicalTrack, parseMovementInfo } from './normalizer';
 import type { ClassicalLibraryIndex, PartitionDecision } from './types';
 
 export interface ClassicalPlaybackMeta {
@@ -16,36 +16,41 @@ export interface ClassicalPlaybackMeta {
   movementPosition: number;
   movementTotal: number;
   movementProgressLabel: string;
+  creditsList: string[];
+  primaryCredits: string[];
+  overflowCreditsCount: number;
   creditsLine: string;
   albumDir: string;
 }
 
-function buildMovementProgressLabel(
+const MAX_PRIMARY_CREDITS = 3;
+
+function buildMovementDisplayLabel(
   workTitle: string,
   movementTitle: string,
-  movementPosition: number,
   movementTotal: number,
 ): string {
   const cleanMov = movementTitle.trim();
   const cleanWork = workTitle.trim();
-  const differsFromWork =
-    Boolean(cleanMov) && normalizeLookupText(cleanMov) !== normalizeLookupText(cleanWork);
+  if (!cleanMov) return '';
+
+  const differsFromWork = normalizeLookupText(cleanMov) !== normalizeLookupText(cleanWork);
+  if (!differsFromWork) return '';
 
   if (movementTotal > 1) {
-    const progress = `Mov. ${movementPosition} de ${movementTotal}`;
-    return differsFromWork ? `${cleanMov} · ${progress}` : progress;
+    return cleanMov;
   }
 
-  return differsFromWork ? cleanMov : '';
+  return parseMovementInfo(cleanMov).isLikelyMovement ? cleanMov : '';
 }
 
-function buildCreditsLine(
-  ensembles: readonly string[],
-  conductors: readonly string[],
+function buildCreditsList(
   soloists: readonly string[],
+  conductors: readonly string[],
+  ensembles: readonly string[],
   composerId: string,
   composerName: string,
-): string {
+): string[] {
   const composerEntry =
     (composerId ? getComposerById(composerId) : undefined) ?? resolveComposer(composerName);
   const seen = new Set<string>();
@@ -63,11 +68,12 @@ function buildCreditsLine(
     }
   };
 
-  appendGroup(ensembles);
-  appendGroup(conductors);
+  // Priority order: soloists -> conductors -> ensembles
   appendGroup(soloists);
+  appendGroup(conductors);
+  appendGroup(ensembles);
 
-  return parts.join(' · ');
+  return parts;
 }
 
 /**
@@ -101,23 +107,25 @@ export function resolveClassicalPlaybackMeta(
     const movementTitle = (normalizedTrack.movementTitle || track.title || '').trim();
     const movementPosition = Math.max(1, lookup.movementPosition);
     const movementTotal = Math.max(1, lookup.movementTotal);
-    const movementProgressLabel = buildMovementProgressLabel(
+    const movementProgressLabel = buildMovementDisplayLabel(
       workTitle,
       movementTitle,
-      movementPosition,
       movementTotal,
     );
 
-    const ensembles =
-      recording && recording.ensembles.length > 0 ? recording.ensembles : normalizedTrack.ensembles;
+    const soloists =
+      recording && recording.soloists.length > 0 ? recording.soloists : normalizedTrack.soloists;
     const conductors =
       recording && recording.conductors.length > 0
         ? recording.conductors
         : normalizedTrack.conductors;
-    const soloists =
-      recording && recording.soloists.length > 0 ? recording.soloists : normalizedTrack.soloists;
+    const ensembles =
+      recording && recording.ensembles.length > 0 ? recording.ensembles : normalizedTrack.ensembles;
 
-    const creditsLine = buildCreditsLine(ensembles, conductors, soloists, composerId, composerName);
+    const creditsList = buildCreditsList(soloists, conductors, ensembles, composerId, composerName);
+    const primaryCredits = creditsList.slice(0, MAX_PRIMARY_CREDITS);
+    const overflowCreditsCount = Math.max(0, creditsList.length - MAX_PRIMARY_CREDITS);
+    const creditsLine = creditsList.join(' · ');
     const albumDir = recording?.albumDir || getParentDir(track.absolutePath || track.path);
 
     return {
@@ -127,6 +135,9 @@ export function resolveClassicalPlaybackMeta(
       movementPosition,
       movementTotal,
       movementProgressLabel,
+      creditsList,
+      primaryCredits,
+      overflowCreditsCount,
       creditsLine,
       albumDir,
     };
@@ -141,14 +152,17 @@ export function resolveClassicalPlaybackMeta(
   const composerName = normalized.composerName.trim();
   const workTitle = (normalized.workTitle || track.album || track.title || 'Untitled Work').trim();
   const movementTitle = (normalized.movementTitle || '').trim();
-  const movementProgressLabel = buildMovementProgressLabel(workTitle, movementTitle, 1, 1);
-  const creditsLine = buildCreditsLine(
-    normalized.ensembles,
-    normalized.conductors,
+  const movementProgressLabel = buildMovementDisplayLabel(workTitle, movementTitle, 1);
+  const creditsList = buildCreditsList(
     normalized.soloists,
+    normalized.conductors,
+    normalized.ensembles,
     normalized.composerId,
     composerName,
   );
+  const primaryCredits = creditsList.slice(0, MAX_PRIMARY_CREDITS);
+  const overflowCreditsCount = Math.max(0, creditsList.length - MAX_PRIMARY_CREDITS);
+  const creditsLine = creditsList.join(' · ');
   const albumDir = getParentDir(track.absolutePath || track.path);
 
   return {
@@ -158,6 +172,9 @@ export function resolveClassicalPlaybackMeta(
     movementPosition: 1,
     movementTotal: 1,
     movementProgressLabel,
+    creditsList,
+    primaryCredits,
+    overflowCreditsCount,
     creditsLine,
     albumDir,
   };

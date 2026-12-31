@@ -6,6 +6,7 @@ import {
   normalizeLookupText,
   resolveComposer,
 } from './composerDictionary';
+import { isKnownConductor, parseConductorHint } from './performerRoles';
 import type {
   ClassicalForm,
   ClassicalPeriod,
@@ -60,9 +61,74 @@ const PRIMARY_MULTI_SPLIT_RE = /[;|•·\n]+|\s+\/\s+/;
 const LIFESPAN_STRIP_RE = /\s*(?:\([^)]*\d{3,4}[^)]*\)|\[[^\]]*\d{3,4}[^\]]*\])/g;
 const ROLE_ANNOTATION_RE = /\s*\(([^()]+)\)\s*$/;
 
-const CONDUCTOR_ROLE_RE = /\b(?:conductor|dir\.?|director|direction|leiters?|leitung|chef)\b/i;
+const CONDUCTOR_ROLE_RE =
+  /\b(?:cond\.?|conductor|dir\.?|director|direction|leiters?|leitung|chef)\b/i;
+const TRAILING_CONDUCTOR_ROLE_TOKEN_RE =
+  /^(?:cond\.?|conductor|dir\.?|director|direction|leitung)$/i;
 const ENSEMBLE_ROLE_RE =
   /\b(?:orchestra|orquesta|orchester|orchestre|ensemble|choir|chorus|chor|quartet|quintet|trio|band|consort)\b/i;
+
+const STRUCTURAL_DIVISION_SUFFIX_RE =
+  /(?:,\s*|:\s+|\s+[-–—]\s+)(?:(?:erste|zweite|dritte|vierte|f[uü]nfte|sechste|first|second|third|fourth|fifth|premi[eè]re|deuxi[eè]me|troisi[eè]me|quatri[eè]me|primera|segunda|tercera|cuarta|prima|seconda|terza|quarta|\d{1,2}\.|[ivxl]{1,5}\.)\s+(?:abteilung|abtheilung|teil|theil|part|partie|parte|act|acte|atto|acto|akt|aufzug|book|buch|livre|libro|section|division)|(?:part|pt\.?|parts|teil|theil|abteilung|abtheilung|act|acte|atto|acto|akt|book|bk\.?|buch|parte|partie|livre|libro|cahier|heft|band|vol\.?|volume|scene|sc[eè]ne|scena|escena|tableau|section|division)\s+(?:[ivxl]{1,5}|\d{1,3})(?:\s*[-–—&]\s*(?:[ivxl]{1,5}|\d{1,3}))?)\.?\s*$/i;
+
+const ALBUM_TRAILING_BRACKET_RE = /\s*\[[^\]]*\]\s*$/;
+const ALBUM_TRAILING_EDITION_PAREN_RE =
+  /\s*\([^()]*(?:remaster(?:ed)?|reissue|edition|version|live|mono|stereo|hi-?res|flac|dsd|sacd|digital|bonus|deluxe|anniversary|complete|recording|original|cd\s*\d+|disc\s*\d+|\b(?:19|20)\d{2}\b)[^()]*\)\s*$/i;
+const ALBUM_WORK_SPLIT_RE = /\s+(?:&|\/|\+)\s+|;\s+/;
+
+const PLURAL_WORK_FORM_SINGULAR: Readonly<Record<string, string>> = {
+  concertos: 'Concerto',
+  concerti: 'Concerto',
+  symphonies: 'Symphony',
+  sonatas: 'Sonata',
+  quartets: 'Quartet',
+  quintets: 'Quintet',
+  sextets: 'Sextet',
+  trios: 'Trio',
+  suites: 'Suite',
+  partitas: 'Partita',
+  nocturnes: 'Nocturne',
+  preludes: 'Prelude',
+  préludes: 'Prélude',
+  etudes: 'Etude',
+  études: 'Étude',
+  ballades: 'Ballade',
+  waltzes: 'Waltz',
+  mazurkas: 'Mazurka',
+  polonaises: 'Polonaise',
+  rhapsodies: 'Rhapsody',
+  fantasias: 'Fantasia',
+  impromptus: 'Impromptu',
+  variations: 'Variation',
+  konzerte: 'Konzert',
+  sinfonien: 'Sinfonie',
+  sinfonías: 'Sinfonía',
+  sinfonias: 'Sinfonia',
+  conciertos: 'Concierto',
+  sonaten: 'Sonate',
+};
+
+const PLURAL_NOS_RE =
+  /^(.*?\b(concertos|concerti|symphonies|sonatas|quartets|quintets|sextets|trios|suites|partitas|nocturnes|preludes|préludes|etudes|études|ballades|waltzes|mazurkas|polonaises|rhapsodies|fantasias|impromptus|variations|konzerte|sinfonien|sinfonías|sinfonias|conciertos|sonaten))\s+(?:nos\.?|nrs\.?|n°s\.?)\s+(\d+.*)$/i;
+const STANDALONE_WORK_FORM_RE =
+  /\b(?:symphony|symphonie|sinfonia|sinfonía|concerto|concierto|konzert|sonata|sonate|quartet|quartett|quintet|trio|suite|partita|nocturne|etude|étude|ballade|mazurka|polonaise|waltz|valse|rhapsody|fantasia|fantasy|impromptu|overture|requiem|mass|missa|cantata|oratorio|serenade|divertimento)\b/i;
+const KEY_SIGNATURE_RE = /\bin\s+[a-g](?:\s*(?:-|\s)?(?:flat|sharp))?\s+(?:major|minor)\b/i;
+
+/**
+ * Strips internal structural division suffixes (e.g. `, Erste Abteilung`, `, Dritte Abteilung`,
+ * `, Part I`, `: Pt. 2`, `- Teil II`, `, Act I`, `, Book II`, `, Parte I`, `, Livre II`)
+ * so movements belonging to different sections of the same work converge on one work title and key.
+ */
+export function stripStructuralDivisionSuffix(workTitle: string): string {
+  let current = workTitle.trim();
+  if (!current) return '';
+  while (current.length > 2) {
+    const next = current.replace(STRUCTURAL_DIVISION_SUFFIX_RE, '').trim();
+    if (next === current || next.length < 2) break;
+    current = next;
+  }
+  return current;
+}
 
 const ENSEMBLE_NAME_RE =
   /\b(?:philharmonic|philharmoniker|philharmonia|filarmonica|filarmónica|philharmonique|orchestra|orquesta|orchester|orchestre|sinfonieorchester|symphonieorchester|kammerorchester|staatskapelle|gewandhausorchester|concertgebouw|konzerthausorchester|tonhalle|rundfunk|symphony|sinfonica|sinfónica|sinfonietta|sinfonia|quartet|quartett|quatuor|cuarteto|quartetto|quintet|quintett|quintette|quinteto|sextet|sextett|septet|octet|octett|trio|duo|ensemble|consort|collegium|camerata|capella|cappella|kapelle|academy\s+of|academia\s+de|academie|académie|solisti|soloists|musici|virtuosi|players|brass|winds|strings|choir|chorus|chor|choeur|chœur|coro|singers|cantores|schola|voces|vocal\s+ensemble|opera|opéra|oper|teatro|staatsoper|covent\s+garden|la\s+scala|tallis\s+scholars|the\s+sixteen|les\s+arts\s+florissants|il\s+giardino\s+armonico|baroque\s+band)\b/i;
@@ -581,13 +647,11 @@ function extractMovementFromTitleWithKnownWork(
   const normWork = normalizeLookupText(cleanWork);
   if (!normTitle || normTitle === normWork) return '';
 
-  // If title starts with workTitle (optionally prefixed by composer) + separator, extract suffix
+  // If title starts with workTitle (optionally prefixed by composer or with structural division suffix) + separator, extract suffix
   const candidates = findTitleSplitCandidates(cleanTitle);
   for (let i = 0; i < candidates.length; i++) {
-    const strippedPrefix = stripLeadingComposerPrefix(
-      candidates[i].prefix,
-      composerEntry,
-      rawComposerName,
+    const strippedPrefix = stripStructuralDivisionSuffix(
+      stripLeadingComposerPrefix(candidates[i].prefix, composerEntry, rawComposerName),
     );
     if (candidates[i].normPrefix === normWork || normalizeLookupText(strippedPrefix) === normWork) {
       return candidates[i].suffix;
@@ -799,8 +863,12 @@ function splitPerformerField(raw: string | undefined): string[] {
 
     if (commaParts.length === 2) {
       const [left, right] = commaParts;
+      if (TRAILING_CONDUCTOR_ROLE_TOKEN_RE.test(right)) {
+        out.push(segment);
+        continue;
+      }
       const wholeIsComposer = resolveComposer(segment) !== undefined;
-      if (wholeIsComposer) {
+      if (wholeIsComposer || isKnownConductor(segment)) {
         out.push(segment);
         continue;
       }
@@ -809,6 +877,8 @@ function splitPerformerField(raw: string | undefined): string[] {
       const isList =
         ENSEMBLE_NAME_RE.test(left) ||
         ENSEMBLE_NAME_RE.test(right) ||
+        isKnownConductor(left) ||
+        isKnownConductor(right) ||
         resolveComposer(left) !== undefined ||
         resolveComposer(right) !== undefined ||
         (leftWords >= 2 && rightWords >= 2);
@@ -850,7 +920,18 @@ function classifyPerformerToken(token: string): {
       if (ENSEMBLE_ROLE_RE.test(roleText)) {
         return { bucket: 'ensembles', cleanName, hasExplicitRole };
       }
+      // Explicit instrumental/vocal soloist annotation (e.g. "(piano)", "(violin)") takes precedence
+      return { bucket: 'soloists', cleanName, hasExplicitRole };
     }
+  }
+
+  const conductorHint = parseConductorHint(cleanName);
+  if (conductorHint.isConductor) {
+    return {
+      bucket: 'conductors',
+      cleanName: conductorHint.cleanName,
+      hasExplicitRole: conductorHint.hasExplicitRole,
+    };
   }
 
   if (ENSEMBLE_NAME_RE.test(cleanName)) {
@@ -862,9 +943,10 @@ function classifyPerformerToken(token: string): {
 
 /**
  * Extracts and classifies performers (`conductors`, `ensembles`, `soloists`)
- * prioritizing `CONDUCTOR`, `ORCHESTRA`/`ENSEMBLE`, `PERFORMER`, and falling back
- * to `track.artists` / `track.artist` / `track.albumArtist` while excluding the
- * resolved composer and all of its known aliases.
+ * prioritizing `CONDUCTOR`, `ORCHESTRA`/`ENSEMBLE`, `PERFORMER`, and track-level
+ * `track.artists`/`track.artist`, while excluding the resolved composer and all of
+ * its known aliases. Falls back to `track.albumArtists`/`track.albumArtist` ONLY
+ * when track-specific tags do not provide any performers.
  */
 export function extractPerformers(
   track: Track,
@@ -890,6 +972,18 @@ export function extractPerformers(
     if (!key || seenKeys.has(key)) return;
     seenKeys.add(key);
     target.push(cleaned);
+  };
+
+  const ingestCandidates = (candidates: readonly string[]): void => {
+    for (let i = 0; i < candidates.length; i++) {
+      const candidate = candidates[i];
+      if (isExcludedComposer(candidate)) continue;
+      const { bucket, cleanName } = classifyPerformerToken(candidate);
+      if (isExcludedComposer(cleanName)) continue;
+      if (bucket === 'conductors') pushUnique(conductors, cleanName);
+      else if (bucket === 'ensembles') pushUnique(ensembles, cleanName);
+      else pushUnique(soloists, cleanName);
+    }
   };
 
   // 1. Explicit CONDUCTOR
@@ -919,28 +1013,31 @@ export function extractPerformers(
     else pushUnique(soloists, cleanName);
   }
 
-  // 4. Fallback from track.artists / track.artist / track.albumArtist (excluding composer & aliases)
-  const fallbackCandidates: string[] = [];
+  // 4. Track-level track.artists / track.artist (excluding composer & aliases)
+  const trackArtistCandidates: string[] = [];
   if (Array.isArray(track.artists) && track.artists.length > 0) {
     for (let i = 0; i < track.artists.length; i++) {
-      fallbackCandidates.push(...splitPerformerField(track.artists[i]));
+      trackArtistCandidates.push(...splitPerformerField(track.artists[i]));
     }
   } else if (track.artist) {
-    fallbackCandidates.push(...splitPerformerField(track.artist));
+    trackArtistCandidates.push(...splitPerformerField(track.artist));
   }
+  ingestCandidates(trackArtistCandidates);
 
-  if (track.albumArtist) {
-    fallbackCandidates.push(...splitPerformerField(track.albumArtist));
-  }
+  // 5. Fallback to albumArtists / albumArtist ONLY when track-specific tags yielded no performers
+  const hasTrackSpecificPerformers =
+    conductors.length > 0 || ensembles.length > 0 || soloists.length > 0;
 
-  for (let i = 0; i < fallbackCandidates.length; i++) {
-    const candidate = fallbackCandidates[i];
-    if (isExcludedComposer(candidate)) continue;
-    const { bucket, cleanName } = classifyPerformerToken(candidate);
-    if (isExcludedComposer(cleanName)) continue;
-    if (bucket === 'conductors') pushUnique(conductors, cleanName);
-    else if (bucket === 'ensembles') pushUnique(ensembles, cleanName);
-    else pushUnique(soloists, cleanName);
+  if (!hasTrackSpecificPerformers) {
+    const albumArtistCandidates: string[] = [];
+    if (Array.isArray(track.albumArtists) && track.albumArtists.length > 0) {
+      for (let i = 0; i < track.albumArtists.length; i++) {
+        albumArtistCandidates.push(...splitPerformerField(track.albumArtists[i]));
+      }
+    } else if (track.albumArtist) {
+      albumArtistCandidates.push(...splitPerformerField(track.albumArtist));
+    }
+    ingestCandidates(albumArtistCandidates);
   }
 
   return { conductors, ensembles, soloists };
@@ -963,7 +1060,8 @@ export function buildCanonicalWorkKey(
   if (cleanCatalog && /\d/.test(cleanCatalog)) {
     return `${safeComposer}::${cleanCatalog}`;
   }
-  const titleSlug = slugify(workTitle) || 'untitled-work';
+  const canonicalTitle = stripStructuralDivisionSuffix(workTitle);
+  const titleSlug = slugify(canonicalTitle) || 'untitled-work';
   return `${safeComposer}::${titleSlug}`;
 }
 
@@ -993,12 +1091,12 @@ function normalizeTrackInternal(
   let fallbackMovementText = '';
 
   if (workTitle) {
-    workTitle = stripLeadingComposerPrefix(workTitle, composerInfo.entry, composerInfo.rawName);
+    workTitle = stripStructuralDivisionSuffix(
+      stripLeadingComposerPrefix(workTitle, composerInfo.entry, composerInfo.rawName),
+    );
   } else if (albumHint) {
-    workTitle = stripLeadingComposerPrefix(
-      albumHint.workTitle,
-      composerInfo.entry,
-      composerInfo.rawName,
+    workTitle = stripStructuralDivisionSuffix(
+      stripLeadingComposerPrefix(albumHint.workTitle, composerInfo.entry, composerInfo.rawName),
     );
     fallbackMovementText = albumHint.movementTitle;
     workInferred = true;
@@ -1012,12 +1110,13 @@ function normalizeTrackInternal(
       if (matchesComposerName(candidate.prefix, composerInfo.entry, composerInfo.rawName)) {
         continue;
       }
+      if (isMovementHeadingPrefix(candidate.prefix)) {
+        continue;
+      }
       const parsedSuffix = parseMovementInfo(candidate.suffix);
       if (parsedSuffix.isLikelyMovement) {
-        workTitle = stripLeadingComposerPrefix(
-          candidate.prefix,
-          composerInfo.entry,
-          composerInfo.rawName,
+        workTitle = stripStructuralDivisionSuffix(
+          stripLeadingComposerPrefix(candidate.prefix, composerInfo.entry, composerInfo.rawName),
         );
         fallbackMovementText = candidate.suffix;
         splitApplied = true;
@@ -1025,7 +1124,9 @@ function normalizeTrackInternal(
       }
     }
     if (!splitApplied) {
-      workTitle = stripLeadingComposerPrefix(rawTitle, composerInfo.entry, composerInfo.rawName);
+      workTitle = stripStructuralDivisionSuffix(
+        stripLeadingComposerPrefix(rawTitle, composerInfo.entry, composerInfo.rawName),
+      );
     }
   }
 
@@ -1149,12 +1250,199 @@ function getAlbumGroupKey(track: Track): string {
   return parentDir ? `dir:${parentDir}` : `trk:${trackKey(track)}`;
 }
 
+function cleanAlbumTitleSuffixes(rawAlbum: string): string {
+  let current = rawAlbum.trim();
+  if (!current) return '';
+  while (current.length > 0) {
+    const next = current
+      .replace(ALBUM_TRAILING_BRACKET_RE, '')
+      .replace(ALBUM_TRAILING_EDITION_PAREN_RE, '')
+      .trim();
+    if (next === current) break;
+    current = next;
+  }
+  return current;
+}
+
+function singularizePluralWorkForm(text: string): string {
+  return text.replace(
+    /\b(concertos|concerti|symphonies|sonatas|quartets|quintets|sextets|trios|suites|partitas|nocturnes|preludes|préludes|etudes|études|ballades|waltzes|mazurkas|polonaises|rhapsodies|fantasias|impromptus|variations|konzerte|sinfonien|sinfonías|sinfonias|conciertos|sonaten)\b/gi,
+    (matched) => PLURAL_WORK_FORM_SINGULAR[matched.toLowerCase()] ?? matched,
+  );
+}
+
+function expandPluralWorkSegments(segments: string[]): string[] {
+  if (segments.length < 2) return segments;
+  const firstMatch = segments[0].match(PLURAL_NOS_RE);
+  if (!firstMatch) return segments;
+
+  const restAreNumbered = segments.slice(1).every((seg) => /^\d+\b/.test(seg.trim()));
+  if (!restAreNumbered) return segments;
+
+  const singularPrefix = singularizePluralWorkForm(firstMatch[1].trim());
+  const firstNumAndRest = firstMatch[3].trim();
+  return [
+    `${singularPrefix} No. ${firstNumAndRest}`,
+    ...segments.slice(1).map((seg) => `${singularPrefix} No. ${seg.trim()}`),
+  ];
+}
+
+interface BareMovementRun {
+  indices: number[];
+  composerInfo: ResolvedComposerInfo;
+  disc: number;
+  lastMovementIndex: number | null;
+}
+
+function isMovementHeadingPrefix(prefix: string): boolean {
+  const trimmed = prefix.trim();
+  if (!trimmed) return false;
+  if (extractCatalogNumber(trimmed) !== null) return false;
+  if (LEADING_ROMAN_RE.test(trimmed) || LEADING_ARABIC_RE.test(trimmed)) return true;
+  if (STANDALONE_WORK_FORM_RE.test(trimmed) || KEY_SIGNATURE_RE.test(trimmed)) return false;
+  return MOVEMENT_KEYWORD_RE.test(normalizeLookupText(trimmed));
+}
+
+function classifyBareMovementTitle(
+  rawTitle: string,
+  composerInfo: ResolvedComposerInfo,
+): { isBare: boolean; movementIndex: number | null } {
+  const trimmed = rawTitle.trim();
+  if (!trimmed) return { isBare: false, movementIndex: null };
+  if (extractCatalogNumber(trimmed) !== null) {
+    return { isBare: false, movementIndex: null };
+  }
+
+  const parsed = parseMovementInfo(trimmed);
+  if (!parsed.isLikelyMovement) {
+    return { isBare: false, movementIndex: null };
+  }
+
+  // Exclude explicit "Work: Movement" or "Work - Movement" titles where prefix is a work
+  const candidates = findTitleSplitCandidates(trimmed);
+  for (let i = 0; i < candidates.length; i++) {
+    const cand = candidates[i];
+    if (matchesComposerName(cand.prefix, composerInfo.entry, composerInfo.rawName)) {
+      continue;
+    }
+    if (!isMovementHeadingPrefix(cand.prefix) && parseMovementInfo(cand.suffix).isLikelyMovement) {
+      return { isBare: false, movementIndex: null };
+    }
+  }
+
+  // Leading Roman or Arabic movement numbering (e.g. "I. Moderato", "II. Intermezzo", "III. Finale - alla breve")
+  if (LEADING_ROMAN_RE.test(trimmed) || LEADING_ARABIC_RE.test(trimmed)) {
+    return { isBare: true, movementIndex: parsed.movementIndex };
+  }
+
+  // Without leading movement numbering, avoid mistaking standalone work titles for bare movements
+  if (STANDALONE_WORK_FORM_RE.test(trimmed) || KEY_SIGNATURE_RE.test(trimmed)) {
+    return { isBare: false, movementIndex: null };
+  }
+
+  return { isBare: true, movementIndex: parsed.movementIndex };
+}
+
+function deriveWorkTitlesFromAlbum(rawAlbum: string, runs: readonly BareMovementRun[]): string[] {
+  const cleanedAlbum = cleanAlbumTitleSuffixes(rawAlbum);
+  if (!cleanedAlbum) {
+    return runs.map((_, idx) => (runs.length > 1 ? `Untitled Work ${idx + 1}` : 'Untitled Work'));
+  }
+
+  if (runs.length === 1) {
+    const single = stripStructuralDivisionSuffix(
+      stripLeadingComposerPrefix(
+        cleanedAlbum,
+        runs[0].composerInfo.entry,
+        runs[0].composerInfo.rawName,
+      ),
+    );
+    return [single || cleanedAlbum];
+  }
+
+  const allSameComposer = runs.every(
+    (run) => run.composerInfo.composerId === runs[0].composerInfo.composerId,
+  );
+
+  if (allSameComposer) {
+    const withoutComposer = stripLeadingComposerPrefix(
+      cleanedAlbum,
+      runs[0].composerInfo.entry,
+      runs[0].composerInfo.rawName,
+    );
+    const rawSegments = withoutComposer
+      .split(ALBUM_WORK_SPLIT_RE)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const expanded = expandPluralWorkSegments(rawSegments);
+    if (expanded.length === runs.length) {
+      return expanded.map((seg) => stripStructuralDivisionSuffix(seg) || seg);
+    }
+    const base = stripStructuralDivisionSuffix(withoutComposer) || cleanedAlbum;
+    return runs.map((_, idx) => `${base} (Work ${idx + 1})`);
+  }
+
+  // Multi-composer album: check "ComposerA & ComposerB: Shared Work Form" (e.g. "Schoenberg & Sibelius: Violin Concertos")
+  const splitCandidates = findTitleSplitCandidates(cleanedAlbum);
+  for (let i = 0; i < splitCandidates.length; i++) {
+    const { prefix, suffix } = splitCandidates[i];
+    const prefixParts = prefix
+      .split(ALBUM_WORK_SPLIT_RE)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (
+      prefixParts.length === runs.length &&
+      prefixParts.every((part, idx) =>
+        matchesComposerName(part, runs[idx].composerInfo.entry, runs[idx].composerInfo.rawName),
+      )
+    ) {
+      const sharedTitle = stripStructuralDivisionSuffix(singularizePluralWorkForm(suffix));
+      if (sharedTitle) {
+        return runs.map(() => sharedTitle);
+      }
+    }
+  }
+
+  // Multi-composer album with per-work segments: "ComposerA: WorkA & ComposerB: WorkB"
+  const rawSegments = cleanedAlbum
+    .split(ALBUM_WORK_SPLIT_RE)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (rawSegments.length === runs.length) {
+    return rawSegments.map((seg, idx) => {
+      const stripped = stripStructuralDivisionSuffix(
+        stripLeadingComposerPrefix(
+          seg,
+          runs[idx].composerInfo.entry,
+          runs[idx].composerInfo.rawName,
+        ),
+      );
+      return stripped || seg;
+    });
+  }
+
+  return runs.map((run, idx) => {
+    const stripped = stripStructuralDivisionSuffix(
+      stripLeadingComposerPrefix(cleanedAlbum, run.composerInfo.entry, run.composerInfo.rawName),
+    );
+    const hasDuplicateComposer = runs.some(
+      (other, oIdx) =>
+        oIdx !== idx && other.composerInfo.composerId === run.composerInfo.composerId,
+    );
+    const base = stripped || cleanedAlbum;
+    return hasDuplicateComposer ? `${base} (Work ${idx + 1})` : base;
+  });
+}
+
 /**
  * Batch-normalizes classical tracks without mutating the input array.
- * Includes album-level smart fallback: consecutive tracks of the same album/disc
- * without explicit `WORK`/`CONTENTGROUP`/`GROUPING` tags that share a common prefix
- * before `:` or ` - ` in `TITLE` have that prefix extracted as `workTitle` and the
- * suffix extracted as `movementTitle`.
+ * Includes album-level smart fallbacks:
+ * 1. Consecutive tracks of the same album/disc without explicit `WORK`/`CONTENTGROUP`/`GROUPING`
+ *    that share a common prefix before `:` or ` - ` in `TITLE` (modulo internal structural
+ *    division suffixes) have that prefix extracted as `workTitle` and the suffix as `movementTitle`.
+ * 2. Consecutive untagged tracks whose `TITLE` consists solely of bare movements (`I. Moderato`,
+ *    `II. Adagio`, etc.) are segmented into movement cycles and matched against the cleaned album
+ *    title (splitting multi-work album titles when segment count matches cycle count).
  */
 export function normalizeClassicalTracks(
   tracks: readonly Track[],
@@ -1184,7 +1472,7 @@ export function normalizeClassicalTracks(
     }
   }
 
-  // Album-level consecutive common prefix detection for untagged tracks
+  // Album-level consecutive common prefix & bare movement cycle detection for untagged tracks
   const albumHints = new Map<number, AlbumPrefixHint>();
 
   for (const indices of albumGroups.values()) {
@@ -1209,13 +1497,22 @@ export function normalizeClassicalTracks(
         const map = new Map<string, TitleSplitCandidate>();
         for (let k = 0; k < candidates.length; k++) {
           const cand = candidates[k];
-          // Skip prefixes that are purely the composer's own name
+          // Skip prefixes that are purely the composer's own name or a movement heading
           if (
-            matchesComposerName(cand.prefix, composerList[idx].entry, composerList[idx].rawName)
+            matchesComposerName(cand.prefix, composerList[idx].entry, composerList[idx].rawName) ||
+            isMovementHeadingPrefix(cand.prefix)
           ) {
             continue;
           }
-          map.set(cand.normPrefix, cand);
+          const cleanPrefix = stripStructuralDivisionSuffix(cand.prefix);
+          const cleanNorm = normalizeLookupText(cleanPrefix);
+          if (!cleanNorm) continue;
+          // Prefer later split (cleaner movement suffix) when two prefixes collapse to the same work
+          map.set(cleanNorm, {
+            prefix: cleanPrefix,
+            normPrefix: cleanNorm,
+            suffix: cand.suffix,
+          });
         }
         return map.size > 0 ? map : null;
       },
@@ -1286,6 +1583,77 @@ export function normalizeClassicalTracks(
       }
 
       pos = end + 1;
+    }
+
+    // Pass 2 (Fix B): Segment remaining bare-movement tracks into consecutive movement cycles
+    const bareRuns: BareMovementRun[] = [];
+    let currentRun: BareMovementRun | null = null;
+
+    const flushRun = (): void => {
+      if (currentRun) {
+        bareRuns.push(currentRun);
+        currentRun = null;
+      }
+    };
+
+    for (let p = 0; p < ordered.length; p++) {
+      const idx = ordered[p];
+      if (albumHints.has(idx) || getExplicitWorkTag(rawTagsList[idx])) {
+        flushRun();
+        continue;
+      }
+
+      const rawTitle = (tracks[idx].title || '').trim();
+      const bare = classifyBareMovementTitle(rawTitle, composerList[idx]);
+      if (!bare.isBare) {
+        flushRun();
+        continue;
+      }
+
+      const disc = tracks[idx].discNumber > 0 ? tracks[idx].discNumber : 1;
+      const composerInfo = composerList[idx];
+
+      const shouldStartNewRun =
+        currentRun === null ||
+        currentRun.disc !== disc ||
+        currentRun.composerInfo.composerId !== composerInfo.composerId ||
+        bare.movementIndex === 1 ||
+        (bare.movementIndex !== null &&
+          currentRun.lastMovementIndex !== null &&
+          bare.movementIndex <= currentRun.lastMovementIndex);
+
+      if (shouldStartNewRun) {
+        flushRun();
+        currentRun = {
+          indices: [idx],
+          composerInfo,
+          disc,
+          lastMovementIndex: bare.movementIndex,
+        };
+      } else if (currentRun !== null) {
+        currentRun.indices.push(idx);
+        if (bare.movementIndex !== null) {
+          currentRun.lastMovementIndex = bare.movementIndex;
+        }
+      }
+    }
+    flushRun();
+
+    const validRuns = bareRuns.filter((r) => r.indices.length >= 2);
+    if (validRuns.length > 0) {
+      const rawAlbum = (tracks[validRuns[0].indices[0]].album || '').trim();
+      const derivedTitles = deriveWorkTitlesFromAlbum(rawAlbum, validRuns);
+      for (let r = 0; r < validRuns.length; r++) {
+        const workTitle = derivedTitles[r];
+        const runIndices = validRuns[r].indices;
+        for (let t = 0; t < runIndices.length; t++) {
+          const idx = runIndices[t];
+          albumHints.set(idx, {
+            workTitle,
+            movementTitle: (tracks[idx].title || '').trim(),
+          });
+        }
+      }
     }
   }
 

@@ -95,10 +95,17 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
     const artistText = track ? track.artist || 'Unknown Artist' : 'foobar2000 Portable x64';
     const artistTooltip = track ? track.artist || 'Unknown Artist' : 'foobar2000 x64';
     const activeClassical = track && classicalMeta ? classicalMeta : null;
-    const classicalSubline = activeClassical
-      ? [activeClassical.movementProgressLabel, activeClassical.creditsLine]
+    const classicalThirdLine = activeClassical
+      ? activeClassical.movementProgressLabel || activeClassical.creditsLine || artistText
+      : '';
+    const classicalFullTooltip = activeClassical
+      ? [
+          activeClassical.workTitle,
+          activeClassical.movementProgressLabel,
+          activeClassical.creditsLine,
+        ]
           .filter(Boolean)
-          .join(' · ') || artistText
+          .join(' · ')
       : '';
 
     const {
@@ -198,7 +205,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
                 <div className="pb-track-title-row">
                   <span
                     className="pb-track-title pb-classical-work"
-                    title={activeClassical.workTitle}
+                    title={classicalFullTooltip || activeClassical.workTitle}
                   >
                     {activeClassical.workTitle}
                   </span>
@@ -208,9 +215,12 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
                     </span>
                   )}
                 </div>
-                {classicalSubline && (
-                  <div className="pb-track-artist pb-classical-sub" title={classicalSubline}>
-                    {classicalSubline}
+                {classicalThirdLine && (
+                  <div
+                    className="pb-track-artist pb-classical-sub"
+                    title={classicalFullTooltip || classicalThirdLine}
+                  >
+                    {classicalThirdLine}
                   </div>
                 )}
               </>
