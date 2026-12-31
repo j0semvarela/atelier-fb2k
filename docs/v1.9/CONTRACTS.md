@@ -347,3 +347,112 @@ interface LibraryRootInfo {
   - `--ease-spring-in`, `--ease-spring-out`, `--ease-spring`, `--ease-silky`, `--ease-out-soft`
   - Overrides en `@media (prefers-reduced-motion: reduce)` (`0.01ms`) y en `@supports not (backdrop-filter)` / `@media (prefers-reduced-transparency: reduce)` (`--popover-glass-bg: var(--popover-glass-bg-solid)`, `blur: none`).
 
+---
+
+## 7. Capa Clásica — Partición Híbrida y Bridge (`ola-1`)
+
+### `ui-src/src/classical/types.ts`
+```ts
+export type LibraryMode = 'standard' | 'classical';
+export type PartitionPriority = 'folder-first' | 'metadata-first';
+
+export interface ClassicalPartitionConfig {
+  folderRoots: string[];
+  classicalGenres: string[];
+  priority: PartitionPriority;
+  excludedFolders: string[];
+  excludedGenres: string[];
+}
+
+export const DEFAULT_CLASSICAL_GENRES: readonly string[];
+export const DEFAULT_CLASSICAL_PARTITION_CONFIG: ClassicalPartitionConfig;
+
+export interface ClassicalRawTags {
+  composer?: string;
+  work?: string;
+  contentGroup?: string;
+  grouping?: string;
+  movementName?: string;
+  movement?: string;
+  catalogNumber?: string;
+  conductor?: string;
+  orchestra?: string;
+  ensemble?: string;
+  performer?: string;
+  period?: string;
+  style?: string;
+  form?: string;
+  atelierMode?: string;
+  discSubtitle?: string;
+  bitDepth?: number | null;
+  encoding?: string;
+}
+
+export type PartitionReason =
+  | 'explicit-tag-exclude'
+  | 'excluded-folder'
+  | 'explicit-tag-classical'
+  | 'folder-root'
+  | 'excluded-genre'
+  | 'classical-genre'
+  | 'default-standard';
+
+export interface PartitionDecision {
+  mode: LibraryMode;
+  reason: PartitionReason;
+}
+
+export interface PartitionLibraryResult {
+  classicalTracks: Track[];
+  standardTracks: Track[];
+  decisions: Map<string, PartitionDecision>;
+}
+```
+
+### `ui-src/src/classical/partition.ts`
+```ts
+export function normalizeWindowsPath(rawPath: string): string;
+export function isPathInsideRoot(trackPath: string, rootPath: string): boolean;
+export function classifyTrack(
+  track: Pick<Track, 'path' | 'absolutePath' | 'genre'>,
+  config: ClassicalPartitionConfig,
+  rawTags?: ClassicalRawTags,
+): PartitionDecision;
+export function partitionLibrary(
+  tracks: readonly Track[],
+  config: ClassicalPartitionConfig,
+  rawTagsByKey?: ReadonlyMap<string, ClassicalRawTags>,
+): PartitionLibraryResult;
+```
+
+### `ui-src/src/classical/bridge.ts`
+```ts
+export const CLASSICAL_TITLEFORMAT_FIELDS: Readonly<Record<keyof ClassicalRawTags, string>>;
+export const DEFAULT_HYDRATE_CHUNK_SIZE = 300;
+export const EXPLICIT_MODE_QUERY = '%atelier_mode% PRESENT';
+
+export interface HydrateClassicalTagsOptions {
+  chunkSize?: number;
+  force?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface PickClassicalFolderOptions {
+  title?: string;
+  defaultPath?: string;
+}
+
+export function clearClassicalTagCache(): void;
+export function invalidateClassicalTagCache(paths?: string[]): void;
+export function queryExplicitModePaths(limit?: number): Promise<string[]>;
+export function hydrateClassicalTags(
+  tracks: readonly Pick<Track, 'path' | 'subsong'>[],
+  opts?: HydrateClassicalTagsOptions,
+): Promise<Map<string, ClassicalRawTags>>;
+export function listAlbumPdfBooklets(dirPath: string): Promise<string[]>;
+export function openBookletPdf(filePath: string): Promise<boolean>;
+export function pickClassicalFolder(opts?: PickClassicalFolderOptions): Promise<string | null>;
+export function getLibraryRoots(): Promise<LibraryRootInfo[]>;
+```
+
+
