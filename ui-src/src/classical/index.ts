@@ -81,6 +81,14 @@ export {
 export { useComposerPortrait } from './useComposerPortrait';
 export type { UseComposerPortraitResult } from './useComposerPortrait';
 export {
+  SHUFFLE_PAUSED_TOAST,
+  isShuffleOrder,
+  playClassicalWork,
+  playClassicalWorkNext,
+  queueClassicalWork,
+} from './playbackActions';
+export type { PlayClassicalWorkResult } from './playbackActions';
+export {
   CLASSICAL_FORM_LABELS,
   CLASSICAL_FORM_ORDER,
   CLASSICAL_PERFORMER_ROLE_LABELS,

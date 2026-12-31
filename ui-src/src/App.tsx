@@ -754,6 +754,7 @@ export const App: React.FC = () => {
                       onOpenOpusSettings={handleOpenOpusSettings}
                       onNavigateSection={handleOpusProgrammaticSectionChange}
                       onClearSearch={handleClearSearch}
+                      onToast={showToast}
                       navigationResetKey={opusNavNonce}
                     />
                   </ErrorBoundary>

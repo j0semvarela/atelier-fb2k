@@ -1109,16 +1109,88 @@ export function formatClassicalResolution(bitDepth: number | null, maxSampleRate
     onPlayRecording: (recording: ClassicalRecordingEntry) => void;
   }
   ```
-- **`OpusStageShell.tsx` (props opcionales añadidas en `ola-6`):**
+- **`OpusStageShell.tsx` (props opcionales añadidas en `ola-6` y `ola-7`):**
   ```ts
   export interface OpusWorkFilter {
     period?: ClassicalPeriod;
     form?: ClassicalForm;
   }
-  // Nuevas props opcionales en OpusStageShellProps:
+  // Props opcionales en OpusStageShellProps:
   onNavigateSection?: (section: ClassicalSection) => void;
   onClearSearch?: () => void;
+  onToast?: (msg: string) => void;
   navigationResetKey?: number;
+  ```
+
+---
+
+## 13. Vista `Works`, Comparador `OpusWorkDetailView` y Acción Gapless `Play Work` (`ola-7`)
+
+### Wrappers de Orden en `ui-src/src/services/fbActions.ts`
+```ts
+export function getPlaybackOrder(): Promise<PlaybackOrder | null>;
+export function setPlaybackOrder(order: PlaybackOrder): Promise<boolean>;
+```
+
+### `ui-src/src/classical/playbackActions.ts`
+```ts
+export const SHUFFLE_PAUSED_TOAST = 'Shuffle paused for work playback';
+
+export interface PlayClassicalWorkResult {
+  ok: boolean;
+  shuffleDisabled: boolean;
+}
+
+export function isShuffleOrder(order: PlaybackOrder): boolean;
+export function playClassicalWork(
+  recording: ClassicalRecordingEntry,
+  startMovementIndex?: number,
+): Promise<PlayClassicalWorkResult>;
+export function queueClassicalWork(recording: ClassicalRecordingEntry): Promise<boolean>;
+export function playClassicalWorkNext(recording: ClassicalRecordingEntry): Promise<boolean>;
+```
+
+### Nuevos Componentes Clásicos (`ui-src/src/components/classical/`)
+- **`OpusWorksView.tsx`:**
+  ```ts
+  export type WorksSortMode = 'composer' | 'title' | 'recordings' | 'duration';
+  export type WorksViewMode = 'gallery' | 'index';
+
+  export interface OpusWorkFilter {
+    period?: ClassicalPeriod;
+    form?: ClassicalForm;
+  }
+
+  export interface OpusWorksViewProps {
+    classicalIndex: ClassicalLibraryIndex;
+    filter: OpusWorkFilter | null;
+    onFilterChange: (next: OpusWorkFilter | null) => void;
+    playingWorkKey: string | null;
+    isPlaying: boolean;
+    cacheVersion: number;
+    onSelectWork: (workKey: string, opts?: { compare?: boolean }) => void;
+    onPlayRecording: (recording: ClassicalRecordingEntry, startMovementIndex?: number) => void;
+  }
+  ```
+- **`OpusWorkDetailView.tsx`:**
+  ```ts
+  export type RecordingSortMode = 'quality' | 'year-desc' | 'year-asc';
+
+  export interface OpusWorkDetailViewProps {
+    work: ClassicalWorkEntry;
+    compareMode?: boolean;
+    backLabel?: string;
+    currentTrackKey: string | null;
+    playingRecordingId: string | null;
+    isPlaying: boolean;
+    cacheVersion: number;
+    onBack: () => void;
+    onSelectComposer: (composerId: string) => void;
+    onPlayRecording: (recording: ClassicalRecordingEntry, startMovementIndex?: number) => void;
+    onPlayNext: (recording: ClassicalRecordingEntry) => void;
+    onQueueRecording: (recording: ClassicalRecordingEntry) => void;
+    onToast?: (msg: string) => void;
+  }
   ```
 
 

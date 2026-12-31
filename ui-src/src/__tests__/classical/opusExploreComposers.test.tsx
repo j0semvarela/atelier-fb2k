@@ -248,7 +248,7 @@ describe('Opus Explore & Composers Views', () => {
     vi.restoreAllMocks();
   });
 
-  it('omits redundant section heading and Configure Opus button in populated state, rotates Another work, and filters By Listening Time', () => {
+  it('omits redundant section heading and Configure Opus button in populated state, rotates Another work, and filters By Listening Time', async () => {
     const { index } = buildExploreAndComposersFixture({ includeSecondRecording: false });
     const playSpy = vi.spyOn(fbActions, 'playAlbumTracks').mockResolvedValue(true);
 
@@ -276,7 +276,9 @@ describe('Opus Explore & Composers Views', () => {
     expect(heroHeadingBefore).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: /Play Work/i }));
-    expect(playSpy).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(playSpy).toHaveBeenCalledTimes(1);
+    });
 
     // Clicking "Another work" rotates to a different work
     fireEvent.click(screen.getByRole('button', { name: /Another work/i }));
@@ -473,7 +475,9 @@ describe('Opus Explore & Composers Views', () => {
         name: /Play Symphony No\. 5 in C-sharp minor/i,
       }),
     );
-    expect(playSpy).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(playSpy).toHaveBeenCalledTimes(1);
+    });
 
     // Back to Composers returns to the grid
     fireEvent.click(screen.getByRole('button', { name: /Back to Composers/i }));

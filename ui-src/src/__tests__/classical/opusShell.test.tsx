@@ -377,7 +377,7 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
     expect(getClassicalPrefs().partition.excludedGenres).toEqual(['Soundtrack']);
   });
 
-  it('renders OpusStageShell empty state, populated playable list, and live faceted search results', () => {
+  it('renders OpusStageShell empty state, populated playable list, and live faceted search results', async () => {
     const emptyIndex = buildClassicalIndex([]);
     const onOpenOpusSettings = vi.fn();
 
@@ -426,7 +426,9 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
     act(() => {
       fireEvent.click(screen.getByRole('button', { name: /Play Work/i }));
     });
-    expect(playSpy).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(playSpy).toHaveBeenCalledTimes(1);
+    });
     expect(playSpy).toHaveBeenCalledWith([tracks[0], tracks[1]], 0);
 
     // Active faceted search ("Beethoven 9 Karajan")
