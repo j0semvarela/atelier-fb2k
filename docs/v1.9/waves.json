@@ -3,7 +3,9 @@
   "globalDenyPaths": [
     "foobar2000-portable/**",
     ".github/**",
-    "ui-src/vitest.config.ts"
+    "ui-src/vitest.config.ts",
+    "ui-src/package.json",
+    "ui-src/package-lock.json"
   ],
   "defaultGates": [
     "npm --prefix ui-src run format:check",
@@ -55,6 +57,28 @@
       "allowPaths": [
         "ui-src/src/classical/**",
         "ui-src/src/__tests__/**",
+        "docs/v1.9/STATE.md",
+        "docs/v1.9/CONTRACTS.md"
+      ],
+      "maxRetries": 2,
+      "pauseAfter": true
+    },
+    {
+      "id": "ola-4",
+      "name": "Estado global Opus, Settings de particion, Mode Switcher y tokens visuales",
+      "allowPaths": [
+        "ui-src/src/**",
+        "docs/v1.9/STATE.md",
+        "docs/v1.9/CONTRACTS.md"
+      ],
+      "maxRetries": 2,
+      "pauseAfter": false
+    },
+    {
+      "id": "ola-5",
+      "name": "Adaptacion clasica de PlayerBar, Now Playing y Booklet PDF",
+      "allowPaths": [
+        "ui-src/src/**",
         "docs/v1.9/STATE.md",
         "docs/v1.9/CONTRACTS.md"
       ],
