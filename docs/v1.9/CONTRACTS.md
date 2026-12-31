@@ -1,0 +1,349 @@
+# Atelier v1.9 — Contratos Verificados del Código Base (v1.8.0)
+
+> Documento forense generado en `ola-0` (SHA `cc7c79b`). Contiene únicamente tipos, firmas, stores, acciones, métodos reales del bridge y tokens CSS leídos directamente del código fuente.
+
+---
+
+## 1. Modelos de Dominio (`ui-src/src/types/models.ts`)
+
+```ts
+export type HostOutputEntry = OutputGetEntriesSuccess['entries'][number];
+export type HostOutputDevice = OutputGetDevicesSuccess['devices'][number];
+export type ViewTab = 'library' | 'playlists' | 'now-playing';
+export type AlbumSortMode = 'album-asc' | 'artist-asc' | 'year-desc' | 'year-asc';
+export type SidebarMode = 'artists' | 'albums' | 'genres' | 'audio';
+
+export interface SidebarFilter {
+  type:
+    | 'artist'
+    | 'genre'
+    | 'quality'
+    | 'samplerate'
+    | 'codec'
+    | 'editions'
+    | 'recent'
+    | 'favorites';
+  value: string;
+  label: string;
+}
+
+export interface AlbumGroup {
+  id: string;
+  albumId?: string;
+  title: string;
+  artist: string;
+  year: string;
+  yearNum: number;
+  genre: string;
+  coverTrackPath: string;
+  coverTrackSubsong: number;
+  tracks: Track[];
+  trackCount: number;
+  discCount: number;
+  totalDuration: number;
+  codecSummary: string;
+  maxSampleRate: number;
+  minSampleRate?: number;
+  bitDepth: number | null;
+  isLossless: boolean;
+  isMixedQuality?: boolean;
+  hasMixedSampleRates?: boolean;
+  isHiRes: boolean;
+  isDsd: boolean;
+  editionLabel?: string;
+  editionFolderHint?: string;
+  logicalAlbumId?: string;
+  searchBlob: string;
+}
+
+export interface TrackTechBadge {
+  codec: string;
+  bitDepth: number | null;
+  sampleRate: number;
+  bitrate: number;
+  channels: number;
+  encoding: string;
+  profile: string;
+}
+
+export interface DynamicPalette {
+  accent: string;
+  accentBright: string;
+  accentRgb: string;
+  canvasTop: string;
+  canvasMid: string;
+  canvasBottom: string;
+  glow1: string;
+  glow2: string;
+  glow3: string;
+  surfaceTint: string;
+}
+
+export interface AlbumExtraMeta {
+  explicitByPath: Record<string, boolean>;
+  bitDepthByPath: Record<string, number | null>;
+  encodingByPath: Record<string, string>;
+  ratingByPath: Record<string, number>;
+  releaseDateFormatted: string;
+  copyrightLine: string;
+  dynamicRange: string;
+  albumGain: string;
+  composerLine: string;
+  catalogNumber: string;
+}
+
+export interface VolumeSnapshot {
+  volume: number;
+  volumeDb: number;
+  isMuted: boolean;
+}
+
+export interface PlaybackSnapshot {
+  state: 'playing' | 'paused' | 'stopped';
+  track: Track | null;
+  position: number;
+  duration: number;
+  volume: number;
+  volumeDb: number;
+  isMuted: boolean;
+  order: PlaybackOrder;
+  stopAfterCurrent: boolean;
+  tech: TrackTechBadge | null;
+}
+```
+
+Re-exports desde `foo-webview-sdk`: `Track`, `PlaylistInfo`, `ConfigOutputDevice`, `QueueItem`, `PlaybackOrder`.
+
+---
+
+## 2. Bridge SDK Real (`ui-src/node_modules/foo-webview-sdk/dist/index.d.ts`, `foo-webview-sdk@2.2.0`)
+
+### 2.1 Tipos compartidos de pista y orden
+```ts
+interface Track {
+  handle: string;
+  path: string;
+  absolutePath: string;
+  subsong: number;
+  title: string;
+  artist: string;
+  artists: string[];
+  album: string;
+  albumId?: string;
+  albumArtist: string;
+  albumArtists: string[];
+  genre: string;
+  date: string;
+  trackNumber: number;
+  discNumber: number;
+  duration: number;
+  fileSize: number;
+  bitrate: number;
+  sampleRate: number;
+  channels: number;
+  codec: string;
+  rating: number;
+}
+
+type PlaybackOrder =
+  | 'default'
+  | 'repeat-playlist'
+  | 'repeat-track'
+  | 'random'
+  | 'shuffle-tracks'
+  | 'shuffle-albums'
+  | 'shuffle-folders';
+
+interface EvalFieldsBatchRow {
+  path: string;
+  success: boolean;
+  infoAvailable?: boolean;
+  error?: string;
+}
+
+interface LibraryRootInfo {
+  id: string;
+  displayName: string;
+  rawPath: string;
+  absolutePath: string;
+  trackCount: number;
+}
+```
+
+### 2.2 Namespaces y métodos relevantes del objeto `fb`
+- **Ciclo de vida y eventos:**
+  - `fb.isAvailable(): boolean`
+  - `fb.ready(): Promise<void>`
+  - `fb.on(event, handler): () => void` / `fb.off(event, handler): void` / `fb.once(event, handler)`
+- **`fb.library`:**
+  - `getStatus(): Promise<LibraryGetStatusResponse>`
+  - `getCount(): Promise<LibraryGetCountResponse>`
+  - `getAll(start?: number, count?: number, opts?: Pick<LibraryGetAllParams, 'useCache' | 'asyncResult'> & { timeout?: number }): Promise<LibraryPagedTracksResponse | ApiFailure>`
+  - `getTracks(handles: string[], fields?: string[]): Promise<LibraryGetTracksResponse>` (máximo 5000 handles)
+  - `getChanges(params?: LibraryGetChangesParams): Promise<LibraryGetChangesResponse>`
+  - `getRecentlyAdded(limit?: number, sortBy?: LibraryGetRecentlyAddedParams['sortBy']): Promise<LibraryGetRecentlyAddedResponse>`
+  - `getRoots(): Promise<LibraryGetRootsResponse>`
+  - `getFieldValues(field: string, limit?: number, separator?: string): Promise<LibraryGetFieldValuesResponse>`
+  - `query(query: string, sort?: string, limit?: number, fields?: string[]): Promise<LibraryQueryResponse>`
+  - `search(query: string, limit?: number, options?: Omit<LibrarySearchParams, 'query' | 'limit'>): Promise<LibrarySearchResponse>`
+  - `enumerateTracks(options?: LibraryEnumerateTracksOptions): AsyncGenerator<LibraryEnumerateTracksPage, LibraryEnumerateTracksSummary, void>`
+  - `invalidateCache()`, `refresh()`, `rescan()`
+- **`fb.titleformat`:**
+  - `eval(pattern: string, path?: string): Promise<TitleformatEvalResponse>`
+  - `evalBatch(pattern: string, paths: string[]): Promise<TitleformatEvalBatchResponse>`
+  - `evalFields(path: string, fields: TitleformatFieldMap): Promise<TitleformatEvalFieldsResponse>`
+  - `evalFieldsBatch(paths: string[], fields: TitleformatFieldMap): Promise<TitleformatEvalFieldsBatchResponse>` (`results: Array<EvalFieldsBatchRow & Record<string, string>>`)
+  - `getBuiltinFields(): Promise<TitleformatGetBuiltinFieldsResponse>`
+- **`fb.metadata`:**
+  - `read(path: string, opts?: Omit<MetadataReadParams, 'path'>): Promise<MetadataReadResponse>`
+  - `readBatch(paths: string[]): Promise<MetadataReadBatchResponse>`
+  - `readByPath(path: string, opts?: Omit<MetadataReadByPathParams, 'path'>): Promise<MetadataReadByPathResponse>`
+  - `write(path: string, tags: JsonObject, opts?: Omit<MetadataWriteParams, 'path' | 'tags'>): Promise<MetadataWriteResponse>`
+  - `writeBatch(items: MetadataWriteBatchItem[]): Promise<MetadataWriteBatchResponse>`
+- **`fb.player`:**
+  - `play()`, `pause()`, `stop()`, `next()`, `prev()`, `random()`, `toggle()`, `playPause()`, `seek(seconds: number)`
+  - `getVolume()`, `setVolume(volume: number)`, `mute(muted?: boolean)`, `toggleMute()`, `volumeUp()`, `volumeDown()`
+  - `getState()`, `getCurrentTrack()`, `getPosition()`, `getCurrentTrackIndex(includeTrackInfo?: boolean)`, `getPlayingPlaylist()`
+  - `getOrder(): Promise<PlaybackGetPlaybackOrderResponse>`
+  - `setOrder(order: PlaybackOrder | number): Promise<PlaybackSetPlaybackOrderResponse>`
+  - `getStopAfterCurrent()`, `setStopAfterCurrent(enabled: boolean)`, `toggleStopAfterCurrent()`
+  - `playPath(path: string)`, `playPaths(paths: string[], startIndexOrOpts?)`
+- **`fb.playlist`:**
+  - `getAll()`, `getActive()`, `setActive(playlist)`, `getPlaying()`, `getCount(playlist)`
+  - `getTracks(playlist, start?, count?, formats?, fields?)`, `getTracksAt(playlist, rows, formats?, fields?)`
+  - `create(name, options?)`, `remove(playlist)`, `rename(playlist, name)`, `duplicate(playlist, name?)`, `clear(playlist)`
+  - `add(playlist, paths)`, `addHandles(playlist, handles)`, `insertTracks(playlist, insertIndex, handles, expectedVersion?)`
+  - `removeTracks(playlist, indices, expectedVersion?)`, `moveTracks(playlist, indices, delta, expectedVersion?)`, `reorder(playlist, order, expectedVersion?)`
+  - `playTrack(playlist, trackIndex, options?)`, `replaceAllAndPlay(options)`
+  - `createManagedAutoplaylist(name, query, sort?, keepSorted?)`
+- **`fb.queue`:**
+  - `get(): Promise<QueueGetResponse>`
+  - `getCount(): Promise<QueueGetCountResponse>`
+  - `add(opts: QueueAddParams): Promise<QueueAddResponse>`
+  - `addPaths(paths: string[], opts?: Omit<QueueAddPathsParams, 'paths'>): Promise<QueueAddPathsResponse>`
+  - `remove(target: number | number[], expectedVersion?: string): Promise<QueueRemoveResponse>`
+  - `moveToTop(index: number, expectedVersion?: string): Promise<QueueMoveToTopResponse>`
+  - `setContents(items: QueueContentRef[], expectedVersion?: string): Promise<QueueSetContentsResponse>`
+  - `insertNext(entries: Array<string | QueueListRef>, position?: number, expectedVersion?: string): Promise<QueueInsertNextResponse>`
+  - `playNow(index?: number, expectedVersion?: string): Promise<QueuePlayNowResponse>`
+  - `flush(): Promise<QueueFlushResponse>`, `clear(): Promise<QueueClearResponse>`
+- **`fb.file`:**
+  - `list(path: string, opts?: { pattern?: string; recursive?: boolean }): Promise<FileListResponse>` (`FileListSuccess`: `{ success: true; files: string[]; directories: string[]; items: string[] }`; `pattern` soporta `*`, `*.*` o extensión simple `*.pdf`)
+  - `exists(path: string): Promise<FileExistsResponse>`
+  - `read(path: string, opts?: Omit<FileReadParams, 'path'>): Promise<FileReadResponse>`
+  - `getInfo(path: string): Promise<FileGetInfoResponse>`
+- **`fb.shell`:**
+  - `showInExplorer(path: string): Promise<ShellShowInExplorerResponse>`
+  - `openWith(path: string): Promise<ShellOpenWithResponse>` (abre archivo con app asociada en Windows; rechaza ejecutables/scripts/accesos directos con `PERMISSION_DENIED`)
+  - `openExternal(url: string): Promise<ShellOpenExternalResponse>` (`http://`, `https://`, `mailto:`)
+- **`fb.dialog`:**
+  - `openFolder(opts?: DialogOpenFolderParams): Promise<DialogOpenFolderResponse>` (`DialogOpenFolderSuccess`: `{ success: true; canceled: boolean; folderPath: string }`)
+  - `openFile(opts?: DialogOpenFileParams)`, `saveFile(opts?: DialogSaveFileParams)`, `confirm(opts?: DialogConfirmParams)`
+- **`fb.config`:**
+  - `get(key: string, defaultValue?: JsonValue)`, `set(key: string, value: JsonValue)`, `remove(key: string)`
+  - `getOutputDevices()`, `getOutputConfig()`, `setOutputDevice(outputId, deviceId)`, `showLibraryPreferences()`
+
+---
+
+## 3. Wrappers de Bridge Actuales en Atelier
+
+### `ui-src/src/services/fbActions.ts`
+- **Constantes:** `LIBRARY_PLAYBACK_PLAYLIST = 'Library Playback'`, `WEBVIEW_QUEUE_PLAYLIST = '[WebView Queue]'`, `TRACK_TECH_FIELD_SEP = '<<ATELIER_SEP>>'`.
+- **Estado/utilidades:** `isHostAvailable(): boolean`, `isInternalPlaylist(name: string): boolean`, `__resetFbActionsStateForTest(): void`.
+- **Reproducción y cola:**
+  - `playAlbumTracks(tracks: Track[], startIndex?: number): Promise<boolean>`
+  - `queueTracks(tracks: Track[]): Promise<boolean>`
+  - `playTracksNext(tracks: Track[]): Promise<boolean>`
+  - `playQueueItemNow(queueIndex: number): Promise<boolean>`
+  - `pruneInternalQueuePlaylistIfIdle(): Promise<void>`
+- **Playlists:** `addTracksToPlaylist`, `createPlaylistWithTracks`, `getAllPlaylists`, `getPlaylistTrackCount`, `getPlaylistTracks`, `setActivePlaylist`, `createPlaylist`, `createManagedAutoplaylist`, `renamePlaylist`, `duplicatePlaylist`, `removePlaylist`, `movePlaylistTracks`, `removePlaylistTracks`, `playPlaylistTrack`, `playPlaylistShuffled`, `subscribePlaylistEvents`.
+- **Rating y letras:** `getTrackRating`, `setTrackRating`, `fetchTrackLyrics`, `checkTrackLyricsExists`, `saveTrackLyricsFile`, `httpGetText`.
+- **Metadatos y tecnología:**
+  - `readTrackMetadata(trackKeyPath: string)`
+  - `writeTrackMetadata(trackPath: string, tags: Record<string, string | string[]>, subsong?: number)`
+  - `fetchTrackTechInfo(track: Track, options?: FetchTrackTechOptions): Promise<TrackTechBadge>`
+  - `fetchAlbumExtraMeta(albumId: string, tracks: Track[]): Promise<AlbumExtraMeta>` (evalúa `advisory`, `copyright`, `publisher`, `releaseDate`, `bitDepth`, `encoding`, `dr`, `albumGain`, `composer`, `catalog`, `rating`)
+  - `fetchTrackExplicit(track: Pick<Track, 'path' | 'subsong'>): Promise<boolean>`
+  - `fetchTrackEncodings(keys: string[]): Promise<Record<string, string>>`
+  - `clearAlbumExtraMetaCache(): void`, `invalidateAlbumExtraMetaPaths(paths: string[]): void`
+- **Archivos, artwork y shell:**
+  - `showFileInExplorer(filePath: string): Promise<boolean>`
+  - `getArtworkUrlByPath(trackPath: string, type?: AlbumArtType, maxSize?: number): Promise<string | null>`
+  - `getAvailableTrackArtwork(trackPath: string)`, `getAlbumFolderImages(dirPath: string)`, `readBinaryFileBase64(filePath: string)`
+  - `showNativeContextMenu(tracks: Track[])`, `showNowPlayingContextMenu()`, `openPreferences()`, `openLibraryPreferences()`
+
+### `ui-src/src/services/windowsIntegration.ts`
+- `setReservedKeys(keys: string[])`, `registerReservedKeysWhenReady(keys: string[]): () => void`
+- `toggleFullscreen()`, `startWindowDrag()`, `minimizeWindow()`, `toggleMaximizeWindow()`, `closeWindow()`, `focusWindow(windowId)`, `setWindowDarkMode(dark)`, `setWindowCornerPreference(mode)`, `setWindowSize(w, h)`, `setWindowMinSize(w, h)`, `getWindowMaximized()`
+- `syncNativeTitlebarRegions(opts)`, `clearNativeTitlebarRegions()`, `subscribeWindowChromeEvents(handlers)`
+- `openMiniPlayerPopup(): Promise<boolean>`, `useWindowsIntegration(playback: PlaybackSnapshot, taskbarProgressEnabled: boolean): void`
+
+---
+
+## 4. Stores, Contexts y Hooks de Estado
+
+| Archivo | Símbolos exportados y firmas |
+| :--- | :--- |
+| `ui-src/src/contexts/AppContext.tsx` | `AppActionsValue` (`cacheVersion`, `showToast`, `navigateToArtist`, `navigateToTrackAlbum`, `openNowPlaying`, `openStudioAnalyzer`, `openSettings`, `openMetadata`), `AppActionsProvider`, `useAppActions(): AppActionsValue` |
+| `ui-src/src/services/uiPrefs.ts` | `ThemeMode = 'liquid-dark'`, `StartupView = ViewTab`, `UiPreferences` (`themeMode`, `startupView`, `showRatings`, `taskbarProgress`), `updateUiPrefs(patch)`, `setShowRatings(enabled)`, `setThemeMode(mode)`, `setStartupView(view)`, `setTaskbarProgress(enabled)`, `getInitialStartupView()`, `useUiPrefs()`, `useShowRatings()` (persiste en `localStorage` `'atelier.uiPrefs.v1'` + `fb.config` `'atelier.uiPrefs'`) |
+| `ui-src/src/services/scrubberPrefs.ts` | `ScrubberMode = 'waveform' \| 'minimal'`, `ScrubberVariant = 'bar' \| 'now-playing'`, `DEFAULT_SCRUBBER_MODES`, `setScrubberMode(variant, mode)`, `toggleScrubberMode(variant)`, `useScrubberMode(variant)` |
+| `ui-src/src/services/volumeStore.ts` | `volumeStore`, `getVolumeSnapshot()`, `syncVolumeState(next)`, `resetVolumeState()`, `useVolumeState()`, `isUnityVolume(vol)`, `stepVolume(vol, setVolume, delta)` |
+| `ui-src/src/services/playbackClock.ts` | `PlaybackTimeSnapshot` (`position`, `duration`), `playbackClock` (`getSnapshot`, `sync`, `subscribe`, `dispose`), `usePlaybackTime()` |
+| `ui-src/src/services/diagLog.ts` | `DiagLevel = 'warn' \| 'error'`, `DiagScope = 'playback' \| 'library' \| 'artwork' \| 'audio-console' \| 'spectral-audit' \| 'settings'`, `DiagEntry`, `logDiag(scope, message, err?, level?)`, `getDiagEntries()`, `subscribeDiagLog(listener)`, `useDiagEntries()`, `clearDiagLog()`, `formatDiagReport(meta?)` |
+| `ui-src/src/utils/storage.ts` | `readStorage(key)`, `writeStorage(key, value)`, `readJson<T>(key, fallback)`, `writeJson(key, value)`, `usePersistedState<T>(key, fallback, sanitize?)` |
+| `ui-src/src/hooks/useLibrary.ts` | `LibraryHookResult` (`tracks`, `albums`, `encodingByPath`, `recentTrackKeys`, `isLoading`, `isReloading`, `libraryEnabled`, `cacheVersion`, `hostAvailable`, `error`, `reloadLibrary`, `clearCaches`), `useLibrary(onToast?)` |
+| `ui-src/src/hooks/useLibraryDerived.ts` | `LibraryDerivedParams`, `LibraryDerivedResult` (`trackToAlbumId`, `albumById`, `sortedAllAlbums`, `recentAlbums`, `filteredAlbums`, `matchingTracks`, `selectedAlbum`, `playingAlbumKey`, `playingArtistKey`, `matchBadge`), `useLibraryDerived(params)` |
+| `ui-src/src/hooks/usePlayback.ts` | `OutputDeviceState`, `ToggleStopAfterResult`, `PlaybackHookResult` (`playback`, `coverUrl`, `palette`, `outputState`, `togglePlayPause`, `nextTrack`, `prevTrack`, `stopPlayback`, `seekTo`, `setVolume`, `setBitPerfectVolume`, `toggleMute`, `toggleShuffle`, `cycleRepeat`, `setPlaybackOrder`, `toggleStopAfterCurrent`, `refreshOutputDevices`, `selectOutputDevice`, `setOutputBufferMs`), `usePlayback(cacheVersion?)` |
+| `ui-src/src/hooks/useQueueData.ts` | `QueueDataOptions` (`includePlaylist`, `playlistScope: 'upcoming' \| 'window'`, `trackSignature?`), `useQueueData(opts)` → `{ queueItems, playlistTracks, playingPlaylistIndex, refreshQueueData, removeQueueItem, clearQueue }` |
+| `ui-src/src/hooks/useGlobalShortcuts.ts` | `useGlobalShortcuts(options)` (gestiona `Ctrl+F`, `Ctrl+Shift+M`, `F11`, `Esc`, `Space`, `Ctrl+←/→`, `←/→`, `↑/↓`, `M`, `1`/`2`/`3`, mouse button 3) |
+
+---
+
+## 5. Navegación, Vistas y Helpers Puros
+
+- **Orquestador raíz (`ui-src/src/App.tsx`):**
+  - Estado persistido (`usePersistedState`): `atelier.sidebarOpen` (`boolean`), `atelier.sidebarMode` (`SidebarMode`), `atelier.sortMode` (`AlbumSortMode`), `atelier.coverSize` (`number`, `[156, 284]`).
+  - Estado de navegación en memoria: `activeTab: ViewTab`, `searchInput` / `debouncedQuery` (90ms), `activeFilter: SidebarFilter | null`, `selectedAlbumId: string | null`, `albumTheme: DynamicPalette | null`, `heroAmbient: HeroAmbientSnapshot | null`, `selectedPlaylistKey: string | null`, modales (`studioOpen`, `settingsOpen`, `metadataOpen`, `audioConsoleOpen`).
+- **Componentes clave (props verificadas):**
+  - `ui-src/src/components/Sidebar.tsx` (`SidebarProps`: `isOpen`, `activeTab`, `onTabChange`, `onToggleSidebar`, `mode`, `onModeChange`, `rawAlbums`, `albums`, `playlists?`, `selectedPlaylistKey?`, `onSelectPlaylist?`, `selectedAlbumId`, `activeFilter`, `playingAlbumKey`, `playingArtistKey`, `isPlayingNow`, `cacheVersion`, `searchQuery`, `onSearchChange`, `searchInputRef`, `searchOpenRequest`, `onConsumeSearchOpenRequest`, `matchBadge?`, `onSelectAll`, `onSelectAlbum`, `onSelectFilter`).
+  - `ui-src/src/components/PlayerBar.tsx` (`PlayerBarProps`: `player`, `cacheVersion`, `audioConsoleOpen`, `onToggleAudioConsole`, `outputPopoverRequest`, `onConsumeOutputPopoverRequest`, `onOpenNowPlaying`, `onOpenSettings`, `onToast?`).
+  - `ui-src/src/components/NowPlayingView.tsx` (`NowPlayingViewProps`: `player`, `cacheVersion`, `audioConsoleOpen`, `onToggleAudioConsole`, `onCloseAudioConsole?`, `outputPopoverRequest`, `onConsumeOutputPopoverRequest`, `onNavigateToArtist?`, `onNavigateToTrackAlbum?`, `onToast?`, `presencePhase?`).
+  - `ui-src/src/components/AlbumDetailPanel.tsx` (`AlbumDetailPanelProps`: `album`, `currentTrack`, `isPlaying`, `cacheVersion`, `onClose`, `onNavigateToArtist?`, `onPaletteChange?`, `onToast?`, `presencePhase?`).
+  - `ui-src/src/components/LibraryView.tsx` (`LibraryViewProps`: `albums`, `encodingByPath?`, `recentAlbums?`, `totalTracks`, `matchingTracks`, `searchQuery`, `activeFilter`, `onClearFilter`, `sortMode`, `onSortModeChange`, `coverSize`, `onCoverSizeChange`, `selectedAlbumId`, `playingAlbumKey`, `currentTrack`, `isPlaying`, `isLoading`, `isReloading`, `libraryEnabled`, `error?`, `cacheVersion`, `onSelectAlbum`, `onPreloadAlbumDetail?`, `onReloadLibrary`, `heroAmbientStageRef?`, `isHeroAmbientMounted?`, `onHeroAmbientChange?`).
+  - `ui-src/src/components/SettingsModal.tsx` (`SettingsModalProps`: `isOpen`, `hasActiveTrack`, `onClose`, `onOpenMetadata`, `onClearCaches?`, `onToast?`; `SettingsTab = 'interface' | 'tools' | 'shortcuts'`).
+  - `ui-src/src/components/MetadataModal.tsx` (`MetadataModalProps`: `isOpen`, `track`, `coverUrl?`, `cacheVersion?`, `onClose`, `onToast?`).
+  - `ui-src/src/components/FloatingControls.tsx` (`SegmentedOption<T>`, `SegmentedControl<T>`, `ToggleSwitch`).
+- **Helpers puros:**
+  - `ui-src/src/utils/format.ts`: `formatDuration`, `formatTotalDuration`, `formatLongDuration`, `formatSignedDb`, `formatSampleRate`, `formatBitrate`, `formatChannels`, `extractYear`, `trackKey`, `trackToContextHandle`, `normalizeBufferMs`, `getParentDir`, `LOSSLESS_CODEC_RE`, `DSD_CODEC_RE`, `isLosslessCodec`, `isDsdCodec`, `isEffectiveLossless`, `getTrackQualityInfo`, `resolveAlbumQualityWithEncodings`, `isHiResQuality`, `getAlbumQualityInfo`, `getAlbumKey`, `getArtistKey`, `buildAlbumGroups`, `applyBitDepthsToAlbums`, `sortAlbums` (tipos: `TrackQualityInput`, `TrackQualityInfo`, `EncodingLookup`, `AlbumEncodingQualityOptions`, `AlbumQualityInfo`).
+  - `ui-src/src/utils/libraryQueries.ts`: `QualityTier`, `getAlbumQualityTier`, `albumMatchesQuality`, `getAlbumSampleRates`, `getAlbumCodecs`, `splitTaxonomyValues`, `orderRecentAlbums`, `applySidebarFilter`, `ALPHABET`, `getBucketLetter`, `tokenizeQuery`, `searchAlbums`, `buildTrackSearchIndex`, `searchTracks`.
+  - `ui-src/src/utils/sidebarTaxonomy.ts`: `ArtistEntry`, `GenreEntry`, `AudioFacetItem`, `AudioFacetSection`, `buildArtistEntries`, `buildGenreEntries`, `buildAudioFacetSections`.
+  - `ui-src/src/utils/colorExtract.ts`: `DEFAULT_PALETTE`, `clearPaletteCache`, `invalidatePalettePaths`, `getCachedPaletteForPath`, `extractPaletteFromUrl`.
+
+---
+
+## 6. Tokens CSS y Sistema Visual (`ui-src/src/styles/`)
+
+- **Manifiesto (`ui-src/src/styles/app.css`):** importa 10 módulos CSS (`base.css`, `sidebar.css`, `library.css`, `album.css`, `now-playing.css`, `playerbar.css`, `signal-path.css`, `lyrics-lightbox.css`, `desktop-extensions.css`, `modals.css`). No existen `@font-face`, temas alternos ni atributos `[data-theme]` actualmente; el tema único activo es `liquid-dark` (Obsidian Dark-Cinema Matte).
+- **Tipografía raíz (`base.css`, `html, body, #root`):** `'Segoe UI Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif`; `font-size: 13px`; `line-height: 1.4`.
+- **Paleta base, bordes y texto (`:root` en `base.css`):**
+  - `--bg-base: #09090b`, `--bg-hover: rgba(255, 255, 255, 0.08)`, `--bg-selected: rgba(255, 255, 255, 0.14)`
+  - `--border-hairline: rgba(255, 255, 255, 0.08)`, `--border-strong: rgba(255, 255, 255, 0.16)`
+  - `--text-primary: #f5f5f7`, `--text-secondary: rgba(245, 245, 247, 0.64)`, `--text-muted: rgba(245, 245, 247, 0.42)`
+- **Paleta dinámica de portada, ambiente y estado:**
+  - `--accent: #fa2d48`, `--accent-bright: #ff4f67`, `--accent-rgb: 250, 45, 72`
+  - `--canvas-top: #242428`, `--canvas-mid: #1a1a1e`, `--canvas-bottom: #121215`, `--glow-1`, `--glow-2`, `--glow-3`, `--surface-tint`
+  - `--ambient-top: #242428`, `--ambient-mid: #1a1a1e`, `--ambient-bottom: #121215` (sobrescritas inline en `.app-shell`; `.app-shell.has-album-theme` usa `--album-shell-top/mid/bottom`)
+  - `--bitperfect: #ffffff`, `--tone-gold: rgba(255, 255, 255, 0.92)`, `--tone-warn: #e09f97`, `--tone-warn-bg: rgba(224, 159, 151, 0.13)`
+- **Superficies flotantes y popovers smoked glass:**
+  - `--surface-modal`, `--surface-popover`, `--surface-menu`, `--surface-control-track`, `--surface-control-active`, `--border-floating`, `--border-floating-subtle`, `--shadow-popover`, `--shadow-modal`
+  - `--popover-glass-bg`, `--popover-glass-bg-solid`, `--popover-glass-blur`, `--popover-glass-border`, `--popover-glass-shadow`
+  - `--np-popover-glass-bg`, `--np-popover-glass-blur`, `--np-popover-glass-border`, `--np-popover-glass-shadow`
+- **Dimensiones, capas y textura:**
+  - `--titlebar-h: 52px`, `--playerbar-h: 72px`, `--sidebar-w: 256px` (`--playerbar-offset` en `.app-shell`)
+  - `--z-stage: 1`, `--z-sidebar: 15`, `--z-now-playing: 30`, `--z-overlay-console: 45`, `--z-playerbar: 45`, `--z-titlebar: 60`, `--z-popover: 120`, `--z-studio: 260`, `--z-modal: 300`, `--z-dnd: 400`, `--z-toast: 500`
+  - `--grain-tile` (data URI PNG 128×128 para textura sutil del fondo ambiental)
+- **Tokens de movimiento y degradación accesible:**
+  - `--motion-fast` (`140ms`), `--motion-base` (`180ms`), `--motion-silky` (`200ms`), `--motion-hover-in` (`360ms`), `--motion-hover-out` (`260ms`), `--motion-play-in` (`340ms`), `--motion-play-out` (`240ms`), `--motion-press` (`140ms`), `--motion-hero-btn-in/out`, `--motion-view-in/out`, `--motion-sheet-in/out`, `--motion-modal-in/out`, `--motion-toast-in/out`, `--motion-ambient` (`620ms`)
+  - `--ease-spring-in`, `--ease-spring-out`, `--ease-spring`, `--ease-silky`, `--ease-out-soft`
+  - Overrides en `@media (prefers-reduced-motion: reduce)` (`0.01ms`) y en `@supports not (backdrop-filter)` / `@media (prefers-reduced-transparency: reduce)` (`--popover-glass-bg: var(--popover-glass-bg-solid)`, `blur: none`).
+
