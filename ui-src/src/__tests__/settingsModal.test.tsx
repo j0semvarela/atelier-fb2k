@@ -741,13 +741,18 @@ describe('SettingsModal (TM-012)', () => {
       expect(tablist.contains(closeBtn)).toBe(false);
       expect(closeBtn.closest('[role="tablist"]')).toBeNull();
 
-      // ArrowRight / ArrowLeft / Home / End keyboard navigation across all 3 tabs
+      // ArrowRight / ArrowLeft / Home / End keyboard navigation across all 4 tabs
       const interfaceTab = screen.getByRole('tab', { name: /Interface/i });
+      const opusTab = screen.getByRole('tab', { name: /Opus/i });
       const toolsTab = screen.getByRole('tab', { name: /Tools & System/i });
       const shortcutsTab = screen.getByRole('tab', { name: /Shortcuts/i });
 
       interfaceTab.focus();
       expect(interfaceTab).toHaveAttribute('aria-selected', 'true');
+
+      fireEvent.keyDown(tablist, { key: 'ArrowRight' });
+      expect(opusTab).toHaveAttribute('aria-selected', 'true');
+      expect(document.activeElement).toBe(opusTab);
 
       fireEvent.keyDown(tablist, { key: 'ArrowRight' });
       expect(toolsTab).toHaveAttribute('aria-selected', 'true');
@@ -760,6 +765,10 @@ describe('SettingsModal (TM-012)', () => {
       fireEvent.keyDown(tablist, { key: 'ArrowLeft' });
       expect(toolsTab).toHaveAttribute('aria-selected', 'true');
       expect(document.activeElement).toBe(toolsTab);
+
+      fireEvent.keyDown(tablist, { key: 'ArrowLeft' });
+      expect(opusTab).toHaveAttribute('aria-selected', 'true');
+      expect(document.activeElement).toBe(opusTab);
 
       fireEvent.keyDown(tablist, { key: 'Home' });
       expect(interfaceTab).toHaveAttribute('aria-selected', 'true');

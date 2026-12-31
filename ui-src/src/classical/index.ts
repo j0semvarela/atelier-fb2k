@@ -42,3 +42,16 @@ export {
 export type { CatalogExtraction, ExtractedPerformers, ParsedMovementInfo } from './normalizer';
 export { buildClassicalIndex } from './classicalIndex';
 export { searchClassicalIndex } from './search';
+export {
+  __resetClassicalPrefsForTest,
+  getClassicalPrefs,
+  resetPartitionConfig,
+  setClassicalSection,
+  setLibraryMode,
+  updatePartitionConfig,
+  useClassicalPrefs,
+  useLibraryMode,
+} from './classicalPrefs';
+export type { ClassicalPreferences, ClassicalSection } from './classicalPrefs';
+export { useClassicalLibrary } from './useClassicalLibrary';
+export type { UseClassicalLibraryParams, UseClassicalLibraryResult } from './useClassicalLibrary';

@@ -163,6 +163,8 @@ export interface MockFbSdk {
     | 'getChanges'
     | 'getTracks'
     | 'getRecentlyAdded'
+    | 'getRoots'
+    | 'query'
     | 'invalidateCache'
     | 'rescan'
     | 'refresh'
@@ -199,8 +201,9 @@ export interface MockFbSdk {
     | 'replaceAllAndPlay'
   >;
   metadata: MockedNamespace<'metadata', 'read' | 'write'>;
-  shell: MockedNamespace<'shell', 'showInExplorer'>;
-  file: MockedNamespace<'file', 'read'>;
+  shell: MockedNamespace<'shell', 'showInExplorer' | 'openWith'>;
+  file: MockedNamespace<'file', 'read' | 'list'>;
+  dialog: MockedNamespace<'dialog', 'openFolder'>;
   lyrics: MockedNamespace<'lyrics', 'get' | 'exists' | 'save'>;
   http: {
     get: HttpGetMock;
@@ -709,6 +712,12 @@ function wireDefaultImplementations(sdk: MockFbSdk): void {
   sdk.library.getRecentlyAdded.mockImplementation(
     gated('library.getRecentlyAdded', () => ({ success: true as const, tracks: [] })),
   );
+  sdk.library.getRoots.mockImplementation(
+    gated('library.getRoots', () => ({ success: true as const, enabled: true, roots: [] })),
+  );
+  sdk.library.query.mockImplementation(
+    gated('library.query', () => ({ success: true as const, total: 0, tracks: [] })),
+  );
   sdk.library.invalidateCache.mockImplementation(
     gated('library.invalidateCache', () => ({ success: true as const })),
   );
@@ -834,8 +843,21 @@ function wireDefaultImplementations(sdk: MockFbSdk): void {
   sdk.shell.showInExplorer.mockImplementation(
     gated('shell.showInExplorer', () => ({ success: true as const })),
   );
+  sdk.shell.openWith.mockImplementation(
+    gated('shell.openWith', () => ({ success: true as const })),
+  );
   sdk.file.read.mockImplementation(
     gated('file.read', () => ({ success: false as const, error: 'Not found' })),
+  );
+  sdk.file.list.mockImplementation(
+    gated('file.list', () => ({ success: true as const, files: [], directories: [], items: [] })),
+  );
+  sdk.dialog.openFolder.mockImplementation(
+    gated('dialog.openFolder', () => ({
+      success: true as const,
+      canceled: true,
+      folderPath: '',
+    })),
   );
   sdk.lyrics.get.mockImplementation(
     gated('lyrics.get', () => ({ success: true as const, available: false, lyrics: '' })),
@@ -1184,6 +1206,8 @@ export function createMockFbSdk(): MockFbSdk {
       getChanges: vi.fn(),
       getTracks: vi.fn(),
       getRecentlyAdded: vi.fn(),
+      getRoots: vi.fn(),
+      query: vi.fn(),
       invalidateCache: vi.fn(),
       rescan: vi.fn(),
       refresh: vi.fn(),
@@ -1233,9 +1257,14 @@ export function createMockFbSdk(): MockFbSdk {
     },
     shell: {
       showInExplorer: vi.fn(),
+      openWith: vi.fn(),
     },
     file: {
       read: vi.fn(),
+      list: vi.fn(),
+    },
+    dialog: {
+      openFolder: vi.fn(),
     },
     lyrics: {
       get: vi.fn(),

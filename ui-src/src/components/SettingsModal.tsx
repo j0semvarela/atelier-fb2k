@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  BookOpen,
   Check,
   ChevronRight,
   FileText,
@@ -15,6 +16,10 @@ import {
 import { ModalShell } from '@/components/ModalShell';
 import { SegmentedControl, ToggleSwitch } from '@/components/FloatingControls';
 import {
+  ClassicalSettingsSection,
+  type ClassicalSummary,
+} from '@/components/classical/ClassicalSettingsSection';
+import {
   setShowRatings,
   setStartupView,
   setTaskbarProgress,
@@ -29,18 +34,20 @@ import { formatDiagReport, getDiagEntries, logDiag, useDiagEntries } from '@/ser
 import { clearPaletteCache } from '@/utils/colorExtract';
 import { clearWaveformCache } from '@/services/waveformCache';
 
+export type SettingsTab = 'interface' | 'opus' | 'tools' | 'shortcuts';
+
 interface SettingsModalProps {
   isOpen: boolean;
   hasActiveTrack: boolean;
+  initialTab?: SettingsTab;
+  classicalSummary?: ClassicalSummary;
   onClose: () => void;
   onOpenMetadata: () => void;
   onClearCaches?: () => void | Promise<void>;
   onToast?: (msg: string) => void;
 }
 
-type SettingsTab = 'interface' | 'tools' | 'shortcuts';
-
-const SETTINGS_TAB_ORDER: readonly SettingsTab[] = ['interface', 'tools', 'shortcuts'];
+const SETTINGS_TAB_ORDER: readonly SettingsTab[] = ['interface', 'opus', 'tools', 'shortcuts'];
 
 const STARTUP_VIEW_OPTIONS: ReadonlyArray<{ value: StartupView; label: string }> = [
   { value: 'library', label: 'Library' },
@@ -89,12 +96,21 @@ const SHORTCUT_GROUPS: Array<{
 ];
 
 export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
-  ({ isOpen, hasActiveTrack, onClose, onOpenMetadata, onClearCaches, onToast }) => {
+  ({
+    isOpen,
+    hasActiveTrack,
+    initialTab,
+    classicalSummary,
+    onClose,
+    onOpenMetadata,
+    onClearCaches,
+    onToast,
+  }) => {
     const prefs = useUiPrefs();
     const playerBarScrubberMode = useScrubberMode('bar');
     const nowPlayingScrubberMode = useScrubberMode('now-playing');
     const diagEntries = useDiagEntries();
-    const [tab, setTab] = useState<SettingsTab>('interface');
+    const [tab, setTab] = useState<SettingsTab>(initialTab ?? 'interface');
     const [cacheCleared, setCacheCleared] = useState(false);
     const [clearingCaches, setClearingCaches] = useState(false);
     const [diagCopied, setDiagCopied] = useState(false);
@@ -115,11 +131,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
     }, []);
 
     useEffect(() => {
+      if (isOpen && initialTab) {
+        setTab(initialTab);
+      }
       if (!isOpen) {
         setCacheCleared(false);
         setDiagCopied(false);
       }
-    }, [isOpen]);
+    }, [isOpen, initialTab]);
 
     const diagCount = diagEntries.length;
     const latestDiagId = diagCount > 0 ? diagEntries[diagCount - 1].id : 0;
@@ -282,6 +301,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
         </button>
         <button
           ref={(el) => {
+            tabRefs.current.opus = el;
+          }}
+          type="button"
+          role="tab"
+          aria-selected={tab === 'opus'}
+          className={`modal-tab ${tab === 'opus' ? 'is-active' : ''}`}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => setTab('opus')}
+        >
+          <BookOpen size={13} strokeWidth={1.8} aria-hidden="true" />
+          <span>Opus</span>
+        </button>
+        <button
+          ref={(el) => {
             tabRefs.current.tools = el;
           }}
           type="button"
@@ -397,6 +430,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                 </div>
               </div>
             </section>
+          )}
+
+          {tab === 'opus' && (
+            <ClassicalSettingsSection summary={classicalSummary} onToast={onToast} />
           )}
 
           {tab === 'tools' && (

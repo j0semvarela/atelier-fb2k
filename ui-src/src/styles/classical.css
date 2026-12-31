@@ -1,0 +1,652 @@
+/* ==================== Opus (Classical Mode) Visual System & Editorial Shell ==================== */
+
+:root {
+  --font-serif: 'Newsreader Variable', 'Newsreader', Georgia, 'Times New Roman', serif;
+}
+
+/* Strictly scoped ivory/parchment neutral shift — preserves dark canvas, smoked glass & cover accents */
+.app-shell[data-library-mode='classical'] {
+  --text-primary: #eae5dc;
+  --text-secondary: rgba(234, 229, 220, 0.66);
+  --text-muted: rgba(234, 229, 220, 0.44);
+  --border-hairline: rgba(234, 229, 220, 0.1);
+  --border-strong: rgba(234, 229, 220, 0.18);
+}
+
+/* ==================== Sidebar Mode Switcher & Classical Navigation ==================== */
+
+.sidebar-mode-wrap {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.sidebar-mode-wrap .floating-seg {
+  min-width: 118px;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--text-primary) 4.5%, transparent);
+  border: 1px solid var(--border-floating-subtle);
+}
+
+.sidebar-mode-wrap .floating-seg-opt {
+  padding: 3px 9px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.25px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  transition:
+    background-color var(--motion-fast) var(--ease-silky),
+    color var(--motion-fast) var(--ease-silky);
+}
+
+.sidebar-mode-wrap .floating-seg-opt:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.sidebar-mode-wrap .floating-seg-opt.is-active {
+  background: var(--bg-selected);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.opus-sidebar-nav {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px calc(var(--playerbar-offset) + 22px);
+}
+
+.opus-sidebar-nav::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 16px;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--text-primary) 6.5%, transparent) 18%,
+    color-mix(in srgb, var(--text-primary) 6.5%, transparent) 82%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+
+.opus-sidebar-nav-item {
+  width: 100%;
+  height: 34px;
+  border: none;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+}
+
+.opus-sidebar-nav-item .sidebar-cat-icon {
+  color: var(--text-muted);
+}
+
+.opus-sidebar-nav-item:hover .sidebar-cat-icon,
+.opus-sidebar-nav-item.is-selected .sidebar-cat-icon {
+  color: var(--text-primary);
+}
+
+/* ==================== Opus Main Stage Shell (Open Editorial Composition) ==================== */
+
+.opus-stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: transparent;
+}
+
+.opus-stage-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: calc(var(--titlebar-h) + 18px) 40px calc(var(--playerbar-offset) + 48px);
+}
+
+.opus-stage-inner {
+  max-width: min(1040px, 100%);
+  margin: 0 auto;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.opus-stage-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 18px;
+  margin-bottom: 22px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.opus-stage-header-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.opus-stage-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: clamp(28px, 3vw, 38px);
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  line-height: 1.16;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.opus-stage-summary {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.opus-hydrating-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+}
+
+.opus-meta-dot {
+  color: var(--text-muted);
+}
+
+.opus-header-settings-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color var(--motion-fast) var(--ease-silky),
+    border-color var(--motion-fast) var(--ease-silky),
+    color var(--motion-fast) var(--ease-silky);
+}
+
+.opus-header-settings-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.opus-empty-state {
+  padding-top: 64px;
+  padding-bottom: 64px;
+}
+
+.opus-empty-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 24px;
+  font-weight: 400;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+  color: var(--text-primary);
+}
+
+.opus-empty-btn {
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  transition:
+    background-color var(--motion-fast) var(--ease-silky),
+    border-color var(--motion-fast) var(--ease-silky);
+}
+
+.opus-empty-btn:hover {
+  background: var(--bg-hover);
+}
+
+.opus-sections-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.opus-list-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.opus-section-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.opus-section-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.opus-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.opus-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 11px 8px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: transparent;
+  transition: background-color var(--motion-fast) var(--ease-silky);
+}
+
+.opus-row:hover {
+  background: var(--bg-hover);
+}
+
+.opus-row.is-current {
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+}
+
+.opus-row--text {
+  padding-block: 10px;
+}
+
+.opus-row-play-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color var(--motion-fast) var(--ease-silky),
+    border-color var(--motion-fast) var(--ease-silky),
+    color var(--motion-fast) var(--ease-silky);
+}
+
+.opus-row-play-btn:hover {
+  background: var(--bg-selected);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.opus-row-cover {
+  width: 40px;
+  height: 40px;
+  border-radius: 5px;
+  flex-shrink: 0;
+}
+
+.opus-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.opus-row-composer {
+  font-family: var(--font-serif);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.015em;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.opus-row-work {
+  font-family: var(--font-serif);
+  font-size: 15.5px;
+  font-weight: 500;
+  line-height: 1.26;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.opus-row-catalog {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+.opus-row-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.opus-row-tech {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.opus-tech-meta {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.opus-tech-dur {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* ==================== Opus Settings Tab (Matches SettingsModal Hairline Aesthetic) ==================== */
+
+.opus-settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.opus-settings-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 2px 4px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.opus-settings-block {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.opus-settings-block-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.opus-inline-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color var(--motion-fast) var(--ease-silky),
+    border-color var(--motion-fast) var(--ease-silky),
+    color var(--motion-fast) var(--ease-silky);
+}
+
+.opus-inline-action:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.opus-inline-action:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.opus-settings-hint {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.opus-settings-hint code {
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.opus-path-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.opus-path-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 2px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.opus-path-text {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.opus-path-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color var(--motion-fast) var(--ease-silky),
+    color var(--motion-fast) var(--ease-silky);
+}
+
+.opus-path-remove:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.opus-suggestions-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.opus-suggestions-label {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.opus-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.opus-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  max-width: 100%;
+}
+
+.opus-chip--action {
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-silky),
+    border-color var(--motion-fast) var(--ease-silky),
+    color var(--motion-fast) var(--ease-silky);
+}
+
+.opus-chip--action:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.opus-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-right: -3px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-silky),
+    color var(--motion-fast) var(--ease-silky);
+}
+
+.opus-chip-remove:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.opus-inline-form {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.opus-inline-input {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 2px;
+  border: none;
+  border-bottom: 1px solid var(--border-strong);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  transition: border-color var(--motion-fast) var(--ease-silky);
+}
+
+.opus-inline-input::placeholder {
+  color: var(--text-muted);
+}
+
+.opus-inline-input:focus:not(:focus-visible) {
+  outline: none;
+  border-bottom-color: var(--text-primary);
+}
+
+@media (max-width: 680px) {
+  .opus-stage-scroll {
+    padding: calc(var(--titlebar-h) + 14px) 20px calc(var(--playerbar-offset) + 36px);
+  }
+
+  .opus-stage-header {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .opus-row-tech {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-mode-wrap .floating-seg-opt,
+  .opus-header-settings-btn,
+  .opus-empty-btn,
+  .opus-row,
+  .opus-row-play-btn,
+  .opus-inline-action,
+  .opus-path-remove,
+  .opus-chip--action,
+  .opus-chip-remove,
+  .opus-inline-input {
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .sidebar-mode-wrap .floating-seg {
+    background: var(--surface-control-track);
+    border-color: var(--border-strong);
+  }
+
+  .sidebar-mode-wrap .floating-seg-opt.is-active {
+    background: var(--surface-control-active);
+  }
+}

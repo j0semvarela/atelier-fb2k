@@ -1,0 +1,467 @@
+// @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { mockFbSdk as fbMock, resetMockFbSdk } from '@/__tests__/helpers/mockFbSdk';
+import { makeTrack } from '@/__tests__/helpers/testFixtures';
+
+vi.mock('foo-webview-sdk', async () => {
+  const { mockFbSdk } = await import('@/__tests__/helpers/mockFbSdk');
+  return { default: mockFbSdk };
+});
+
+import { App } from '@/App';
+import { Sidebar } from '@/components/Sidebar';
+import { SettingsModal } from '@/components/SettingsModal';
+import { OpusStageShell } from '@/components/classical/OpusStageShell';
+import {
+  __resetClassicalPrefsForTest,
+  buildClassicalIndex,
+  getClassicalPrefs,
+  normalizeClassicalTracks,
+  searchClassicalIndex,
+  type ClassicalRawTags,
+} from '@/classical';
+import * as fbActions from '@/services/fbActions';
+import { playbackClock } from '@/services/playbackClock';
+import { getVolumeSnapshot, syncVolumeState } from '@/services/volumeStore';
+import { buildAlbumGroups } from '@/utils/format';
+
+function buildPopulatedClassicalIndex() {
+  const tracks = [
+    makeTrack({
+      path: 'D:\\Classical\\Beethoven9\\01.flac',
+      absolutePath: 'D:\\Classical\\Beethoven9\\01.flac',
+      title: 'I. Allegro ma non troppo',
+      artist: 'Berliner Philharmoniker',
+      album: 'Beethoven: Symphony No. 9',
+      albumArtist: 'Herbert von Karajan',
+      genre: 'Classical',
+      date: '1963',
+      trackNumber: 1,
+      discNumber: 1,
+      duration: 940,
+      sampleRate: 96000,
+      codec: 'FLAC',
+    }),
+    makeTrack({
+      path: 'D:\\Classical\\Beethoven9\\02.flac',
+      absolutePath: 'D:\\Classical\\Beethoven9\\02.flac',
+      title: 'II. Molto vivace',
+      artist: 'Berliner Philharmoniker',
+      album: 'Beethoven: Symphony No. 9',
+      albumArtist: 'Herbert von Karajan',
+      genre: 'Classical',
+      date: '1963',
+      trackNumber: 2,
+      discNumber: 1,
+      duration: 645,
+      sampleRate: 96000,
+      codec: 'FLAC',
+    }),
+    makeTrack({
+      path: 'D:\\Classical\\BachSuites\\01.flac',
+      absolutePath: 'D:\\Classical\\BachSuites\\01.flac',
+      title: 'I. Prélude',
+      artist: 'Yo-Yo Ma',
+      album: 'Bach: Six Cello Suites',
+      albumArtist: 'Yo-Yo Ma',
+      genre: 'Baroque',
+      date: '1983',
+      trackNumber: 1,
+      discNumber: 1,
+      duration: 162,
+      sampleRate: 44100,
+      codec: 'FLAC',
+    }),
+  ];
+
+  const rawTags = new Map<string, ClassicalRawTags>([
+    [
+      tracks[0].path,
+      {
+        composer: 'Ludwig van Beethoven',
+        work: 'Symphony No. 9 in D minor, Op. 125',
+        movementName: 'I. Allegro ma non troppo',
+        conductor: 'Herbert von Karajan',
+        orchestra: 'Berliner Philharmoniker',
+        bitDepth: 24,
+        encoding: 'lossless',
+      },
+    ],
+    [
+      tracks[1].path,
+      {
+        composer: 'Ludwig van Beethoven',
+        work: 'Symphony No. 9 in D minor, Op. 125',
+        movementName: 'II. Molto vivace',
+        conductor: 'Herbert von Karajan',
+        orchestra: 'Berliner Philharmoniker',
+        bitDepth: 24,
+        encoding: 'lossless',
+      },
+    ],
+    [
+      tracks[2].path,
+      {
+        composer: 'Johann Sebastian Bach',
+        work: 'Cello Suite No. 1 in G major, BWV 1007',
+        movementName: 'I. Prélude',
+        performer: 'Yo-Yo Ma',
+        bitDepth: 16,
+        encoding: 'lossless',
+      },
+    ],
+  ]);
+
+  const normalized = normalizeClassicalTracks(tracks, rawTags);
+  return {
+    tracks,
+    index: buildClassicalIndex(normalized),
+  };
+}
+
+describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playback Continuity', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    __resetClassicalPrefsForTest();
+    resetMockFbSdk(fbMock);
+    fbMock.isAvailable.mockReturnValue(true);
+    playbackClock.sync({ playing: false, position: 0, duration: 0 });
+    syncVolumeState({ volume: 100, volumeDb: 0, isMuted: false });
+  });
+
+  afterEach(() => {
+    __resetClassicalPrefsForTest();
+    window.localStorage.clear();
+    vi.restoreAllMocks();
+  });
+
+  it('renders Atelier | Opus mode switcher in Sidebar and shows the 5 classical sections with real counts', () => {
+    const { tracks, index } = buildPopulatedClassicalIndex();
+    const albums = buildAlbumGroups(tracks);
+    const onLibraryModeChange = vi.fn();
+    const onClassicalSectionChange = vi.fn();
+
+    const { rerender } = render(
+      <Sidebar
+        isOpen
+        activeTab="library"
+        onTabChange={vi.fn()}
+        onToggleSidebar={vi.fn()}
+        mode="albums"
+        onModeChange={vi.fn()}
+        libraryMode="standard"
+        onLibraryModeChange={onLibraryModeChange}
+        classicalSection="explore"
+        onClassicalSectionChange={onClassicalSectionChange}
+        classicalIndex={index}
+        rawAlbums={albums}
+        albums={albums}
+        selectedAlbumId={null}
+        activeFilter={null}
+        playingAlbumKey={null}
+        playingArtistKey={null}
+        isPlayingNow={false}
+        cacheVersion={0}
+        searchQuery=""
+        onSearchChange={vi.fn()}
+        searchInputRef={{ current: null }}
+        searchOpenRequest={false}
+        onConsumeSearchOpenRequest={vi.fn()}
+        onSelectAll={vi.fn()}
+        onSelectAlbum={vi.fn()}
+        onSelectFilter={vi.fn()}
+      />,
+    );
+
+    const switcher = screen.getByRole('radiogroup', { name: 'Modo de biblioteca' });
+    const atelierOpt = within(switcher).getByRole('radio', { name: 'Atelier' });
+    const opusOpt = within(switcher).getByRole('radio', { name: 'Opus' });
+
+    expect(atelierOpt).toHaveAttribute('aria-checked', 'true');
+    expect(opusOpt).toHaveAttribute('aria-checked', 'false');
+
+    fireEvent.click(opusOpt);
+    expect(onLibraryModeChange).toHaveBeenCalledWith('classical');
+
+    // Re-render in Opus mode -> standard dropdown replaced by the 5 classical sections
+    rerender(
+      <Sidebar
+        isOpen
+        activeTab="library"
+        onTabChange={vi.fn()}
+        onToggleSidebar={vi.fn()}
+        mode="albums"
+        onModeChange={vi.fn()}
+        libraryMode="classical"
+        onLibraryModeChange={onLibraryModeChange}
+        classicalSection="explore"
+        onClassicalSectionChange={onClassicalSectionChange}
+        classicalIndex={index}
+        rawAlbums={albums}
+        albums={albums}
+        selectedAlbumId={null}
+        activeFilter={null}
+        playingAlbumKey={null}
+        playingArtistKey={null}
+        isPlayingNow={false}
+        cacheVersion={0}
+        searchQuery=""
+        onSearchChange={vi.fn()}
+        searchInputRef={{ current: null }}
+        searchOpenRequest={false}
+        onConsumeSearchOpenRequest={vi.fn()}
+        onSelectAll={vi.fn()}
+        onSelectAlbum={vi.fn()}
+        onSelectFilter={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByPlaceholderText('Buscar en Opus…')).toBeInTheDocument();
+    const nav = screen.getByRole('navigation', { name: 'Secciones de Opus' });
+    expect(within(nav).getByRole('button', { name: /Explorar/i })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(within(nav).getByRole('button', { name: /Compositores/i })).toHaveTextContent('2');
+    expect(within(nav).getByRole('button', { name: /Obras/i })).toHaveTextContent('2');
+    expect(within(nav).getByRole('button', { name: /Intérpretes/i })).toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: /Álbumes y Box Sets/i })).toHaveTextContent('2');
+
+    fireEvent.click(within(nav).getByRole('button', { name: /Obras/i }));
+    expect(onClassicalSectionChange).toHaveBeenCalledWith('works');
+  });
+
+  it('switches between Atelier and Opus in App without stopping playback, clearing the queue, or altering playbackClock / volumeStore', async () => {
+    const activeTrack = makeTrack({
+      path: 'C:\\Music\\Jazz\\01.flac',
+      absolutePath: 'C:\\Music\\Jazz\\01.flac',
+      title: 'So What',
+      artist: 'Miles Davis',
+      album: 'Kind of Blue',
+      genre: 'Jazz',
+      duration: 560,
+    });
+    fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 1 });
+    fbMock.library.getAll.mockResolvedValue({
+      success: true,
+      tracks: [{ ...activeTrack, index: 0 }],
+    });
+    fbMock.player.getState.mockResolvedValue({ success: true, state: 'playing' });
+    fbMock.player.getCurrentTrack.mockResolvedValue({
+      success: true,
+      found: true,
+      track: activeTrack,
+    });
+    fbMock.player.getPosition.mockResolvedValue({ success: true, position: 84, duration: 560 });
+    fbMock.player.getVolume.mockResolvedValue({
+      success: true,
+      volume: 82,
+      volumeDb: -3.5,
+      isMuted: false,
+    });
+
+    const { container } = render(<App />);
+
+    await waitFor(() => {
+      expect(container.querySelector('.app-shell')).toHaveAttribute(
+        'data-library-mode',
+        'standard',
+      );
+    });
+
+    playbackClock.sync({ playing: true, position: 84, duration: 560 });
+    syncVolumeState({ volume: 82, volumeDb: -3.5, isMuted: false });
+
+    fbMock.player.stop.mockClear();
+    fbMock.player.toggle.mockClear();
+    fbMock.queue.clear.mockClear();
+
+    const switcher = screen.getByRole('radiogroup', { name: 'Modo de biblioteca' });
+    fireEvent.click(within(switcher).getByRole('radio', { name: 'Opus' }));
+
+    await waitFor(() => {
+      expect(container.querySelector('.app-shell')).toHaveAttribute(
+        'data-library-mode',
+        'classical',
+      );
+    });
+    expect(screen.getByText('Tu biblioteca de Opus está vacía')).toBeInTheDocument();
+
+    // Audio continuity invariants: playback & queue untouched
+    expect(fbMock.player.stop).not.toHaveBeenCalled();
+    expect(fbMock.player.toggle).not.toHaveBeenCalled();
+    expect(fbMock.queue.clear).not.toHaveBeenCalled();
+    expect(playbackClock.getSnapshot().duration).toBe(560);
+    expect(getVolumeSnapshot()).toEqual({ volume: 82, volumeDb: -3.5, isMuted: false });
+
+    // Switch back to Atelier
+    fireEvent.click(within(switcher).getByRole('radio', { name: 'Atelier' }));
+    await waitFor(() => {
+      expect(container.querySelector('.app-shell')).toHaveAttribute(
+        'data-library-mode',
+        'standard',
+      );
+    });
+    expect(fbMock.player.stop).not.toHaveBeenCalled();
+    expect(fbMock.queue.clear).not.toHaveBeenCalled();
+  });
+
+  it('renders the Opus tab in SettingsModal and supports adding folders, genres, exclusions, and switching priority', async () => {
+    fbMock.library.getRoots.mockResolvedValue({
+      success: true,
+      enabled: true,
+      roots: [
+        {
+          id: 'root-1',
+          displayName: 'Classical Archive',
+          rawPath: 'D:\\Music\\Classical Archive',
+          absolutePath: 'D:\\Music\\Classical Archive',
+          trackCount: 42,
+        },
+      ],
+    });
+    fbMock.dialog.openFolder.mockResolvedValueOnce({
+      success: true,
+      canceled: false,
+      folderPath: 'E:\\Opus\\FLAC',
+    });
+
+    render(
+      <SettingsModal
+        isOpen
+        hasActiveTrack={false}
+        initialTab="opus"
+        classicalSummary={{ classicalCount: 18, standardCount: 120 }}
+        onClose={vi.fn()}
+        onOpenMetadata={vi.fn()}
+        onToast={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole('tab', { name: /Opus/i })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('18 pistas en Opus')).toBeInTheDocument();
+    expect(screen.getByText('120 pistas en Atelier')).toBeInTheDocument();
+
+    // Wait for suggested library roots to appear and add one
+    const suggestionBtn = await screen.findByRole('button', { name: /Classical Archive/i });
+    fireEvent.click(suggestionBtn);
+    expect(getClassicalPrefs().partition.folderRoots).toContain('D:\\Music\\Classical Archive');
+
+    // Add folder via native dialog
+    fireEvent.click(screen.getByRole('button', { name: /Añadir carpeta$/i }));
+    await waitFor(() => {
+      expect(getClassicalPrefs().partition.folderRoots).toContain('E:\\Opus\\FLAC');
+    });
+
+    // Switch partition priority to metadata-first
+    const priorityGroup = screen.getByRole('radiogroup', { name: 'Prioridad de partición' });
+    fireEvent.click(within(priorityGroup).getByRole('radio', { name: 'Metadatos primero' }));
+    expect(getClassicalPrefs().partition.priority).toBe('metadata-first');
+
+    // Add a custom classical genre and remove an existing one
+    const genreInput = screen.getByLabelText('Añadir género clásico');
+    fireEvent.change(genreInput, { target: { value: 'Lieder' } });
+    fireEvent.submit(genreInput.closest('form')!);
+    expect(getClassicalPrefs().partition.classicalGenres).toContain('Lieder');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Eliminar género Baroque' }));
+    expect(getClassicalPrefs().partition.classicalGenres).not.toContain('Baroque');
+
+    // Add excluded genre (OST)
+    const excludedInput = screen.getByLabelText('Añadir género excluido');
+    fireEvent.change(excludedInput, { target: { value: 'Soundtrack' } });
+    fireEvent.submit(excludedInput.closest('form')!);
+    expect(getClassicalPrefs().partition.excludedGenres).toEqual(['Soundtrack']);
+  });
+
+  it('renders OpusStageShell empty state, populated playable list, and live faceted search results', () => {
+    const emptyIndex = buildClassicalIndex([]);
+    const onOpenOpusSettings = vi.fn();
+
+    const { rerender } = render(
+      <OpusStageShell
+        classicalIndex={emptyIndex}
+        activeSection="explore"
+        searchQuery=""
+        searchResult={null}
+        isHydrating={false}
+        currentTrack={null}
+        isPlaying={false}
+        cacheVersion={0}
+        onOpenOpusSettings={onOpenOpusSettings}
+      />,
+    );
+
+    expect(screen.getByText('Tu biblioteca de Opus está vacía')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Configurar Opus/i }));
+    expect(onOpenOpusSettings).toHaveBeenCalledTimes(1);
+
+    // Populated view with summary line and playable recording
+    const { tracks, index } = buildPopulatedClassicalIndex();
+    const playSpy = vi.spyOn(fbActions, 'playAlbumTracks').mockResolvedValue(true);
+
+    rerender(
+      <OpusStageShell
+        classicalIndex={index}
+        activeSection="explore"
+        searchQuery=""
+        searchResult={null}
+        isHydrating={false}
+        currentTrack={tracks[0]}
+        isPlaying
+        cacheVersion={0}
+        onOpenOpusSettings={onOpenOpusSettings}
+      />,
+    );
+
+    expect(screen.getByText('2 compositores · 2 obras · 2 grabaciones')).toBeInTheDocument();
+    expect(screen.getByText('Symphony No. 9 in D minor, Op. 125')).toBeInTheDocument();
+    expect(screen.getAllByText('FLAC · 24-bit / 96 kHz').length).toBeGreaterThanOrEqual(1);
+
+    act(() => {
+      fireEvent.click(
+        screen.getByRole('button', { name: /Reproducir Symphony No\. 9 in D minor, Op\. 125/i }),
+      );
+    });
+    expect(playSpy).toHaveBeenCalledTimes(1);
+    expect(playSpy).toHaveBeenCalledWith([tracks[0], tracks[1]], 0);
+
+    // Active faceted search ("Beethoven 9 Karajan")
+    const searchRes = searchClassicalIndex(index, 'Beethoven 9 Karajan');
+    rerender(
+      <OpusStageShell
+        classicalIndex={index}
+        activeSection="explore"
+        searchQuery="Beethoven 9 Karajan"
+        searchResult={searchRes}
+        isHydrating={false}
+        currentTrack={null}
+        isPlaying={false}
+        cacheVersion={0}
+        onOpenOpusSettings={onOpenOpusSettings}
+      />,
+    );
+
+    expect(screen.getByText('Resultados para “Beethoven 9 Karajan”')).toBeInTheDocument();
+    expect(screen.getAllByText('Symphony No. 9 in D minor, Op. 125').length).toBeGreaterThanOrEqual(
+      1,
+    );
+    expect(screen.queryByText('Cello Suite No. 1 in G major, BWV 1007')).not.toBeInTheDocument();
+  });
+
+  it('encapsulates parchment tokens strictly under [data-library-mode="classical"] and respects reduced motion/transparency', () => {
+    const classicalCss = readFileSync(
+      path.resolve(__dirname, '../../styles/classical.css'),
+      'utf8',
+    );
+    expect(classicalCss).toContain("--font-serif: 'Newsreader Variable'");
+    expect(classicalCss).toContain(".app-shell[data-library-mode='classical']");
+    expect(classicalCss).toContain('--text-primary: #eae5dc;');
+    expect(classicalCss).toContain('@media (prefers-reduced-motion: reduce)');
+    expect(classicalCss).toContain('@media (prefers-reduced-transparency: reduce)');
+    expect(classicalCss).not.toMatch(/backdrop-filter/i);
+  });
+});

@@ -814,6 +814,111 @@ export function searchClassicalIndex(
 ```
 
 ### `ui-src/src/classical/index.ts` (Barrel público `@/classical`)
-Re-exporta la API pública completa de `types`, `partition`, `bridge`, `composerDictionary`, `normalizer`, `classicalIndex` (`buildClassicalIndex`) y `search` (`searchClassicalIndex`).
+Re-exporta la API pública completa de `types`, `partition`, `bridge`, `composerDictionary`, `normalizer`, `classicalIndex` (`buildClassicalIndex`), `search` (`searchClassicalIndex`), `classicalPrefs` y `useClassicalLibrary`.
+
+---
+
+## 10. Integración UI React, Store de Modo Opus y Lenguaje Visual (`ola-4`)
+
+### `ui-src/src/classical/classicalPrefs.ts`
+Persistencia dual en `localStorage` (`'atelier.classicalPrefs.v1'`) + `fb.config` (`'atelier.classicalPrefs'`), con sanitización segura de defaults (`libraryMode: 'standard'`, `activeSection: 'explore'`, `partition: DEFAULT_CLASSICAL_PARTITION_CONFIG`), guarda de epoch en hidratación y sincronización `storage` entre ventanas sin eco.
+```ts
+export type ClassicalSection = 'explore' | 'composers' | 'works' | 'performers' | 'albums';
+
+export interface ClassicalPreferences {
+  libraryMode: LibraryMode;
+  activeSection: ClassicalSection;
+  partition: ClassicalPartitionConfig;
+}
+
+export function getClassicalPrefs(): ClassicalPreferences;
+export function setLibraryMode(mode: LibraryMode): void;
+export function setClassicalSection(section: ClassicalSection): void;
+export function updatePartitionConfig(patch: Partial<ClassicalPartitionConfig>): void;
+export function resetPartitionConfig(): void;
+export function useClassicalPrefs(): ClassicalPreferences;
+export function useLibraryMode(): LibraryMode;
+export function __resetClassicalPrefsForTest(): void;
+```
+
+### `ui-src/src/classical/useClassicalLibrary.ts`
+```ts
+export interface UseClassicalLibraryParams {
+  tracks: readonly Track[];
+  albums: AlbumGroup[];
+  recentTrackKeys: readonly string[];
+  cacheVersion: number;
+  partitionConfig: ClassicalPartitionConfig;
+}
+
+export interface UseClassicalLibraryResult {
+  standardTracks: Track[];
+  standardAlbums: AlbumGroup[];
+  classicalTracks: Track[];
+  classicalIndex: ClassicalLibraryIndex;
+  decisions: Map<string, PartitionDecision>;
+  isHydrating: boolean;
+  classicalTrackCount: number;
+  standardTrackCount: number;
+}
+
+export function useClassicalLibrary(
+  params: UseClassicalLibraryParams,
+): UseClassicalLibraryResult;
+```
+
+### Nuevas Props Retrocompatibles en Componentes Existentes
+- **`ui-src/src/components/SettingsModal.tsx`:**
+  ```ts
+  export type SettingsTab = 'interface' | 'opus' | 'tools' | 'shortcuts';
+  // Props opcionales añadidas a SettingsModalProps:
+  initialTab?: SettingsTab;
+  classicalSummary?: { classicalCount: number; standardCount: number };
+  ```
+- **`ui-src/src/components/Sidebar.tsx`:**
+  ```ts
+  // Props opcionales añadidas a SidebarProps:
+  libraryMode?: LibraryMode; // default 'standard'
+  onLibraryModeChange?: (mode: LibraryMode) => void;
+  classicalSection?: ClassicalSection; // default 'explore'
+  onClassicalSectionChange?: (section: ClassicalSection) => void;
+  classicalIndex?: ClassicalLibraryIndex;
+  ```
+
+### Nuevos Componentes Clásicos (`ui-src/src/components/classical/`)
+- **`ClassicalSettingsSection.tsx`:**
+  ```ts
+  export interface ClassicalSummary {
+    classicalCount: number;
+    standardCount: number;
+  }
+  // Props: { summary?: ClassicalSummary; onToast?: (msg: string) => void }
+  ```
+- **`OpusStageShell.tsx`:**
+  ```ts
+  export interface OpusStageShellProps {
+    classicalIndex: ClassicalLibraryIndex;
+    activeSection: ClassicalSection;
+    searchQuery: string;
+    searchResult: ClassicalSearchResult | null;
+    isHydrating: boolean;
+    currentTrack: Track | null;
+    isPlaying: boolean;
+    cacheVersion: number;
+    onOpenOpusSettings: () => void;
+  }
+  ```
+
+### Tokens CSS del Modo Opus (`ui-src/src/styles/classical.css`, importado al final de `app.css`)
+- **Fuentes offline (`ui-src/src/main.tsx`):** `@fontsource-variable/newsreader` y `@fontsource-variable/newsreader/wght-italic.css`.
+- **`:root`:** `--font-serif: 'Newsreader Variable', 'Newsreader', Georgia, 'Times New Roman', serif;`
+- **Encapsulado estrictamente en `.app-shell[data-library-mode='classical']`:**
+  - `--text-primary: #eae5dc;`
+  - `--text-secondary: rgba(234, 229, 220, 0.66);`
+  - `--text-muted: rgba(234, 229, 220, 0.44);`
+  - `--border-hairline: rgba(234, 229, 220, 0.1);`
+  - `--border-strong: rgba(234, 229, 220, 0.18);`
+- Incluye degradación explícita en `@media (prefers-reduced-motion: reduce)` y `@media (prefers-reduced-transparency: reduce)`, con cero `backdrop-filter` adicionales.
+
 
 

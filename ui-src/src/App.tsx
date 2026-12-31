@@ -38,6 +38,18 @@ import type { AudioConsoleTab } from '@/components/AudioConsole';
 import { LibraryView } from '@/components/LibraryView';
 import type { HeroAmbientSnapshot } from '@/components/library/LibraryHeroStage';
 import { PlayerBar } from '@/components/PlayerBar';
+import { OpusStageShell } from '@/components/classical/OpusStageShell';
+import type { SettingsTab } from '@/components/SettingsModal';
+import {
+  clearClassicalTagCache,
+  searchClassicalIndex,
+  setClassicalSection,
+  setLibraryMode,
+  useClassicalLibrary,
+  useClassicalPrefs,
+  type ClassicalSection,
+  type LibraryMode,
+} from '@/classical';
 import {
   getAllPlaylists,
   isHostAvailable,
@@ -130,6 +142,7 @@ export const App: React.FC = () => {
   const [heroAmbient, setHeroAmbient] = useState<HeroAmbientSnapshot | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('interface');
   const [metadataOpen, setMetadataOpen] = useState(false);
   const [audioConsoleOpen, setAudioConsoleOpen] = useState(false);
   const [audioConsoleTab, setAudioConsoleTab] = useState<AudioConsoleTab>('signal');
@@ -148,6 +161,10 @@ export const App: React.FC = () => {
   const prevFocusBeforeNpRef = useRef<HTMLElement | null>(null);
   const wasNowPlayingOpenRef = useRef(false);
   const uiPrefs = useUiPrefs();
+  const classicalPrefs = useClassicalPrefs();
+  const libraryMode = classicalPrefs.libraryMode;
+  const classicalSection = classicalPrefs.activeSection;
+  const isClassicalMode = libraryMode === 'classical';
   const [nowPlayingReady, setNowPlayingReady] = useState(false);
   const [playlistsReady, setPlaylistsReady] = useState(false);
   const [albumDetailReady, setAlbumDetailReady] = useState(false);
@@ -168,6 +185,13 @@ export const App: React.FC = () => {
   }, []);
 
   const library = useLibrary(showToast);
+  const classicalLibrary = useClassicalLibrary({
+    tracks: library.tracks,
+    albums: library.albums,
+    recentTrackKeys: library.recentTrackKeys,
+    cacheVersion: library.cacheVersion,
+    partitionConfig: classicalPrefs.partition,
+  });
   const player = usePlayback(library.cacheVersion);
   useWindowsIntegration(player.playback, uiPrefs.taskbarProgress);
 
@@ -326,8 +350,8 @@ export const App: React.FC = () => {
     playingArtistKey,
     matchBadge,
   } = useLibraryDerived({
-    albums: library.albums,
-    tracks: library.tracks,
+    albums: classicalLibrary.standardAlbums,
+    tracks: classicalLibrary.standardTracks,
     recentTrackKeys: library.recentTrackKeys,
     sortMode,
     activeFilter,
@@ -335,6 +359,42 @@ export const App: React.FC = () => {
     selectedAlbumId,
     currentTrack: player.playback.track,
   });
+
+  const classicalSearchResult = useMemo(
+    () =>
+      isClassicalMode
+        ? searchClassicalIndex(classicalLibrary.classicalIndex, debouncedQuery)
+        : null,
+    [isClassicalMode, classicalLibrary.classicalIndex, debouncedQuery],
+  );
+
+  const sidebarMatchBadge = isClassicalMode
+    ? debouncedQuery.trim()
+      ? `${classicalSearchResult?.totalMatches ?? 0}`
+      : undefined
+    : matchBadge;
+
+  const handleLibraryModeChange = useCallback(
+    (nextMode: LibraryMode) => {
+      if (nextMode === libraryMode) return;
+      setLibraryMode(nextMode);
+      setSearchInput('');
+      setDebouncedQuery('');
+      if (nextMode === 'classical') {
+        setSelectedAlbumId(null);
+        setAlbumTheme(null);
+        if (activeTab === 'playlists') {
+          setActiveTab('library');
+        }
+      }
+    },
+    [libraryMode, activeTab],
+  );
+
+  const handleClassicalSectionChange = useCallback((section: ClassicalSection) => {
+    setClassicalSection(section);
+    setActiveTab('library');
+  }, []);
 
   const playingAlbumTrackPaths = useMemo(() => {
     if (!playingAlbumKey) return undefined;
@@ -394,7 +454,14 @@ export const App: React.FC = () => {
   }, []);
   const handleOpenStudioAnalyzer = useCallback(() => setStudioOpen(true), []);
   const handleCloseStudioAnalyzer = useCallback(() => setStudioOpen(false), []);
-  const handleOpenSettings = useCallback(() => setSettingsOpen(true), []);
+  const handleOpenSettings = useCallback(() => {
+    setSettingsInitialTab('interface');
+    setSettingsOpen(true);
+  }, []);
+  const handleOpenOpusSettings = useCallback(() => {
+    setSettingsInitialTab('opus');
+    setSettingsOpen(true);
+  }, []);
   const handleCloseSettings = useCallback(() => setSettingsOpen(false), []);
   const handleOpenMetadata = useCallback(() => setMetadataOpen(true), []);
   const handleCloseMetadata = useCallback(() => setMetadataOpen(false), []);
@@ -448,10 +515,14 @@ export const App: React.FC = () => {
     [trackToAlbumId, albumById],
   );
 
-  const { reloadLibrary } = library;
+  const { reloadLibrary, clearCaches } = library;
   const handleReloadLibrary = useCallback(() => {
     void reloadLibrary();
   }, [reloadLibrary]);
+  const handleClearCaches = useCallback(async () => {
+    clearClassicalTagCache();
+    await clearCaches();
+  }, [clearCaches]);
 
   const appActionsValue = useMemo(
     () => ({
@@ -513,9 +584,10 @@ export const App: React.FC = () => {
     wasNowPlayingOpenRef.current = nowPlayingOpen;
   }, [nowPlayingOpen]);
 
-  const hasAlbumTheme = activeTab === 'library' && selectedAlbum !== null && albumTheme !== null;
+  const hasAlbumTheme =
+    !isClassicalMode && activeTab === 'library' && selectedAlbum !== null && albumTheme !== null;
   const selectedAlbumCoverUrl = useArtwork(
-    activeTab === 'library' ? selectedAlbum?.coverTrackPath : undefined,
+    !isClassicalMode && activeTab === 'library' ? selectedAlbum?.coverTrackPath : undefined,
     library.cacheVersion,
   );
   const shellAmbientUrl =
@@ -537,12 +609,13 @@ export const App: React.FC = () => {
 
   const showPlayerBar = !nowPlayingOpen && Boolean(player.playback.track);
   const showWorkspaceHeroAmbient =
-    activeTab === 'library' && selectedAlbum === null && heroAmbient !== null;
+    !isClassicalMode && activeTab === 'library' && selectedAlbum === null && heroAmbient !== null;
 
   return (
     <AppActionsProvider value={appActionsValue}>
       <div
         className={`app-shell ${nowPlayingOpen ? 'is-now-playing' : ''} ${nowPlayingPresence.phase === 'entered' ? 'is-now-playing-settled' : ''} ${hasAlbumTheme ? 'has-album-theme' : ''} ${showWorkspaceHeroAmbient ? 'has-hero-ambient' : ''} ${sidebarOpen && !nowPlayingOpen ? 'has-sidebar-open' : ''} ${showPlayerBar ? 'has-player-bar' : ''}`}
+        data-library-mode={libraryMode}
         style={shellStyle}
         {...dragHandlers}
       >
@@ -603,7 +676,12 @@ export const App: React.FC = () => {
             onToggleSidebar={handleToggleSidebar}
             mode={sidebarMode}
             onModeChange={setSidebarMode}
-            rawAlbums={library.albums}
+            libraryMode={libraryMode}
+            onLibraryModeChange={handleLibraryModeChange}
+            classicalSection={classicalSection}
+            onClassicalSectionChange={handleClassicalSectionChange}
+            classicalIndex={classicalLibrary.classicalIndex}
+            rawAlbums={classicalLibrary.standardAlbums}
             albums={sortedAllAlbums}
             playlists={sidebarPlaylists}
             selectedPlaylistKey={selectedPlaylistKey}
@@ -619,7 +697,7 @@ export const App: React.FC = () => {
             searchInputRef={searchInputRef}
             searchOpenRequest={sidebarSearchRequest}
             onConsumeSearchOpenRequest={handleConsumeSidebarSearchRequest}
-            matchBadge={matchBadge}
+            matchBadge={sidebarMatchBadge}
             onSelectAll={handleSelectAll}
             onSelectAlbum={handleSidebarAlbumSelect}
             onSelectFilter={handleSidebarFilterSelect}
@@ -635,62 +713,78 @@ export const App: React.FC = () => {
 
             <main className="main-stage">
               <div className={`stage-pane ${activeTab === 'library' ? 'is-visible' : 'is-hidden'}`}>
-                <div
-                  className={`library-stage ${albumPresence.mounted ? 'is-album-open' : ''} ${albumPresence.phase === 'entered' ? 'is-album-settled' : ''}`}
-                >
-                  <div
-                    className="library-layer"
-                    aria-hidden={albumPresence.mounted ? true : undefined}
-                    inert={albumPresence.mounted}
-                  >
-                    <LibraryView
-                      albums={filteredAlbums}
-                      encodingByPath={library.encodingByPath}
-                      recentAlbums={recentAlbums}
-                      totalTracks={library.tracks.length}
-                      matchingTracks={matchingTracks}
+                {isClassicalMode ? (
+                  <ErrorBoundary label="Opus" resetKey={classicalSection}>
+                    <OpusStageShell
+                      classicalIndex={classicalLibrary.classicalIndex}
+                      activeSection={classicalSection}
                       searchQuery={debouncedQuery}
-                      activeFilter={activeFilter}
-                      onClearFilter={handleClearFilter}
-                      sortMode={sortMode}
-                      onSortModeChange={setSortMode}
-                      coverSize={coverSize}
-                      onCoverSizeChange={setCoverSize}
-                      selectedAlbumId={selectedAlbumId}
-                      playingAlbumKey={playingAlbumKey}
+                      searchResult={classicalSearchResult}
+                      isHydrating={classicalLibrary.isHydrating}
                       currentTrack={player.playback.track}
                       isPlaying={player.playback.state === 'playing'}
-                      isLoading={library.isLoading}
-                      isReloading={library.isReloading}
-                      libraryEnabled={library.libraryEnabled}
-                      error={library.error}
                       cacheVersion={library.cacheVersion}
-                      onSelectAlbum={handleSelectGridAlbum}
-                      onPreloadAlbumDetail={handlePreloadAlbumDetail}
-                      onReloadLibrary={handleReloadLibrary}
-                      heroAmbientStageRef={heroAmbientStageRef}
-                      isHeroAmbientMounted={showWorkspaceHeroAmbient}
-                      onHeroAmbientChange={setHeroAmbient}
+                      onOpenOpusSettings={handleOpenOpusSettings}
                     />
-                  </div>
-
-                  {albumPresence.mounted && retainedAlbum && (
-                    <Suspense fallback={null}>
-                      <AlbumDetailPanel
-                        album={retainedAlbum}
+                  </ErrorBoundary>
+                ) : (
+                  <div
+                    className={`library-stage ${albumPresence.mounted ? 'is-album-open' : ''} ${albumPresence.phase === 'entered' ? 'is-album-settled' : ''}`}
+                  >
+                    <div
+                      className="library-layer"
+                      aria-hidden={albumPresence.mounted ? true : undefined}
+                      inert={albumPresence.mounted}
+                    >
+                      <LibraryView
+                        albums={filteredAlbums}
+                        encodingByPath={library.encodingByPath}
+                        recentAlbums={recentAlbums}
+                        totalTracks={classicalLibrary.standardTrackCount}
+                        matchingTracks={matchingTracks}
+                        searchQuery={debouncedQuery}
+                        activeFilter={activeFilter}
+                        onClearFilter={handleClearFilter}
+                        sortMode={sortMode}
+                        onSortModeChange={setSortMode}
+                        coverSize={coverSize}
+                        onCoverSizeChange={setCoverSize}
+                        selectedAlbumId={selectedAlbumId}
+                        playingAlbumKey={playingAlbumKey}
                         currentTrack={player.playback.track}
                         isPlaying={player.playback.state === 'playing'}
+                        isLoading={library.isLoading}
+                        isReloading={library.isReloading}
+                        libraryEnabled={library.libraryEnabled}
+                        error={library.error}
                         cacheVersion={library.cacheVersion}
-                        onClose={handleCloseAlbum}
-                        onNavigateToArtist={handleNavigateToArtist}
-                        onPaletteChange={setAlbumTheme}
-                        onToast={showToast}
-                        presencePhase={albumPresence.phase}
+                        onSelectAlbum={handleSelectGridAlbum}
+                        onPreloadAlbumDetail={handlePreloadAlbumDetail}
+                        onReloadLibrary={handleReloadLibrary}
+                        heroAmbientStageRef={heroAmbientStageRef}
+                        isHeroAmbientMounted={showWorkspaceHeroAmbient}
+                        onHeroAmbientChange={setHeroAmbient}
                       />
-                      <PresenceReadySignal onReadyChange={setAlbumDetailReady} />
-                    </Suspense>
-                  )}
-                </div>
+                    </div>
+
+                    {albumPresence.mounted && retainedAlbum && (
+                      <Suspense fallback={null}>
+                        <AlbumDetailPanel
+                          album={retainedAlbum}
+                          currentTrack={player.playback.track}
+                          isPlaying={player.playback.state === 'playing'}
+                          cacheVersion={library.cacheVersion}
+                          onClose={handleCloseAlbum}
+                          onNavigateToArtist={handleNavigateToArtist}
+                          onPaletteChange={setAlbumTheme}
+                          onToast={showToast}
+                          presencePhase={albumPresence.phase}
+                        />
+                        <PresenceReadySignal onReadyChange={setAlbumDetailReady} />
+                      </Suspense>
+                    )}
+                  </div>
+                )}
               </div>
 
               {playlistsPresence.mounted && (
@@ -821,9 +915,14 @@ export const App: React.FC = () => {
               <SettingsModal
                 isOpen={settingsOpen}
                 hasActiveTrack={Boolean(player.playback.track)}
+                initialTab={settingsInitialTab}
+                classicalSummary={{
+                  classicalCount: classicalLibrary.classicalTrackCount,
+                  standardCount: classicalLibrary.standardTrackCount,
+                }}
                 onClose={handleCloseSettings}
                 onOpenMetadata={handleOpenMetadata}
-                onClearCaches={library.clearCaches}
+                onClearCaches={handleClearCaches}
                 onToast={showToast}
               />
             </Suspense>
