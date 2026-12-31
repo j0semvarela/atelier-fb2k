@@ -7,7 +7,6 @@ const fromWave = process.argv[2] || manifest.waves[0].id;
 const LOG_DIR = 'docs/v1.9/logs';
 fs.mkdirSync(LOG_DIR, { recursive: true });
 
-// Cambiar a true si --mode auto se detiene pidiendo aprobacion en comandos de shell
 const USE_SANDBOX_SKIP_PERMS = false;
 
 const git = (args) => {
@@ -46,27 +45,23 @@ function invokeAgy({ role, prompt, logFile, jsonSchemaPath = null, timeout = '15
     '--effort', effort,
     '--print-timeout', timeout,
     '--output-format', 'json',
+    '--disable-slash-commands',
     '--log-file', logFile,
   ];
 
   if (role === 'auditor') {
-    // NO pasar --disable-slash-commands aqui: invalida --mode plan
-    args.push('--mode', 'plan');
     if (jsonSchemaPath) args.push('--json-schema', jsonSchemaPath);
+  } else if (USE_SANDBOX_SKIP_PERMS) {
+    args.push('--sandbox', '--dangerously-skip-permissions');
   } else {
-    args.push('--disable-slash-commands');
-    if (USE_SANDBOX_SKIP_PERMS) {
-      args.push('--sandbox', '--dangerously-skip-permissions');
-    } else {
-      args.push('--mode', 'auto');
-    }
+    args.push('--mode', 'auto');
   }
 
   console.log(`[Orchestrator] agy (${role}) -> log: ${logFile}`);
   const res = spawnSync('agy', args, {
     encoding: 'utf8',
     shell: false,
-    maxBuffer: 20 * 1024 * 1024,
+    maxBuffer: 50 * 1024 * 1024,
   });
 
   if (res.status !== 0) {
@@ -102,7 +97,7 @@ function buildDiffSnapshot(baseRef) {
   let content = trackedDiff + '\n';
   for (const file of untracked) {
     const body = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
-    content += `\n=== NEW FILE: ${file} ===\n${body.slice(0, 20000)}\n`;
+    content += `\n=== NEW FILE: ${file} ===\n${body}\n`;
   }
   return content;
 }
@@ -122,6 +117,7 @@ for (const wave of manifest.waves.slice(startIdx)) {
   }
 
   let passed = false;
+  let preserveOnInfraError = false;
   let lastError = '';
   const feedbackPath = path.join(LOG_DIR, `${wave.id}-retry-feedback.md`);
   if (fs.existsSync(feedbackPath)) fs.unlinkSync(feedbackPath);
@@ -158,19 +154,19 @@ for (const wave of manifest.waves.slice(startIdx)) {
       continue;
     }
 
-    // 2. Auditor de Diff en sesion limpia (--mode plan + schema JSON)
+    // 2. Auditor de Diff en sesion limpia (solo lectura verificada por snapshot)
     const beforeAuditSnap = buildDiffSnapshot(checkpoint);
     const diffFile = path.join(LOG_DIR, `${wave.id}-diff-try${attempt}.patch`);
     fs.writeFileSync(diffFile, beforeAuditSnap, 'utf8');
 
     const auditPrompt =
-      `Eres auditor adversarial en modo solo lectura. NO modifiques ningun archivo. ` +
+      `Eres auditor adversarial en modo ESTRICTAMENTE SOLO LECTURA. NO edites, crees ni borres ningun archivo. ` +
       `Lee ${promptPath}, docs/v1.9/SPEC.md y el diff real en ${diffFile}. ` +
       `Verifica: (1) cumplimiento real sin stubs, hardcodeo ni trampas en tests, ` +
       `(2) cero regresiones en Modo Estandar o continuidad de audio, ` +
       `(3) cumplimiento legal/PI (sin marcas de terceros ni fuentes propietarias), ` +
       `(4) actualizacion veraz de STATE.md y CONTRACTS.md. ` +
-      `Devuelve FAIL si existe cualquier hallazgo CRITICAL o HIGH.`;
+      `Devuelve verdict FAIL si existe cualquier hallazgo CRITICAL o HIGH; si no, PASS.`;
 
     const auditRes = invokeAgy({
       role: 'auditor',
@@ -187,14 +183,25 @@ for (const wave of manifest.waves.slice(startIdx)) {
     }
 
     if (!auditRes.ok) {
-      lastError = `Auditor fallo:\n${auditRes.error}`;
-      fs.writeFileSync(feedbackPath, `# Fallo del Auditor\n\n${lastError}\n`);
-      continue;
+      lastError = `Error tecnico del auditor:\n${auditRes.error}`;
+      preserveOnInfraError = true;
+      break;
     }
 
-    const report =
-      auditRes.envelope.structured_output ||
-      JSON.parse(auditRes.envelope.response || '{}');
+    let report = auditRes.envelope.structured_output;
+    if (!report && auditRes.envelope.response) {
+      try {
+        report = JSON.parse(auditRes.envelope.response);
+      } catch {
+        report = null;
+      }
+    }
+
+    if (!report || (report.verdict !== 'PASS' && report.verdict !== 'FAIL')) {
+      lastError = `JSON de auditor invalido:\n${JSON.stringify(auditRes.envelope, null, 2).slice(0, 4000)}`;
+      preserveOnInfraError = true;
+      break;
+    }
 
     console.log(`[Auditor] Veredicto: ${report.verdict} — ${report.summary}`);
     if (report.verdict === 'PASS') {
@@ -207,11 +214,13 @@ for (const wave of manifest.waves.slice(startIdx)) {
   }
 
   if (!passed) {
-    git(['reset', '--hard', checkpoint]);
-    git(['clean', '-fd']);
+    if (!preserveOnInfraError) {
+      git(['reset', '--hard', checkpoint]);
+      git(['clean', '-fd']);
+    }
     fs.writeFileSync(
       'docs/v1.9/BLOCKED.md',
-      `# Bloqueo en ${wave.id}\n\nCheckpoint restaurado: \`${checkpoint}\`\n\n\`\`\`\n${lastError}\n\`\`\`\n`
+      `# Bloqueo en ${wave.id}\n\nWorking tree ${preserveOnInfraError ? 'CONSERVADO (error tecnico del auditor)' : `restaurado a \`${checkpoint}\``}\n\n\`\`\`\n${lastError}\n\`\`\`\n`
     );
     console.error(`DISYUNTOR ACTIVADO en ${wave.id}. Ver docs/v1.9/BLOCKED.md`);
     process.exit(1);

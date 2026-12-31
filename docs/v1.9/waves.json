@@ -2,13 +2,14 @@
   "branch": "feat/v1.9-classical-mode",
   "globalDenyPaths": [
     "foobar2000-portable/**",
-    ".github/**"
+    ".github/**",
+    "ui-src/vitest.config.ts"
   ],
   "defaultGates": [
     "npm --prefix ui-src run format:check",
     "npm --prefix ui-src run lint",
     "npm --prefix ui-src run typecheck",
-    "npm --prefix ui-src test",
+    "npm --prefix ui-src run test",
     "npm --prefix ui-src run build"
   ],
   "waves": [
@@ -26,10 +27,10 @@
     },
     {
       "id": "ola-1",
-      "name": "Contrato de bridge y motor de particion hibrida",
+      "name": "Motor de particion hibrida y capa bridge clasica",
       "allowPaths": [
-        "src/**",
-        "tests/**",
+        "ui-src/src/classical/**",
+        "ui-src/src/__tests__/**",
         "docs/v1.9/STATE.md",
         "docs/v1.9/CONTRACTS.md"
       ],
@@ -40,8 +41,8 @@
       "id": "ola-2",
       "name": "Normalizador musicologico y diccionario de compositores",
       "allowPaths": [
-        "src/**",
-        "tests/**",
+        "ui-src/src/classical/**",
+        "ui-src/src/__tests__/**",
         "docs/v1.9/STATE.md",
         "docs/v1.9/CONTRACTS.md"
       ],
@@ -52,8 +53,8 @@
       "id": "ola-3",
       "name": "Motor de indexacion en memoria y busqueda facetada",
       "allowPaths": [
-        "src/**",
-        "tests/**",
+        "ui-src/src/classical/**",
+        "ui-src/src/__tests__/**",
         "docs/v1.9/STATE.md",
         "docs/v1.9/CONTRACTS.md"
       ],
