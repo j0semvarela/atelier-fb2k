@@ -455,4 +455,163 @@ export function pickClassicalFolder(opts?: PickClassicalFolderOptions): Promise<
 export function getLibraryRoots(): Promise<LibraryRootInfo[]>;
 ```
 
+---
+
+## 8. Capa Clásica — Diccionario de Compositores y Normalizador Musicológico (`ola-2`)
+
+### Extensiones en `ui-src/src/classical/types.ts`
+```ts
+export type KnownClassicalPeriod =
+  | 'medieval'
+  | 'renaissance'
+  | 'baroque'
+  | 'classical'
+  | 'romantic'
+  | '20th-century'
+  | 'contemporary';
+
+export type ClassicalPeriod = KnownClassicalPeriod | 'unknown';
+
+export type ClassicalForm =
+  | 'symphony'
+  | 'concerto'
+  | 'sonata'
+  | 'quartet'
+  | 'chamber'
+  | 'opera'
+  | 'choral'
+  | 'solo'
+  | 'suite'
+  | 'other';
+
+export interface ComposerEntry {
+  id: string;
+  canonicalName: string;
+  sortName: string;
+  aliases: readonly string[];
+  birthYear: number;
+  deathYear: number | null;
+  period: KnownClassicalPeriod;
+  nationality: string;
+}
+
+export interface NormalizedClassicalTrack {
+  track: Track;
+  trackKey: string;
+  composerId: string;
+  composerName: string;
+  composerSortName: string;
+  composerBirthYear: number | null;
+  composerDeathYear: number | null;
+  composerLifespan: string;
+  composerAliases: string[];
+  composerInferred: boolean;
+  period: ClassicalPeriod;
+  nationality: string;
+  workKey: string;
+  workTitle: string;
+  workInferred: boolean;
+  movementTitle: string;
+  movementIndex: number | null;
+  catalogNumber: string;
+  catalogNormalized: string;
+  form: ClassicalForm;
+  conductors: string[];
+  ensembles: string[];
+  soloists: string[];
+  discNumber: number;
+  trackNumber: number;
+  discSubtitle: string;
+  year: string;
+  bitDepth: number | null;
+  encoding: string;
+}
+```
+
+### `ui-src/src/classical/composersData.ts`
+```ts
+export const COMPOSERS_DATA: readonly ComposerEntry[]; // 253 compositores clásicos reales
+```
+
+### `ui-src/src/classical/composerDictionary.ts`
+```ts
+export type { ClassicalPeriod, ComposerEntry, KnownClassicalPeriod };
+
+export const COMPOSER_DICTIONARY: readonly ComposerEntry[];
+export function normalizeLookupText(raw: string): string;
+export function formatComposerLifespan(birthYear: number | null, deathYear: number | null): string;
+export function getComposerCount(): number;
+export function getComposerById(id: string): ComposerEntry | undefined;
+export function resolveComposer(rawName: string): ComposerEntry | undefined;
+export function getComposerMatchKeys(composerId: string): ReadonlySet<string> | undefined;
+export function matchesComposerName(
+  candidate: string,
+  composerEntry?: ComposerEntry,
+  rawComposerName?: string,
+): boolean;
+```
+
+### `ui-src/src/classical/normalizer.ts`
+```ts
+export type {
+  ClassicalForm,
+  ClassicalPeriod,
+  ComposerEntry,
+  KnownClassicalPeriod,
+  NormalizedClassicalTrack,
+};
+
+export interface CatalogExtraction {
+  catalogNumber: string;
+  catalogNormalized: string;
+  isMusicological: boolean;
+  isUnivocal: boolean;
+}
+
+export interface ParsedMovementInfo {
+  movementTitle: string;
+  movementIndex: number | null;
+  isLikelyMovement: boolean;
+}
+
+export interface ExtractedPerformers {
+  conductors: string[];
+  ensembles: string[];
+  soloists: string[];
+}
+
+export function inferClassicalPeriod(
+  rawPeriod?: string,
+  rawStyle?: string,
+  composerPeriod?: ClassicalPeriod,
+): ClassicalPeriod;
+export function inferClassicalForm(
+  workTitle: string,
+  trackTitle?: string,
+  rawForm?: string,
+): ClassicalForm;
+export function extractCatalogNumber(text: string): CatalogExtraction | null;
+export function parseMovementInfo(text: string): ParsedMovementInfo;
+export function extractPerformers(
+  track: Track,
+  rawTags: ClassicalRawTags | undefined,
+  composerEntry: ComposerEntry | undefined,
+  composerName: string,
+  rawComposerName: string,
+): ExtractedPerformers;
+export function buildCanonicalWorkKey(
+  composerId: string,
+  workTitle: string,
+  catalogNormalized?: string,
+): string;
+export function normalizeClassicalTrack(
+  track: Track,
+  rawTags?: ClassicalRawTags,
+): NormalizedClassicalTrack;
+export function normalizeClassicalTracks(
+  tracks: readonly Track[],
+  rawTagsByKey?: ReadonlyMap<string, ClassicalRawTags>,
+): NormalizedClassicalTrack[];
+```
+
 
