@@ -129,6 +129,10 @@
   flex-direction: column;
 }
 
+.opus-stage-inner--wide {
+  max-width: 100%;
+}
+
 .opus-hydrating-strip {
   display: inline-flex;
   align-items: center;
@@ -1190,6 +1194,45 @@
   text-overflow: ellipsis;
 }
 
+.opus-work-card-composer--btn {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-silky);
+}
+
+.opus-work-card-composer--btn:hover {
+  color: var(--text-primary);
+}
+
+.opus-inline-composer-btn {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-family: var(--font-serif);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0.015em;
+  color: var(--text-secondary);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-silky);
+}
+
+.opus-inline-composer-btn:hover {
+  color: var(--text-primary);
+}
+
 .opus-work-card-title {
   font-family: var(--font-serif);
   font-size: 14.5px;
@@ -2044,6 +2087,769 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* ==================== Performers Directory & Detail View ==================== */
+
+.opus-performers-view,
+.opus-performer-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.opus-performers-controls {
+  align-items: center;
+}
+
+.opus-performer-role-seg .floating-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+}
+
+.opus-performer-role-seg .floating-seg-opt {
+  white-space: nowrap;
+}
+
+.opus-performers-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(182px, 1fr));
+  gap: 30px 24px;
+}
+
+.opus-performer-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 0;
+  border: none;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.opus-performer-tile:focus-visible {
+  outline: 2px solid var(--border-strong);
+  outline-offset: 4px;
+  border-radius: 12px;
+}
+
+.opus-performer-art-wrap {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 12px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--text-primary) 4.5%, var(--bg-base));
+  box-shadow:
+    0 12px 28px rgba(0, 0, 0, 0.46),
+    0 2px 8px rgba(0, 0, 0, 0.24);
+  transition: transform var(--motion-hover-out) var(--ease-spring-out);
+}
+
+.opus-performer-tile:hover .opus-performer-art-wrap {
+  transform: translate3d(0, -3px, 0) scale(1.024);
+  transition: transform var(--motion-hover-in) var(--ease-spring-in);
+}
+
+.opus-performer-cover {
+  width: 100%;
+  height: 100%;
+  border-radius: 12px;
+}
+
+.opus-performer-mosaic {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  gap: 1px;
+  background: var(--border-hairline);
+}
+
+.opus-performer-mosaic--2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.opus-performer-mosaic--4 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+}
+
+.opus-performer-mosaic-cell {
+  width: 100%;
+  height: 100%;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.opus-performer-tile-copy {
+  padding: 11px 2px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.opus-performer-tile-name {
+  font-family: var(--font-serif);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.24;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.opus-performer-tile-role {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.opus-performer-tile-counts {
+  margin-top: 1px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.opus-performer-detail-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 26px;
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.opus-performer-detail-art {
+  width: 140px;
+  height: 140px;
+  border-radius: 12px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: color-mix(in srgb, var(--text-primary) 4.5%, var(--bg-base));
+  box-shadow:
+    0 18px 40px rgba(0, 0, 0, 0.5),
+    0 4px 12px rgba(0, 0, 0, 0.26);
+}
+
+.opus-performer-recordings-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.opus-performer-rec-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 6px;
+  border-bottom: 1px solid var(--border-hairline);
+  transition: background-color var(--motion-fast) var(--ease-silky);
+}
+
+.opus-performer-rec-row:hover {
+  background: var(--bg-hover);
+}
+
+.opus-performer-rec-row.is-current {
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+}
+
+.opus-performer-rec-cover-wrap {
+  position: relative;
+  width: 76px;
+  height: 76px;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+
+.opus-performer-rec-cover {
+  width: 100%;
+  height: 100%;
+  border-radius: 8px;
+  box-shadow:
+    0 10px 24px rgba(0, 0, 0, 0.42),
+    0 2px 6px rgba(0, 0, 0, 0.22) !important;
+}
+
+.opus-performer-rec-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.opus-performer-rec-work-btn {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-family: var(--font-serif);
+  font-size: 17px;
+  font-weight: 500;
+  line-height: 1.26;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: opacity var(--motion-fast) var(--ease-silky);
+}
+
+.opus-performer-rec-work-btn:hover {
+  opacity: 0.82;
+}
+
+.opus-performer-rec-sub {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.opus-performer-rec-actions {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+/* ==================== Albums & Box Sets Grid (Coherent with LibraryView) ==================== */
+
+.opus-albums-view {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.opus-albums-controls {
+  align-items: center;
+}
+
+.opus-albums-controls-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  min-width: 0;
+}
+
+.opus-albums-controls-right {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.opus-albums-count {
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.opus-cover-size-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.opus-cover-size-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.opus-cover-size-slider {
+  width: 92px;
+}
+
+.opus-albums-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--opus-album-card-min, 216px), 1fr));
+  gap: 30px 28px;
+}
+
+.opus-album-card {
+  width: 100%;
+}
+
+.opus-album-card:focus-visible {
+  outline: 2px solid var(--border-strong);
+  outline-offset: 6px;
+  border-radius: 12px;
+}
+
+.opus-album-card-art-wrap {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+}
+
+.opus-album-disc-badge {
+  position: absolute;
+  left: 9px;
+  bottom: 9px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 58px);
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg-base) 82%, transparent);
+  border: 1px solid var(--border-hairline);
+  color: var(--text-primary);
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.opus-album-card-meta {
+  position: relative;
+  z-index: 2;
+  min-width: 0;
+  padding: 10px 2px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.opus-album-card-title {
+  font-family: var(--font-serif);
+  font-size: 14.5px;
+  font-weight: 500;
+  line-height: 1.28;
+  color: var(--text-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.opus-album-card-artist {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.opus-album-card-specs {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ==================== Album & Box Set Detail View (Coherent with AlbumDetailPanel) ==================== */
+
+.opus-album-detail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.opus-album-hero-stage {
+  padding-bottom: 34px;
+}
+
+.opus-album-hero-content {
+  display: flex;
+  align-items: flex-end;
+  gap: clamp(24px, 3.2vw, 44px);
+  min-width: 0;
+}
+
+.opus-album-hero-art-wrap {
+  width: clamp(192px, 19vw, 256px);
+  height: clamp(192px, 19vw, 256px);
+  border-radius: 13px;
+  flex-shrink: 0;
+}
+
+.opus-album-hero-art {
+  width: 100%;
+  height: 100%;
+  border-radius: 13px;
+  box-shadow:
+    0 24px 58px rgba(0, 0, 0, 0.56),
+    0 6px 18px rgba(0, 0, 0, 0.3) !important;
+}
+
+.opus-album-hero-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding-bottom: 4px;
+}
+
+.opus-album-hero-eyebrow {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.opus-album-hero-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: clamp(26px, 3vw, 42px);
+  font-weight: 400;
+  letter-spacing: -0.022em;
+  line-height: 1.16;
+  color: var(--text-primary);
+}
+
+.opus-album-hero-composers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 4px;
+  margin-top: 2px;
+  font-size: 14.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.opus-album-composer-link {
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  transition: opacity var(--motion-fast) var(--ease-silky);
+}
+
+.opus-album-composer-link:hover {
+  opacity: 0.78;
+}
+
+.opus-album-hero-performers {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.opus-album-hero-meta {
+  margin-top: 4px;
+}
+
+.opus-album-hero-actions {
+  margin-top: 14px;
+}
+
+.opus-album-play-btn {
+  height: 36px;
+  padding: 0 20px;
+  font-size: 13px;
+}
+
+.opus-album-detail-body {
+  padding-top: 8px;
+}
+
+.opus-album-single-disc {
+  border-top: 1px solid var(--border-hairline);
+}
+
+.opus-album-discs-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.opus-disc-bulk-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.opus-disc-bulk-btn {
+  padding: 3px 6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-silky),
+    color var(--motion-fast) var(--ease-silky);
+}
+
+.opus-disc-bulk-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.opus-disc-bulk-btn:disabled {
+  opacity: 0.36;
+  cursor: default;
+}
+
+.opus-discs-stack {
+  display: flex;
+  flex-direction: column;
+}
+
+.opus-disc-block {
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.opus-disc-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 46px;
+  padding: 4px 2px;
+}
+
+.opus-disc-toggle-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-silky);
+}
+
+.opus-disc-toggle-btn:hover {
+  background: var(--bg-hover);
+}
+
+.opus-disc-chevron {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  transform: rotate(-90deg);
+  transition: transform var(--motion-fast) var(--ease-silky);
+}
+
+.opus-disc-block.is-expanded .opus-disc-chevron {
+  transform: rotate(0deg);
+  color: var(--text-secondary);
+}
+
+.opus-disc-label {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+}
+
+.opus-disc-subtitle {
+  min-width: 0;
+  font-family: var(--font-serif);
+  font-size: 14.5px;
+  font-weight: 400;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.opus-disc-meta {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.opus-disc-play-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-silky),
+    border-color var(--motion-fast) var(--ease-silky),
+    color var(--motion-fast) var(--ease-silky);
+}
+
+.opus-disc-play-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.opus-disc-tracks-panel {
+  border-top: 1px solid var(--border-hairline);
+  padding-bottom: 10px;
+}
+
+.opus-album-work-group.is-grouped {
+  padding-top: 10px;
+}
+
+.opus-album-work-header {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px 6px 38px;
+}
+
+.opus-album-work-composer {
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.opus-album-work-title,
+.opus-album-work-title-btn {
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-family: var(--font-serif);
+  font-size: 15.5px;
+  font-weight: 500;
+  line-height: 1.28;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.opus-album-work-title-btn {
+  cursor: pointer;
+  transition: opacity var(--motion-fast) var(--ease-silky);
+}
+
+.opus-album-work-title-btn:hover {
+  opacity: 0.8;
+}
+
+.opus-album-tracks-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.opus-album-track-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 42px;
+  padding: 7px 10px;
+  border: none;
+  border-bottom: 1px solid var(--border-hairline);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-silky);
+}
+
+.opus-album-track-row.is-indented {
+  padding-left: 22px;
+}
+
+.opus-album-track-row:hover {
+  background: var(--bg-hover);
+}
+
+.opus-album-track-row.is-current {
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+
+.opus-album-track-row:hover .opus-movement-num-text,
+.opus-album-track-row:focus-visible .opus-movement-num-text {
+  display: none;
+}
+
+.opus-album-track-row:hover .opus-movement-play-icon,
+.opus-album-track-row:focus-visible .opus-movement-play-icon {
+  display: inline-block;
+}
+
+.opus-album-track-row.is-current .opus-movement-num {
+  color: var(--text-primary);
+}
+
+.opus-album-track-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.opus-album-track-title {
+  line-height: 1.35;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.opus-album-track-row.is-current .opus-album-track-title {
+  font-weight: 600;
+}
+
+.opus-album-track-composer {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 @media (max-width: 760px) {
   .opus-hero-inner {
     flex-direction: column;
@@ -2077,9 +2883,27 @@
     margin: 0 20px 0 14px;
   }
 
-  .opus-composer-detail-head {
+  .opus-composer-detail-head,
+  .opus-performer-detail-head {
     flex-direction: column;
     align-items: flex-start;
+  }
+
+  .opus-performer-rec-row {
+    flex-wrap: wrap;
+  }
+
+  .opus-album-hero-content {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .opus-album-work-header {
+    padding-left: 10px;
+  }
+
+  .opus-album-track-row.is-indented {
+    padding-left: 10px;
   }
 
   .opus-work-hero-stage {
@@ -2492,6 +3316,18 @@
   .opus-movements-toggle,
   .opus-movements-chevron,
   .opus-movement-row,
+  .opus-work-card-composer--btn,
+  .opus-inline-composer-btn,
+  .opus-performer-art-wrap,
+  .opus-performer-rec-row,
+  .opus-performer-rec-work-btn,
+  .opus-album-composer-link,
+  .opus-disc-bulk-btn,
+  .opus-disc-toggle-btn,
+  .opus-disc-chevron,
+  .opus-disc-play-btn,
+  .opus-album-work-title-btn,
+  .opus-album-track-row,
   .opus-inline-action,
   .opus-path-remove,
   .opus-chip--action,

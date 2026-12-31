@@ -39,6 +39,7 @@ export interface OpusWorksViewProps {
   isPlaying: boolean;
   cacheVersion: number;
   onSelectWork: (workKey: string, opts?: { compare?: boolean }) => void;
+  onSelectComposer?: (composerId: string) => void;
   onPlayRecording: (recording: ClassicalRecordingEntry, startMovementIndex?: number) => void;
 }
 
@@ -75,6 +76,7 @@ export const OpusWorksView: React.FC<OpusWorksViewProps> = React.memo(
     isPlaying,
     cacheVersion,
     onSelectWork,
+    onSelectComposer,
     onPlayRecording,
   }) => {
     const [sortMode, setSortMode] = useState<WorksSortMode>('composer');
@@ -518,9 +520,23 @@ export const OpusWorksView: React.FC<OpusWorksViewProps> = React.memo(
                   </div>
 
                   <div className="opus-work-card-meta">
-                    <div className="opus-work-card-composer" title={work.composerName}>
-                      {work.composerName}
-                    </div>
+                    {onSelectComposer ? (
+                      <button
+                        type="button"
+                        className="opus-work-card-composer opus-work-card-composer--btn"
+                        title={work.composerName}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectComposer(work.composerId);
+                        }}
+                      >
+                        {work.composerName}
+                      </button>
+                    ) : (
+                      <div className="opus-work-card-composer" title={work.composerName}>
+                        {work.composerName}
+                      </div>
+                    )}
                     <div className="opus-work-card-title" title={work.title}>
                       {work.title}
                     </div>
@@ -579,24 +595,36 @@ export const OpusWorksView: React.FC<OpusWorksViewProps> = React.memo(
                     </span>
                   </button>
 
-                  <button
-                    type="button"
-                    className="opus-row-main-btn"
-                    onClick={() =>
-                      onSelectWork(work.workKey, { compare: work.recordingCount >= 2 })
-                    }
-                  >
-                    <div className="opus-row-composer">{work.composerName}</div>
-                    <div className="opus-row-work">
-                      {work.title}
-                      {showCatalog && (
-                        <span className="opus-row-catalog"> · {work.catalogNumber}</span>
-                      )}
-                    </div>
-                    {subParts.length > 0 && (
-                      <div className="opus-row-sub">{subParts.join(' · ')}</div>
+                  <div className="opus-row-main">
+                    {onSelectComposer ? (
+                      <button
+                        type="button"
+                        className="opus-inline-composer-btn"
+                        onClick={() => onSelectComposer(work.composerId)}
+                      >
+                        {work.composerName}
+                      </button>
+                    ) : (
+                      <div className="opus-row-composer">{work.composerName}</div>
                     )}
-                  </button>
+                    <button
+                      type="button"
+                      className="opus-row-main-btn"
+                      onClick={() =>
+                        onSelectWork(work.workKey, { compare: work.recordingCount >= 2 })
+                      }
+                    >
+                      <div className="opus-row-work">
+                        {work.title}
+                        {showCatalog && (
+                          <span className="opus-row-catalog"> · {work.catalogNumber}</span>
+                        )}
+                      </div>
+                      {subParts.length > 0 && (
+                        <div className="opus-row-sub">{subParts.join(' · ')}</div>
+                      )}
+                    </button>
+                  </div>
 
                   <div className="opus-row-tech">
                     <span className="opus-tech-meta">

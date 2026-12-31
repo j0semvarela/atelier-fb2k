@@ -1193,6 +1193,73 @@ export function playClassicalWorkNext(recording: ClassicalRecordingEntry): Promi
   }
   ```
 
+---
+
+## 14. Vistas Definitivas `Performers`, `Albums & Box Sets` y Enrutado Completo de Opus (`ola-8`)
+
+### Nuevos Componentes Clásicos (`ui-src/src/components/classical/`)
+- **`OpusPerformersView.tsx`:**
+  ```ts
+  export type PerformerRoleFilter = 'all' | ClassicalPerformerRole;
+  export type PerformerSortMode = 'most-recordings' | 'name';
+
+  export interface OpusPerformersViewProps {
+    classicalIndex: ClassicalLibraryIndex;
+    cacheVersion: number;
+    onSelectPerformer: (performerId: string, role: ClassicalPerformerRole) => void;
+  }
+  ```
+- **`OpusPerformerDetailView.tsx`:**
+  ```ts
+  export interface OpusPerformerDetailViewProps {
+    performer: ClassicalPerformerEntry;
+    recordings: readonly ClassicalRecordingEntry[];
+    playingRecordingId: string | null;
+    isPlaying: boolean;
+    cacheVersion: number;
+    onBack: () => void;
+    onSelectWork: (workKey: string, opts?: { compare?: boolean }) => void;
+    onSelectComposer?: (composerId: string) => void;
+    onPlayRecording: (recording: ClassicalRecordingEntry, startMovementIndex?: number) => void;
+  }
+  ```
+- **`OpusAlbumsView.tsx`:**
+  Persiste ordenamiento (`'atelier.opusAlbumSortMode'`) y tamaño de portada (`'atelier.opusCoverSize'`, rango `[156, 284]`).
+  ```ts
+  export type OpusAlbumSortMode = 'title-asc' | 'artist-asc' | 'year-desc' | 'year-asc';
+  export type OpusAlbumFilterMode = 'all' | 'box-sets';
+
+  export interface OpusAlbumsViewProps {
+    classicalIndex: ClassicalLibraryIndex;
+    playingAlbumId: string | null;
+    isPlaying: boolean;
+    cacheVersion: number;
+    onSelectAlbum: (albumId: string) => void;
+    onPlayAlbum: (album: ClassicalAlbumEntry, startIndex?: number) => void;
+  }
+  ```
+- **`OpusAlbumDetailView.tsx`:**
+  ```ts
+  export interface OpusAlbumDetailViewProps {
+    album: ClassicalAlbumEntry;
+    currentTrackKey: string | null;
+    isPlaying: boolean;
+    cacheVersion: number;
+    onBack: () => void;
+    onPlayAlbum: (album: ClassicalAlbumEntry, startIndex?: number) => void;
+    onPlayDisc: (disc: ClassicalAlbumDisc) => void;
+    onQueueAlbum: (album: ClassicalAlbumEntry) => void;
+    onSelectComposer?: (composerId: string) => void;
+    onSelectWork?: (workKey: string) => void;
+    onToast?: (msg: string) => void;
+  }
+  ```
+
+### Actualizaciones de Navegación Cruzada (`ola-8`)
+- **`OpusWorksView.tsx` (`OpusWorksViewProps`):** añade prop opcional `onSelectComposer?: (composerId: string) => void` para abrir `OpusComposerDetailView` al pulsar el compositor desde `Works` (`Gallery` e `Index`).
+- **`OpusStageShell.tsx`:** enruta las 5 secciones reales y sus vistas de detalle (`Explore`, `Composers`/`Detail`, `Works`/`Detail`, `Performers`/`Detail`, `Albums & Box Sets`/`Detail`) más búsqueda facetada interactiva y estado vacío tipográfico, con retorno contextual a compositor, intérprete o álbum de origen desde `OpusWorkDetailView`.
+
+
 
 
 
