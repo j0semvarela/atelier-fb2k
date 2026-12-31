@@ -142,3 +142,178 @@ export interface NormalizedClassicalTrack {
   bitDepth: number | null;
   encoding: string;
 }
+
+export type ClassicalPerformerRole = 'conductor' | 'ensemble' | 'soloist';
+
+export interface ClassicalMovementEntry {
+  track: NormalizedClassicalTrack;
+  trackKey: string;
+  movementTitle: string;
+  movementIndex: number | null;
+  movementPosition: number;
+  movementTotal: number;
+  discNumber: number;
+  trackNumber: number;
+  duration: number;
+}
+
+export interface ClassicalRecordingEntry {
+  id: string;
+  workKey: string;
+  workTitle: string;
+  composerId: string;
+  composerName: string;
+  catalogNumber: string;
+  form: ClassicalForm;
+  period: ClassicalPeriod;
+  albumId: string;
+  albumTitle: string;
+  albumDir: string;
+  year: string;
+  yearNum: number;
+  conductors: string[];
+  ensembles: string[];
+  soloists: string[];
+  totalDuration: number;
+  codecSummary: string;
+  maxSampleRate: number;
+  bitDepth: number | null;
+  isLossless: boolean;
+  isHiRes: boolean;
+  isDsd: boolean;
+  coverTrackPath: string;
+  coverTrackSubsong: number;
+  movements: ClassicalMovementEntry[];
+  trackCount: number;
+  discNumber: number;
+  isRecent: boolean;
+}
+
+export interface ClassicalWorkEntry {
+  workKey: string;
+  title: string;
+  composerId: string;
+  composerName: string;
+  catalogNumber: string;
+  catalogNormalized: string;
+  form: ClassicalForm;
+  period: ClassicalPeriod;
+  recordings: ClassicalRecordingEntry[];
+  recordingCount: number;
+  trackCount: number;
+}
+
+export interface ClassicalComposerEntry {
+  id: string;
+  name: string;
+  sortName: string;
+  birthYear: number | null;
+  deathYear: number | null;
+  lifespan: string;
+  period: ClassicalPeriod;
+  nationality: string;
+  aliases: string[];
+  workIds: string[];
+  workCount: number;
+  recordingCount: number;
+  trackCount: number;
+}
+
+export interface ClassicalPerformerEntry {
+  id: string;
+  name: string;
+  role: ClassicalPerformerRole;
+  recordingIds: string[];
+  recordingCount: number;
+  workCount: number;
+  trackCount: number;
+}
+
+export interface ClassicalPerformersIndex {
+  conductors: Map<string, ClassicalPerformerEntry>;
+  ensembles: Map<string, ClassicalPerformerEntry>;
+  soloists: Map<string, ClassicalPerformerEntry>;
+}
+
+export interface ClassicalTrackLookupEntry {
+  track: NormalizedClassicalTrack;
+  workKey: string;
+  recordingId: string;
+  movementPosition: number;
+  movementTotal: number;
+}
+
+export interface ClassicalAlbumDisc {
+  discNumber: number;
+  subtitle: string;
+  tracks: NormalizedClassicalTrack[];
+  totalDuration: number;
+  trackCount: number;
+}
+
+export interface ClassicalAlbumEntry {
+  id: string;
+  title: string;
+  albumArtist: string;
+  albumDir: string;
+  year: string;
+  yearNum: number;
+  coverTrackPath: string;
+  coverTrackSubsong: number;
+  discs: ClassicalAlbumDisc[];
+  discCount: number;
+  isBoxSet: boolean;
+  collapseDiscsByDefault: boolean;
+  tracks: NormalizedClassicalTrack[];
+  trackCount: number;
+  totalDuration: number;
+  codecSummary: string;
+  maxSampleRate: number;
+  bitDepth: number | null;
+  isLossless: boolean;
+  isHiRes: boolean;
+  isDsd: boolean;
+  composerIds: string[];
+  composerNames: string[];
+  workKeys: string[];
+  recordingIds: string[];
+  conductors: string[];
+  ensembles: string[];
+  soloists: string[];
+}
+
+export interface ClassicalLibraryIndex {
+  byComposer: Map<string, ClassicalComposerEntry>;
+  byWork: Map<string, ClassicalWorkEntry>;
+  recordingsById: Map<string, ClassicalRecordingEntry>;
+  byTrackKey: Map<string, ClassicalTrackLookupEntry>;
+  performers: ClassicalPerformersIndex;
+  byPeriod: Map<ClassicalPeriod, string[]>;
+  byForm: Map<ClassicalForm, string[]>;
+  albums: ClassicalAlbumEntry[];
+  albumsById: Map<string, ClassicalAlbumEntry>;
+  recentRecordings: ClassicalRecordingEntry[];
+  trackCount: number;
+  workCount: number;
+  composerCount: number;
+  recordingCount: number;
+}
+
+export interface BuildClassicalIndexOptions {
+  recentTrackKeys?: ReadonlySet<string>;
+  recentLimit?: number;
+}
+
+export interface ClassicalSearchOptions {
+  limit?: number;
+}
+
+export interface ClassicalSearchResult {
+  query: string;
+  composers: ClassicalComposerEntry[];
+  works: ClassicalWorkEntry[];
+  recordings: ClassicalRecordingEntry[];
+  performers: ClassicalPerformerEntry[];
+  albums: ClassicalAlbumEntry[];
+  totalMatches: number;
+}

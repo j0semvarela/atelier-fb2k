@@ -2,54 +2,54 @@
 
 ## Metadata
 - **Rama activa:** `feat/v1.9-classical-mode`
-- **SHA base (`git rev-parse --short HEAD`):** `74380d5`
+- **SHA base (`git rev-parse --short HEAD`):** `6e6a5fd`
 - **Versión UI base (`ui-src/package.json`):** `1.8.0` (`foo-webview-sdk@2.2.0`, React `19.1.0`, TS `5.8.3`, Vite `6.3.5`, Vitest `5.1.2`)
-- **Oleada completada:** `ola-2`
-- **Siguiente oleada:** `ola-3`
+- **Oleada completada:** `ola-3` (**Lote 1 cerrado**)
+- **Siguiente oleada:** `ola-4` (inicio Lote 2 — integración UI/React)
 
-## Gates Verificados tras `ola-2`
+## Gates Verificados tras `ola-3`
 | Gate (`ui-src/package.json`) | Comando exacto verificado | Resultado |
 | :--- | :--- | :--- |
 | `format:check` | `npm --prefix ui-src run format:check` | PASS (exit 0) |
 | `lint` | `npm --prefix ui-src run lint` (`--max-warnings 0`) | PASS (exit 0, 0 warnings) |
 | `typecheck` | `npm --prefix ui-src run typecheck` | PASS (exit 0) |
-| `test` | `npm --prefix ui-src run test` (`vitest run`) | PASS (exit 0; 48 archivos, 706 tests: 662 base + 24 `ola-1` + 20 `ola-2`) |
-| `build` | `npm --prefix ui-src run build` (`tsc --noEmit && vite build`) | PASS (exit 0; `ui-src/dist/` en 2.27s) |
+| `test` | `npm --prefix ui-src run test` (`vitest run`) | PASS (exit 0; 50 archivos, 721 tests: 662 base + 24 `ola-1` + 20 `ola-2` + 15 `ola-3`) |
+| `build` | `npm --prefix ui-src run build` (`tsc --noEmit && vite build`) | PASS (exit 0; `ui-src/dist/` en 2.24s) |
 
-## Entregables Creados / Actualizados en `ola-2`
-- `ui-src/src/classical/types.ts` — Extendido con `KnownClassicalPeriod`, `ClassicalPeriod`, `ClassicalForm`, `ComposerEntry` y `NormalizedClassicalTrack` (sin romper los tipos previos de `ola-1`).
-- `ui-src/src/classical/composersData.ts` — Diccionario estático local tipado (elegido por ausencia de `resolveJsonModule` explícito en `ui-src/tsconfig.json`) con **253 compositores clásicos reales** cubriendo las 7 épocas (`medieval`: 8, `renaissance`: 20, `baroque`: 31, `classical`: 20, `romantic`: 68, `20th-century`: 72, `contemporary`: 34). Solo datos factuales/históricos (cero biografías, textos editoriales ni URLs, SPEC §6).
-- `ui-src/src/classical/composerDictionary.ts` — Índice de búsqueda rápido en memoria (`COMPOSER_DICTIONARY`, `getComposerCount`, `getComposerById`, `resolveComposer`, `getComposerMatchKeys`, `matchesComposerName`, `formatComposerLifespan`, `normalizeLookupText`), insensible a diacríticos, caracteres latinos especiales (`ł`, `ß`, `ø`, `æ`, `œ`), mayúsculas, puntuación, iniciales (`J.S.` / `J. S.` / `JS`), anotaciones de años y formato `"Apellido, Nombre"`. Cero colisiones de alias entre compositores distintos.
-- `ui-src/src/classical/normalizer.ts` — Normalizador musicológico puro (`normalizeClassicalTrack`, `normalizeClassicalTracks`, `extractCatalogNumber`, `inferClassicalPeriod`, `inferClassicalForm`, `parseMovementInfo`, `buildCanonicalWorkKey`, `extractPerformers`):
-  - Compositor: `COMPOSER` → fallback `albumArtist` (saltando placeholders como `Various Artists`) → `artist` (`composerInferred: true`), unificando con el diccionario local.
-  - Obra y movimiento: `WORK` → `CONTENTGROUP` → `GROUPING`, fallback a nivel de álbum por prefijo común consecutivo antes de `:` o ` - `, y `MOVEMENTNAME` / `MOVEMENT` (texto o índice `1/4`) → sufijo de `TITLE`.
-  - Catálogo: `CATALOGNUMBER` → extracción regex soportando `Op.` (incl. `Op. posth.`, `Op. 27, No. 2`, `Op. 18/4`), `BWV` (incl. `BWV Anh.`), `K.`/`KV`, `RV`, `Hob.`, `D.`, `WoO`, `S.`, `L.`, `HWV`, `TWV`, `Sz.`, `Wq.`, `MWV`.
-  - Intérpretes: `CONDUCTOR`, `ORCHESTRA`/`ENSEMBLE`, `PERFORMER` + fallback `artists`/`artist`/`albumArtist` excluyendo al compositor y todos sus alias; clasificación heurística de orquestas/ensambles vs solistas.
-  - Forma (`FORM` → inferencia multilingüe EN/ES/DE/FR/IT), período (`PERIOD` → `STYLE` → diccionario) y `workKey` canónico convergente (`composerId::catalogNormalized` solo si el catálogo musicológico es unívoco, evitando colisiones de `Op. posth.` o catálogos de sello discográfico).
-- `ui-src/src/__tests__/classical/composerDictionary.test.ts` — 7 tests (integridad de las 253 entradas, 7 períodos, cumplimiento SPEC §6, cero colisiones de alias, diacríticos, transliteraciones, desambiguación familiar).
-- `ui-src/src/__tests__/classical/normalizer.test.ts` — 13 tests (todos los sistemas de catálogo, formas multilingües, períodos, movimientos, fixtures hostiles con prefijos `:` y ` - `, compositor duplicado en `ARTIST`, recopilatorio multi-compositor, convergencia `workKey` de Beethoven Op. 125 y Mozart K. 550, no-colisión `Op. posth.`, subsongs).
+## Benchmark 10,000 Pistas (`ola-3`)
+- **Escenario:** 10,000 pistas sintéticas (50 compositores, 500 obras, 2,500 grabaciones, 1,250 álbumes bidisco) + 10 consultas facetadas multi-token con `limit: 25`.
+- **Tiempo medido:** **209 ms** en ejecución aislada (`vitest run` individual) / **599 ms** bajo carga paralela completa de 50 workers (muy por debajo del presupuesto `< 2000 ms`, sin regresión cuadrática).
 
-> **Nota de convención técnica:** Los tests continúan en `ui-src/src/__tests__/classical/` porque `ui-src/vitest.config.ts` (en denylist) fija `include: ['src/__tests__/**/*.test.{ts,tsx}']`.
+## Entregables Creados / Actualizados en `ola-3`
+- `ui-src/src/classical/types.ts` — Extendido con `ClassicalPerformerRole`, `ClassicalMovementEntry`, `ClassicalRecordingEntry`, `ClassicalWorkEntry`, `ClassicalComposerEntry`, `ClassicalPerformerEntry`, `ClassicalPerformersIndex`, `ClassicalTrackLookupEntry`, `ClassicalAlbumDisc`, `ClassicalAlbumEntry`, `ClassicalLibraryIndex`, `BuildClassicalIndexOptions`, `ClassicalSearchOptions`, `ClassicalSearchResult`.
+- `ui-src/src/classical/classicalIndex.ts` — Motor de indexación en memoria (`buildClassicalIndex`, complejidad $O(N \log N)$):
+  - `byComposer`, `byWork`, `recordingsById` (movimientos ordenados estrictamente por `discNumber`, `trackNumber`, `movementIndex`, `subsong`, `path`, con `movementPosition` 1..N y `movementTotal` N, calidad Hi-Res/Lossless/DSD, duración total, `albumDir`, `coverTrackPath`/`Subsong`).
+  - `byTrackKey` para resolución $O(1)$ de la pista activa (`PlayerBar` / `Now Playing`, con soporte de subsongs).
+  - `performers` (`conductors`, `ensembles`, `soloists` con fusión insensible a mayúsculas y conteos de grabaciones/obras/pistas).
+  - `byPeriod`, `byForm`, `albums` / `albumsById` (con `discs`, `subtitle` por disco, `discCount`, `isBoxSet` ≥ 3, `collapseDiscsByDefault` ≥ 10 y fusión de subcarpetas `CD01..CD12`), y `recentRecordings` (vía `recentTrackKeys` o fallback por fecha descendente).
+- `ui-src/src/classical/search.ts` — Motor de búsqueda facetada (`searchClassicalIndex`) con caché `WeakMap` por instancia de índice, normalización insensible a diacríticos/mayúsculas/puntuación (`normalizeLookupText` + `getComposerMatchKeys`), sinónimos multilingües de formas/períodos/roles, variantes de catálogo (`Op 125` ↔ `Op. 125`, `KV 550` ↔ `K. 550`, `bwv1007` ↔ `BWV 1007`), lógica AND multi-token sin falsos positivos numéricos ni contaminación entre grabaciones, y retorno inmediato vacío cuando `query.trim() === ''`.
+- `ui-src/src/classical/index.ts` — Barrel público limpio del módulo `@/classical` re-exportando tipos, partición, bridge, diccionario, normalizador, indexador y búsqueda facetada.
+- `ui-src/src/__tests__/classical/classicalIndex.test.ts` — 8 tests (índice vacío, agrupación Karajan 1963 24/96 vs Bernstein 1989 16/44.1, orden estricto de movimientos y fallback `movementIndex`, resolución $O(1)$ `byTrackKey` con subsong, box set de 12 discos con subtítulos y umbrales 2/4/12, `recentRecordings`, separación de ediciones colisionantes, smoke del barrel).
+- `ui-src/src/__tests__/classical/search.test.ts` — 7 tests (queries vacías, `"Beethoven 9 Karajan"` excluyendo Bernstein y Beethoven 5 de 1969, no-contaminación cruzada entre grabaciones, `"bwv 1007"`/`"bwv1007"`/`"bach cello"`/`"JS Bach"`, acentos/catálogos/formas multilingües, `opts.limit` vs `totalMatches`, y benchmark de 10,000 pistas).
 
-## Estado de Brechas del Bridge y Capa Clásica vs SPEC
-| Capacidad requerida en SPEC | Estado tras `ola-2` | Archivo y símbolo exacto |
+## Estado de Brechas del Bridge y Capa Clásica vs SPEC (Cierre Lote 1)
+| Capacidad requerida en SPEC | Estado tras `ola-3` | Archivo y símbolo exacto |
 | :--- | :--- | :--- |
-| Partición híbrida (carpetas raíz, géneros, `%ATELIER_MODE%`, exclusiones, prioridad) | `LISTO (AISLADO)` | `ui-src/src/classical/types.ts`, `ui-src/src/classical/partition.ts` |
-| Hidratación clásica por lotes + caché + consulta `%atelier_mode% PRESENT` | `LISTO (AISLADO)` | `ui-src/src/classical/bridge.ts` |
-| Listar/abrir `.pdf` booklet, selector de carpetas raíz y raíces de biblioteca | `LISTO (AISLADO)` | `ui-src/src/classical/bridge.ts` |
-| Diccionario estático local (253 compositores) y normalizador musicológico completo | `LISTO (AISLADO)` | `ui-src/src/classical/composersData.ts`, `composerDictionary.ts`, `normalizer.ts` |
-| Motor de indexación en memoria (`Map`) y búsqueda facetada clásica | `PENDIENTE` | Previsto para `ola-3` |
-| Acción `Play Work` (*gapless* en orden estricto ignorando/desactivando *shuffle*) | `PENDIENTE` | Previsto para integración en Lote 2 |
-| Integración en `useLibrary`, `App.tsx`, `SettingsModal`, Mode Switcher, vistas clásicas, tipografía Serif y tokens pergamino | `PENDIENTE` | Previsto para Lote 2–3 |
+| Partición híbrida (carpetas raíz, géneros, `%ATELIER_MODE%`, exclusiones, prioridad) | `LISTO (LOTE 1)` | `ui-src/src/classical/types.ts`, `partition.ts` |
+| Hidratación clásica por lotes + caché + `%atelier_mode% PRESENT` + booklet PDF + folder picker | `LISTO (LOTE 1)` | `ui-src/src/classical/bridge.ts` |
+| Diccionario estático local (253 compositores) y normalizador musicológico completo | `LISTO (LOTE 1)` | `ui-src/src/classical/composersData.ts`, `composerDictionary.ts`, `normalizer.ts` |
+| Motor de indexación en memoria (`Map`) y búsqueda facetada clásica + barrel limpio | `LISTO (LOTE 1)` | `ui-src/src/classical/classicalIndex.ts`, `search.ts`, `index.ts` |
+| Acción `Play Work` (*gapless* en orden estricto ignorando/desactivando *shuffle*) | `PENDIENTE` | Previsto para Lote 2 (`ola-4+`) |
+| Integración en `useLibrary`, `App.tsx`, `SettingsModal`, Mode Switcher, vistas clásicas, tipografía Serif y tokens pergamino | `PENDIENTE` | Previsto para Lote 2–3 (`ola-4+`) |
 
 ## Invariantes y Rutas Congeladas
 - **Continuidad de audio:** Cambiar entre Modo Estándar y Modo Clásico NO detiene reproducción ni limpia la cola (`usePlayback`, `playbackClock`, `volumeStore`).
-- **Preservación del Modo Estándar:** Ningún archivo del Modo Estándar fue modificado en `ola-1` ni `ola-2`; cero regresiones en los 662 tests base.
-- **Una sola Media Library:** Toda partición y normalización ocurre en memoria dentro de `ui-src/src/classical/`.
+- **Preservación del Modo Estándar:** Ningún archivo del Modo Estándar fue modificado en el Lote 1 (`ola-1`..`ola-3`); cero regresiones en los 662 tests base.
+- **Una sola Media Library:** Toda partición, normalización, indexación y búsqueda ocurre en memoria dentro de `ui-src/src/classical/`.
 - **Rutas congeladas / prohibidas:** `foobar2000-portable/`, binarios/DLLs, `.github/workflows/ci.yml` y thresholds de `ui-src/vitest.config.ts`.
 - **Restricciones legales/IP (SPEC §6):** Cero marcas o iconografía de terceros, cero fuentes propietarias, cero biografías/retratos con copyright.
 
-## Notas para `ola-3`
-1. `NormalizedClassicalTrack` ya expone `composerId`, `composerName`, `composerSortName`, `composerBirthYear`, `composerDeathYear`, `composerLifespan`, `composerAliases`, `period`, `nationality`, `workKey`, `workTitle`, `movementTitle`, `movementIndex`, `catalogNumber`, `catalogNormalized`, `form`, `conductors`, `ensembles`, `soloists`, `discNumber`, `trackNumber`, `discSubtitle`, `year`, `bitDepth`, `encoding`, `track` y `trackKey` listos para `buildClassicalIndex` y `searchClassicalIndex`.
-2. Reutilizar `normalizeLookupText` de `ui-src/src/classical/composerDictionary.ts` en `search.ts` para consistencia total en normalización de acentos/puntuación.
-3. Mantener tests bajo `ui-src/src/__tests__/classical/`.
+## Notas para `ola-4` (Inicio Lote 2)
+1. Todo el Lote 1 está consumible desde el barrel `@/classical` (`partitionLibrary`, `hydrateClassicalTags`, `normalizeClassicalTracks`, `buildClassicalIndex`, `searchClassicalIndex`, `listAlbumPdfBooklets`, `openBookletPdf`, etc.).
+2. `index.byTrackKey.get(trackKey(currentTrack))` entrega en $O(1)$ `{ track, workKey, recordingId, movementPosition, movementTotal }` listo para invertir la jerarquía tipográfica en `PlayerBar` y `NowPlayingView`.
+3. Mantener tests bajo `ui-src/src/__tests__/` (`vitest.config.ts` incluye `src/__tests__/**/*.test.{ts,tsx}`).
