@@ -13,7 +13,7 @@
   <grounding_first>
     1. Lee `docs/v1.9/SPEC.md` (§2, §4, §5 y §6), `docs/v1.9/STATE.md` y `docs/v1.9/CONTRACTS.md`.
     2. Lee `ui-src/src/main.tsx`, `ui-src/src/App.tsx`, `ui-src/src/components/Sidebar.tsx`, `ui-src/src/components/SettingsModal.tsx`, `ui-src/src/components/FloatingControls.tsx` y `ui-src/src/services/uiPrefs.ts`.
-    3. Lee `ui-src/src/styles/app.css`, `ui-src/src/styles/base.css` y `ui-src/src/styles/sidebar.css`.
+    3. Lee `ui-src/src/styles/app.css`, `ui-src/src/styles/base.css`, `ui-src/src/styles/sidebar.css`, `ui-src/src/styles/library.css`, `ui-src/src/styles/album.css`, `ui-src/src/styles/modals.css` y `ui-src/src/components/LibraryView.tsx` para copiar exactamente los patrones de densidad, cabeceras, estados vacíos, botones y hover de Atelier.
     4. Revisa `ui-src/vitest.config.ts` para conocer los umbrales de cobertura de los archivos existentes que toques (mantén cambios mínimos y limpios en archivos existentes; preferir nuevos módulos bajo `ui-src/src/classical/` y `ui-src/src/components/classical/`).
   </grounding_first>
 
@@ -54,7 +54,7 @@
          - Aplicar el atributo `data-library-mode={libraryMode}` en `.app-shell`.
          - En modo `standard` (`Atelier`): comportamiento, atajos, filtros y vistas 100% preservados usando `standardAlbums`/`standardTracks`.
          - En modo `classical` (`Opus`): cuando el usuario está en la pestaña principal de biblioteca, renderizar `OpusStageShell` (`ui-src/src/components/classical/OpusStageShell.tsx`), pasando `classicalIndex`, `activeSection`, `searchQuery`, `searchResult`, `isHydrating`, `currentTrack`, `isPlaying`, `cacheVersion` y `onOpenOpusSettings`.
-         - `OpusStageShell` debe mostrar: cabecera editorial en Newsreader serif, estado de hidratación discreto si está indexando, tarjeta de configuración rápida si `classicalIndex.trackCount === 0`, resultados en vivo de `searchClassicalIndex` cuando hay búsqueda activa, y una lista limpia de grabaciones/álbumes clásicos disponibles con botón de reproducción (`playAlbumTracks`) para poder probar el audio clásico en Pausa 2.
+         - `OpusStageShell` debe mostrar: cabecera editorial en Newsreader serif, una sola línea tipográfica discreta de conteos separados por `·` (ej. `12 compositores · 48 obras · 86 grabaciones`) al estilo de `LibraryView`, estado de hidratación discreto si está indexando, un estado vacío puramente tipográfico sin caja (siguiendo el empty state existente de `LibraryView.tsx`) con un botón nativo discreto hacia Settings si `classicalIndex.trackCount === 0`, resultados en vivo de `searchClassicalIndex` cuando hay búsqueda activa y una lista editorial sin cajas (filas limpias con divisores `1px solid var(--border-hairline)` y hover `--bg-hover`) de grabaciones/álbumes clásicos disponibles con botón de reproducción (`playAlbumTracks`) para poder probar el audio clásico en Pausa 2.
     5. **Lenguaje Visual del Modo Opus (`ui-src/src/styles/classical.css` + `app.css` + `main.tsx`):**
        - Importar la fuente offline Newsreader (`@fontsource-variable/newsreader` y `@fontsource-variable/newsreader/wght-italic.css`) en `ui-src/src/main.tsx`.
        - Crear `ui-src/src/styles/classical.css` e importarlo al final de `ui-src/src/styles/app.css`:
@@ -67,6 +67,16 @@
        - `useClassicalLibrary.test.ts`: partición en memoria, hidratación asíncrona no bloqueante, cancelación en desmontaje, preservación intacta de `standardAlbums` cuando no hay pistas clásicas.
        - `opusShell.test.tsx`: render de Mode Switcher `Atelier | Opus`, cambio de modo sin tocar reproducción, render de pestaña `Opus` en `SettingsModal` (agregar carpeta, añadir/quitar género, cambiar prioridad) y `OpusStageShell` (estado vacío → botón Settings, estado poblado y búsqueda facetada).
   </technical_requirements>
+
+  <aesthetic_guardrails>
+    Coherencia estricta con Atelier v1.8.0 (Obsidian Dark-Cinema Matte) — CERO estética genérica de IA ("AI slop"):
+    1. PROHIBIDO crear tarjetas/cajitas de KPI o métricas (stat boxes), banners con gradientes decorativos, bordes brillantes/neón, sombras pesadas o íconos encerrados en círculos/cuadros de color.
+    2. PROHIBIDO envolver cada fila, resultado o sección en cajas con fondo y borde propio: usa composición abierta, jerarquía tipográfica (Newsreader serif para compositor/obra + sans-serif para metadatos técnicos), divisores finos (`var(--border-hairline)`) y hover plano (`var(--bg-hover)`).
+    3. PROHIBIDO inventar colores hex, opacidades o radios arbitrarios cuando ya existan tokens en `base.css` (`--bg-hover`, `--bg-selected`, `--border-hairline`, `--border-strong`, `--surface-control-track`, `--surface-control-active`, `--popover-glass-*`, `--motion-*`).
+    4. En `ClassicalSettingsSection` (pestaña `Opus` de `SettingsModal`), reutilizar exactamente las mismas clases, espaciados, filas de ajuste, chips discretos y controles de las pestañas existentes de `SettingsModal.tsx` y `modals.css`.
+    5. En el `Sidebar`, el switcher `Atelier | Opus` y los ítems de sección clásica deben fundirse con la barra lateral transparente actual sin añadir contenedores pesados ni romper la altura/alineación existente.
+    6. Cualquier incumplimiento visible de estas reglas (cajitas innecesarias, exceso de pills/badges o estilos ajenos a `base.css`) cuenta como hallazgo HIGH en auditoría.
+  </aesthetic_guardrails>
 
   <anti_cheat_constraints>
     - Prohibido `@ts-ignore`, `@ts-expect-error`, `eslint-disable`, `as any`, `test.only`/`test.skip`.

@@ -64,6 +64,13 @@
        - `classicalPlaybackUi.test.tsx`: verifica que `PlayerBar` y `NowPlayingView` muestran la jerarquía clásica cuando reciben `classicalMeta` (incluso estando en modo `Atelier` / estándar) y mantienen el render estándar exacto cuando `classicalMeta` es `null`.
   </technical_requirements>
 
+  <aesthetic_guardrails>
+    Coherencia estricta con Atelier v1.8.0 — CERO estética genérica de IA:
+    1. `BookletButton` debe heredar exactamente el estilo, tamaño, tipografía y comportamiento discreto (ghost/subtle button sin relleno llamativo ni pill decorativa) de los botones de acción ya presentes en `NowPlayingView.tsx` y `AlbumDetailPanel.tsx`.
+    2. Su popover multi-PDF debe reutilizar exactamente los tokens *smoked glass* (`--popover-glass-*` / `--np-popover-glass-*`) y el estilo de filas limpias sin cajas de los menús existentes.
+    3. La jerarquía clásica en `PlayerBar` y `NowPlayingView` debe apoyarse únicamente en contraste tipográfico (versalitas sutiles en compositor, Newsreader serif en obra, peso/opacidad en movimiento y créditos), sin añadir divisores decorativos, badges extra ni contenedores nuevos alrededor del texto.
+  </aesthetic_guardrails>
+
   <anti_cheat_constraints>
     - Prohibido `@ts-ignore`, `@ts-expect-error`, `eslint-disable`, `as any`, `test.only`/`test.skip`.
     - Prohibido romper la altura de `PlayerBar`, las alineaciones del Mini Player o cualquiera de los tests previos.
