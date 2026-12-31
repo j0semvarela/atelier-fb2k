@@ -84,6 +84,50 @@
       ],
       "maxRetries": 2,
       "pauseAfter": true
+    },
+    {
+      "id": "ola-5b",
+      "name": "English UI unification, normalizer bugfixes, and PlayerBar/NowPlaying polish",
+      "allowPaths": [
+        "ui-src/src/**",
+        "docs/v1.9/STATE.md",
+        "docs/v1.9/CONTRACTS.md"
+      ],
+      "maxRetries": 2,
+      "pauseAfter": false
+    },
+    {
+      "id": "ola-6",
+      "name": "Opus Explore editorial stage and Composers view with B&W portraits",
+      "allowPaths": [
+        "ui-src/src/**",
+        "docs/v1.9/STATE.md",
+        "docs/v1.9/CONTRACTS.md"
+      ],
+      "maxRetries": 2,
+      "pauseAfter": false
+    },
+    {
+      "id": "ola-7",
+      "name": "Opus Works cinematic view, recording comparison, and gapless Play Work",
+      "allowPaths": [
+        "ui-src/src/**",
+        "docs/v1.9/STATE.md",
+        "docs/v1.9/CONTRACTS.md"
+      ],
+      "maxRetries": 2,
+      "pauseAfter": false
+    },
+    {
+      "id": "ola-8",
+      "name": "Opus Performers directory and Albums & Box Sets cover grid with disc detail",
+      "allowPaths": [
+        "ui-src/src/**",
+        "docs/v1.9/STATE.md",
+        "docs/v1.9/CONTRACTS.md"
+      ],
+      "maxRetries": 2,
+      "pauseAfter": true
     }
   ]
 }
