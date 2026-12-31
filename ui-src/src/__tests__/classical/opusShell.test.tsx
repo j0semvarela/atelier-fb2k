@@ -396,10 +396,10 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
     );
 
     expect(screen.getByText('Your Opus library is empty')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Configure Opus/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Open Opus Settings/i }));
     expect(onOpenOpusSettings).toHaveBeenCalledTimes(1);
 
-    // Populated view with summary line and playable recording
+    // Populated view renders Explore listening room without redundant header or Configure Opus button
     const { tracks, index } = buildPopulatedClassicalIndex();
     const playSpy = vi.spyOn(fbActions, 'playAlbumTracks').mockResolvedValue(true);
 
@@ -417,14 +417,14 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
       />,
     );
 
-    expect(screen.getByText('2 composers · 2 works · 2 recordings')).toBeInTheDocument();
-    expect(screen.getByText('Symphony No. 9 in D minor, Op. 125')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Configure Opus/i })).not.toBeInTheDocument();
+    expect(screen.getAllByText('Symphony No. 9 in D minor, Op. 125').length).toBeGreaterThanOrEqual(
+      1,
+    );
     expect(screen.getAllByText('FLAC · 24-bit / 96 kHz').length).toBeGreaterThanOrEqual(1);
 
     act(() => {
-      fireEvent.click(
-        screen.getByRole('button', { name: /Play Symphony No\. 9 in D minor, Op\. 125/i }),
-      );
+      fireEvent.click(screen.getByRole('button', { name: /Play Work/i }));
     });
     expect(playSpy).toHaveBeenCalledTimes(1);
     expect(playSpy).toHaveBeenCalledWith([tracks[0], tracks[1]], 0);

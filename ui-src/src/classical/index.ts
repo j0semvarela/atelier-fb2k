@@ -67,3 +67,29 @@ export { resolveClassicalPlaybackMeta } from './playbackDisplay';
 export type { ClassicalPlaybackMeta } from './playbackDisplay';
 export { clearAlbumBookletsCache, useAlbumBooklets } from './useAlbumBooklets';
 export type { UseAlbumBookletsResult } from './useAlbumBooklets';
+export {
+  COMPOSER_PORTRAIT_STORAGE_KEY,
+  MAX_PUBLIC_DOMAIN_DEATH_YEAR,
+  PORTRAIT_CACHE_TTL_MS,
+  __resetComposerPortraitCacheForTest,
+  clearComposerPortraitCache,
+  fetchComposerPortrait,
+  getCachedComposerPortrait,
+  getComposerMonogram,
+  isPortraitEligible,
+} from './composerPortraits';
+export { useComposerPortrait } from './useComposerPortrait';
+export type { UseComposerPortraitResult } from './useComposerPortrait';
+export {
+  CLASSICAL_FORM_LABELS,
+  CLASSICAL_FORM_ORDER,
+  CLASSICAL_PERFORMER_ROLE_LABELS,
+  CLASSICAL_PERIOD_LABELS,
+  CLASSICAL_PERIOD_ORDER,
+  formatClassicalResolution,
+  formatClassicalTechSpec,
+  formatFormLabel,
+  formatPeriodLabel,
+  formatRecordingCredits,
+  pluralizeClassical,
+} from './labels';

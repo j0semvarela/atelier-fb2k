@@ -2,43 +2,50 @@
 
 ## Metadata
 - **Rama activa:** `feat/v1.9-classical-mode`
-- **SHA base (`git rev-parse --short HEAD`):** `4b5afc0`
+- **SHA base (`git rev-parse --short HEAD`):** `1c61bd9`
 - **Versión UI base (`ui-src/package.json`):** `1.8.0` (`foo-webview-sdk@2.2.0`, React `19.1.0`, TS `5.8.3`, Vite `6.4.6`, Vitest `5.1.2`)
-- **Oleada completada:** `ola-5b` (**Saneamiento post-Pausa 2 completado**: UI 100% en inglés en Opus, 4 fixes reales del normalizador/intérpretes + diccionario de directores `performerRoles.ts`, desaturación y consistencia en `NowPlayingView` y `PlayerBar`)
-- **Siguiente oleada:** `ola-6` (Vistas clásicas completas — Explore / Composers)
+- **Oleada completada:** `ola-6` (**Vistas clásicas Explore & Composers completadas**: sala de escucha editorial `OpusExploreView`, catálogo + detalle de compositores agrupado por obras, retratos B&N de dominio público con guarda legal `deathYear <= 1965`, eliminación de cabecera redundante y botón `Configure Opus`, navegación real entre secciones y búsqueda clicable)
+- **Siguiente oleada:** `ola-7` (Vista definitiva de `Works` + comparador de grabaciones + helper gapless `Play Work`)
 
-## Gates Verificados tras `ola-5b`
+## Gates Verificados tras `ola-6`
 | Gate (`ui-src/package.json`) | Comando exacto verificado | Resultado |
 | :--- | :--- | :--- |
 | `format:check` | `npm --prefix ui-src run format:check` | PASS (exit 0) |
 | `lint` | `npm --prefix ui-src run lint` (`--max-warnings 0`) | PASS (exit 0, 0 warnings) |
 | `typecheck` | `npm --prefix ui-src run typecheck` | PASS (exit 0) |
-| `test` | `npm --prefix ui-src run test` (`vitest run`) | PASS (exit 0; 57 archivos, 755 tests: 745 previos + 10 `ola-5b`) |
-| `build` | `npm --prefix ui-src run build` (`tsc --noEmit && vite build`) | PASS (exit 0; `ui-src/dist/` en 2.47s) |
+| `test` | `npm --prefix ui-src run test` (`vitest run`) | PASS (exit 0; 59 archivos, 765 tests: 755 previos + 10 `ola-6`) |
+| `build` | `npm --prefix ui-src run build` (`tsc --noEmit && vite build`) | PASS (exit 0; `ui-src/dist/` en 2.49s) |
 
-## Entregables Creados en `ola-5b`
-- `ui-src/src/classical/performerRoles.ts` — Diccionario curado de 190 directores clásicos reconocidos (`KNOWN_CONDUCTORS`, `getKnownConductorCount`, `isKnownConductor`, `parseConductorHint`) tolerando acentos, `ł`, honoríficos (`Sir`/`Dame`/`Maestro`), formato `"Last, First"` y heurísticas (`cond.`, `conductor`, `dir.`).
-- `ui-src/src/__tests__/classical/pausa2Regression.test.ts` (9 tests) — Suite de regresión fiel a los 4 álbumes FLAC reales de Pausa 2 (Mahler 5, Rachmaninoff Concertos 2 & 3, Chopin Concertos 1 & 2, Schoenberg & Sibelius Violin Concertos → exactamente 5 compositores, 7 obras, 7 grabaciones, 4 álbumes) + reglas generales sin hardcodeo.
+## Entregables Creados en `ola-6`
+- `ui-src/src/classical/composerPortraits.ts` — Resolución de retratos públicos vía Wikipedia REST Summary (`thumbnail.source` únicamente, sin biografías), guarda legal estricta `deathYear !== null && deathYear <= 1965`, `AbortController`, caché en memoria + `localStorage` `'atelier.composerPortraits.v1'` (TTL 30 días + caché negativo), y generador de monogramas (`getComposerMonogram`).
+- `ui-src/src/classical/useComposerPortrait.ts` — Hook React síncrono en cache hits y cancelable en unmount para retratos de compositores.
+- `ui-src/src/classical/labels.ts` — Etiquetas en inglés, orden canónico de períodos/formas y utilidades compartidas (`formatRecordingCredits`, `formatClassicalTechSpec`, `pluralizeClassical`).
+- `ui-src/src/components/classical/ComposerPortrait.tsx` — Componente editorial monocromático (`filter: grayscale(100%) contrast(1.12) brightness(0.92)`, viñeta fundida) con fallback inmediato a monograma en Newsreader serif.
+- `ui-src/src/components/classical/OpusExploreView.tsx` — Sala de escucha editorial: Featured Work Hero con resplandor ambiental extraído de portada (`extractPaletteFromUrl` + `useArtwork`), `Play Work`, `View Work` y rotación inteligente `Another work`; franja editorial abierta de períodos y formas poblados; estanterías horizontales con desvanecimiento lateral (`Recently Added Works`, `By Listening Time` con `Under 20 min` / `20–45 min` / `45+ min`, y `Compare Interpretations` solo con ≥2 grabaciones).
+- `ui-src/src/components/classical/OpusComposersView.tsx` — Cuadrícula editorial interactiva de compositores con retrato B&N / monograma, años de vida, período, conteo (`works · recordings`), filtro por período y orden (`Last name`, `Chronological`, `Most works`).
+- `ui-src/src/components/classical/OpusComposerDetailView.tsx` — Detalle de compositor con `Back to Composers`, datos factuales locales sin biografías y obras agrupadas con portada representativa, catálogo, forma, conteo de grabaciones y reproducción directa.
+- `ui-src/src/__tests__/classical/composerPortraits.test.ts` (5 tests) — Bloqueo `deathYear === null` / `> 1965`, caché Wikipedia REST + `localStorage`, caché negativo, fallo limpio a `null` ante red/abort y monogramas.
+- `ui-src/src/__tests__/classical/opusExploreComposers.test.tsx` (5 tests) — Ausencia de cabecera redundante y `Configure Opus`, rotación `Another work`, filtros `By Listening Time`, `Compare Interpretations` condicional, cuadrícula de compositores con retratos/monograma, detalle agrupado por obras y navegación desde búsqueda interactiva.
 
-## Archivos Existentes Actualizados en `ola-5b`
-- `ui-src/src/classical/normalizer.ts` — **Fix A** (`stripStructuralDivisionSuffix` limpiando `, Erste/Zweite/Dritte/Vierte Abteilung`, `, Part I/II`, `, Pt. 1`, `, Teil`, `, Act`, `, Book`, `, Parte`, `, Livre` al derivar `workTitle` y `workKey`), **Fix B** (segmentación de ciclos consecutivos de movimientos desnudos + limpieza/división multi-obra del título del álbum con expansión plural `Nos.` y extracción de catálogo/forma), **Fix C** (`albumArtist`/`albumArtists` usado solo como respaldo cuando los tags propios de la pista no aportan intérpretes), **Fix D** (integración de `performerRoles.ts` respetando roles instrumentales explícitos).
-- `ui-src/src/classical/playbackDisplay.ts` — Elimina `· Mov. X de Y` / `· Mov. X of Y` (omite movimiento en piezas individuales sin movimiento real); expone `creditsList`, `primaryCredits` (máximo 3) y `overflowCreditsCount` priorizando `soloists → conductors → ensembles`.
-- `ui-src/src/classical/index.ts` — Re-exporta `performerRoles` y `stripStructuralDivisionSuffix`.
-- `ui-src/src/components/NowPlayingView.tsx` & `ui-src/src/styles/classical.css` — Jerarquía consistente `COMPOSER` → `Work Title` (`data-title-density="short" | "medium" | "long"`, `line-height: 1.34`, `-webkit-line-clamp: 2` sin 3.ª línea cortada) → `Movement` (omitido en piezas individuales, hasta 2 líneas) → `Performers` (2 líneas compactas `12px`, `--text-muted`, botón discreto `+N` con popover *smoked glass* reutilizando `.output-popover`, 0 `backdrop-filter` nuevos en `classical.css`).
-- `ui-src/src/components/PlayerBar.tsx` — Bloque clásico simplificado a exactamente 3 líneas dentro de `72px` (`COMPOSER`, `Work Title`, `Movement` o `creditsLine` en piezas individuales) manteniendo tooltip completo (`work · movement · credits`).
-- `ui-src/src/components/Sidebar.tsx`, `ClassicalSettingsSection.tsx`, `OpusStageShell.tsx`, `BookletButton.tsx` — Unificación 100% a inglés en toda la UI visible de Opus (conservando sinónimos multilingües de búsqueda en `search.ts`).
-- `ui-src/src/__tests__/classical/{opusShell,bookletButton,playbackDisplay,classicalPlaybackUi}.test.{ts,tsx}` — Actualizados a inglés y ampliados con aserciones de 3 líneas en `PlayerBar`, `+N` en `NowPlayingView`, `data-title-density` y cero strings en español.
+## Archivos Existentes Actualizados en `ola-6`
+- `ui-src/src/components/classical/OpusStageShell.tsx` — Eliminada cabecera grande redundante y botón `Configure Opus` (estado vacío puramente tipográfico con `Open Opus Settings`); enrutamiento real entre `Explore`, `Composers` (grid + detalle), `Works` (filtros de período/forma y obra enfocada), `Performers`, `Albums` y resultados clicables de `searchClassicalIndex`.
+- `ui-src/src/App.tsx` — Conexión de `onNavigateSection`, `onClearSearch`, `navigationResetKey` (re-clic en Sidebar vuelve a la raíz de la sección) y `clearComposerPortraitCache()` en `handleClearCaches`.
+- `ui-src/src/classical/index.ts` — Re-exporta `composerPortraits`, `useComposerPortrait` y `labels`.
+- `ui-src/src/styles/classical.css` — Estilos editoriales Obsidian Matte para Explore Hero, franja taxonómica abierta, estanterías con edge fade, retratos B&N, cuadrícula y detalle de compositores (0 `backdrop-filter` añadidos, degradación `prefers-reduced-motion`).
+- `ui-src/src/__tests__/classical/opusShell.test.tsx` — Actualizado a `Open Opus Settings` en vacío y nueva vista `Explore` sin cabecera redundante.
 
-## Estado de Brechas vs SPEC tras `ola-5b`
+## Estado de Brechas vs SPEC tras `ola-6`
 | Capacidad requerida en SPEC | Estado | Archivo y símbolo exacto |
 | :--- | :--- | :--- |
 | Partición híbrida + bridge + diccionario (253) + normalizador (Fixes A–D) + `performerRoles` (190) + indexador + búsqueda facetada | `LISTO (LOTE 1 + OLA 5B)` | `ui-src/src/classical/*` |
 | Store de modo/partición + `useClassicalLibrary` + pestaña `Opus` en Settings + Mode Switcher + UI 100% inglés | `LISTO (OLA 4 + OLA 5B)` | `classicalPrefs.ts`, `useClassicalLibrary.ts`, `ClassicalSettingsSection.tsx`, `Sidebar.tsx`, `classical.css` |
 | Adaptación automática de `PlayerBar` (3 líneas) y `NowPlayingView` (densidad adaptativa + `+N`) + `Booklet` PDF | `LISTO (OLA 5 + OLA 5B)` | `playbackDisplay.ts`, `useAlbumBooklets.ts`, `BookletButton.tsx`, `PlayerBar.tsx`, `NowPlayingView.tsx`, `AlbumDetailPanel.tsx`, `App.tsx` |
-| Vistas completas Explore / Composers / Works (`Play Work` gapless) / Performers / Albums & Box Sets | `PENDIENTE` | Previsto para `ola-6`..`ola-8` |
+| Vistas completas `Explore` + `Composers` (grid + detalle) + retratos B&N dominio público + navegación real | `LISTO (OLA 6)` | `composerPortraits.ts`, `useComposerPortrait.ts`, `labels.ts`, `ComposerPortrait.tsx`, `OpusExploreView.tsx`, `OpusComposersView.tsx`, `OpusComposerDetailView.tsx`, `OpusStageShell.tsx` |
+| Vista definitiva `Works` + comparador desplegable + `Play Work` gapless | `PENDIENTE` | Previsto para `ola-7` |
+| Vistas definitivas `Performers` + `Albums & Box Sets` | `PENDIENTE` | Previsto para `ola-8` |
 
 ## Invariantes y Rutas Congeladas
-- **UI 100% en inglés (regla permanente desde `ola-5b`):** Cero strings visibles en español en componentes de Opus; sinónimos multilingües internos conservados en `search.ts`.
-- **Continuidad de reproducción y tipografía:** Cambiar entre `Atelier` y `Opus` no detiene audio ni limpia cola; pistas clásicas conservan su jerarquía clásica en `PlayerBar` y `NowPlayingView` incluso navegando en `Atelier`.
-- **Preservación del Modo Estándar:** Con `classicalMeta = null` y 0 PDFs, `PlayerBar`, `NowPlayingView` y `AlbumDetailPanel` conservan su DOM y geometría originales (`--playerbar-h: 72px`).
+- **UI 100% en inglés:** Cero strings visibles en español en componentes de Opus.
+- **Regla legal/PI de retratos (SPEC §6):** Solo `deathYear !== null && deathYear <= 1965`, únicamente `thumbnail.source` vía Wikipedia REST Summary, cero biografías de terceros y cero hashes de Wikimedia hardcodeados.
+- **Continuidad de reproducción y preservación del Modo Estándar:** Cambiar entre `Atelier` y `Opus` no detiene audio ni limpia cola; 0 `backdrop-filter` nuevos en `classical.css`.
 - **Rutas congeladas intactas:** `ui-src/vitest.config.ts`, `ui-src/package.json`, `ui-src/package-lock.json`, `foobar2000-portable/**`, `.github/**`.

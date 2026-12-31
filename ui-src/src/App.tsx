@@ -43,6 +43,7 @@ import type { SettingsTab } from '@/components/SettingsModal';
 import {
   clearAlbumBookletsCache,
   clearClassicalTagCache,
+  clearComposerPortraitCache,
   resolveClassicalPlaybackMeta,
   searchClassicalIndex,
   setClassicalSection,
@@ -153,6 +154,7 @@ export const App: React.FC = () => {
   const [sidebarPlaylists, setSidebarPlaylists] = useState<PlaylistInfo[]>([]);
   const [selectedPlaylistKey, setSelectedPlaylistKey] = useState<string | null>(null);
   const [playlistsViewNonce, setPlaylistsViewNonce] = useState(0);
+  const [opusNavNonce, setOpusNavNonce] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -406,6 +408,17 @@ export const App: React.FC = () => {
   const handleClassicalSectionChange = useCallback((section: ClassicalSection) => {
     setClassicalSection(section);
     setActiveTab('library');
+    setOpusNavNonce((n) => n + 1);
+  }, []);
+
+  const handleClearSearch = useCallback(() => {
+    setSearchInput('');
+    setDebouncedQuery('');
+  }, []);
+
+  const handleOpusProgrammaticSectionChange = useCallback((section: ClassicalSection) => {
+    setClassicalSection(section);
+    setActiveTab('library');
   }, []);
 
   const playingAlbumTrackPaths = useMemo(() => {
@@ -534,6 +547,7 @@ export const App: React.FC = () => {
   const handleClearCaches = useCallback(async () => {
     clearClassicalTagCache();
     clearAlbumBookletsCache();
+    clearComposerPortraitCache();
     await clearCaches();
   }, [clearCaches]);
 
@@ -738,6 +752,9 @@ export const App: React.FC = () => {
                       isPlaying={player.playback.state === 'playing'}
                       cacheVersion={library.cacheVersion}
                       onOpenOpusSettings={handleOpenOpusSettings}
+                      onNavigateSection={handleOpusProgrammaticSectionChange}
+                      onClearSearch={handleClearSearch}
+                      navigationResetKey={opusNavNonce}
                     />
                   </ErrorBoundary>
                 ) : (

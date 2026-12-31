@@ -1003,6 +1003,124 @@ export const BookletButton: React.NamedExoticComponent<BookletButtonProps>;
   ```
 - **`ui-src/src/components/AlbumDetailPanel.tsx`:** Integra `<BookletButton variant="header" />` en `.album-hero-actions` sin cambios en `AlbumDetailPanelProps`.
 
+---
+
+## 12. Vistas Clásicas `Explore` y `Composers` + Retratos de Dominio Público (`ola-6`)
+
+### `ui-src/src/classical/composerPortraits.ts`
+Persistencia en memoria + `localStorage` (`'atelier.composerPortraits.v1'`, TTL 30 días, caché negativo en 404/sin miniatura). Regla legal estricta: solo solicita `https://en.wikipedia.org/api/rest_v1/page/summary/<encodeURIComponent(canonicalName)>` cuando `deathYear !== null && deathYear <= 1965`, extrayendo exclusivamente `thumbnail.source`.
+```ts
+export const COMPOSER_PORTRAIT_STORAGE_KEY = 'atelier.composerPortraits.v1';
+export const MAX_PUBLIC_DOMAIN_DEATH_YEAR = 1965;
+export const PORTRAIT_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function isPortraitEligible(deathYear: number | null | undefined): boolean;
+export function getComposerMonogram(name: string | null | undefined): string;
+export function getCachedComposerPortrait(
+  canonicalName: string | null | undefined,
+  deathYear: number | null | undefined,
+): { hit: boolean; url: string | null };
+export function fetchComposerPortrait(
+  canonicalName: string,
+  deathYear: number | null | undefined,
+  signal?: AbortSignal,
+): Promise<string | null>;
+export function clearComposerPortraitCache(): void;
+export function __resetComposerPortraitCacheForTest(): void;
+```
+
+### `ui-src/src/classical/useComposerPortrait.ts`
+```ts
+export interface UseComposerPortraitResult {
+  url: string | null;
+  isLoading: boolean;
+  monogram: string;
+}
+
+export function useComposerPortrait(
+  canonicalName: string | null | undefined,
+  deathYear: number | null | undefined,
+): UseComposerPortraitResult;
+```
+
+### `ui-src/src/classical/labels.ts`
+```ts
+export const CLASSICAL_PERIOD_ORDER: readonly KnownClassicalPeriod[];
+export const CLASSICAL_PERIOD_LABELS: Readonly<Record<ClassicalPeriod, string>>;
+export const CLASSICAL_FORM_ORDER: readonly Exclude<ClassicalForm, 'other'>[];
+export const CLASSICAL_FORM_LABELS: Readonly<Record<ClassicalForm, string>>;
+export const CLASSICAL_PERFORMER_ROLE_LABELS: Readonly<Record<ClassicalPerformerRole, string>>;
+export function formatPeriodLabel(period: ClassicalPeriod): string;
+export function formatFormLabel(form: ClassicalForm): string;
+export function pluralizeClassical(count: number, singular: string, plural: string): string;
+export function formatRecordingCredits(rec: ClassicalRecordingEntry): string;
+export function formatClassicalTechSpec(
+  codecSummary: string,
+  bitDepth: number | null,
+  maxSampleRate: number,
+): string;
+export function formatClassicalResolution(bitDepth: number | null, maxSampleRate: number): string;
+```
+
+### Nuevos Componentes Clásicos y Router Actualizado (`ui-src/src/components/classical/`)
+- **`ComposerPortrait.tsx`:**
+  ```ts
+  export type ComposerPortraitSize = 'sm' | 'md' | 'lg';
+  export interface ComposerPortraitProps {
+    name: string;
+    deathYear: number | null;
+    size?: ComposerPortraitSize;
+    className?: string;
+  }
+  ```
+- **`OpusExploreView.tsx`:**
+  ```ts
+  export interface OpusExploreViewProps {
+    classicalIndex: ClassicalLibraryIndex;
+    playingWorkKey: string | null;
+    playingRecordingId: string | null;
+    isPlaying: boolean;
+    cacheVersion: number;
+    onPlayRecording: (recording: ClassicalRecordingEntry) => void;
+    onSelectWork: (workKey: string, opts?: { compare?: boolean }) => void;
+    onSelectComposer: (composerId: string) => void;
+    onBrowsePeriod: (period: ClassicalPeriod) => void;
+    onBrowseForm: (form: ClassicalForm) => void;
+  }
+  ```
+- **`OpusComposersView.tsx`:**
+  ```ts
+  export type ComposerSortMode = 'last-name' | 'chronological' | 'most-works';
+  export interface OpusComposersViewProps {
+    classicalIndex: ClassicalLibraryIndex;
+    onSelectComposer: (composerId: string) => void;
+  }
+  ```
+- **`OpusComposerDetailView.tsx`:**
+  ```ts
+  export interface OpusComposerDetailViewProps {
+    composer: ClassicalComposerEntry;
+    works: readonly ClassicalWorkEntry[];
+    playingWorkKey: string | null;
+    isPlaying: boolean;
+    cacheVersion: number;
+    onBack: () => void;
+    onSelectWork: (workKey: string, opts?: { compare?: boolean }) => void;
+    onPlayRecording: (recording: ClassicalRecordingEntry) => void;
+  }
+  ```
+- **`OpusStageShell.tsx` (props opcionales añadidas en `ola-6`):**
+  ```ts
+  export interface OpusWorkFilter {
+    period?: ClassicalPeriod;
+    form?: ClassicalForm;
+  }
+  // Nuevas props opcionales en OpusStageShellProps:
+  onNavigateSection?: (section: ClassicalSection) => void;
+  onClearSearch?: () => void;
+  navigationResetKey?: number;
+  ```
+
 
 
 
