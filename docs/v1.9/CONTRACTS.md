@@ -814,7 +814,7 @@ export function searchClassicalIndex(
 ```
 
 ### `ui-src/src/classical/index.ts` (Barrel público `@/classical`)
-Re-exporta la API pública completa de `types`, `partition`, `bridge`, `composerDictionary`, `normalizer`, `classicalIndex` (`buildClassicalIndex`), `search` (`searchClassicalIndex`), `classicalPrefs` y `useClassicalLibrary`.
+Re-exporta la API pública completa de `types`, `partition`, `bridge`, `composerDictionary`, `normalizer`, `classicalIndex` (`buildClassicalIndex`), `search` (`searchClassicalIndex`), `classicalPrefs`, `useClassicalLibrary`, `playbackDisplay` y `useAlbumBooklets`.
 
 ---
 
@@ -919,6 +919,72 @@ export function useClassicalLibrary(
   - `--border-hairline: rgba(234, 229, 220, 0.1);`
   - `--border-strong: rgba(234, 229, 220, 0.18);`
 - Incluye degradación explícita en `@media (prefers-reduced-motion: reduce)` y `@media (prefers-reduced-transparency: reduce)`, con cero `backdrop-filter` adicionales.
+
+---
+
+## 11. Reproducción Clásica en `PlayerBar` / `NowPlayingView` y Booklet PDF (`ola-5`)
+
+### `ui-src/src/classical/playbackDisplay.ts`
+```ts
+export interface ClassicalPlaybackMeta {
+  composerName: string;
+  workTitle: string;
+  movementTitle: string;
+  movementPosition: number;
+  movementTotal: number;
+  movementProgressLabel: string;
+  creditsLine: string;
+  albumDir: string;
+}
+
+export function resolveClassicalPlaybackMeta(
+  track: Track | null,
+  classicalIndex?: ClassicalLibraryIndex | null,
+  decisions?: ReadonlyMap<string, PartitionDecision> | null,
+): ClassicalPlaybackMeta | null;
+```
+
+### `ui-src/src/classical/useAlbumBooklets.ts`
+```ts
+export interface UseAlbumBookletsResult {
+  booklets: string[];
+  isLoading: boolean;
+  openBooklet: (path: string) => Promise<boolean>;
+}
+
+export function clearAlbumBookletsCache(): void;
+export function useAlbumBooklets(
+  albumDir: string | null | undefined,
+  cacheVersion?: number,
+): UseAlbumBookletsResult;
+```
+
+### `ui-src/src/components/classical/BookletButton.tsx`
+```ts
+export type BookletButtonVariant = 'compact' | 'header';
+
+export interface BookletButtonProps {
+  albumDir: string | null | undefined;
+  cacheVersion?: number;
+  variant?: BookletButtonVariant;
+  onToast?: (msg: string) => void;
+}
+
+export function extractBookletFilename(filePath: string): string;
+export const BookletButton: React.NamedExoticComponent<BookletButtonProps>;
+```
+
+### Props Opcionales Retrocompatibles Añadidas en `ola-5`
+- **`ui-src/src/components/PlayerBar.tsx` (`PlayerBarProps`):**
+  ```ts
+  classicalMeta?: ClassicalPlaybackMeta | null;
+  ```
+- **`ui-src/src/components/NowPlayingView.tsx` (`NowPlayingViewProps`):**
+  ```ts
+  classicalMeta?: ClassicalPlaybackMeta | null;
+  ```
+- **`ui-src/src/components/AlbumDetailPanel.tsx`:** Integra `<BookletButton variant="header" />` en `.album-hero-actions` sin cambios en `AlbumDetailPanelProps`.
+
 
 
 

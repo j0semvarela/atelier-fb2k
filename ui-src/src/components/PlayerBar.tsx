@@ -13,6 +13,7 @@ import { SignalPathPopover } from '@/components/SignalPathPopover';
 import { TransportControls } from '@/components/TransportControls';
 import { VolumeIcon, VolumeInlineTray } from '@/components/VolumeControls';
 import { isUnityVolume, stepVolume, useVolumeState } from '@/services/volumeStore';
+import type { ClassicalPlaybackMeta } from '@/classical';
 import { formatDuration, trackKey } from '@/utils/format';
 import {
   fetchTrackExplicit,
@@ -24,7 +25,7 @@ import {
   showNowPlayingContextMenu,
 } from '@/services/fbActions';
 
-interface PlayerBarProps {
+export interface PlayerBarProps {
   player: PlaybackHookResult;
   cacheVersion: number;
   audioConsoleOpen: boolean;
@@ -36,6 +37,7 @@ interface PlayerBarProps {
   onPreloadNowPlaying?: () => void;
   onOpenSettings: () => void;
   onToast?: (msg: string) => void;
+  classicalMeta?: ClassicalPlaybackMeta | null;
 }
 
 export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
@@ -51,6 +53,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
     onPreloadNowPlaying,
     onOpenSettings,
     onToast,
+    classicalMeta,
   }) => {
     const { playback, coverUrl, outputState, refreshOutputDevices, selectOutputDevice } = player;
     const volumeState = useVolumeState();
@@ -91,6 +94,12 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
     const titleText = track ? track.title || 'Untitled Track' : 'Ready to play';
     const artistText = track ? track.artist || 'Unknown Artist' : 'foobar2000 Portable x64';
     const artistTooltip = track ? track.artist || 'Unknown Artist' : 'foobar2000 x64';
+    const activeClassical = track && classicalMeta ? classicalMeta : null;
+    const classicalSubline = activeClassical
+      ? [activeClassical.movementProgressLabel, activeClassical.creditsLine]
+          .filter(Boolean)
+          .join(' · ') || artistText
+      : '';
 
     const {
       queueItems,
@@ -179,29 +188,59 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
           </button>
 
           <div className="pb-track-meta">
-            {hasKicker && (
-              <div className="pb-album-kicker" title={kickerTooltip}>
-                {albumName && <span className="pb-album-kicker-name">{albumName}</span>}
-                {releaseYear && (
-                  <span className="pb-album-kicker-year">
-                    {albumName ? `· ${releaseYear}` : releaseYear}
-                  </span>
+            {activeClassical ? (
+              <>
+                {activeClassical.composerName && (
+                  <div className="pb-classical-composer" title={activeClassical.composerName}>
+                    {activeClassical.composerName}
+                  </div>
                 )}
-              </div>
+                <div className="pb-track-title-row">
+                  <span
+                    className="pb-track-title pb-classical-work"
+                    title={activeClassical.workTitle}
+                  >
+                    {activeClassical.workTitle}
+                  </span>
+                  {track && isExplicit && (
+                    <span className="explicit-badge pb-explicit" title="Explicit">
+                      E
+                    </span>
+                  )}
+                </div>
+                {classicalSubline && (
+                  <div className="pb-track-artist pb-classical-sub" title={classicalSubline}>
+                    {classicalSubline}
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                {hasKicker && (
+                  <div className="pb-album-kicker" title={kickerTooltip}>
+                    {albumName && <span className="pb-album-kicker-name">{albumName}</span>}
+                    {releaseYear && (
+                      <span className="pb-album-kicker-year">
+                        {albumName ? `· ${releaseYear}` : releaseYear}
+                      </span>
+                    )}
+                  </div>
+                )}
+                <div className="pb-track-title-row">
+                  <span className="pb-track-title" title={titleText}>
+                    {titleText}
+                  </span>
+                  {track && isExplicit && (
+                    <span className="explicit-badge pb-explicit" title="Explicit">
+                      E
+                    </span>
+                  )}
+                </div>
+                <div className="pb-track-artist" title={artistTooltip}>
+                  {artistText}
+                </div>
+              </>
             )}
-            <div className="pb-track-title-row">
-              <span className="pb-track-title" title={titleText}>
-                {titleText}
-              </span>
-              {track && isExplicit && (
-                <span className="explicit-badge pb-explicit" title="Explicit">
-                  E
-                </span>
-              )}
-            </div>
-            <div className="pb-track-artist" title={artistTooltip}>
-              {artistText}
-            </div>
           </div>
         </div>
 

@@ -19,7 +19,9 @@ import {
   useAmbientBackdrop,
 } from '@/components/now-playing/NowPlayingBackdrop';
 import { NowPlayingSidePanel } from '@/components/now-playing/NowPlayingSidePanel';
-import { getTrackQualityInfo, trackKey } from '@/utils/format';
+import type { ClassicalPlaybackMeta } from '@/classical';
+import { BookletButton } from '@/components/classical/BookletButton';
+import { getParentDir, getTrackQualityInfo, trackKey } from '@/utils/format';
 import {
   fetchTrackExplicit,
   getTrackRating,
@@ -33,7 +35,7 @@ const ArtworkLightbox = lazy(() =>
   import('@/components/ArtworkLightbox').then((m) => ({ default: m.ArtworkLightbox })),
 );
 
-interface NowPlayingViewProps {
+export interface NowPlayingViewProps {
   player: PlaybackHookResult;
   cacheVersion: number;
   audioConsoleOpen: boolean;
@@ -45,6 +47,7 @@ interface NowPlayingViewProps {
   onNavigateToTrackAlbum?: (track: Track) => void;
   onToast?: (msg: string) => void;
   presencePhase?: PresencePhase;
+  classicalMeta?: ClassicalPlaybackMeta | null;
 }
 
 export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
@@ -60,6 +63,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
     onNavigateToTrackAlbum,
     onToast,
     presencePhase = 'entered',
+    classicalMeta,
   }) => {
     const isExiting = presencePhase === 'exiting';
     const { playback, coverUrl, outputState, refreshOutputDevices, selectOutputDevice } = player;
@@ -314,6 +318,10 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
     const isBitPerfectVol = isUnityVolume(volumeState);
     const releaseYear = track?.date ? String(track.date).match(/\d{4}/)?.[0] || '' : '';
     const stageStyle = computeBackdropStageStyle(ambientBackdrop);
+    const activeClassical = track && classicalMeta ? classicalMeta : null;
+    const bookletAlbumDir = track
+      ? activeClassical?.albumDir || getParentDir(track.absolutePath || track.path)
+      : '';
 
     return (
       <div
@@ -394,44 +402,91 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                       }}
                     >
                       <div className="np-track-headings">
-                        {track.album && (
-                          <button
-                            type="button"
-                            className="np-album-kicker"
-                            title={`Open album: ${track.album}`}
-                            onClick={() => onNavigateToTrackAlbum?.(track)}
-                          >
-                            <span className="np-album-kicker-name">{track.album}</span>
-                            {releaseYear && (
-                              <span className="np-album-kicker-year">· {releaseYear}</span>
+                        {activeClassical ? (
+                          <>
+                            {activeClassical.composerName && (
+                              <div
+                                className="np-classical-composer"
+                                title={activeClassical.composerName}
+                              >
+                                {activeClassical.composerName}
+                              </div>
                             )}
-                          </button>
+
+                            <div className="np-title-line">
+                              <h1
+                                className="np-title np-classical-work"
+                                title={activeClassical.workTitle}
+                              >
+                                {activeClassical.workTitle}
+                                {isExplicit && (
+                                  <span className="explicit-badge np-explicit" title="Explicit">
+                                    E
+                                  </span>
+                                )}
+                              </h1>
+                            </div>
+
+                            {activeClassical.movementProgressLabel && (
+                              <div
+                                className="np-classical-movement"
+                                title={activeClassical.movementProgressLabel}
+                              >
+                                {activeClassical.movementProgressLabel}
+                              </div>
+                            )}
+
+                            {activeClassical.creditsLine && (
+                              <div
+                                className="np-classical-credits"
+                                title={activeClassical.creditsLine}
+                              >
+                                {activeClassical.creditsLine}
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            {track.album && (
+                              <button
+                                type="button"
+                                className="np-album-kicker"
+                                title={`Open album: ${track.album}`}
+                                onClick={() => onNavigateToTrackAlbum?.(track)}
+                              >
+                                <span className="np-album-kicker-name">{track.album}</span>
+                                {releaseYear && (
+                                  <span className="np-album-kicker-year">· {releaseYear}</span>
+                                )}
+                              </button>
+                            )}
+
+                            <div className="np-title-line">
+                              <h1 className="np-title" title={track.title}>
+                                {track.title || 'Untitled Track'}
+                                {isExplicit && (
+                                  <span className="explicit-badge np-explicit" title="Explicit">
+                                    E
+                                  </span>
+                                )}
+                              </h1>
+                            </div>
+
+                            <div className="np-artist-row">
+                              <button
+                                type="button"
+                                className="np-artist np-link-btn"
+                                title={track.artist ? `View artist: ${track.artist}` : undefined}
+                                onClick={() => {
+                                  const artistName = track.albumArtist || track.artist;
+                                  if (artistName) onNavigateToArtist?.(artistName);
+                                }}
+                              >
+                                {track.artist || 'Unknown Artist'}
+                              </button>
+                            </div>
+                          </>
                         )}
-
-                        <div className="np-title-line">
-                          <h1 className="np-title" title={track.title}>
-                            {track.title || 'Untitled Track'}
-                            {isExplicit && (
-                              <span className="explicit-badge np-explicit" title="Explicit">
-                                E
-                              </span>
-                            )}
-                          </h1>
-                        </div>
-
-                        <div className="np-artist-row">
-                          <button
-                            type="button"
-                            className="np-artist np-link-btn"
-                            title={track.artist ? `View artist: ${track.artist}` : undefined}
-                            onClick={() => {
-                              const artistName = track.albumArtist || track.artist;
-                              if (artistName) onNavigateToArtist?.(artistName);
-                            }}
-                          >
-                            {track.artist || 'Unknown Artist'}
-                          </button>
-                        </div>
 
                         {showRatings && (
                           <div
@@ -460,6 +515,13 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                             ))}
                           </div>
                         )}
+
+                        <BookletButton
+                          albumDir={bookletAlbumDir}
+                          cacheVersion={cacheVersion}
+                          variant="compact"
+                          onToast={onToast}
+                        />
                       </div>
                     </div>
 

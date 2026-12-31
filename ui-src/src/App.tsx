@@ -41,7 +41,9 @@ import { PlayerBar } from '@/components/PlayerBar';
 import { OpusStageShell } from '@/components/classical/OpusStageShell';
 import type { SettingsTab } from '@/components/SettingsModal';
 import {
+  clearAlbumBookletsCache,
   clearClassicalTagCache,
+  resolveClassicalPlaybackMeta,
   searchClassicalIndex,
   setClassicalSection,
   setLibraryMode,
@@ -368,6 +370,16 @@ export const App: React.FC = () => {
     [isClassicalMode, classicalLibrary.classicalIndex, debouncedQuery],
   );
 
+  const activeClassicalMeta = useMemo(
+    () =>
+      resolveClassicalPlaybackMeta(
+        player.playback.track,
+        classicalLibrary.classicalIndex,
+        classicalLibrary.decisions,
+      ),
+    [player.playback.track, classicalLibrary.classicalIndex, classicalLibrary.decisions],
+  );
+
   const sidebarMatchBadge = isClassicalMode
     ? debouncedQuery.trim()
       ? `${classicalSearchResult?.totalMatches ?? 0}`
@@ -521,6 +533,7 @@ export const App: React.FC = () => {
   }, [reloadLibrary]);
   const handleClearCaches = useCallback(async () => {
     clearClassicalTagCache();
+    clearAlbumBookletsCache();
     await clearCaches();
   }, [clearCaches]);
 
@@ -869,6 +882,7 @@ export const App: React.FC = () => {
                   onNavigateToTrackAlbum={handleNavigateToTrackAlbum}
                   onToast={showToast}
                   presencePhase={nowPlayingPresence.phase}
+                  classicalMeta={activeClassicalMeta}
                 />
                 <PresenceReadySignal onReadyChange={setNowPlayingReady} />
               </Suspense>
@@ -889,6 +903,7 @@ export const App: React.FC = () => {
             onPreloadNowPlaying={handlePreloadNowPlaying}
             onOpenSettings={handleOpenSettings}
             onToast={showToast}
+            classicalMeta={activeClassicalMeta}
           />
         )}
 

@@ -55,3 +55,7 @@ export {
 export type { ClassicalPreferences, ClassicalSection } from './classicalPrefs';
 export { useClassicalLibrary } from './useClassicalLibrary';
 export type { UseClassicalLibraryParams, UseClassicalLibraryResult } from './useClassicalLibrary';
+export { resolveClassicalPlaybackMeta } from './playbackDisplay';
+export type { ClassicalPlaybackMeta } from './playbackDisplay';
+export { clearAlbumBookletsCache, useAlbumBooklets } from './useAlbumBooklets';
+export type { UseAlbumBookletsResult } from './useAlbumBooklets';

@@ -625,6 +625,237 @@
   }
 }
 
+/* ==================== Classical Playback Typography (PlayerBar & Now Playing) ==================== */
+
+.pb-classical-composer {
+  min-width: 0;
+  max-width: 100%;
+  padding-block: 1px;
+  margin-block: -1px;
+  font-family: inherit;
+  font-size: 9px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pb-track-title.pb-classical-work {
+  font-family: var(--font-serif);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+  letter-spacing: -0.005em;
+}
+
+.np-classical-composer {
+  max-width: 100%;
+  margin: 0 0 6px;
+  font-family: inherit;
+  font-size: clamp(11px, 0.84vw, 13.5px);
+  font-weight: 500;
+  line-height: 1.3;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--text-primary) 70%, transparent);
+  text-shadow: 0 1px 8px color-mix(in srgb, var(--bg-base) 32%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.np-title.np-classical-work {
+  font-family: var(--font-serif);
+  font-weight: 400;
+  letter-spacing: -0.015em;
+  line-height: 1.22;
+}
+
+.np-classical-movement {
+  max-width: 100%;
+  margin-top: 6px;
+  font-family: inherit;
+  font-size: clamp(14.5px, 1.16vw, 18.5px);
+  font-weight: 500;
+  letter-spacing: -0.008em;
+  line-height: 1.36;
+  color: color-mix(in srgb, var(--text-primary) 88%, transparent);
+  text-shadow: 0 1px 10px color-mix(in srgb, var(--bg-base) 32%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.np-classical-credits {
+  max-width: 100%;
+  margin-top: 3px;
+  font-family: inherit;
+  font-size: clamp(12.5px, 0.96vw, 15px);
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.38;
+  color: color-mix(in srgb, var(--text-primary) 64%, transparent);
+  text-shadow: 0 1px 8px color-mix(in srgb, var(--bg-base) 28%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.np-content.has-side .np-classical-composer,
+.np-content.has-side .np-classical-movement,
+.np-content.has-side .np-classical-credits {
+  text-align: center;
+}
+
+/* ==================== Discreet PDF Booklet Action & Smoked Glass Popover ==================== */
+
+.booklet-control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.booklet-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: color-mix(in srgb, var(--text-primary) 72%, transparent);
+  font-family: inherit;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color var(--motion-fast) var(--ease-silky),
+    color var(--motion-fast) var(--ease-silky);
+}
+
+.booklet-btn:hover,
+.booklet-btn.is-open {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.booklet-btn--compact {
+  height: 26px;
+  padding: 0 8px;
+  margin-top: 8px;
+  margin-left: -8px;
+  font-size: 12px;
+}
+
+.booklet-control--compact {
+  margin-top: 8px;
+  margin-left: -8px;
+}
+
+.booklet-control--compact .booklet-btn--compact {
+  margin-top: 0;
+  margin-left: 0;
+}
+
+.np-content.has-side .booklet-btn--compact,
+.np-content.has-side .booklet-control--compact {
+  margin-left: 0;
+}
+
+.booklet-btn--header {
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+
+.booklet-chevron {
+  opacity: 0.72;
+  transition: transform var(--motion-fast) var(--ease-silky);
+}
+
+.booklet-btn.is-open .booklet-chevron {
+  transform: rotate(180deg);
+}
+
+.booklet-popover {
+  top: calc(100% + 8px);
+  bottom: auto;
+  left: 0;
+  right: auto;
+  width: min(280px, calc(100vw - 32px));
+  text-align: left;
+}
+
+.booklet-popover--compact {
+  --popover-glass-bg: var(--np-popover-glass-bg);
+  --popover-glass-blur: var(--np-popover-glass-blur);
+  --popover-glass-border: var(--np-popover-glass-border);
+  --popover-glass-shadow: var(--np-popover-glass-shadow);
+}
+
+.np-content.has-side .booklet-popover--compact {
+  left: calc(50% - min(140px, calc(50vw - 16px)));
+}
+
+.booklet-popover-header {
+  padding: 9px 12px 8px;
+}
+
+.booklet-popover-list {
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.booklet-popover-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: color-mix(in srgb, var(--text-primary) 84%, transparent);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--motion-fast) var(--ease-silky),
+    color var(--motion-fast) var(--ease-silky);
+}
+
+.booklet-popover-row:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.booklet-popover-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.booklet-popover-row:hover .booklet-popover-icon {
+  color: var(--text-primary);
+}
+
+.booklet-popover-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .sidebar-mode-wrap .floating-seg-opt,
   .opus-header-settings-btn,
@@ -635,8 +866,15 @@
   .opus-path-remove,
   .opus-chip--action,
   .opus-chip-remove,
-  .opus-inline-input {
+  .opus-inline-input,
+  .booklet-btn,
+  .booklet-chevron,
+  .booklet-popover-row {
     transition: none;
+  }
+
+  .booklet-popover {
+    animation: none;
   }
 }
 
