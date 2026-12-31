@@ -1,0 +1,64 @@
+{
+  "branch": "feat/v1.9-classical-mode",
+  "globalDenyPaths": [
+    "foobar2000-portable/**",
+    ".github/**"
+  ],
+  "defaultGates": [
+    "npm --prefix ui-src run format:check",
+    "npm --prefix ui-src run lint",
+    "npm --prefix ui-src run typecheck",
+    "npm --prefix ui-src test",
+    "npm --prefix ui-src run build"
+  ],
+  "waves": [
+    {
+      "id": "ola-0",
+      "name": "Auditoria forense de solo lectura y baseline",
+      "readOnlyCode": true,
+      "allowPaths": [
+        "docs/v1.9/STATE.md",
+        "docs/v1.9/CONTRACTS.md"
+      ],
+      "gates": [],
+      "maxRetries": 1,
+      "pauseAfter": true
+    },
+    {
+      "id": "ola-1",
+      "name": "Contrato de bridge y motor de particion hibrida",
+      "allowPaths": [
+        "src/**",
+        "tests/**",
+        "docs/v1.9/STATE.md",
+        "docs/v1.9/CONTRACTS.md"
+      ],
+      "maxRetries": 2,
+      "pauseAfter": false
+    },
+    {
+      "id": "ola-2",
+      "name": "Normalizador musicologico y diccionario de compositores",
+      "allowPaths": [
+        "src/**",
+        "tests/**",
+        "docs/v1.9/STATE.md",
+        "docs/v1.9/CONTRACTS.md"
+      ],
+      "maxRetries": 2,
+      "pauseAfter": false
+    },
+    {
+      "id": "ola-3",
+      "name": "Motor de indexacion en memoria y busqueda facetada",
+      "allowPaths": [
+        "src/**",
+        "tests/**",
+        "docs/v1.9/STATE.md",
+        "docs/v1.9/CONTRACTS.md"
+      ],
+      "maxRetries": 2,
+      "pauseAfter": true
+    }
+  ]
+}
