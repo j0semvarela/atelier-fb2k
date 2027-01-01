@@ -130,7 +130,8 @@ export const OpusPerformersView: React.FC<OpusPerformersViewProps> = React.memo(
           <div className="opus-performers-grid" role="list" aria-label="Performers">
             {visiblePerformers.map((performer) => {
               const covers = collectPerformerCovers(performer, classicalIndex);
-              const roleLabel = CLASSICAL_PERFORMER_ROLE_LABELS[performer.role];
+              const roleLabel =
+                performer.instrumentLabel || CLASSICAL_PERFORMER_ROLE_LABELS[performer.role];
               const countsLine = `${pluralizeClassical(performer.recordingCount, 'recording', 'recordings')} · ${pluralizeClassical(performer.workCount, 'work', 'works')}`;
               const tileKey = `${performer.role}:${performer.id}`;
 

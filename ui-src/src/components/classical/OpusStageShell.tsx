@@ -51,6 +51,7 @@ export interface OpusStageShellProps {
   onOpenOpusSettings: () => void;
   onNavigateSection?: (section: ClassicalSection) => void;
   onClearSearch?: () => void;
+  onTagsUpdated?: (trackKeys?: readonly string[]) => void;
   onToast?: (msg: string) => void;
   navigationResetKey?: number;
 }
@@ -100,6 +101,7 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
     onOpenOpusSettings,
     onNavigateSection,
     onClearSearch,
+    onTagsUpdated,
     onToast,
     navigationResetKey = 0,
   }) => {
@@ -713,7 +715,8 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                             <div className="opus-row-main">
                               <div className="opus-row-work">{performer.name}</div>
                               <div className="opus-row-sub">
-                                {CLASSICAL_PERFORMER_ROLE_LABELS[performer.role]}
+                                {performer.instrumentLabel ||
+                                  CLASSICAL_PERFORMER_ROLE_LABELS[performer.role]}
                               </div>
                             </div>
                             <div className="opus-row-tech">
@@ -813,6 +816,7 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                     origin: { kind: 'album', id: selectedAlbum.id },
                   })
                 }
+                onTagsUpdated={onTagsUpdated}
                 onToast={onToast}
               />
             </>

@@ -489,13 +489,67 @@ const LEADING_ROMAN_RE = /^([IVXL]{1,5})(?:\.|\)|:|\s*[-–—]|\s+(?=[A-ZÁÉÍ
 const LEADING_ARABIC_RE = /^0?(\d{1,3})(?:\.|\)|:|\s*[-–—]\s*)/;
 const LABELED_INDEX_RE =
   /\b(?:No\.?|Nr\.?|N°|Movement|Mov\.?|Mvt\.?|Part|Partie|Act|Acte|Atto|Scene|Scène|Scena|Variation|Var\.?)\s*(?:(\d{1,3})|([IVXL]{1,5})\b)/i;
+const OPENING_MOVEMENT_RE =
+  /^(?:introduction|introduzione|pr[eé]lude|overture|ouvert[uü]re|prologue|vorspiel|sinfonia)(?:\s*[.:–—,-]\s*\S|\s+(?=(?:allegro|allegretto|adagio|andante|andantino|presto|prestissimo|largo|larghetto|lento|lent|moderato|vivace|vivo|grave|maestoso|agitato|molto|assai|con\s+|tempo|poco|non|sostenuto|pesante|tranquillo|cantabile)\b))/i;
+const BARE_OPENING_WORD_RE =
+  /^(?:introduction|introduzione|pr[eé]lude|overture|ouvert[uü]re|prologue|vorspiel|sinfonia)$/i;
+const ARRANGEMENT_PAREN_RE =
+  /\s*\(((?:arr(?:anged)?\.?|transcr(?:ibed|iption)?\.?|orch(?:estrated|estration)?\.?|bearb\.?|adapt(?:ed)?\.?)\b[^()]*)\)/gi;
+const NOBLE_PARTICLE_SET = new Set([
+  'de',
+  'di',
+  'da',
+  'del',
+  'della',
+  'van',
+  'von',
+  'la',
+  'le',
+  'du',
+  'des',
+  'saint',
+]);
 
 const MOVEMENT_KEYWORD_RE =
-  /\b(?:allegro|allegretto|adagio|andante|andantino|presto|prestissimo|largo|larghetto|lento|moderato|vivace|vivo|scherzo|finale|menuetto|minuet|menuet|rondo|rondeau|grave|maestoso|agitato|molto|assai|con\s+moto|con\s+brio|tempo|marcia|marche|sarabande|allemande|courante|gigue|bourree|gavotte|passepied|polonaise|waltz|valse|aria|overture|ouverture|prelude|fugue|fuga|recitative|chorus|intermezzo|epilogue|prologue|cadenza|variation|variations|var|act|scene|movement|mov|mvt|kyrie|gloria|credo|sanctus|benedictus|agnus\s+dei|dies\s+irae|lacrimosa|confutatis|introitus|offertorium|lux\s+aeterna|romanze|romance|cantabile|sostenuto|appassionato|pesante|spiritoso|giocoso|grazioso|espressivo|tranquillo|feroce|energico)\b/i;
+  /\b(?:allegro|allegretto|adagio|andante|andantino|presto|prestissimo|largo|larghetto|lento|moderato|vivace|vivo|scherzo|finale|menuetto|minuet|menuet|rondo|rondeau|grave|maestoso|agitato|molto|assai|con\s+moto|con\s+brio|tempo|marcia|marche|sarabande|allemande|courante|gigue|bourree|gavotte|passepied|polonaise|waltz|valse|aria|overture|ouverture|prelude|fugue|fuga|recitative|chorus|intermezzo|epilogue|prologue|introduction|introduzione|vorspiel|cadenza|variation|variations|var|act|scene|movement|mov|mvt|kyrie|gloria|credo|sanctus|benedictus|agnus\s+dei|dies\s+irae|lacrimosa|confutatis|introitus|offertorium|lux\s+aeterna|romanze|romance|cantabile|sostenuto|appassionato|pesante|spiritoso|giocoso|grazioso|espressivo|tranquillo|feroce|energico)\b/i;
+
+/**
+ * Extracts parenthetical arrangement / transcription notes such as
+ * `(Arr. Spindler for Violin & Orchestra)` or `(Transcr. Liszt)` from a title string,
+ * returning the cleaned main text plus an optional extracted note.
+ */
+export function extractArrangementNote(text: string): {
+  cleanText: string;
+  arrangementNote?: string;
+} {
+  const trimmed = text.trim();
+  if (!trimmed) return { cleanText: '' };
+
+  const notes: string[] = [];
+  ARRANGEMENT_PAREN_RE.lastIndex = 0;
+  const cleaned = trimmed
+    .replace(ARRANGEMENT_PAREN_RE, (_full, inner: string) => {
+      const note = inner.trim().replace(/\s+/g, ' ');
+      if (note) notes.push(note);
+      return '';
+    })
+    .replace(/\s{2,}/g, ' ')
+    .replace(/[\s,;:–—-]+$/, '')
+    .trim();
+
+  if (notes.length === 0) {
+    return { cleanText: trimmed };
+  }
+  return {
+    cleanText: cleaned || trimmed,
+    arrangementNote: notes.join(' · '),
+  };
+}
 
 /**
  * Parses a movement text string to extract a cleaned `movementTitle`, optional
- * 1-based `movementIndex`, and whether it matches common classical movement patterns.
+ * movement index (`0` for unnumbered openings like `Introduction. Allegro moderato`,
+ * 1-based for numbered movements), and whether it matches common classical movement patterns.
  */
 export function parseMovementInfo(text: string): ParsedMovementInfo {
   const cleaned = text.trim();
@@ -524,6 +578,11 @@ export function parseMovementInfo(text: string): ParsedMovementInfo {
         patternMatched = true;
       }
     }
+  }
+
+  if (movementIndex === null && OPENING_MOVEMENT_RE.test(cleaned)) {
+    movementIndex = 0;
+    patternMatched = true;
   }
 
   if (movementIndex === null) {
@@ -617,20 +676,99 @@ function findTitleSplitCandidates(title: string): TitleSplitCandidate[] {
   return candidates;
 }
 
+function extractComposerSurnameKeys(
+  composerEntry: ComposerEntry | undefined,
+  rawComposerName: string,
+  composerName?: string,
+  composerSortName?: string,
+): Set<string> {
+  const keys = new Set<string>();
+  const addFromName = (name: string | undefined): void => {
+    if (!name) return;
+    const cleaned = name.replace(LIFESPAN_STRIP_RE, '').trim();
+    if (!cleaned) return;
+    const commaIdx = cleaned.indexOf(',');
+    if (commaIdx > 0 && cleaned.indexOf(',', commaIdx + 1) === -1) {
+      const last = normalizeLookupText(cleaned.slice(0, commaIdx));
+      if (last.length >= 3) keys.add(last);
+      return;
+    }
+    const tokens = normalizeLookupText(cleaned).split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return;
+    const last = tokens[tokens.length - 1];
+    if (last.length >= 3) {
+      keys.add(last);
+    }
+    if (tokens.length >= 2 && NOBLE_PARTICLE_SET.has(tokens[tokens.length - 2])) {
+      keys.add(`${tokens[tokens.length - 2]} ${last}`);
+    }
+  };
+
+  addFromName(composerEntry?.sortName);
+  addFromName(composerEntry?.canonicalName);
+  addFromName(composerSortName);
+  addFromName(composerName);
+  addFromName(rawComposerName);
+  return keys;
+}
+
+function matchesComposerPrefixToken(
+  prefix: string,
+  composerEntry: ComposerEntry | undefined,
+  rawComposerName: string,
+  composerName?: string,
+  composerSortName?: string,
+): boolean {
+  if (!prefix) return false;
+  if (
+    matchesComposerName(prefix, composerEntry, rawComposerName) ||
+    (composerName ? matchesComposerName(prefix, composerEntry, composerName) : false)
+  ) {
+    return true;
+  }
+  const normPrefix = normalizeLookupText(prefix);
+  if (!normPrefix || normPrefix.length < 3) return false;
+  const surnameKeys = extractComposerSurnameKeys(
+    composerEntry,
+    rawComposerName,
+    composerName,
+    composerSortName,
+  );
+  return surnameKeys.has(normPrefix);
+}
+
 function stripLeadingComposerPrefix(
   workTitle: string,
   composerEntry: ComposerEntry | undefined,
   rawComposerName: string,
+  composerName?: string,
+  composerSortName?: string,
 ): string {
   if (!workTitle) return workTitle;
-  const candidates = findTitleSplitCandidates(workTitle);
-  for (let i = 0; i < candidates.length; i++) {
-    const { prefix, suffix } = candidates[i];
-    if (suffix && matchesComposerName(prefix, composerEntry, rawComposerName)) {
-      return suffix;
+  let current = workTitle.trim();
+  for (let pass = 0; pass < 2; pass++) {
+    const candidates = findTitleSplitCandidates(current);
+    let stripped = false;
+    for (let i = 0; i < candidates.length; i++) {
+      const { prefix, suffix } = candidates[i];
+      if (
+        suffix &&
+        matchesComposerPrefixToken(
+          prefix,
+          composerEntry,
+          rawComposerName,
+          composerName,
+          composerSortName,
+        )
+      ) {
+        current = suffix;
+        stripped = true;
+        break;
+      }
     }
+    if (!stripped) break;
   }
-  return workTitle;
+  return current;
 }
 
 function extractMovementFromTitleWithKnownWork(
@@ -945,8 +1083,10 @@ function classifyPerformerToken(token: string): {
  * Extracts and classifies performers (`conductors`, `ensembles`, `soloists`)
  * prioritizing `CONDUCTOR`, `ORCHESTRA`/`ENSEMBLE`, `PERFORMER`, and track-level
  * `track.artists`/`track.artist`, while excluding the resolved composer and all of
- * its known aliases. Falls back to `track.albumArtists`/`track.albumArtist` ONLY
- * when track-specific tags do not provide any performers.
+ * its known aliases. Falls back to `track.albumArtists`/`track.albumArtist` when
+ * track-specific tags do not provide any performers, or inherits a single unambiguous
+ * recognized ensemble from `albumArtist`/`albumArtists` when `ensembles` is empty and
+ * `allowAlbumEnsembleFallback` is true.
  */
 export function extractPerformers(
   track: Track,
@@ -954,6 +1094,7 @@ export function extractPerformers(
   composerEntry: ComposerEntry | undefined,
   composerName: string,
   rawComposerName: string,
+  allowAlbumEnsembleFallback = true,
 ): ExtractedPerformers {
   const conductors: string[] = [];
   const ensembles: string[] = [];
@@ -984,6 +1125,18 @@ export function extractPerformers(
       else if (bucket === 'ensembles') pushUnique(ensembles, cleanName);
       else pushUnique(soloists, cleanName);
     }
+  };
+
+  const collectAlbumArtistCandidates = (): string[] => {
+    const albumArtistCandidates: string[] = [];
+    if (Array.isArray(track.albumArtists) && track.albumArtists.length > 0) {
+      for (let i = 0; i < track.albumArtists.length; i++) {
+        albumArtistCandidates.push(...splitPerformerField(track.albumArtists[i]));
+      }
+    } else if (track.albumArtist) {
+      albumArtistCandidates.push(...splitPerformerField(track.albumArtist));
+    }
+    return albumArtistCandidates;
   };
 
   // 1. Explicit CONDUCTOR
@@ -1024,20 +1177,32 @@ export function extractPerformers(
   }
   ingestCandidates(trackArtistCandidates);
 
-  // 5. Fallback to albumArtists / albumArtist ONLY when track-specific tags yielded no performers
+  // 5. Fallback to albumArtists / albumArtist
   const hasTrackSpecificPerformers =
     conductors.length > 0 || ensembles.length > 0 || soloists.length > 0;
 
   if (!hasTrackSpecificPerformers) {
-    const albumArtistCandidates: string[] = [];
-    if (Array.isArray(track.albumArtists) && track.albumArtists.length > 0) {
-      for (let i = 0; i < track.albumArtists.length; i++) {
-        albumArtistCandidates.push(...splitPerformerField(track.albumArtists[i]));
+    ingestCandidates(collectAlbumArtistCandidates());
+  } else if (ensembles.length === 0 && allowAlbumEnsembleFallback) {
+    // Smart ensemble inheritance: when track-level tags yielded conductors or soloists
+    // but no ensemble, inherit ONLY a single unambiguous recognized ensemble from albumArtist.
+    const albumArtistCandidates = collectAlbumArtistCandidates();
+    const recognizedEnsembles = new Map<string, string>();
+    for (let i = 0; i < albumArtistCandidates.length; i++) {
+      const candidate = albumArtistCandidates[i];
+      if (isExcludedComposer(candidate)) continue;
+      const { bucket, cleanName } = classifyPerformerToken(candidate);
+      if (bucket !== 'ensembles' || isExcludedComposer(cleanName)) continue;
+      const key = normalizeLookupText(cleanName);
+      if (key && !recognizedEnsembles.has(key)) {
+        recognizedEnsembles.set(key, cleanName);
       }
-    } else if (track.albumArtist) {
-      albumArtistCandidates.push(...splitPerformerField(track.albumArtist));
     }
-    ingestCandidates(albumArtistCandidates);
+    if (recognizedEnsembles.size === 1) {
+      for (const name of recognizedEnsembles.values()) {
+        pushUnique(ensembles, name);
+      }
+    }
   }
 
   return { conductors, ensembles, soloists };
@@ -1081,33 +1246,58 @@ function normalizeTrackInternal(
   rawTags: ClassicalRawTags | undefined,
   composerInfo: ResolvedComposerInfo,
   albumHint?: AlbumPrefixHint,
+  allowAlbumEnsembleFallback = true,
 ): NormalizedClassicalTrack {
   const key = trackKey(track);
   const explicitWork = getExplicitWorkTag(rawTags);
   const rawTitle = (track.title || '').trim();
+  const titleArrangement = extractArrangementNote(rawTitle);
+  const cleanRawTitle = titleArrangement.cleanText;
 
   let workTitle = explicitWork;
   let workInferred = false;
   let fallbackMovementText = '';
+  let arrangementNote = titleArrangement.arrangementNote;
+
+  const stripComposer = (value: string): string =>
+    stripLeadingComposerPrefix(
+      value,
+      composerInfo.entry,
+      composerInfo.rawName,
+      composerInfo.composerName,
+      composerInfo.composerSortName,
+    );
 
   if (workTitle) {
-    workTitle = stripStructuralDivisionSuffix(
-      stripLeadingComposerPrefix(workTitle, composerInfo.entry, composerInfo.rawName),
-    );
+    const workArr = extractArrangementNote(workTitle);
+    if (workArr.arrangementNote && !arrangementNote) {
+      arrangementNote = workArr.arrangementNote;
+    }
+    workTitle = stripStructuralDivisionSuffix(stripComposer(workArr.cleanText));
   } else if (albumHint) {
-    workTitle = stripStructuralDivisionSuffix(
-      stripLeadingComposerPrefix(albumHint.workTitle, composerInfo.entry, composerInfo.rawName),
-    );
+    const hintWorkArr = extractArrangementNote(albumHint.workTitle);
+    if (hintWorkArr.arrangementNote && !arrangementNote) {
+      arrangementNote = hintWorkArr.arrangementNote;
+    }
+    workTitle = stripStructuralDivisionSuffix(stripComposer(hintWorkArr.cleanText));
     fallbackMovementText = albumHint.movementTitle;
     workInferred = true;
   } else {
     workInferred = true;
     // Single-track smart split on ":" or " - " when suffix looks like a movement
-    const candidates = findTitleSplitCandidates(rawTitle);
+    const candidates = findTitleSplitCandidates(cleanRawTitle);
     let splitApplied = false;
     for (let i = 0; i < candidates.length; i++) {
       const candidate = candidates[i];
-      if (matchesComposerName(candidate.prefix, composerInfo.entry, composerInfo.rawName)) {
+      if (
+        matchesComposerPrefixToken(
+          candidate.prefix,
+          composerInfo.entry,
+          composerInfo.rawName,
+          composerInfo.composerName,
+          composerInfo.composerSortName,
+        )
+      ) {
         continue;
       }
       if (isMovementHeadingPrefix(candidate.prefix)) {
@@ -1115,23 +1305,19 @@ function normalizeTrackInternal(
       }
       const parsedSuffix = parseMovementInfo(candidate.suffix);
       if (parsedSuffix.isLikelyMovement) {
-        workTitle = stripStructuralDivisionSuffix(
-          stripLeadingComposerPrefix(candidate.prefix, composerInfo.entry, composerInfo.rawName),
-        );
+        workTitle = stripStructuralDivisionSuffix(stripComposer(candidate.prefix));
         fallbackMovementText = candidate.suffix;
         splitApplied = true;
         break;
       }
     }
     if (!splitApplied) {
-      workTitle = stripStructuralDivisionSuffix(
-        stripLeadingComposerPrefix(rawTitle, composerInfo.entry, composerInfo.rawName),
-      );
+      workTitle = stripStructuralDivisionSuffix(stripComposer(cleanRawTitle));
     }
   }
 
   if (!workTitle) {
-    workTitle = rawTitle || 'Untitled Work';
+    workTitle = cleanRawTitle || rawTitle || 'Untitled Work';
   }
 
   // Movement resolution: MOVEMENTNAME -> MOVEMENT -> album/title split suffix
@@ -1148,14 +1334,19 @@ function normalizeTrackInternal(
     rawMovementText = fallbackMovementText;
   } else if (explicitWork) {
     rawMovementText = extractMovementFromTitleWithKnownWork(
-      rawTitle,
+      cleanRawTitle,
       workTitle,
       composerInfo.entry,
       composerInfo.rawName,
     );
   }
 
-  const parsedMovement = parseMovementInfo(rawMovementText);
+  const movementArr = extractArrangementNote(rawMovementText);
+  if (movementArr.arrangementNote) {
+    arrangementNote = movementArr.arrangementNote;
+  }
+
+  const parsedMovement = parseMovementInfo(movementArr.cleanText);
   const movementTitle = parsedMovement.movementTitle;
   const movementIndex = explicitMovementNum ?? parsedMovement.movementIndex;
 
@@ -1163,13 +1354,13 @@ function normalizeTrackInternal(
   const { catalogNumber, catalogNormalized, univocalCatalogKey } = resolveCatalog(
     rawTags?.catalogNumber,
     workTitle,
-    rawTitle,
+    cleanRawTitle,
   );
   const workKey = buildCanonicalWorkKey(composerInfo.composerId, workTitle, univocalCatalogKey);
 
   // Period & form
   const period = inferClassicalPeriod(rawTags?.period, rawTags?.style, composerInfo.entry?.period);
-  const form = inferClassicalForm(workTitle, rawTitle, rawTags?.form);
+  const form = inferClassicalForm(workTitle, cleanRawTitle, rawTags?.form);
 
   // Performers
   const { conductors, ensembles, soloists } = extractPerformers(
@@ -1178,6 +1369,7 @@ function normalizeTrackInternal(
     composerInfo.entry,
     composerInfo.composerName,
     composerInfo.rawName,
+    allowAlbumEnsembleFallback,
   );
 
   const discNumber =
@@ -1211,6 +1403,7 @@ function normalizeTrackInternal(
     workInferred,
     movementTitle,
     movementIndex,
+    ...(arrangementNote ? { arrangementNote } : {}),
     catalogNumber,
     catalogNormalized,
     form,
@@ -1292,6 +1485,8 @@ interface BareMovementRun {
   composerInfo: ResolvedComposerInfo;
   disc: number;
   lastMovementIndex: number | null;
+  anchoredWorkTitle?: string;
+  movementOverrides: Map<number, string>;
 }
 
 function isMovementHeadingPrefix(prefix: string): boolean {
@@ -1299,6 +1494,7 @@ function isMovementHeadingPrefix(prefix: string): boolean {
   if (!trimmed) return false;
   if (extractCatalogNumber(trimmed) !== null) return false;
   if (LEADING_ROMAN_RE.test(trimmed) || LEADING_ARABIC_RE.test(trimmed)) return true;
+  if (OPENING_MOVEMENT_RE.test(trimmed) || BARE_OPENING_WORD_RE.test(trimmed)) return true;
   if (STANDALONE_WORK_FORM_RE.test(trimmed) || KEY_SIGNATURE_RE.test(trimmed)) return false;
   return MOVEMENT_KEYWORD_RE.test(normalizeLookupText(trimmed));
 }
@@ -1307,10 +1503,16 @@ function classifyBareMovementTitle(
   rawTitle: string,
   composerInfo: ResolvedComposerInfo,
 ): { isBare: boolean; movementIndex: number | null } {
-  const trimmed = rawTitle.trim();
+  const trimmed = extractArrangementNote(rawTitle).cleanText;
   if (!trimmed) return { isBare: false, movementIndex: null };
   if (extractCatalogNumber(trimmed) !== null) {
     return { isBare: false, movementIndex: null };
+  }
+
+  // Unnumbered classical openings (e.g. "Introduction. Allegro moderato", "Introduzione: Largo")
+  // serve as opening movement index 0 that groups with immediately following movements.
+  if (OPENING_MOVEMENT_RE.test(trimmed)) {
+    return { isBare: true, movementIndex: 0 };
   }
 
   const parsed = parseMovementInfo(trimmed);
@@ -1322,7 +1524,15 @@ function classifyBareMovementTitle(
   const candidates = findTitleSplitCandidates(trimmed);
   for (let i = 0; i < candidates.length; i++) {
     const cand = candidates[i];
-    if (matchesComposerName(cand.prefix, composerInfo.entry, composerInfo.rawName)) {
+    if (
+      matchesComposerPrefixToken(
+        cand.prefix,
+        composerInfo.entry,
+        composerInfo.rawName,
+        composerInfo.composerName,
+        composerInfo.composerSortName,
+      )
+    ) {
       continue;
     }
     if (!isMovementHeadingPrefix(cand.prefix) && parseMovementInfo(cand.suffix).isLikelyMovement) {
@@ -1343,9 +1553,91 @@ function classifyBareMovementTitle(
   return { isBare: true, movementIndex: parsed.movementIndex };
 }
 
-function deriveWorkTitlesFromAlbum(rawAlbum: string, runs: readonly BareMovementRun[]): string[] {
+function trySplitWorkAndMovement(
+  rawTitle: string,
+  composerInfo: ResolvedComposerInfo,
+): { workTitle: string; movementTitle: string; movementIndex: number | null } | null {
+  const cleaned = extractArrangementNote(rawTitle).cleanText;
+  if (!cleaned) return null;
+  const candidates = findTitleSplitCandidates(cleaned);
+  for (let i = 0; i < candidates.length; i++) {
+    const cand = candidates[i];
+    if (
+      matchesComposerPrefixToken(
+        cand.prefix,
+        composerInfo.entry,
+        composerInfo.rawName,
+        composerInfo.composerName,
+        composerInfo.composerSortName,
+      ) ||
+      isMovementHeadingPrefix(cand.prefix)
+    ) {
+      continue;
+    }
+    const parsedSuffix = parseMovementInfo(cand.suffix);
+    if (parsedSuffix.isLikelyMovement) {
+      const workTitle = stripStructuralDivisionSuffix(
+        stripLeadingComposerPrefix(
+          cand.prefix,
+          composerInfo.entry,
+          composerInfo.rawName,
+          composerInfo.composerName,
+          composerInfo.composerSortName,
+        ),
+      );
+      if (workTitle) {
+        return {
+          workTitle,
+          movementTitle: cand.suffix,
+          movementIndex: parsedSuffix.movementIndex,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function albumTitleMentionsWorkOrComposer(
+  cleanedAlbum: string,
+  runs: readonly BareMovementRun[],
+): boolean {
+  if (!cleanedAlbum) return false;
+  if (extractCatalogNumber(cleanedAlbum) !== null) return true;
+  if (STANDALONE_WORK_FORM_RE.test(cleanedAlbum) || KEY_SIGNATURE_RE.test(cleanedAlbum)) {
+    return true;
+  }
+  if (inferClassicalForm(cleanedAlbum) !== 'other') return true;
+
+  const normAlbum = normalizeLookupText(cleanedAlbum);
+  for (let i = 0; i < runs.length; i++) {
+    const ci = runs[i].composerInfo;
+    const surnameKeys = extractComposerSurnameKeys(
+      ci.entry,
+      ci.rawName,
+      ci.composerName,
+      ci.composerSortName,
+    );
+    for (const key of surnameKeys) {
+      if (key.length >= 4 && normAlbum.includes(key)) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+function deriveWorkTitlesFromAlbum(
+  rawAlbum: string,
+  runs: readonly BareMovementRun[],
+  albumHasOtherWorks: boolean,
+): string[] {
   const cleanedAlbum = cleanAlbumTitleSuffixes(rawAlbum);
   if (!cleanedAlbum) {
+    return runs.map((_, idx) => (runs.length > 1 ? `Untitled Work ${idx + 1}` : 'Untitled Work'));
+  }
+
+  if (albumHasOtherWorks && !albumTitleMentionsWorkOrComposer(cleanedAlbum, runs)) {
     return runs.map((_, idx) => (runs.length > 1 ? `Untitled Work ${idx + 1}` : 'Untitled Work'));
   }
 
@@ -1355,6 +1647,8 @@ function deriveWorkTitlesFromAlbum(rawAlbum: string, runs: readonly BareMovement
         cleanedAlbum,
         runs[0].composerInfo.entry,
         runs[0].composerInfo.rawName,
+        runs[0].composerInfo.composerName,
+        runs[0].composerInfo.composerSortName,
       ),
     );
     return [single || cleanedAlbum];
@@ -1369,6 +1663,8 @@ function deriveWorkTitlesFromAlbum(rawAlbum: string, runs: readonly BareMovement
       cleanedAlbum,
       runs[0].composerInfo.entry,
       runs[0].composerInfo.rawName,
+      runs[0].composerInfo.composerName,
+      runs[0].composerInfo.composerSortName,
     );
     const rawSegments = withoutComposer
       .split(ALBUM_WORK_SPLIT_RE)
@@ -1393,7 +1689,13 @@ function deriveWorkTitlesFromAlbum(rawAlbum: string, runs: readonly BareMovement
     if (
       prefixParts.length === runs.length &&
       prefixParts.every((part, idx) =>
-        matchesComposerName(part, runs[idx].composerInfo.entry, runs[idx].composerInfo.rawName),
+        matchesComposerPrefixToken(
+          part,
+          runs[idx].composerInfo.entry,
+          runs[idx].composerInfo.rawName,
+          runs[idx].composerInfo.composerName,
+          runs[idx].composerInfo.composerSortName,
+        ),
       )
     ) {
       const sharedTitle = stripStructuralDivisionSuffix(singularizePluralWorkForm(suffix));
@@ -1415,6 +1717,8 @@ function deriveWorkTitlesFromAlbum(rawAlbum: string, runs: readonly BareMovement
           seg,
           runs[idx].composerInfo.entry,
           runs[idx].composerInfo.rawName,
+          runs[idx].composerInfo.composerName,
+          runs[idx].composerInfo.composerSortName,
         ),
       );
       return stripped || seg;
@@ -1423,7 +1727,13 @@ function deriveWorkTitlesFromAlbum(rawAlbum: string, runs: readonly BareMovement
 
   return runs.map((run, idx) => {
     const stripped = stripStructuralDivisionSuffix(
-      stripLeadingComposerPrefix(cleanedAlbum, run.composerInfo.entry, run.composerInfo.rawName),
+      stripLeadingComposerPrefix(
+        cleanedAlbum,
+        run.composerInfo.entry,
+        run.composerInfo.rawName,
+        run.composerInfo.composerName,
+        run.composerInfo.composerSortName,
+      ),
     );
     const hasDuplicateComposer = runs.some(
       (other, oIdx) =>
@@ -1472,10 +1782,35 @@ export function normalizeClassicalTracks(
     }
   }
 
-  // Album-level consecutive common prefix & bare movement cycle detection for untagged tracks
+  // Album-level consecutive common prefix, bare movement cycle & multi-ensemble detection
   const albumHints = new Map<number, AlbumPrefixHint>();
+  const allowAlbumEnsembleFallbackByIdx = new Array<boolean>(count).fill(true);
 
   for (const indices of albumGroups.values()) {
+    // Detect whether this album has multiple distinct track-level ensembles (prevent cross-contamination)
+    const albumTrackEnsembles = new Set<string>();
+    for (let i = 0; i < indices.length; i++) {
+      const idx = indices[i];
+      const ci = composerList[idx];
+      const trackLevel = extractPerformers(
+        tracks[idx],
+        rawTagsList[idx],
+        ci.entry,
+        ci.composerName,
+        ci.rawName,
+        false,
+      );
+      for (let e = 0; e < trackLevel.ensembles.length; e++) {
+        const normEns = normalizeLookupText(trackLevel.ensembles[e]);
+        if (normEns) albumTrackEnsembles.add(normEns);
+      }
+    }
+    if (albumTrackEnsembles.size > 1) {
+      for (let i = 0; i < indices.length; i++) {
+        allowAlbumEnsembleFallbackByIdx[indices[i]] = false;
+      }
+    }
+
     if (indices.length < 2) continue;
 
     // Sort a copy in disc/track order without mutating input
@@ -1492,19 +1827,36 @@ export function normalizeClassicalTracks(
     const splitCandidatesByPos: Array<Map<string, TitleSplitCandidate> | null> = ordered.map(
       (idx) => {
         if (getExplicitWorkTag(rawTagsList[idx])) return null;
-        const candidates = findTitleSplitCandidates((tracks[idx].title || '').trim());
+        const ci = composerList[idx];
+        const candidates = findTitleSplitCandidates(
+          extractArrangementNote((tracks[idx].title || '').trim()).cleanText,
+        );
         if (candidates.length === 0) return null;
         const map = new Map<string, TitleSplitCandidate>();
         for (let k = 0; k < candidates.length; k++) {
           const cand = candidates[k];
           // Skip prefixes that are purely the composer's own name or a movement heading
           if (
-            matchesComposerName(cand.prefix, composerList[idx].entry, composerList[idx].rawName) ||
+            matchesComposerPrefixToken(
+              cand.prefix,
+              ci.entry,
+              ci.rawName,
+              ci.composerName,
+              ci.composerSortName,
+            ) ||
             isMovementHeadingPrefix(cand.prefix)
           ) {
             continue;
           }
-          const cleanPrefix = stripStructuralDivisionSuffix(cand.prefix);
+          const cleanPrefix = stripStructuralDivisionSuffix(
+            stripLeadingComposerPrefix(
+              cand.prefix,
+              ci.entry,
+              ci.rawName,
+              ci.composerName,
+              ci.composerSortName,
+            ),
+          );
           const cleanNorm = normalizeLookupText(cleanPrefix);
           if (!cleanNorm) continue;
           // Prefer later split (cleaner movement suffix) when two prefixes collapse to the same work
@@ -1585,7 +1937,9 @@ export function normalizeClassicalTracks(
       pos = end + 1;
     }
 
-    // Pass 2 (Fix B): Segment remaining bare-movement tracks into consecutive movement cycles
+    // Pass 2 (Fix B + v2 openings & piece anchoring): Segment remaining bare-movement tracks
+    // into consecutive movement cycles, recognizing unnumbered openings (index 0) and inheriting
+    // piece names from adjacent WORK tags or "Piece: Movement" titles in the same run.
     const bareRuns: BareMovementRun[] = [];
     let currentRun: BareMovementRun | null = null;
 
@@ -1596,62 +1950,192 @@ export function normalizeClassicalTracks(
       }
     };
 
+    const canContinueRun = (
+      run: BareMovementRun | null,
+      disc: number,
+      composerId: string,
+      movementIndex: number | null,
+    ): run is BareMovementRun => {
+      if (!run) return false;
+      if (run.disc !== disc || run.composerInfo.composerId !== composerId) return false;
+      if (movementIndex === 0) return false;
+      if (movementIndex === 1 && run.lastMovementIndex !== 0) return false;
+      if (
+        movementIndex !== null &&
+        run.lastMovementIndex !== null &&
+        movementIndex <= run.lastMovementIndex
+      ) {
+        return false;
+      }
+      return true;
+    };
+
     for (let p = 0; p < ordered.length; p++) {
       const idx = ordered[p];
-      if (albumHints.has(idx) || getExplicitWorkTag(rawTagsList[idx])) {
+      if (albumHints.has(idx)) {
         flushRun();
         continue;
       }
 
       const rawTitle = (tracks[idx].title || '').trim();
-      const bare = classifyBareMovementTitle(rawTitle, composerList[idx]);
-      if (!bare.isBare) {
-        flushRun();
+      const disc = tracks[idx].discNumber > 0 ? tracks[idx].discNumber : 1;
+      const composerInfo = composerList[idx];
+      const explicitWork = getExplicitWorkTag(rawTagsList[idx]);
+
+      if (explicitWork) {
+        const cleanExplicitWork = stripStructuralDivisionSuffix(
+          stripLeadingComposerPrefix(
+            extractArrangementNote(explicitWork).cleanText,
+            composerInfo.entry,
+            composerInfo.rawName,
+            composerInfo.composerName,
+            composerInfo.composerSortName,
+          ),
+        );
+        const movText =
+          rawTagsList[idx]?.movementName?.trim() ||
+          extractMovementFromTitleWithKnownWork(
+            extractArrangementNote(rawTitle).cleanText,
+            cleanExplicitWork,
+            composerInfo.entry,
+            composerInfo.rawName,
+          ) ||
+          rawTitle;
+        const parsedMov = parseMovementInfo(extractArrangementNote(movText).cleanText);
+        const movIdx =
+          parseExplicitMovementNumber(rawTagsList[idx]?.movement) ?? parsedMov.movementIndex;
+
+        if (
+          parsedMov.isLikelyMovement &&
+          cleanExplicitWork &&
+          canContinueRun(currentRun, disc, composerInfo.composerId, movIdx) &&
+          (!currentRun.anchoredWorkTitle ||
+            normalizeLookupText(currentRun.anchoredWorkTitle) ===
+              normalizeLookupText(cleanExplicitWork))
+        ) {
+          currentRun.anchoredWorkTitle = cleanExplicitWork;
+          currentRun.indices.push(idx);
+          if (movIdx !== null) currentRun.lastMovementIndex = movIdx;
+        } else if (parsedMov.isLikelyMovement && cleanExplicitWork) {
+          flushRun();
+          currentRun = {
+            indices: [idx],
+            composerInfo,
+            disc,
+            lastMovementIndex: movIdx,
+            anchoredWorkTitle: cleanExplicitWork,
+            movementOverrides: new Map<number, string>(),
+          };
+        } else {
+          flushRun();
+        }
         continue;
       }
 
-      const disc = tracks[idx].discNumber > 0 ? tracks[idx].discNumber : 1;
-      const composerInfo = composerList[idx];
-
-      const shouldStartNewRun =
-        currentRun === null ||
-        currentRun.disc !== disc ||
-        currentRun.composerInfo.composerId !== composerInfo.composerId ||
-        bare.movementIndex === 1 ||
-        (bare.movementIndex !== null &&
-          currentRun.lastMovementIndex !== null &&
-          bare.movementIndex <= currentRun.lastMovementIndex);
-
-      if (shouldStartNewRun) {
-        flushRun();
-        currentRun = {
-          indices: [idx],
-          composerInfo,
-          disc,
-          lastMovementIndex: bare.movementIndex,
-        };
-      } else if (currentRun !== null) {
-        currentRun.indices.push(idx);
-        if (bare.movementIndex !== null) {
-          currentRun.lastMovementIndex = bare.movementIndex;
+      const bare = classifyBareMovementTitle(rawTitle, composerInfo);
+      if (bare.isBare) {
+        if (canContinueRun(currentRun, disc, composerInfo.composerId, bare.movementIndex)) {
+          currentRun.indices.push(idx);
+          if (bare.movementIndex !== null) {
+            currentRun.lastMovementIndex = bare.movementIndex;
+          }
+        } else {
+          flushRun();
+          currentRun = {
+            indices: [idx],
+            composerInfo,
+            disc,
+            lastMovementIndex: bare.movementIndex,
+            movementOverrides: new Map<number, string>(),
+          };
         }
+        continue;
+      }
+
+      // Check if this untagged track has a "Piece: Movement" title anchoring adjacent bare movements
+      const splitPiece = trySplitWorkAndMovement(rawTitle, composerInfo);
+      if (splitPiece) {
+        if (
+          canContinueRun(currentRun, disc, composerInfo.composerId, splitPiece.movementIndex) &&
+          (!currentRun.anchoredWorkTitle ||
+            normalizeLookupText(currentRun.anchoredWorkTitle) ===
+              normalizeLookupText(splitPiece.workTitle))
+        ) {
+          currentRun.anchoredWorkTitle = splitPiece.workTitle;
+          currentRun.indices.push(idx);
+          currentRun.movementOverrides.set(idx, splitPiece.movementTitle);
+          if (splitPiece.movementIndex !== null) {
+            currentRun.lastMovementIndex = splitPiece.movementIndex;
+          }
+        } else {
+          flushRun();
+          const overrides = new Map<number, string>();
+          overrides.set(idx, splitPiece.movementTitle);
+          currentRun = {
+            indices: [idx],
+            composerInfo,
+            disc,
+            lastMovementIndex: splitPiece.movementIndex,
+            anchoredWorkTitle: splitPiece.workTitle,
+            movementOverrides: overrides,
+          };
+        }
+      } else {
+        flushRun();
       }
     }
     flushRun();
 
     const validRuns = bareRuns.filter((r) => r.indices.length >= 2);
     if (validRuns.length > 0) {
-      const rawAlbum = (tracks[validRuns[0].indices[0]].album || '').trim();
-      const derivedTitles = deriveWorkTitlesFromAlbum(rawAlbum, validRuns);
+      const anchoredRuns: BareMovementRun[] = [];
+      const unanchoredRuns: BareMovementRun[] = [];
       for (let r = 0; r < validRuns.length; r++) {
-        const workTitle = derivedTitles[r];
-        const runIndices = validRuns[r].indices;
-        for (let t = 0; t < runIndices.length; t++) {
-          const idx = runIndices[t];
+        if (validRuns[r].anchoredWorkTitle) {
+          anchoredRuns.push(validRuns[r]);
+        } else {
+          unanchoredRuns.push(validRuns[r]);
+        }
+      }
+
+      for (let r = 0; r < anchoredRuns.length; r++) {
+        const run = anchoredRuns[r];
+        const workTitle = run.anchoredWorkTitle!;
+        for (let t = 0; t < run.indices.length; t++) {
+          const idx = run.indices[t];
+          if (getExplicitWorkTag(rawTagsList[idx])) continue;
           albumHints.set(idx, {
             workTitle,
-            movementTitle: (tracks[idx].title || '').trim(),
+            movementTitle: run.movementOverrides.get(idx) ?? (tracks[idx].title || '').trim(),
           });
+        }
+      }
+
+      if (unanchoredRuns.length > 0) {
+        const unanchoredTrackCount = unanchoredRuns.reduce((sum, r) => sum + r.indices.length, 0);
+        const albumHasOtherWorks = unanchoredTrackCount < ordered.length;
+        const rawAlbum = (tracks[unanchoredRuns[0].indices[0]].album || '').trim();
+        const derivedTitles = deriveWorkTitlesFromAlbum(
+          rawAlbum,
+          unanchoredRuns,
+          albumHasOtherWorks,
+        );
+        for (let r = 0; r < unanchoredRuns.length; r++) {
+          const run = unanchoredRuns[r];
+          const firstDiscSub = rawTagsList[run.indices[0]]?.discSubtitle?.trim();
+          const workTitle =
+            derivedTitles[r] === 'Untitled Work' &&
+            firstDiscSub &&
+            normalizeLookupText(firstDiscSub) !== normalizeLookupText(rawAlbum)
+              ? firstDiscSub
+              : derivedTitles[r];
+          for (let t = 0; t < run.indices.length; t++) {
+            const idx = run.indices[t];
+            albumHints.set(idx, {
+              workTitle,
+              movementTitle: run.movementOverrides.get(idx) ?? (tracks[idx].title || '').trim(),
+            });
+          }
         }
       }
     }
@@ -1659,7 +2143,13 @@ export function normalizeClassicalTracks(
 
   const out: NormalizedClassicalTrack[] = new Array(count);
   for (let i = 0; i < count; i++) {
-    out[i] = normalizeTrackInternal(tracks[i], rawTagsList[i], composerList[i], albumHints.get(i));
+    out[i] = normalizeTrackInternal(
+      tracks[i],
+      rawTagsList[i],
+      composerList[i],
+      albumHints.get(i),
+      allowAlbumEnsembleFallbackByIdx[i],
+    );
   }
   return out;
 }

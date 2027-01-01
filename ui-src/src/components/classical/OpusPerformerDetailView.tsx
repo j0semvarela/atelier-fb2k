@@ -41,7 +41,7 @@ export const OpusPerformerDetailView: React.FC<OpusPerformerDetailViewProps> = R
     onSelectComposer,
     onPlayRecording,
   }) => {
-    const roleLabel = CLASSICAL_PERFORMER_ROLE_LABELS[performer.role];
+    const roleLabel = performer.instrumentLabel || CLASSICAL_PERFORMER_ROLE_LABELS[performer.role];
 
     const sortedRecordings = useMemo(() => {
       const copy = [...recordings];

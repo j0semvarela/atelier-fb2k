@@ -16,6 +16,7 @@ export interface ClassicalPlaybackMeta {
   movementPosition: number;
   movementTotal: number;
   movementProgressLabel: string;
+  arrangementNote?: string;
   creditsList: string[];
   primaryCredits: string[];
   overflowCreditsCount: number;
@@ -128,6 +129,8 @@ export function resolveClassicalPlaybackMeta(
     const creditsLine = creditsList.join(' · ');
     const albumDir = recording?.albumDir || getParentDir(track.absolutePath || track.path);
 
+    const arrangementNote = normalizedTrack.arrangementNote;
+
     return {
       composerName,
       workTitle,
@@ -135,6 +138,7 @@ export function resolveClassicalPlaybackMeta(
       movementPosition,
       movementTotal,
       movementProgressLabel,
+      ...(arrangementNote ? { arrangementNote } : {}),
       creditsList,
       primaryCredits,
       overflowCreditsCount,
@@ -165,6 +169,8 @@ export function resolveClassicalPlaybackMeta(
   const creditsLine = creditsList.join(' · ');
   const albumDir = getParentDir(track.absolutePath || track.path);
 
+  const arrangementNote = normalized.arrangementNote;
+
   return {
     composerName,
     workTitle,
@@ -172,6 +178,7 @@ export function resolveClassicalPlaybackMeta(
     movementPosition: 1,
     movementTotal: 1,
     movementProgressLabel,
+    ...(arrangementNote ? { arrangementNote } : {}),
     creditsList,
     primaryCredits,
     overflowCreditsCount,

@@ -129,6 +129,7 @@ export interface NormalizedClassicalTrack {
   workInferred: boolean;
   movementTitle: string;
   movementIndex: number | null;
+  arrangementNote?: string;
   catalogNumber: string;
   catalogNormalized: string;
   form: ClassicalForm;
@@ -223,6 +224,7 @@ export interface ClassicalPerformerEntry {
   id: string;
   name: string;
   role: ClassicalPerformerRole;
+  instrumentLabel: string;
   recordingIds: string[];
   recordingCount: number;
   workCount: number;

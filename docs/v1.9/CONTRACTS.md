@@ -442,6 +442,17 @@ export interface PickClassicalFolderOptions {
   defaultPath?: string;
 }
 
+export interface WriteWorkTagBatchOptions {
+  composer?: string;
+  movementNames?: string[];
+}
+
+export interface WriteWorkTagBatchResult {
+  ok: boolean;
+  updatedCount: number;
+  error?: string;
+}
+
 export function clearClassicalTagCache(): void;
 export function invalidateClassicalTagCache(paths?: string[]): void;
 export function queryExplicitModePaths(limit?: number): Promise<string[]>;
@@ -453,6 +464,11 @@ export function listAlbumPdfBooklets(dirPath: string): Promise<string[]>;
 export function openBookletPdf(filePath: string): Promise<boolean>;
 export function pickClassicalFolder(opts?: PickClassicalFolderOptions): Promise<string | null>;
 export function getLibraryRoots(): Promise<LibraryRootInfo[]>;
+export function writeWorkTagBatch(
+  tracks: readonly Pick<Track, 'path' | 'subsong'>[],
+  workTitle: string,
+  opts?: WriteWorkTagBatchOptions,
+): Promise<WriteWorkTagBatchResult>;
 ```
 
 ---
@@ -513,6 +529,7 @@ export interface NormalizedClassicalTrack {
   workInferred: boolean;
   movementTitle: string;
   movementIndex: number | null;
+  arrangementNote?: string;
   catalogNumber: string;
   catalogNormalized: string;
   form: ClassicalForm;
@@ -591,6 +608,10 @@ export function inferClassicalForm(
   rawForm?: string,
 ): ClassicalForm;
 export function extractCatalogNumber(text: string): CatalogExtraction | null;
+export function extractArrangementNote(text: string): {
+  cleanText: string;
+  arrangementNote?: string;
+};
 export function parseMovementInfo(text: string): ParsedMovementInfo;
 export function extractPerformers(
   track: Track,
@@ -598,6 +619,7 @@ export function extractPerformers(
   composerEntry: ComposerEntry | undefined,
   composerName: string,
   rawComposerName: string,
+  allowAlbumEnsembleFallback?: boolean,
 ): ExtractedPerformers;
 export function stripStructuralDivisionSuffix(workTitle: string): string;
 export function buildCanonicalWorkKey(
@@ -615,7 +637,7 @@ export function normalizeClassicalTracks(
 ): NormalizedClassicalTrack[];
 ```
 
-### `ui-src/src/classical/performerRoles.ts` (`ola-5b`)
+### `ui-src/src/classical/performerRoles.ts` (`ola-5b` + `ola-8b`)
 ```ts
 export interface ConductorHintResult {
   isConductor: boolean;
@@ -623,10 +645,17 @@ export interface ConductorHintResult {
   hasExplicitRole: boolean;
 }
 
-export const KNOWN_CONDUCTORS: readonly string[]; // 190 directores clásicos curados
+export const KNOWN_CONDUCTORS: readonly string[]; // 248 directores clásicos curados
+export const KNOWN_SOLOIST_INSTRUMENTS: Readonly<Record<string, string>>; // 235 solistas clásicos curados
 export function getKnownConductorCount(): number;
 export function isKnownConductor(rawName: string): boolean;
 export function parseConductorHint(token: string): ConductorHintResult;
+export function resolvePerformerInstrument(
+  name: string,
+  role: ClassicalPerformerRole,
+  contextWorkTitles?: readonly string[],
+  rawTagHint?: string,
+): string;
 ```
 
 ---
@@ -715,6 +744,7 @@ export interface ClassicalPerformerEntry {
   id: string;
   name: string;
   role: ClassicalPerformerRole;
+  instrumentLabel: string;
   recordingIds: string[];
   recordingCount: number;
   workCount: number;
@@ -875,6 +905,7 @@ export interface UseClassicalLibraryResult {
   isHydrating: boolean;
   classicalTrackCount: number;
   standardTrackCount: number;
+  refreshClassicalTags: (trackKeys?: readonly string[]) => void;
 }
 
 export function useClassicalLibrary(
@@ -947,7 +978,8 @@ export interface ClassicalPlaybackMeta {
   movementTitle: string;
   movementPosition: number;
   movementTotal: number;
-  movementProgressLabel: string; // título limpio del movimiento sin "Mov. X of/de Y"; '' en piezas individuales sin movimiento real
+  movementProgressLabel: string; // título limpio del movimiento sin "Mov. X of/de Y" ni "(Arr. ...)"; '' en piezas individuales sin movimiento real
+  arrangementNote?: string; // nota extraída de arreglo/transcripción (p. ej. "Arr. Spindler for Violin & Orchestra")
   creditsList: string[]; // orden: soloists -> conductors -> ensembles (deduplicado, sin compositor)
   primaryCredits: string[]; // máximo 3 créditos principales
   overflowCreditsCount: number; // Math.max(0, creditsList.length - 3)
@@ -1258,6 +1290,31 @@ export function playClassicalWorkNext(recording: ClassicalRecordingEntry): Promi
 ### Actualizaciones de Navegación Cruzada (`ola-8`)
 - **`OpusWorksView.tsx` (`OpusWorksViewProps`):** añade prop opcional `onSelectComposer?: (composerId: string) => void` para abrir `OpusComposerDetailView` al pulsar el compositor desde `Works` (`Gallery` e `Index`).
 - **`OpusStageShell.tsx`:** enruta las 5 secciones reales y sus vistas de detalle (`Explore`, `Composers`/`Detail`, `Works`/`Detail`, `Performers`/`Detail`, `Albums & Box Sets`/`Detail`) más búsqueda facetada interactiva y estado vacío tipográfico, con retorno contextual a compositor, intérprete o álbum de origen desde `OpusWorkDetailView`.
+
+---
+
+## 15. Saneamiento de Datos, Instrumentos Reales, `GroupAsWorkModal` y Tipografía (`ola-8b`)
+
+### `ui-src/src/components/classical/GroupAsWorkModal.tsx`
+```ts
+export interface GroupAsWorkModalProps {
+  isOpen: boolean;
+  tracks: readonly Track[];
+  initialSelectedTrackKeys?: readonly string[];
+  initialWorkTitle?: string;
+  initialComposer?: string;
+  albumTitle?: string;
+  onClose: () => void;
+  onTagsUpdated?: (result: { workTitle: string; updatedCount: number }) => void;
+  onToast?: (msg: string) => void;
+}
+
+export const GroupAsWorkModal: React.NamedExoticComponent<GroupAsWorkModalProps>;
+```
+
+### Props Opcionales Retrocompatibles Añadidas en `ola-8b`
+- **`OpusAlbumDetailView.tsx` (`OpusAlbumDetailViewProps`):** `onTagsUpdated?: (trackKeys?: readonly string[]) => void` (integra acción `Group as Work` que abre `GroupAsWorkModal` con `tracks` memoizados y callbacks estabilizados).
+- **`OpusStageShell.tsx` (`OpusStageShellProps`):** `onTagsUpdated?: (trackKeys?: readonly string[]) => void` (conectada en `App.tsx` a `classicalLibrary.refreshClassicalTags` para re-hidratar tags clásicos de forma dirigida sin borrar cachés de portada/waveform ni sobrescribir el toast de confirmación).
 
 
 

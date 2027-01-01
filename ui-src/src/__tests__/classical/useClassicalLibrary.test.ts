@@ -20,6 +20,7 @@ const bridgeMocks = vi.hoisted(() => ({
     ) => Promise<Map<string, ClassicalRawTags>>
   >(async () => new Map()),
   clearClassicalTagCache: vi.fn(),
+  invalidateClassicalTagCache: vi.fn(),
 }));
 
 vi.mock('@/classical/bridge', async (importOriginal) => {
@@ -29,6 +30,7 @@ vi.mock('@/classical/bridge', async (importOriginal) => {
     queryExplicitModePaths: bridgeMocks.queryExplicitModePaths,
     hydrateClassicalTags: bridgeMocks.hydrateClassicalTags,
     clearClassicalTagCache: bridgeMocks.clearClassicalTagCache,
+    invalidateClassicalTagCache: bridgeMocks.invalidateClassicalTagCache,
   };
 });
 
@@ -39,6 +41,7 @@ describe('useClassicalLibrary — in-memory partition, non-blocking hydration & 
     bridgeMocks.queryExplicitModePaths.mockReset().mockResolvedValue([]);
     bridgeMocks.hydrateClassicalTags.mockReset().mockResolvedValue(new Map());
     bridgeMocks.clearClassicalTagCache.mockReset();
+    bridgeMocks.invalidateClassicalTagCache.mockReset();
   });
 
   afterEach(() => {
@@ -240,5 +243,80 @@ describe('useClassicalLibrary — in-memory partition, non-blocking hydration & 
     });
     expect(second.result.current.standardAlbums).toEqual([]);
     expect(second.result.current.classicalIndex.composerCount).toBe(1);
+  });
+
+  it('re-hydrates only targeted tracks via refreshClassicalTags without full cache wipe', async () => {
+    const t1 = makeTrack({
+      path: 'D:\\Classical\\Eclipse\\03.flac',
+      absolutePath: 'D:\\Classical\\Eclipse\\03.flac',
+      title: 'Introduction. Allegro moderato',
+      artist: 'Hilary Hahn',
+      album: 'Eclipse',
+      albumArtist: 'Hilary Hahn',
+      genre: 'Classical',
+      trackNumber: 3,
+    });
+    const t2 = makeTrack({
+      path: 'D:\\Classical\\Other\\01.flac',
+      absolutePath: 'D:\\Classical\\Other\\01.flac',
+      title: 'Nocturne',
+      artist: 'Arthur Rubinstein',
+      album: 'Chopin Nocturnes',
+      albumArtist: 'Arthur Rubinstein',
+      genre: 'Classical',
+      trackNumber: 1,
+    });
+    const allTracks = [t1, t2];
+    const allAlbums = buildAlbumGroups(allTracks);
+
+    bridgeMocks.hydrateClassicalTags
+      .mockResolvedValueOnce(
+        new Map<string, ClassicalRawTags>([
+          [t1.path, { composer: 'Pablo de Sarasate', work: 'Old Work' }],
+          [t2.path, { composer: 'Frédéric Chopin', work: 'Nocturne in E-flat' }],
+        ]),
+      )
+      .mockResolvedValueOnce(
+        new Map<string, ClassicalRawTags>([
+          [t1.path, { composer: 'Pablo de Sarasate', work: 'Carmen Fantasy, Op. 25' }],
+        ]),
+      );
+
+    const { result } = renderHook(() =>
+      useClassicalLibrary({
+        tracks: allTracks,
+        albums: allAlbums,
+        recentTrackKeys: [],
+        cacheVersion: 0,
+        partitionConfig: DEFAULT_CLASSICAL_PARTITION_CONFIG,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(result.current.isHydrating).toBe(false);
+      const titles = Array.from(result.current.classicalIndex.byWork.values()).map((w) => w.title);
+      expect(titles).toContain('Old Work');
+    });
+    expect(bridgeMocks.hydrateClassicalTags).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      result.current.refreshClassicalTags([t1.path]);
+    });
+
+    await waitFor(() => {
+      expect(bridgeMocks.hydrateClassicalTags).toHaveBeenCalledTimes(2);
+    });
+
+    expect(bridgeMocks.invalidateClassicalTagCache).toHaveBeenCalledWith([t1.path]);
+    expect(bridgeMocks.clearClassicalTagCache).not.toHaveBeenCalled();
+    expect(bridgeMocks.hydrateClassicalTags.mock.calls[1][0]).toEqual([t1]);
+
+    await waitFor(() => {
+      const workTitles = Array.from(result.current.classicalIndex.byWork.values()).map(
+        (w) => w.title,
+      );
+      expect(workTitles).toContain('Carmen Fantasy, Op. 25');
+      expect(workTitles).toContain('Nocturne in E-flat');
+    });
   });
 });

@@ -6,6 +6,7 @@ import {
   trackKey,
 } from '@/utils/format';
 import { normalizeLookupText } from './composerDictionary';
+import { resolvePerformerInstrument } from './performerRoles';
 import type {
   BuildClassicalIndexOptions,
   ClassicalAlbumDisc,
@@ -307,6 +308,36 @@ interface PerformerAccumulator {
   recordingIds: Set<string>;
   workKeys: Set<string>;
   trackCount: number;
+  rawTagHint?: string;
+}
+
+function findRawTagHintForPerformer(
+  item: NormalizedClassicalTrack,
+  performerId: string,
+): string | undefined {
+  const sources: string[] = [];
+  if (Array.isArray(item.track.artists) && item.track.artists.length > 0) {
+    for (let i = 0; i < item.track.artists.length; i++) {
+      sources.push(item.track.artists[i]);
+    }
+  } else if (item.track.artist) {
+    sources.push(item.track.artist);
+  }
+  for (let i = 0; i < sources.length; i++) {
+    const segs = sources[i].split(/[;|•·\n]+/);
+    for (let j = 0; j < segs.length; j++) {
+      const seg = segs[j].trim();
+      if (!seg.includes('(') && !seg.includes(',')) continue;
+      const base = seg
+        .replace(/\s*\([^()]+\)\s*$/, '')
+        .replace(/,\s*[^,]+$/, '')
+        .trim();
+      if (normalizeLookupText(base) === performerId) {
+        return seg;
+      }
+    }
+  }
+  return undefined;
 }
 
 function registerPerformer(
@@ -316,6 +347,7 @@ function registerPerformer(
   recordingId: string,
   workKey: string,
   tracksCredited: number,
+  rawTagHint?: string,
 ): void {
   const trimmed = rawName.trim();
   if (!trimmed) return;
@@ -331,10 +363,14 @@ function registerPerformer(
       recordingIds: new Set<string>(),
       workKeys: new Set<string>(),
       trackCount: 0,
+      ...(rawTagHint ? { rawTagHint } : {}),
     };
     target.set(id, acc);
   } else {
     acc.name = preferDisplayCase(acc.name, trimmed);
+    if (!acc.rawTagHint && rawTagHint) {
+      acc.rawTagHint = rawTagHint;
+    }
   }
   acc.recordingIds.add(recordingId);
   acc.workKeys.add(workKey);
@@ -343,6 +379,7 @@ function registerPerformer(
 
 function finalizePerformerMap(
   accMap: Map<string, PerformerAccumulator>,
+  byWork: ReadonlyMap<string, ClassicalWorkEntry>,
 ): Map<string, ClassicalPerformerEntry> {
   const entries = Array.from(accMap.values()).sort((a, b) => {
     if (b.recordingIds.size !== a.recordingIds.size) {
@@ -355,10 +392,22 @@ function finalizePerformerMap(
   for (let i = 0; i < entries.length; i++) {
     const acc = entries[i];
     const recordingIds = Array.from(acc.recordingIds);
+    const workTitles: string[] = [];
+    for (const workKey of acc.workKeys) {
+      const work = byWork.get(workKey);
+      if (work?.title) workTitles.push(work.title);
+    }
+    const instrumentLabel = resolvePerformerInstrument(
+      acc.name,
+      acc.role,
+      workTitles,
+      acc.rawTagHint,
+    );
     out.set(acc.id, {
       id: acc.id,
       name: acc.name,
       role: acc.role,
+      instrumentLabel,
       recordingIds,
       recordingCount: recordingIds.length,
       workCount: acc.workKeys.size,
@@ -718,9 +767,21 @@ export function buildClassicalIndex(
     }
 
     const soloists: string[] = [];
-    for (const { name, count } of solCounts.values()) {
+    for (const [normId, { name, count }] of solCounts.entries()) {
       soloists.push(name);
-      registerPerformer(soloistAcc, name, 'soloist', bucket.recordingId, bucket.workKey, count);
+      let rawHint: string | undefined;
+      for (let t = 0; t < sorted.length && !rawHint; t++) {
+        rawHint = findRawTagHintForPerformer(sorted[t], normId);
+      }
+      registerPerformer(
+        soloistAcc,
+        name,
+        'soloist',
+        bucket.recordingId,
+        bucket.workKey,
+        count,
+        rawHint,
+      );
     }
 
     const quality = computeAudioQuality(sorted);
@@ -938,9 +999,9 @@ export function buildClassicalIndex(
 
   // 5. Finalize performers
   const performers = {
-    conductors: finalizePerformerMap(conductorAcc),
-    ensembles: finalizePerformerMap(ensembleAcc),
-    soloists: finalizePerformerMap(soloistAcc),
+    conductors: finalizePerformerMap(conductorAcc, byWork),
+    ensembles: finalizePerformerMap(ensembleAcc, byWork),
+    soloists: finalizePerformerMap(soloistAcc, byWork),
   };
 
   // 6. Compute recent recordings (prioritizing opts.recentTrackKeys, falling back to track date)

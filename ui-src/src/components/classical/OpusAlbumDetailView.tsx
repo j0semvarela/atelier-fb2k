@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ChevronDown, ListPlus, Play } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Layers, ListPlus, Play } from 'lucide-react';
 import type { DynamicPalette } from '@/types/models';
 import type {
   ClassicalAlbumDisc,
@@ -10,6 +10,7 @@ import { formatClassicalTechSpec, pluralizeClassical } from '@/classical/labels'
 import { CoverArt } from '@/components/CoverArt';
 import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
 import { BookletButton } from '@/components/classical/BookletButton';
+import { GroupAsWorkModal } from '@/components/classical/GroupAsWorkModal';
 import { useArtwork } from '@/hooks/useArtwork';
 import { artworkCache } from '@/services/artworkCache';
 import {
@@ -30,6 +31,7 @@ export interface OpusAlbumDetailViewProps {
   onQueueAlbum: (album: ClassicalAlbumEntry) => void;
   onSelectComposer?: (composerId: string) => void;
   onSelectWork?: (workKey: string) => void;
+  onTagsUpdated?: (trackKeys?: readonly string[]) => void;
   onToast?: (msg: string) => void;
 }
 
@@ -128,8 +130,16 @@ export const OpusAlbumDetailView: React.FC<OpusAlbumDetailViewProps> = React.mem
     onQueueAlbum,
     onSelectComposer,
     onSelectWork,
+    onTagsUpdated,
     onToast,
   }) => {
+    const [groupModalOpen, setGroupModalOpen] = useState(false);
+    const modalTracks = useMemo(() => album.tracks.map((item) => item.track), [album.tracks]);
+    const albumTrackKeys = useMemo(() => album.tracks.map((item) => item.trackKey), [album.tracks]);
+    const handleCloseGroupModal = useCallback(() => setGroupModalOpen(false), []);
+    const handleGroupTagsUpdated = useCallback(() => {
+      onTagsUpdated?.(albumTrackKeys);
+    }, [onTagsUpdated, albumTrackKeys]);
     const albumCoverUrl = useArtwork(album.coverTrackPath, cacheVersion);
     const paletteKey = buildAlbumPaletteKey(album);
 
@@ -474,6 +484,18 @@ export const OpusAlbumDetailView: React.FC<OpusAlbumDetailViewProps> = React.mem
                       <span>Add to Queue</span>
                     </button>
 
+                    {album.tracks.length > 0 && (
+                      <button
+                        type="button"
+                        className="opus-rec-action-btn"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => setGroupModalOpen(true)}
+                      >
+                        <Layers size={14} strokeWidth={1.75} aria-hidden="true" />
+                        <span>Group as Work</span>
+                      </button>
+                    )}
+
                     <BookletButton
                       albumDir={album.albumDir}
                       cacheVersion={cacheVersion}
@@ -594,6 +616,16 @@ export const OpusAlbumDetailView: React.FC<OpusAlbumDetailViewProps> = React.mem
             </section>
           )}
         </div>
+
+        <GroupAsWorkModal
+          isOpen={groupModalOpen}
+          tracks={modalTracks}
+          initialComposer={album.composerNames.length === 1 ? album.composerNames[0] : ''}
+          albumTitle={album.title}
+          onClose={handleCloseGroupModal}
+          onTagsUpdated={handleGroupTagsUpdated}
+          onToast={onToast}
+        />
       </div>
     );
   },

@@ -1,11 +1,13 @@
 import type fbSdk from 'foo-webview-sdk';
-import type { LibraryRootInfo, Track } from 'foo-webview-sdk';
+import type { LibraryRootInfo, MetadataWriteCompletePayload, Track } from 'foo-webview-sdk';
 import { logDiag } from '@/services/diagLog';
+import { invalidateAlbumExtraMetaPaths, writeTrackMetadata } from '@/services/fbActions';
 import { trackKey } from '@/utils/format';
 import { normalizeWindowsPath } from './partition';
 import type { ClassicalRawTags } from './types';
 
 type FbSdk = typeof fbSdk;
+type MetadataWriteBatchItem = Parameters<FbSdk['metadata']['writeBatch']>[0][number];
 type EvalFieldsBatchResultRow = Extract<
   Awaited<ReturnType<FbSdk['titleformat']['evalFieldsBatch']>>,
   { success: true }
@@ -52,6 +54,17 @@ export interface HydrateClassicalTagsOptions {
 export interface PickClassicalFolderOptions {
   title?: string;
   defaultPath?: string;
+}
+
+export interface WriteWorkTagBatchOptions {
+  composer?: string;
+  movementNames?: string[];
+}
+
+export interface WriteWorkTagBatchResult {
+  ok: boolean;
+  updatedCount: number;
+  error?: string;
 }
 
 let classicalTagCacheGen = 0;
@@ -502,5 +515,313 @@ export async function getLibraryRoots(): Promise<LibraryRootInfo[]> {
   } catch (err) {
     logDiag('library', 'getLibraryRoots IPC failed', err);
     return [];
+  }
+}
+
+const METADATA_WRITE_TIMEOUT_MS = 15_000;
+const METADATA_WRITE_MAX_TIMEOUT_MS = 60_000;
+
+function normalizeMetadataPath(rawPath: string): string {
+  return rawPath
+    .trim()
+    .replace(/^file:\/\/+/i, '')
+    .replace(/\//g, '\\')
+    .replace(/\|subsong:\d+$/i, '')
+    .toLowerCase();
+}
+
+function extractSubsongFromPath(rawPath: string): number {
+  const m = rawPath.match(SUBSONG_SUFFIX_RE);
+  return m ? parseInt(m[1], 10) : 0;
+}
+
+function makeMetadataEventKey(rawPath: string, subsong?: number): string {
+  const norm = normalizeMetadataPath(rawPath);
+  const resolvedSubsong =
+    typeof subsong === 'number' && Number.isFinite(subsong) && subsong >= 0
+      ? Math.trunc(subsong)
+      : extractSubsongFromPath(rawPath);
+  return `${norm}|subsong:${resolvedSubsong}`;
+}
+
+function formatWriteCompleteFailure(ev: MetadataWriteCompletePayload): string {
+  if (ev.status === 'aborted') return 'Metadata write aborted';
+  return `Metadata write failed (${ev.status || 'error'}, code ${ev.code})`;
+}
+
+interface PendingBatchEntry {
+  targetKey: string;
+  path: string;
+  normPath: string;
+  settled: boolean;
+}
+
+/**
+ * Writes the canonical `WORK` tag (and optional `COMPOSER` / `MOVEMENTNAME` tags)
+ * to a batch of tracks via `fb.metadata.writeBatch` (falling back sequentially to
+ * `writeTrackMetadata` if the host does not support batch writes), awaits the
+ * host's asynchronous `metadata:writeComplete` outcomes before confirming success,
+ * and invalidates the classical tag cache for tracks that succeeded on disk.
+ */
+export async function writeWorkTagBatch(
+  tracks: readonly Pick<Track, 'path' | 'subsong'>[],
+  workTitle: string,
+  opts?: WriteWorkTagBatchOptions,
+): Promise<WriteWorkTagBatchResult> {
+  const cleanWork = workTitle.trim();
+  if (!cleanWork) {
+    return { ok: false, updatedCount: 0, error: 'Work title is required' };
+  }
+  const validTracks = tracks.filter((tr) =>
+    Boolean(tr && typeof tr.path === 'string' && tr.path.trim()),
+  );
+  if (validTracks.length === 0) {
+    return { ok: false, updatedCount: 0, error: 'At least one track must be selected' };
+  }
+
+  try {
+    const fb = await loadSdk();
+    if (!fb.isAvailable()) {
+      return { ok: false, updatedCount: 0, error: 'Host unavailable' };
+    }
+
+    const cleanComposer = opts?.composer?.trim() || '';
+    const movementNames = opts?.movementNames;
+
+    const items: MetadataWriteBatchItem[] = [];
+    const targetKeys: string[] = [];
+    const itemSubsongs: number[] = [];
+
+    for (let i = 0; i < validTracks.length; i++) {
+      const tr = validTracks[i];
+      const tags: Record<string, string> = { WORK: cleanWork };
+      if (cleanComposer) {
+        tags.COMPOSER = cleanComposer;
+      }
+      const movName = movementNames?.[i]?.trim();
+      if (movName) {
+        tags.MOVEMENTNAME = movName;
+      }
+      const subsong =
+        typeof tr.subsong === 'number' && Number.isFinite(tr.subsong) && tr.subsong > 0
+          ? Math.trunc(tr.subsong)
+          : extractSubsongFromPath(tr.path);
+      items.push(
+        subsong > 0 ? { path: tr.path, tags, cueIndex: subsong } : { path: tr.path, tags },
+      );
+      targetKeys.push(trackKey({ path: tr.path, subsong }));
+      itemSubsongs.push(subsong);
+    }
+
+    let shouldFallbackToSingle = typeof fb.metadata?.writeBatch !== 'function';
+
+    if (!shouldFallbackToSingle) {
+      const pendingByKey = new Map<string, PendingBatchEntry[]>();
+      const allPending: PendingBatchEntry[] = [];
+
+      for (let i = 0; i < items.length; i++) {
+        const entry: PendingBatchEntry = {
+          targetKey: targetKeys[i],
+          path: items[i].path,
+          normPath: normalizeMetadataPath(items[i].path),
+          settled: false,
+        };
+        allPending.push(entry);
+        const evKey = makeMetadataEventKey(items[i].path, itemSubsongs[i]);
+        const bucket = pendingByKey.get(evKey);
+        if (bucket) {
+          bucket.push(entry);
+        } else {
+          pendingByKey.set(evKey, [entry]);
+        }
+      }
+
+      let remaining = allPending.length;
+      const succeededKeys: string[] = [];
+      const succeededPaths: string[] = [];
+      let firstFailureMsg = '';
+      let resolveAllDone: (() => void) | null = null;
+
+      // Subscribe BEFORE invoking fb.metadata.writeBatch so fast completions are never missed
+      const unsub = fb.on('metadata:writeComplete', (ev) => {
+        if (!ev || ev.operation !== 'write' || typeof ev.path !== 'string') return;
+        const evKey = makeMetadataEventKey(ev.path, ev.subsong);
+        const bucket = pendingByKey.get(evKey);
+        if (!bucket) return;
+        const match = bucket.find((entry) => !entry.settled);
+        if (!match) return;
+
+        match.settled = true;
+        remaining = Math.max(0, remaining - 1);
+
+        if (ev.success === true) {
+          succeededKeys.push(match.targetKey);
+          succeededPaths.push(match.path);
+        } else if (!firstFailureMsg) {
+          firstFailureMsg = formatWriteCompleteFailure(ev);
+        }
+
+        if (remaining === 0 && resolveAllDone) {
+          const cb = resolveAllDone;
+          resolveAllDone = null;
+          cb();
+        }
+      });
+
+      let timerId: ReturnType<typeof setTimeout> | null = null;
+      const waitForPending = async (): Promise<boolean> => {
+        if (remaining === 0) return false;
+        const timeoutMs = Math.min(
+          METADATA_WRITE_MAX_TIMEOUT_MS,
+          Math.max(METADATA_WRITE_TIMEOUT_MS, items.length * 1000),
+        );
+        return await new Promise<boolean>((resolve) => {
+          resolveAllDone = () => {
+            if (timerId !== null) {
+              clearTimeout(timerId);
+              timerId = null;
+            }
+            resolve(false);
+          };
+          timerId = setTimeout(() => {
+            resolveAllDone = null;
+            timerId = null;
+            resolve(true);
+          }, timeoutMs);
+        });
+      };
+
+      try {
+        const res = await fb.metadata.writeBatch(items);
+
+        if (!res.success) {
+          const code = 'code' in res && typeof res.code === 'string' ? res.code : '';
+          if (code === 'NOT_SUPPORTED' || code === 'METHOD_NOT_FOUND') {
+            shouldFallbackToSingle = true;
+          } else {
+            const errMsg =
+              'error' in res && typeof res.error === 'string' && res.error
+                ? res.error
+                : 'Failed to write WORK tags';
+
+            // Handle partial dispatch envelope when some entries were dispatched despite errors
+            const dispatchedCount =
+              'successCount' in res &&
+              typeof (res as { successCount?: unknown }).successCount === 'number'
+                ? (res as { successCount: number }).successCount
+                : 0;
+            const batchErrors =
+              'errors' in res && Array.isArray((res as { errors?: unknown }).errors)
+                ? (res as { errors: Array<{ path?: string; error?: string }> }).errors
+                : [];
+
+            if (dispatchedCount > 0 && batchErrors.length > 0) {
+              for (let i = 0; i < batchErrors.length; i++) {
+                const errItem = batchErrors[i];
+                const errNorm =
+                  typeof errItem?.path === 'string' ? normalizeMetadataPath(errItem.path) : '';
+                if (!errNorm) continue;
+                const match = allPending.find((e) => !e.settled && e.normPath === errNorm);
+                if (match) {
+                  match.settled = true;
+                  remaining = Math.max(0, remaining - 1);
+                }
+                if (!firstFailureMsg && typeof errItem?.error === 'string' && errItem.error) {
+                  firstFailureMsg = errItem.error;
+                }
+              }
+              if (remaining > 0) {
+                await waitForPending();
+              }
+              if (succeededKeys.length > 0) {
+                invalidateClassicalTagCache(succeededKeys);
+                invalidateAlbumExtraMetaPaths(succeededPaths);
+              }
+              const partialMsg = firstFailureMsg || errMsg;
+              logDiag(
+                'library',
+                'writeWorkTagBatch metadata.writeBatch partial failure',
+                partialMsg,
+              );
+              return { ok: false, updatedCount: succeededKeys.length, error: partialMsg };
+            }
+
+            logDiag('library', 'writeWorkTagBatch metadata.writeBatch failed', errMsg);
+            return { ok: false, updatedCount: 0, error: errMsg };
+          }
+        } else {
+          if (typeof res.successCount === 'number' && res.successCount === 0) {
+            return { ok: true, updatedCount: 0 };
+          }
+
+          const timedOut = await waitForPending();
+
+          if (succeededKeys.length > 0) {
+            invalidateClassicalTagCache(succeededKeys);
+            invalidateAlbumExtraMetaPaths(succeededPaths);
+          }
+
+          if (timedOut) {
+            const errMsg = 'Metadata write timed out awaiting metadata:writeComplete';
+            logDiag(
+              'library',
+              'writeWorkTagBatch timed out awaiting metadata:writeComplete',
+              errMsg,
+            );
+            return { ok: false, updatedCount: succeededKeys.length, error: errMsg };
+          }
+
+          if (succeededKeys.length === items.length && !firstFailureMsg) {
+            return { ok: true, updatedCount: succeededKeys.length };
+          }
+
+          const errMsg =
+            firstFailureMsg || `Updated ${succeededKeys.length} of ${items.length} tracks`;
+          logDiag('library', 'writeWorkTagBatch metadata:writeComplete reported failure', errMsg);
+          return { ok: false, updatedCount: succeededKeys.length, error: errMsg };
+        }
+      } finally {
+        resolveAllDone = null;
+        if (timerId !== null) {
+          clearTimeout(timerId);
+          timerId = null;
+        }
+        unsub();
+      }
+    }
+
+    // Sequential fallback reusing writeTrackMetadata (awaits metadata:writeComplete per track)
+    let updatedCount = 0;
+    const succeededKeys: string[] = [];
+    let lastError = '';
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const tags = item.tags as Record<string, string>;
+      const subsong = itemSubsongs[i];
+      const res = await writeTrackMetadata(item.path, tags, subsong > 0 ? subsong : undefined);
+      if (res.success) {
+        updatedCount++;
+        succeededKeys.push(targetKeys[i]);
+      } else {
+        lastError = res.error || 'Failed to write track metadata';
+      }
+    }
+
+    if (succeededKeys.length > 0) {
+      invalidateClassicalTagCache(succeededKeys);
+    }
+
+    if (updatedCount === items.length) {
+      return { ok: true, updatedCount };
+    }
+
+    const errMsg = lastError || `Updated ${updatedCount} of ${items.length} tracks`;
+    logDiag('library', 'writeWorkTagBatch sequential fallback reported errors', errMsg);
+    return { ok: false, updatedCount, error: errMsg };
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : 'Failed to write WORK tags';
+    logDiag('library', 'writeWorkTagBatch IPC failed', err);
+    return { ok: false, updatedCount: 0, error: errMsg };
   }
 }

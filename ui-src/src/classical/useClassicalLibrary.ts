@@ -1,7 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AlbumGroup, Track } from '@/types/models';
 import { trackKey } from '@/utils/format';
-import { clearClassicalTagCache, hydrateClassicalTags, queryExplicitModePaths } from './bridge';
+import {
+  clearClassicalTagCache,
+  hydrateClassicalTags,
+  invalidateClassicalTagCache,
+  queryExplicitModePaths,
+} from './bridge';
 import { buildClassicalIndex } from './classicalIndex';
 import { normalizeClassicalTracks } from './normalizer';
 import { partitionLibrary } from './partition';
@@ -29,6 +34,7 @@ export interface UseClassicalLibraryResult {
   isHydrating: boolean;
   classicalTrackCount: number;
   standardTrackCount: number;
+  refreshClassicalTags: (trackKeys?: readonly string[]) => void;
 }
 
 const EMPTY_TRACKS: Track[] = [];
@@ -44,9 +50,23 @@ export function useClassicalLibrary({
   const [explicitModeKeys, setExplicitModeKeys] = useState<string[]>(EMPTY_KEYS);
   const [rawTagsByKey, setRawTagsByKey] = useState<Map<string, ClassicalRawTags>>(() => new Map());
   const [isHydrating, setIsHydrating] = useState(false);
+  const [tagRefreshNonce, setTagRefreshNonce] = useState(0);
 
   const attemptedKeysRef = useRef<Set<string>>(new Set());
   const prevCacheVersionRef = useRef<number>(cacheVersion);
+
+  const refreshClassicalTags = useCallback((trackKeys?: readonly string[]) => {
+    if (trackKeys && trackKeys.length > 0) {
+      invalidateClassicalTagCache([...trackKeys]);
+      for (let i = 0; i < trackKeys.length; i++) {
+        attemptedKeysRef.current.delete(trackKeys[i]);
+      }
+    } else {
+      clearClassicalTagCache();
+      attemptedKeysRef.current.clear();
+    }
+    setTagRefreshNonce((n) => n + 1);
+  }, []);
 
   // Probe explicit `%ATELIER_MODE%` paths once per cacheVersion (non-blocking)
   useEffect(() => {
@@ -147,7 +167,7 @@ export function useClassicalLibrary({
       cancelled = true;
       controller.abort();
     };
-  }, [candidateTracks, cacheVersion]);
+  }, [candidateTracks, cacheVersion, tagRefreshNonce]);
 
   const normalizedTracks = useMemo(
     () => normalizeClassicalTracks(partitionResult.classicalTracks, rawTagsByKey),
@@ -219,5 +239,6 @@ export function useClassicalLibrary({
     isHydrating,
     classicalTrackCount: partitionResult.classicalTracks.length,
     standardTrackCount: partitionResult.standardTracks.length,
+    refreshClassicalTags,
   };
 }

@@ -17,8 +17,14 @@ export {
   openBookletPdf,
   pickClassicalFolder,
   queryExplicitModePaths,
+  writeWorkTagBatch,
 } from './bridge';
-export type { HydrateClassicalTagsOptions, PickClassicalFolderOptions } from './bridge';
+export type {
+  HydrateClassicalTagsOptions,
+  PickClassicalFolderOptions,
+  WriteWorkTagBatchOptions,
+  WriteWorkTagBatchResult,
+} from './bridge';
 export {
   COMPOSER_DICTIONARY,
   formatComposerLifespan,
@@ -31,13 +37,16 @@ export {
 } from './composerDictionary';
 export {
   KNOWN_CONDUCTORS,
+  KNOWN_SOLOIST_INSTRUMENTS,
   getKnownConductorCount,
   isKnownConductor,
   parseConductorHint,
+  resolvePerformerInstrument,
 } from './performerRoles';
 export type { ConductorHintResult } from './performerRoles';
 export {
   buildCanonicalWorkKey,
+  extractArrangementNote,
   extractCatalogNumber,
   extractPerformers,
   inferClassicalForm,

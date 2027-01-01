@@ -200,7 +200,7 @@ export interface MockFbSdk {
     | 'playTrack'
     | 'replaceAllAndPlay'
   >;
-  metadata: MockedNamespace<'metadata', 'read' | 'write'>;
+  metadata: MockedNamespace<'metadata', 'read' | 'write' | 'writeBatch'>;
   shell: MockedNamespace<'shell', 'showInExplorer' | 'openWith'>;
   file: MockedNamespace<'file', 'read' | 'list'>;
   dialog: MockedNamespace<'dialog', 'openFolder'>;
@@ -591,6 +591,42 @@ function createMetadataWriteImpl(sdk: MockFbSdk) {
   };
 }
 
+function createMetadataWriteBatchImpl(sdk: MockFbSdk) {
+  return async (items: Parameters<FbSdk['metadata']['writeBatch']>[0]) => {
+    if (!sdk.isAvailable()) return hostUnavailableFailure('metadata.writeBatch');
+    const list = Array.isArray(items) ? items : [];
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i];
+      if (!item || typeof item.path !== 'string') continue;
+      const tags = item.tags;
+      const hasTags = Boolean(
+        tags && typeof tags === 'object' && !Array.isArray(tags) && Object.keys(tags).length > 0,
+      );
+      if (!hasTags) continue;
+      const subsong =
+        typeof item.cueIndex === 'number' && item.cueIndex >= 0
+          ? item.cueIndex
+          : extractSubsong(item.path);
+      queueMicrotask(() => {
+        sdk.emit('metadata:writeComplete', {
+          operation: 'write',
+          path: item.path,
+          subsong,
+          code: 0,
+          success: true,
+          status: 'success',
+        });
+      });
+    }
+    return {
+      success: true as const,
+      successCount: list.length,
+      failCount: 0,
+      errors: [],
+    };
+  };
+}
+
 function wireDefaultImplementations(sdk: MockFbSdk): void {
   const gated =
     <Args extends unknown[], R>(method: string, factory: (...args: Args) => R | Promise<R>) =>
@@ -839,6 +875,7 @@ function wireDefaultImplementations(sdk: MockFbSdk): void {
     })),
   );
   sdk.metadata.write.mockImplementation(createMetadataWriteImpl(sdk));
+  sdk.metadata.writeBatch.mockImplementation(createMetadataWriteBatchImpl(sdk));
 
   sdk.shell.showInExplorer.mockImplementation(
     gated('shell.showInExplorer', () => ({ success: true as const })),
@@ -1254,6 +1291,7 @@ export function createMockFbSdk(): MockFbSdk {
     metadata: {
       read: vi.fn(),
       write: vi.fn(),
+      writeBatch: vi.fn(),
     },
     shell: {
       showInExplorer: vi.fn(),

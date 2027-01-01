@@ -346,9 +346,20 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
     const releaseYear = track?.date ? String(track.date).match(/\d{4}/)?.[0] || '' : '';
     const stageStyle = computeBackdropStageStyle(ambientBackdrop);
     const activeClassical = track && classicalMeta ? classicalMeta : null;
+    const isClassicalSingleMovement = Boolean(
+      activeClassical && !activeClassical.movementProgressLabel,
+    );
     const classicalTitleDensity = activeClassical
       ? getWorkTitleDensity(activeClassical.workTitle)
       : 'short';
+    const classicalMovementTooltip = activeClassical?.movementProgressLabel
+      ? activeClassical.arrangementNote
+        ? `${activeClassical.movementProgressLabel} (${activeClassical.arrangementNote})`
+        : activeClassical.movementProgressLabel
+      : '';
+    const classicalSingleMeta = isClassicalSingleMovement
+      ? [activeClassical?.arrangementNote, releaseYear].filter(Boolean).join(' · ')
+      : '';
     const classicalPrimaryCreditsText = activeClassical
       ? activeClassical.primaryCredits.length > 0
         ? activeClassical.primaryCredits.join(' · ')
@@ -437,7 +448,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                       }}
                     >
                       <div
-                        className={`np-track-headings ${activeClassical ? 'np-track-headings--classical' : ''}`}
+                        className={`np-track-headings ${activeClassical ? `np-track-headings--classical${isClassicalSingleMovement ? ' is-single-movement' : ''}` : ''}`}
                       >
                         {activeClassical ? (
                           <>
@@ -468,7 +479,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                             {activeClassical.movementProgressLabel && (
                               <div
                                 className="np-classical-movement"
-                                title={activeClassical.movementProgressLabel}
+                                title={classicalMovementTooltip}
                               >
                                 {activeClassical.movementProgressLabel}
                               </div>
@@ -521,6 +532,12 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                                     )}
                                   </div>
                                 )}
+                              </div>
+                            )}
+
+                            {classicalSingleMeta && (
+                              <div className="np-classical-single-meta" title={classicalSingleMeta}>
+                                {classicalSingleMeta}
                               </div>
                             )}
                           </>
