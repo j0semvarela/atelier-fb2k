@@ -150,6 +150,17 @@
       ],
       "maxRetries": 2,
       "pauseAfter": true
+    },
+    {
+      "id": "ola-8d",
+      "name": "Opus Album Hero, 3-family NowPlaying typography, transparent panels with live sidebar index, larger borderless postcards, and Performers removal",
+      "allowPaths": [
+        "ui-src/src/**",
+        "docs/v1.9/STATE.md",
+        "docs/v1.9/CONTRACTS.md"
+      ],
+      "maxRetries": 2,
+      "pauseAfter": true
     }
   ]
 }
