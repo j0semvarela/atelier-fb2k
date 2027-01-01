@@ -42,19 +42,6 @@ import { formatDuration, trackKey } from '@/utils/format';
 
 export type { OpusWorkFilter };
 
-export type OpusSidebarNavTarget =
-  | { kind: 'composer'; composerId: string; nonce: number }
-  | { kind: 'album'; albumId: string; nonce: number }
-  | { kind: 'period'; period: ClassicalPeriod; nonce: number }
-  | { kind: 'form'; form: ClassicalForm; nonce: number };
-
-export interface OpusActiveSelection {
-  composerId: string | null;
-  albumId: string | null;
-  period: ClassicalPeriod | null;
-  form: ClassicalForm | null;
-}
-
 export interface OpusStageShellProps {
   classicalIndex: ClassicalLibraryIndex;
   activeSection: ClassicalSection;
@@ -70,8 +57,6 @@ export interface OpusStageShellProps {
   onTagsUpdated?: (trackKeys?: readonly string[]) => void;
   onToast?: (msg: string) => void;
   navigationResetKey?: number;
-  externalNavTarget?: OpusSidebarNavTarget | null;
-  onActiveSelectionChange?: (selection: OpusActiveSelection) => void;
   heroAmbientStageRef?: React.RefObject<HTMLDivElement | null>;
   isHeroAmbientMounted?: boolean;
   onHeroAmbientChange?: (ambient: HeroAmbientSnapshot | null) => void;
@@ -95,8 +80,6 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
     onTagsUpdated,
     onToast,
     navigationResetKey = 0,
-    externalNavTarget = null,
-    onActiveSelectionChange,
     heroAmbientStageRef,
     isHeroAmbientMounted = false,
     onHeroAmbientChange,
@@ -120,7 +103,6 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
 
     const programmaticNavRef = useRef(false);
     const prevResetKeyRef = useRef(navigationResetKey);
-    const lastExternalNonceRef = useRef<number | null>(null);
 
     const clearDrilldownState = useCallback(() => {
       setSelectedComposerId(null);
@@ -131,7 +113,7 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
       setSelectedAlbumId(null);
     }, []);
 
-    // External section changes (e.g., clicking a Sidebar item) reset drill-down sub-views
+    // External section changes (e.g., clicking an OpusTopBar item) reset drill-down sub-views
     useEffect(() => {
       if (programmaticNavRef.current) {
         programmaticNavRef.current = false;
@@ -140,64 +122,12 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
       clearDrilldownState();
     }, [effectiveSection, clearDrilldownState]);
 
-    // Re-clicking the active Sidebar section resets drill-down to section root
+    // Re-clicking the active OpusTopBar section resets drill-down to section root
     useEffect(() => {
       if (prevResetKeyRef.current === navigationResetKey) return;
       prevResetKeyRef.current = navigationResetKey;
       clearDrilldownState();
     }, [navigationResetKey, clearDrilldownState]);
-
-    // Handle direct jump targets triggered from the live Opus sidebar index
-    useEffect(() => {
-      if (!externalNavTarget || externalNavTarget.nonce === lastExternalNonceRef.current) return;
-      lastExternalNonceRef.current = externalNavTarget.nonce;
-      programmaticNavRef.current = true;
-      if (externalNavTarget.kind === 'composer') {
-        setSelectedComposerId(externalNavTarget.composerId);
-        setSelectedWorkKey(null);
-        setWorkOrigin(null);
-        setCompareMode(false);
-        setWorkFilter(null);
-        setSelectedAlbumId(null);
-      } else if (externalNavTarget.kind === 'album') {
-        setSelectedAlbumId(externalNavTarget.albumId);
-        setSelectedComposerId(null);
-        setSelectedWorkKey(null);
-        setWorkOrigin(null);
-        setCompareMode(false);
-        setWorkFilter(null);
-      } else if (externalNavTarget.kind === 'period') {
-        setWorkFilter({ period: externalNavTarget.period });
-        setSelectedComposerId(null);
-        setSelectedWorkKey(null);
-        setWorkOrigin(null);
-        setCompareMode(false);
-        setSelectedAlbumId(null);
-      } else if (externalNavTarget.kind === 'form') {
-        setWorkFilter({ form: externalNavTarget.form });
-        setSelectedComposerId(null);
-        setSelectedWorkKey(null);
-        setWorkOrigin(null);
-        setCompareMode(false);
-        setSelectedAlbumId(null);
-      }
-    }, [externalNavTarget]);
-
-    // Report active drilldown/filter selection back to Sidebar live index
-    useEffect(() => {
-      onActiveSelectionChange?.({
-        composerId: effectiveSection === 'composers' ? selectedComposerId : null,
-        albumId: effectiveSection === 'albums' ? selectedAlbumId : null,
-        period: effectiveSection === 'works' ? (workFilter?.period ?? null) : null,
-        form: effectiveSection === 'works' ? (workFilter?.form ?? null) : null,
-      });
-    }, [
-      onActiveSelectionChange,
-      effectiveSection,
-      selectedComposerId,
-      selectedAlbumId,
-      workFilter,
-    ]);
 
     // Reset scroll position when changing section or entering/exiting detail views
     useEffect(() => {

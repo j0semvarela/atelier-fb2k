@@ -1409,6 +1409,64 @@ export function isPortraitEligible(deathYear: number | null | undefined): boolea
   onBrowseClassicalForm?: (form: ClassicalForm) => void;
   ```
 
+---
+
+## 18. Pulido Final de Navegación Editorial y Tipografía Unificada (`ola-8e`)
+
+### Tipografía Unificada (`Newsreader` + `Source Sans 3`) y Retiro de `Plus Jakarta Sans`
+- **`ui-src/src/main.tsx`:** Retirados `@fontsource/plus-jakarta-sans/400.css` y `@fontsource/plus-jakarta-sans/500.css`; se mantienen únicamente `@fontsource-variable/newsreader`, `@fontsource-variable/newsreader/wght-italic.css`, `@fontsource/source-sans-3/300.css` y `@fontsource/source-sans-3/400.css`.
+- **`ui-src/src/styles/classical.css`:**
+  - `--font-opus-composer: var(--font-serif);` (cero referencias a `'Plus Jakarta Sans'`).
+  - `NowPlayingView` (`.np-classical-composer`): `font-family: var(--font-serif); font-weight: 300; font-size: 16px; letter-spacing: 0.01em; color: rgba(234, 229, 220, 0.72);`.
+  - Unificación de jerarquía de tarjetas en todas las estanterías de `OpusExploreView.tsx` y `OpusWorksView.tsx` (`Gallery`): `.opus-work-card-title` (`Newsreader`, `#EAE5DC`) → `.opus-work-card-composer` (`Newsreader Italic`) → `.opus-work-card-sub` (`Source Sans 3`, `tabular-nums`).
+
+### Wordmark Editorial Dual `ModeSwitcher` (`ui-src/src/components/ModeSwitcher.tsx`)
+Control tipográfico sin caja ni fondo de píldora ubicado en la barra superior izquierda y oculto en `NowPlayingView`:
+```ts
+export interface ModeSwitcherProps {
+  mode: LibraryMode;
+  onChange: (mode: LibraryMode) => void;
+  className?: string;
+}
+
+export const ModeSwitcher: React.NamedExoticComponent<ModeSwitcherProps>;
+```
+- `role="group" aria-label="Library mode"`, botones `Atelier` (`var(--font-sans)`) y `Opus` (`Newsreader Italic`) con `aria-pressed`, separador `/` con `aria-hidden="true"`, indicador inferior deslizante de `1.5px` y `data-no-drag="true"` / `-webkit-app-region: no-drag`.
+
+### Barra Superior Editorial Transparente `OpusTopBar` (`ui-src/src/components/classical/OpusTopBar.tsx`)
+Reemplaza el sidebar izquierdo cuando `libraryMode === 'classical'`, integrada dentro de `Titlebar.tsx` con la misma altura (`--titlebar-h`) y controles de ventana (`- □ ×`):
+```ts
+export interface OpusTopBarProps {
+  libraryMode: LibraryMode;
+  onLibraryModeChange: (mode: LibraryMode) => void;
+  activeSection: ClassicalSection;
+  onSectionChange: (section: ClassicalSection) => void;
+  searchQuery: string;
+  onSearchChange: (value: string) => void;
+  searchInputRef?: React.RefObject<HTMLInputElement | null>;
+  searchOpenRequest?: boolean;
+  onConsumeSearchOpenRequest?: () => void;
+  matchBadge?: string;
+  onLayoutChange?: () => void;
+  windowControls?: React.ReactNode;
+}
+
+export const OpusTopBar: React.NamedExoticComponent<OpusTopBarProps>;
+```
+- **Izquierda:** `<ModeSwitcher />`.
+- **Centro:** `<nav aria-label="Opus sections">` con 4 secciones abiertas (`Explore`, `Composers`, `Works`, `Albums`); re-clicar la sección activa dispara `onSectionChange` e incrementa `navigationResetKey` para regresar a la raíz de esa sección.
+- **Derecha (antes de `.window-controls`):** botón discreto de lupa que despliega un input limpio sin caja pesada (`Search Opus…`, limpieza con `X`, `Escape` limpia texto o cierra si está vacío, permanece abierto mientras `searchQuery` tenga texto). Todo control interactivo lleva `data-no-drag="true"` y `-webkit-app-region: no-drag`.
+
+### Actualización de `Titlebar.tsx`, Limpieza de `Sidebar.tsx` y `OpusStageShell.tsx`
+- **`ui-src/src/components/Titlebar.tsx` (`TitlebarProps`):** añade props opcionales retrocompatibles `libraryMode`, `onLibraryModeChange`, `classicalSection`, `onClassicalSectionChange`, `opusSearchQuery`, `onOpusSearchChange`, `opusSearchInputRef`, `opusSearchOpenRequest`, `onConsumeOpusSearchOpenRequest`, `opusMatchBadge`, re-sincronizando `syncNativeTitlebarRegions` ante cambios de modo o expansión de búsqueda.
+- **`ui-src/src/components/Sidebar.tsx`:** retirados la cápsula `SegmentedControl`, la navegación Opus y el índice vivo Opus (incluidas sus props y estilos `.sidebar-mode-wrap` / `.opus-sidebar-*`); `App.tsx` no monta `<Sidebar/>` en `libraryMode === 'classical'` y preserva `sidebarOpen` intacto al regresar a `Atelier`.
+- **`ui-src/src/components/classical/OpusStageShell.tsx`:** retirados los contratos obsoletos del sidebar vivo (`OpusSidebarNavTarget`, `OpusActiveSelection`, `externalNavTarget`, `onActiveSelectionChange`).
+
+### Escala Adaptativa en `OpusAlbumDetailView.tsx`
+- Calcula `const isCompactBoxSet = album.discCount >= 4 || album.trackCount >= 28;` y aplica `.is-compact-boxset` únicamente a box sets grandes.
+- Álbumes estándar (`!isCompactBoxSet`): encabezados de obra en `Newsreader` (`21px`, `margin-top: 38px` + divisor superior sutil en obras consecutivas `.has-prev-work`, `margin-bottom: 12px`) y filas de pista en `Source Sans 3` (`15.5px`, `min-height: 46px`, `padding: 12px 10px`, `tabular-nums`).
+
+
 
 
 

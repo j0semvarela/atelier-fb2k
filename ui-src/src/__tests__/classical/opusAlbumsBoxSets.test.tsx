@@ -284,7 +284,7 @@ describe('Opus Albums & Box Sets Grid & Detail View', () => {
     const queueSpy = vi.spyOn(fbActions, 'queueTracks').mockResolvedValue(true);
     const onToast = vi.fn();
 
-    render(
+    const { container } = render(
       <OpusStageShell
         classicalIndex={index}
         activeSection="albums"
@@ -300,6 +300,11 @@ describe('Opus Albums & Box Sets Grid & Detail View', () => {
     );
 
     fireEvent.click(screen.getByRole('listitem', { name: /Beethoven: Late Piano Sonatas/i }));
+
+    // Standard single-disc album uses airy editorial scale (NOT .is-compact-boxset)
+    const detailRoot = container.querySelector('.opus-album-detail');
+    expect(detailRoot).not.toBeNull();
+    expect(detailRoot).not.toHaveClass('is-compact-boxset');
 
     expect(screen.getByRole('button', { name: /Back to Albums/i })).toBeInTheDocument();
     expect(
@@ -409,7 +414,7 @@ describe('Opus Albums & Box Sets Grid & Detail View', () => {
     const { boxTracksByDisc, allBoxTracks, index } = buildAlbumsAndBoxSetFixture();
     const playSpy = vi.spyOn(fbActions, 'playAlbumTracks').mockResolvedValue(true);
 
-    render(
+    const { container } = render(
       <OpusStageShell
         classicalIndex={index}
         activeSection="albums"
@@ -427,6 +432,11 @@ describe('Opus Albums & Box Sets Grid & Detail View', () => {
     fireEvent.click(
       screen.getByRole('listitem', { name: /Mahler: Complete Symphonies \(Collector Box\)/i }),
     );
+
+    // Large Box Set (>= 4 discs or >= 28 tracks) receives .is-compact-boxset density class
+    const detailRoot = container.querySelector('.opus-album-detail');
+    expect(detailRoot).not.toBeNull();
+    expect(detailRoot).toHaveClass('is-compact-boxset');
 
     expect(
       screen.getByRole('heading', {

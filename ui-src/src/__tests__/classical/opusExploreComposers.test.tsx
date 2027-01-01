@@ -333,12 +333,18 @@ describe('Opus Explore & Composers Views', () => {
     const focusSection = screen.getByRole('region', { name: 'Composer in Focus' });
     expect(within(focusSection).getByRole('button', { name: 'Another composer' })).toBeVisible();
 
-    // Hi-Res Masterworks shelf shows 24-bit/96kHz works
+    // Hi-Res Masterworks shelf shows 24-bit/96kHz works with unified card order (Title -> Composer -> Meta)
     const hiResShelf = screen.getByRole('region', { name: 'Hi-Res Masterworks' });
     expect(
       within(hiResShelf).getByText('Piano Concerto No. 1 in E minor, Op. 11'),
     ).toBeInTheDocument();
     expect(within(hiResShelf).getByText('Symphony No. 5 in C-sharp minor')).toBeInTheDocument();
+    const firstHiResMeta = hiResShelf.querySelector('.opus-work-card-meta');
+    expect(Array.from(firstHiResMeta?.children ?? []).map((el) => el.className)).toEqual([
+      'opus-work-card-title',
+      'opus-work-card-composer',
+      'opus-work-card-sub is-hires',
+    ]);
 
     // By Scale shelf switches between Chamber & Solo and Orchestral & Concertos
     const scaleShelf = screen.getByRole('region', { name: 'By Scale' });

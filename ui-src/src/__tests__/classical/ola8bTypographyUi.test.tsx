@@ -59,22 +59,31 @@ describe('Ola 8b — Classical Typography Cleanup, NowPlayingView & PlayerBar', 
     vi.restoreAllMocks();
   });
 
-  it('contains zero text-transform: uppercase, zero all-small-caps, and zero backdrop-filter in classical.css, defines 3-family typography tokens, and removes borders from editorial postcards', () => {
+  it('contains zero Plus Jakarta Sans, zero text-transform: uppercase, zero all-small-caps, and zero backdrop-filter in classical.css and main.tsx, uses Newsreader light for composer and Source Sans 3 for performers, and keeps unified card & borderless postcard styles', () => {
     const classicalCss = readFileSync(
       path.resolve(__dirname, '../../styles/classical.css'),
       'utf8',
     );
+    const mainTsx = readFileSync(path.resolve(__dirname, '../../main.tsx'), 'utf8');
+
+    expect(classicalCss).not.toMatch(/plus\s+jakarta|plus-jakarta-sans/i);
+    expect(mainTsx).not.toMatch(/plus\s+jakarta|plus-jakarta-sans/i);
+    expect(mainTsx).toContain('@fontsource-variable/newsreader');
+    expect(mainTsx).toContain('@fontsource/source-sans-3/300.css');
+    expect(mainTsx).toContain('@fontsource/source-sans-3/400.css');
 
     expect(classicalCss).not.toMatch(/text-transform\s*:\s*uppercase/i);
     expect(classicalCss).not.toMatch(/all-small-caps/i);
     expect(classicalCss).not.toMatch(/backdrop-filter/i);
 
-    expect(classicalCss).toContain("--font-opus-composer: 'Plus Jakarta Sans', var(--font-sans);");
+    expect(classicalCss).toContain('--font-opus-composer: var(--font-serif);');
     expect(classicalCss).toContain("--font-opus-performers: 'Source Sans 3', var(--font-sans);");
 
     const composerBlock = classicalCss.match(/\.np-classical-composer\s*\{[^}]+\}/);
-    expect(composerBlock?.[0]).toContain('font-family: var(--font-opus-composer)');
-    expect(composerBlock?.[0]).toContain('font-size: 15px');
+    expect(composerBlock?.[0]).toContain('font-family: var(--font-serif)');
+    expect(composerBlock?.[0]).toContain('font-weight: 300');
+    expect(composerBlock?.[0]).toContain('font-size: 16px');
+    expect(composerBlock?.[0]).toContain('color: rgba(234, 229, 220, 0.72)');
 
     const movementBlock = classicalCss.match(/\.np-classical-movement\s*\{[^}]+\}/);
     expect(movementBlock).not.toBeNull();
@@ -90,6 +99,14 @@ describe('Ola 8b — Classical Typography Cleanup, NowPlayingView & PlayerBar', 
     );
     expect(singleMovModifier).not.toBeNull();
     expect(singleMovModifier?.[0]).toContain('font-size: 15.5px');
+
+    const cardComposerBlock = classicalCss.match(/\.opus-work-card-composer\s*\{[^}]+\}/);
+    expect(cardComposerBlock?.[0]).toContain('font-family: var(--font-serif)');
+    expect(cardComposerBlock?.[0]).toContain('font-style: italic');
+
+    const cardSubBlock = classicalCss.match(/\.opus-work-card-sub\s*\{[^}]+\}/);
+    expect(cardSubBlock?.[0]).toContain('font-family: var(--font-opus-performers)');
+    expect(cardSubBlock?.[0]).toContain('font-variant-numeric: tabular-nums');
 
     const postcardBlock = classicalCss.match(/\.opus-editorial-card\s*\{[^}]+\}/);
     expect(postcardBlock).not.toBeNull();

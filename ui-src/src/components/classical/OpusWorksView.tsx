@@ -686,6 +686,9 @@ export const OpusWorksView: React.FC<OpusWorksViewProps> = React.memo(
                   </div>
 
                   <div className="opus-work-card-meta">
+                    <div className="opus-work-card-title" title={work.title}>
+                      {work.title}
+                    </div>
                     {onSelectComposer ? (
                       <button
                         type="button"
@@ -703,9 +706,6 @@ export const OpusWorksView: React.FC<OpusWorksViewProps> = React.memo(
                         {work.composerName}
                       </div>
                     )}
-                    <div className="opus-work-card-title" title={work.title}>
-                      {work.title}
-                    </div>
                     {subLine && <div className="opus-work-card-sub">{subLine}</div>}
                   </div>
                 </article>

@@ -294,6 +294,7 @@ export const OpusAlbumDetailView: React.FC<OpusAlbumDetailViewProps> = React.mem
         onHeroAmbientChange(null);
       };
     }, [onHeroAmbientChange]);
+    const isCompactBoxSet = album.discCount >= 4 || album.trackCount >= 28;
     const allExpanded = album.discCount > 1 && expandedDiscs.size === album.discs.length;
     const allCollapsed = album.discCount > 1 && expandedDiscs.size === 0;
 
@@ -303,11 +304,12 @@ export const OpusAlbumDetailView: React.FC<OpusAlbumDetailViewProps> = React.mem
           run.catalogNumber &&
           !run.workTitle.toLowerCase().includes(run.catalogNumber.toLowerCase()),
         );
+        const hasPrevWork = runIdx > 0;
 
         return (
           <div
             key={`${run.workKey}-${runIdx}`}
-            className={`opus-album-work-group ${run.grouped ? 'is-grouped' : ''}`}
+            className={`opus-album-work-group ${run.grouped ? 'is-grouped' : ''} ${hasPrevWork ? 'has-prev-work' : ''}`.trim()}
           >
             {run.grouped && (
               <div className="opus-album-work-header">
@@ -388,7 +390,7 @@ export const OpusAlbumDetailView: React.FC<OpusAlbumDetailViewProps> = React.mem
       });
 
     return (
-      <div className="opus-album-detail">
+      <div className={`opus-album-detail ${isCompactBoxSet ? 'is-compact-boxset' : ''}`.trim()}>
         {/* Cinematic Editorial Album Header with Ambient Cover Glow */}
         <div className="opus-hero-stage-shell opus-album-hero-shell">
           <div className="opus-hero-backdrop" aria-hidden="true">

@@ -527,11 +527,11 @@ const OpusWorkCard: React.FC<OpusWorkCardProps> = React.memo(
         </div>
 
         <div className="opus-work-card-meta">
-          <div className="opus-work-card-composer" title={work.composerName}>
-            {work.composerName}
-          </div>
           <div className="opus-work-card-title" title={work.title}>
             {work.title}
+          </div>
+          <div className="opus-work-card-composer" title={work.composerName}>
+            {work.composerName}
           </div>
           {metaLine && (
             <div className={`opus-work-card-sub ${showHiResGlyph ? 'is-hires' : ''}`}>

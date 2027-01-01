@@ -9,6 +9,9 @@ import {
   X,
 } from 'lucide-react';
 import type { ViewTab } from '@/types/models';
+import type { ClassicalSection, LibraryMode } from '@/classical';
+import { ModeSwitcher } from '@/components/ModeSwitcher';
+import { OpusTopBar } from '@/components/classical/OpusTopBar';
 import { isHostAvailable } from '@/services/fbActions';
 import {
   clearNativeTitlebarRegions,
@@ -28,10 +31,35 @@ interface TitlebarProps {
   onTabChange: (tab: ViewTab) => void;
   sidebarOpen: boolean;
   onToggleSidebar: () => void;
+  libraryMode?: LibraryMode;
+  onLibraryModeChange?: (mode: LibraryMode) => void;
+  classicalSection?: ClassicalSection;
+  onClassicalSectionChange?: (section: ClassicalSection) => void;
+  opusSearchQuery?: string;
+  onOpusSearchChange?: (value: string) => void;
+  opusSearchInputRef?: React.RefObject<HTMLInputElement | null>;
+  opusSearchOpenRequest?: boolean;
+  onConsumeOpusSearchOpenRequest?: () => void;
+  opusMatchBadge?: string;
 }
 
 export const Titlebar: React.FC<TitlebarProps> = React.memo(
-  ({ activeTab, onTabChange, sidebarOpen, onToggleSidebar }) => {
+  ({
+    activeTab,
+    onTabChange,
+    sidebarOpen,
+    onToggleSidebar,
+    libraryMode = 'standard',
+    onLibraryModeChange,
+    classicalSection = 'explore',
+    onClassicalSectionChange,
+    opusSearchQuery = '',
+    onOpusSearchChange,
+    opusSearchInputRef,
+    opusSearchOpenRequest = false,
+    onConsumeOpusSearchOpenRequest,
+    opusMatchBadge,
+  }) => {
     const barRef = useRef<HTMLElement>(null);
     const maxBtnRef = useRef<HTMLButtonElement>(null);
     const lastRegionSigRef = useRef<string>('');
@@ -39,8 +67,10 @@ export const Titlebar: React.FC<TitlebarProps> = React.memo(
     const hideTimerRef = useRef<number | null>(null);
     const [isMaximized, setIsMaximized] = useState(false);
     const [barRevealed, setBarRevealed] = useState(true);
+    const [opusLayoutRev, setOpusLayoutRev] = useState(0);
 
     const isNowPlaying = activeTab === 'now-playing';
+    const isClassicalBar = !isNowPlaying && libraryMode === 'classical';
     const isBarVisible = !isNowPlaying || barRevealed;
     const isNowPlayingRef = useRef(isNowPlaying);
     const isBarVisibleRef = useRef(isBarVisible);
@@ -210,11 +240,23 @@ export const Titlebar: React.FC<TitlebarProps> = React.memo(
       };
     }, [isNowPlaying]);
 
-    // Re-sync hit-test regions when sidebar state or bar reveal state changes
+    const handleOpusBarLayoutChange = useCallback(() => {
+      setOpusLayoutRev((v) => v + 1);
+    }, []);
+
+    // Re-sync hit-test regions when sidebar state, library mode, Opus search, or bar reveal state changes
     useEffect(() => {
       lastRegionSigRef.current = '';
       syncTitlebarRegions();
-    }, [activeTab, sidebarOpen, isBarVisible, syncTitlebarRegions]);
+    }, [
+      activeTab,
+      sidebarOpen,
+      isBarVisible,
+      libraryMode,
+      classicalSection,
+      opusLayoutRev,
+      syncTitlebarRegions,
+    ]);
 
     const handleMouseDown = (e: React.MouseEvent<HTMLElement>) => {
       if (e.button !== 0) return;
@@ -229,10 +271,56 @@ export const Titlebar: React.FC<TitlebarProps> = React.memo(
       void toggleMaximizeWindow();
     };
 
+    const windowControlsNode = (
+      <div className="window-controls" data-no-drag="true">
+        <button
+          type="button"
+          className="win-btn"
+          data-no-drag="true"
+          onClick={() => void openMiniPlayerPopup()}
+          title="Open Floating Mini Player (Ctrl+Shift+M)"
+          aria-label="Open Floating Mini Player"
+        >
+          <PictureInPicture2 size={14} />
+        </button>
+        <button
+          type="button"
+          className="win-btn"
+          data-no-drag="true"
+          onClick={() => void minimizeWindow()}
+          title="Minimize"
+          aria-label="Minimize"
+        >
+          <Minus size={14} />
+        </button>
+        <button
+          ref={maxBtnRef}
+          type="button"
+          className="win-btn"
+          data-no-drag="true"
+          onClick={() => void toggleMaximizeWindow()}
+          title={isMaximized ? 'Restore' : 'Maximize'}
+          aria-label={isMaximized ? 'Restore' : 'Maximize'}
+        >
+          {isMaximized ? <Copy size={12} /> : <Square size={12} />}
+        </button>
+        <button
+          type="button"
+          className="win-btn win-btn-close"
+          data-no-drag="true"
+          onClick={() => void closeWindow()}
+          title="Close"
+          aria-label="Close"
+        >
+          <X size={15} />
+        </button>
+      </div>
+    );
+
     return (
       <header
         ref={barRef}
-        className={`titlebar ${isNowPlaying ? 'is-np-floating' : ''} ${!isBarVisible ? 'is-auto-hidden' : ''}`}
+        className={`titlebar ${isNowPlaying ? 'is-np-floating' : ''} ${!isBarVisible ? 'is-auto-hidden' : ''} ${isClassicalBar ? 'is-opus-mode' : ''}`}
         onMouseDown={handleMouseDown}
         onDoubleClick={handleDoubleClick}
         onMouseEnter={() => {
@@ -263,77 +351,64 @@ export const Titlebar: React.FC<TitlebarProps> = React.memo(
           }, 450);
         }}
       >
-        <div className="titlebar-left">
-          {isNowPlaying && (
-            <button
-              type="button"
-              className="np-back-arrow"
-              data-no-drag="true"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => onTabChange('library')}
-              title="Back to Library (Esc)"
-              aria-label="Back to Library"
-            >
-              <ChevronLeft size={20} strokeWidth={1.75} />
-            </button>
-          )}
+        {isClassicalBar && onLibraryModeChange && onClassicalSectionChange && onOpusSearchChange ? (
+          <OpusTopBar
+            libraryMode={libraryMode}
+            onLibraryModeChange={onLibraryModeChange}
+            activeSection={classicalSection}
+            onSectionChange={onClassicalSectionChange}
+            searchQuery={opusSearchQuery}
+            onSearchChange={onOpusSearchChange}
+            searchInputRef={opusSearchInputRef}
+            searchOpenRequest={opusSearchOpenRequest}
+            onConsumeSearchOpenRequest={onConsumeOpusSearchOpenRequest}
+            matchBadge={opusMatchBadge}
+            onLayoutChange={handleOpusBarLayoutChange}
+            windowControls={windowControlsNode}
+          />
+        ) : (
+          <>
+            <div className="titlebar-left">
+              {isNowPlaying && (
+                <button
+                  type="button"
+                  className="np-back-arrow"
+                  data-no-drag="true"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => onTabChange('library')}
+                  title="Back to Library (Esc)"
+                  aria-label="Back to Library"
+                >
+                  <ChevronLeft size={20} strokeWidth={1.75} />
+                </button>
+              )}
 
-          {!isNowPlaying && !sidebarOpen && (
-            <button
-              type="button"
-              className="icon-btn titlebar-sidebar-btn"
-              data-no-drag="true"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={onToggleSidebar}
-              title="Show Sidebar"
-              aria-label="Show Sidebar"
-            >
-              <PanelLeftOpen size={16} strokeWidth={1.75} />
-            </button>
-          )}
-        </div>
+              {!isNowPlaying && !sidebarOpen && (
+                <button
+                  type="button"
+                  className="icon-btn titlebar-sidebar-btn"
+                  data-no-drag="true"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={onToggleSidebar}
+                  title="Show Sidebar"
+                  aria-label="Show Sidebar"
+                >
+                  <PanelLeftOpen size={16} strokeWidth={1.75} />
+                </button>
+              )}
 
-        <div className="titlebar-right">
-          <div className="window-controls" data-no-drag="true">
-            <button
-              type="button"
-              className="win-btn"
-              onClick={() => void openMiniPlayerPopup()}
-              title="Open Floating Mini Player (Ctrl+Shift+M)"
-              aria-label="Open Floating Mini Player"
-            >
-              <PictureInPicture2 size={14} />
-            </button>
-            <button
-              type="button"
-              className="win-btn"
-              onClick={() => void minimizeWindow()}
-              title="Minimize"
-              aria-label="Minimize"
-            >
-              <Minus size={14} />
-            </button>
-            <button
-              ref={maxBtnRef}
-              type="button"
-              className="win-btn"
-              onClick={() => void toggleMaximizeWindow()}
-              title={isMaximized ? 'Restore' : 'Maximize'}
-              aria-label={isMaximized ? 'Restore' : 'Maximize'}
-            >
-              {isMaximized ? <Copy size={12} /> : <Square size={12} />}
-            </button>
-            <button
-              type="button"
-              className="win-btn win-btn-close"
-              onClick={() => void closeWindow()}
-              title="Close"
-              aria-label="Close"
-            >
-              <X size={15} />
-            </button>
-          </div>
-        </div>
+              {!isNowPlaying && onLibraryModeChange && (
+                <ModeSwitcher
+                  mode={libraryMode}
+                  onChange={onLibraryModeChange}
+                  className={sidebarOpen ? 'is-sidebar-open-offset' : undefined}
+                />
+              )}
+            </div>
+
+            <div className="titlebar-right">{windowControlsNode}</div>
+          </>
+        )}
       </header>
     );
   },

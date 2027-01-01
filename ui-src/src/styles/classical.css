@@ -4,7 +4,7 @@
   --font-sans:
     'Segoe UI Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-serif: 'Newsreader Variable', 'Newsreader', Georgia, 'Times New Roman', serif;
-  --font-opus-composer: 'Plus Jakarta Sans', var(--font-sans);
+  --font-opus-composer: var(--font-serif);
   --font-opus-performers: 'Source Sans 3', var(--font-sans);
 }
 
@@ -17,134 +17,69 @@
   --border-strong: rgba(234, 229, 220, 0.18);
 }
 
-/* ==================== Sidebar Mode Switcher & Classical Navigation ==================== */
+/* ==================== Dual Editorial Wordmark Switcher (Atelier / Opus) ==================== */
 
-.sidebar-mode-wrap {
-  margin-left: auto;
-  flex-shrink: 0;
-}
-
-.sidebar-mode-wrap .floating-seg {
-  min-width: 118px;
-  gap: 2px;
-  padding: 2px;
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--text-primary) 4.5%, transparent);
-  border: 1px solid var(--border-floating-subtle);
-}
-
-.sidebar-mode-wrap .floating-seg-opt {
-  padding: 3px 9px;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 11.25px;
-  font-weight: 500;
-  letter-spacing: -0.005em;
-  transition:
-    background-color var(--motion-fast) var(--ease-silky),
-    color var(--motion-fast) var(--ease-silky);
-}
-
-.sidebar-mode-wrap .floating-seg-opt:hover:not(:disabled) {
-  color: var(--text-primary);
-}
-
-.sidebar-mode-wrap .floating-seg-opt.is-active {
-  background: var(--bg-selected);
-  color: var(--text-primary);
-  font-weight: 600;
-}
-
-.opus-sidebar-nav {
-  position: relative;
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 12px 10px;
-}
-
-.opus-sidebar-nav::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 16px;
-  right: 16px;
-  height: 1px;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    color-mix(in srgb, var(--text-primary) 6.5%, transparent) 18%,
-    color-mix(in srgb, var(--text-primary) 6.5%, transparent) 82%,
-    transparent 100%
-  );
-  pointer-events: none;
-}
-
-.opus-sidebar-nav-item {
-  width: 100%;
+.mode-switcher {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
   height: 32px;
-  border: none;
-  background: transparent;
-  text-align: left;
-  font: inherit;
-}
-
-.opus-sidebar-nav-item .sidebar-cat-icon {
-  color: var(--text-muted);
-}
-
-.opus-sidebar-nav-item:hover .sidebar-cat-icon,
-.opus-sidebar-nav-item.is-selected .sidebar-cat-icon {
-  color: var(--text-primary);
-}
-
-/* Live Navigable Opus Sidebar Index (Composers | Albums | Periods) */
-.opus-sidebar-index {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  border-top: 1px solid var(--border-hairline);
-  overflow: hidden;
-}
-
-.opus-sidebar-index-tabs {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 10px 16px 6px;
+  padding: 0 2px;
   flex-shrink: 0;
+  user-select: none;
+  -webkit-app-region: no-drag;
 }
 
-.opus-sidebar-index-tab {
+.mode-switcher.is-sidebar-open-offset {
+  margin-left: 42px;
+}
+
+.mode-switcher-sep {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 300;
+  line-height: 1;
+  color: var(--text-primary);
+  opacity: 0.28;
+  pointer-events: none;
+  user-select: none;
+}
+
+.mode-switcher-btn {
   position: relative;
-  padding: 2px 0 5px;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 0 5px;
   border: none;
   border-radius: 0;
   background: transparent;
-  color: var(--text-muted);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: -0.005em;
+  color: var(--text-primary);
+  opacity: 0.42;
   cursor: pointer;
-  transition: color var(--motion-fast) var(--ease-silky);
+  -webkit-app-region: no-drag;
+  transition:
+    opacity var(--motion-base) var(--ease-silky),
+    color var(--motion-base) var(--ease-silky);
 }
 
-.opus-sidebar-index-tab:hover {
-  color: var(--text-primary);
+.mode-switcher-btn--atelier {
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  font-weight: 500;
+  letter-spacing: -0.012em;
+  line-height: 1.1;
 }
 
-.opus-sidebar-index-tab.is-active {
-  color: var(--text-primary);
-  font-weight: 600;
+.mode-switcher-btn--opus {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 16px;
+  font-weight: 400;
+  letter-spacing: 0.005em;
+  line-height: 1.05;
 }
 
-.opus-sidebar-index-tab.is-active::after {
+.mode-switcher-btn::after {
   content: '';
   position: absolute;
   left: 0;
@@ -152,55 +87,263 @@
   bottom: 0;
   height: 1.5px;
   border-radius: 1px;
-  background: var(--text-primary);
-  opacity: 0.82;
+  background: currentColor;
+  opacity: 0;
+  transform: scaleX(0);
   pointer-events: none;
+  transition:
+    transform var(--motion-silky) var(--ease-silky),
+    opacity var(--motion-base) var(--ease-silky);
 }
 
-.opus-sidebar-index-list {
-  padding-top: 4px;
+.mode-switcher-btn--atelier::after {
+  transform-origin: right center;
 }
 
-.opus-sidebar-index-item {
+.mode-switcher-btn--opus::after {
+  transform-origin: left center;
+}
+
+.mode-switcher-btn:hover {
+  opacity: 0.78;
+}
+
+.mode-switcher-btn.is-active {
+  opacity: 1;
+}
+
+.mode-switcher-btn--opus.is-active {
+  color: #eae5dc;
+}
+
+.mode-switcher-btn.is-active::after {
+  opacity: 0.86;
+  transform: scaleX(1);
+}
+
+/* ==================== Transparent Editorial Opus Top Bar ==================== */
+
+.opus-topbar {
   width: 100%;
-  border: none;
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) auto minmax(140px, 1fr);
+  align-items: center;
+  gap: 16px;
   background: transparent;
-  text-align: left;
-  font: inherit;
+  -webkit-app-region: drag;
 }
 
-.opus-sidebar-album-item {
-  height: 44px;
-}
-
-.opus-sidebar-album-item .sidebar-item-text {
+.opus-topbar-left {
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-self: start;
+  min-width: 0;
 }
 
-.opus-sidebar-eq {
-  height: 10px;
+.opus-topbar-nav {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+  justify-self: center;
+  min-width: 0;
+  -webkit-app-region: no-drag;
+}
+
+.opus-topbar-nav-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 2px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  font-family: var(--font-opus-performers);
+  font-size: 13.75px;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  color: var(--text-primary);
+  opacity: 0.56;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition:
+    opacity var(--motion-fast) var(--ease-silky),
+    color var(--motion-fast) var(--ease-silky);
+}
+
+.opus-topbar-nav-item::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 2px;
+  height: 1.5px;
+  border-radius: 1px;
+  background: var(--text-primary);
+  opacity: 0;
+  transform: scaleX(0);
+  transform-origin: center center;
+  pointer-events: none;
+  transition:
+    transform var(--motion-silky) var(--ease-silky),
+    opacity var(--motion-fast) var(--ease-silky);
+}
+
+.opus-topbar-nav-item:hover {
+  opacity: 0.88;
+}
+
+.opus-topbar-nav-item.is-active {
+  opacity: 1;
+}
+
+.opus-topbar-nav-item.is-active::after {
+  opacity: 0.86;
+  transform: scaleX(1);
+}
+
+.opus-topbar-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  justify-self: end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.opus-topbar-search {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-shrink: 1;
+  min-width: 0;
+  -webkit-app-region: no-drag;
+}
+
+.opus-topbar-search-toggle {
+  color: rgba(234, 229, 220, 0.58);
+  -webkit-app-region: no-drag;
+}
+
+.opus-topbar-search-toggle:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.opus-topbar-search-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  width: clamp(150px, 16vw, 220px);
+  height: 28px;
+  padding: 0 2px;
+  border: none;
+  border-bottom: 1px solid var(--border-strong);
+  border-radius: 0;
+  background: transparent;
+  -webkit-app-region: no-drag;
+  animation: opusSearchExpand var(--motion-base) var(--ease-silky) both;
+  transition: border-color var(--motion-fast) var(--ease-silky);
+}
+
+.opus-topbar-search-field:focus-within {
+  border-bottom-color: rgba(234, 229, 220, 0.62);
+}
+
+@keyframes opusSearchExpand {
+  from {
+    opacity: 0;
+    transform: translate3d(8px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.opus-topbar-search-icon {
+  color: var(--text-muted);
   flex-shrink: 0;
 }
 
-.opus-sidebar-taxonomy-groups {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 2px 0 10px;
+.opus-topbar-search-field:focus-within .opus-topbar-search-icon {
+  color: var(--text-secondary);
 }
 
-.opus-sidebar-taxonomy-group {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
+.opus-topbar-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-family: var(--font-opus-performers);
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-primary);
+  -webkit-app-region: no-drag;
 }
 
-.opus-sidebar-taxonomy-heading {
-  padding: 4px 8px 4px;
-  font-size: 11px;
-  font-weight: 500;
+.opus-topbar-search-input::placeholder {
   color: var(--text-muted);
+}
+
+.opus-topbar-search-input:focus-visible {
+  outline: none;
+}
+
+.opus-topbar-search-badge {
+  font-family: var(--font-opus-performers);
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.opus-topbar-search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  -webkit-app-region: no-drag;
+  transition:
+    background-color var(--motion-fast) var(--ease-silky),
+    color var(--motion-fast) var(--ease-silky);
+}
+
+.opus-topbar-search-clear:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.opus-topbar .window-controls,
+.opus-topbar .win-btn {
+  -webkit-app-region: no-drag;
+}
+
+@media (max-width: 900px) {
+  .opus-topbar {
+    grid-template-columns: auto 1fr auto;
+    gap: 10px;
+  }
+
+  .opus-topbar-nav {
+    gap: 16px;
+  }
+
+  .opus-topbar-search-field {
+    width: 148px;
+  }
 }
 
 /* ==================== Opus Main Stage Shell (Open Editorial Composition) ==================== */
@@ -867,10 +1010,10 @@
   border: none;
   background: transparent;
   font-family: var(--font-opus-composer);
-  font-size: 14.5px;
-  font-weight: 500;
-  letter-spacing: 0.012em;
-  color: rgba(234, 229, 220, 0.78);
+  font-size: 16px;
+  font-weight: 300;
+  letter-spacing: 0.01em;
+  color: rgba(234, 229, 220, 0.72);
   cursor: pointer;
   text-align: left;
   max-width: 100%;
@@ -890,8 +1033,8 @@
 
 .opus-hero-composers-more {
   font-family: var(--font-opus-composer);
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 300;
   color: var(--text-muted);
 }
 
@@ -1248,6 +1391,7 @@
 }
 
 .opus-editorial-card-count {
+  font-family: var(--font-opus-performers);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
@@ -1353,6 +1497,7 @@
 
 .opus-composer-focus-counts {
   margin-top: 2px;
+  font-family: var(--font-opus-performers);
   font-size: 11.5px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
@@ -1414,6 +1559,7 @@
 }
 
 .opus-focus-work-meta {
+  font-family: var(--font-opus-performers);
   font-size: 11.5px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
@@ -1425,7 +1571,8 @@
 .opus-recent-album-composer {
   font-family: var(--font-serif);
   font-style: italic;
-  font-size: 12.5px;
+  font-size: 13px;
+  font-weight: 400;
   line-height: 1.28;
   color: var(--text-secondary);
   white-space: nowrap;
@@ -1437,7 +1584,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: var(--text-primary);
+  color: var(--text-secondary);
 }
 
 /* Horizontal Cinematic Shelves (inherits Atelier .lib-recent-shelf edge fade & hover) */
@@ -1709,8 +1856,11 @@
 }
 
 .opus-work-card-composer {
-  font-size: 11.5px;
-  font-weight: 500;
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.28;
   letter-spacing: 0;
   color: var(--text-secondary);
   white-space: nowrap;
@@ -1724,7 +1874,8 @@
   padding: 0;
   border: none;
   background: transparent;
-  font-family: inherit;
+  font-family: var(--font-serif);
+  font-style: italic;
   text-align: left;
   cursor: pointer;
   transition: color var(--motion-fast) var(--ease-silky);
@@ -1740,7 +1891,7 @@
   padding: 0;
   border: none;
   background: transparent;
-  font-family: var(--font-serif);
+  font-family: var(--font-opus-composer);
   font-size: 12px;
   font-weight: 400;
   letter-spacing: 0.015em;
@@ -1771,8 +1922,10 @@
 
 .opus-work-card-sub {
   margin-top: 1px;
+  font-family: var(--font-opus-performers);
   font-size: 11.5px;
-  color: var(--text-secondary);
+  font-weight: 400;
+  color: var(--text-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
@@ -2005,7 +2158,8 @@
 
 .opus-composer-tile-counts {
   margin-top: 1px;
-  font-size: 11px;
+  font-family: var(--font-opus-performers);
+  font-size: 11.5px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -3058,7 +3212,8 @@
 }
 
 .opus-album-card-specs {
-  font-size: 11px;
+  font-family: var(--font-opus-performers);
+  font-size: 11.5px;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -3136,10 +3291,10 @@
   gap: 3px 5px;
   margin-top: 2px;
   font-family: var(--font-opus-composer);
-  font-size: 14.5px;
-  font-weight: 500;
-  letter-spacing: 0.012em;
-  color: rgba(234, 229, 220, 0.82);
+  font-size: 16px;
+  font-weight: 300;
+  letter-spacing: 0.01em;
+  color: rgba(234, 229, 220, 0.76);
 }
 
 .opus-album-composers-more-btn {
@@ -3353,21 +3508,29 @@
 }
 
 .opus-album-work-group.is-grouped {
-  padding-top: 10px;
+  padding-top: 18px;
+}
+
+.opus-album-work-group.is-grouped.has-prev-work {
+  margin-top: 38px;
+  padding-top: 24px;
+  border-top: 1px solid var(--border-hairline);
 }
 
 .opus-album-work-header {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 6px 10px 6px 38px;
+  gap: 3px;
+  padding: 4px 10px 0 42px;
+  margin-bottom: 12px;
 }
 
 .opus-album-work-composer {
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0;
-  color: var(--text-secondary);
+  font-family: var(--font-opus-composer);
+  font-size: 13.5px;
+  font-weight: 300;
+  letter-spacing: 0.01em;
+  color: rgba(234, 229, 220, 0.72);
 }
 
 .opus-album-work-title,
@@ -3378,9 +3541,10 @@
   border: none;
   background: transparent;
   font-family: var(--font-serif);
-  font-size: 15.5px;
-  font-weight: 500;
-  line-height: 1.28;
+  font-size: 21px;
+  font-weight: 400;
+  letter-spacing: -0.015em;
+  line-height: 1.26;
   color: var(--text-primary);
   text-align: left;
 }
@@ -3403,23 +3567,79 @@
 .opus-album-track-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
   width: 100%;
-  min-height: 42px;
-  padding: 7px 10px;
+  min-height: 46px;
+  padding: 12px 10px;
   border: none;
   border-bottom: 1px solid var(--border-hairline);
   background: transparent;
   color: var(--text-primary);
-  font-family: inherit;
-  font-size: 13.5px;
+  font-family: var(--font-opus-performers);
+  font-size: 15.5px;
   text-align: left;
   cursor: pointer;
   transition: background-color var(--motion-fast) var(--ease-silky);
 }
 
+.opus-album-track-row .opus-movement-num {
+  width: 26px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.opus-album-track-row .opus-movement-dur {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
 .opus-album-track-row.is-indented {
   padding-left: 22px;
+}
+
+/* Compact density strictly for large Box Sets (>= 4 discs or >= 28 tracks) */
+.opus-album-detail.is-compact-boxset .opus-album-work-group.is-grouped {
+  padding-top: 10px;
+}
+
+.opus-album-detail.is-compact-boxset .opus-album-work-group.is-grouped.has-prev-work {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: none;
+}
+
+.opus-album-detail.is-compact-boxset .opus-album-work-header {
+  gap: 2px;
+  padding: 6px 10px 6px 38px;
+  margin-bottom: 0;
+}
+
+.opus-album-detail.is-compact-boxset .opus-album-work-composer {
+  font-size: 12px;
+}
+
+.opus-album-detail.is-compact-boxset .opus-album-work-title,
+.opus-album-detail.is-compact-boxset .opus-album-work-title-btn {
+  font-size: 15.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1.28;
+}
+
+.opus-album-detail.is-compact-boxset .opus-album-track-row {
+  gap: 12px;
+  min-height: 40px;
+  padding: 7px 10px;
+  font-size: 13.5px;
+}
+
+.opus-album-detail.is-compact-boxset .opus-album-track-row .opus-movement-num {
+  width: 22px;
+  font-size: 11.5px;
+}
+
+.opus-album-detail.is-compact-boxset .opus-album-track-row .opus-movement-dur {
+  font-size: 12px;
 }
 
 .opus-album-track-row:hover {
@@ -3544,11 +3764,11 @@
   padding-block: 1px;
   margin-block: -1px;
   font-family: var(--font-opus-composer);
-  font-size: 10.5px;
-  font-weight: 500;
+  font-size: 11px;
+  font-weight: 400;
   line-height: 1.2;
-  letter-spacing: 0.012em;
-  color: rgba(234, 229, 220, 0.76);
+  letter-spacing: 0.01em;
+  color: rgba(234, 229, 220, 0.72);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3579,12 +3799,12 @@
 .np-classical-composer {
   max-width: 100%;
   margin: 0 0 6px;
-  font-family: var(--font-opus-composer);
-  font-size: 15px;
-  font-weight: 500;
+  font-family: var(--font-serif);
+  font-weight: 300;
+  font-size: 16px;
   line-height: 1.32;
-  letter-spacing: 0.015em;
-  color: rgba(234, 229, 220, 0.78);
+  letter-spacing: 0.01em;
+  color: rgba(234, 229, 220, 0.72);
   text-shadow: 0 1px 8px color-mix(in srgb, var(--bg-base) 32%, transparent);
   white-space: nowrap;
   overflow: hidden;
@@ -4088,7 +4308,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sidebar-mode-wrap .floating-seg-opt,
+  .mode-switcher-btn,
+  .mode-switcher-btn::after,
+  .opus-topbar-nav-item,
+  .opus-topbar-nav-item::after,
+  .opus-topbar-search-field,
+  .opus-topbar-search-clear,
   .opus-empty-btn,
   .opus-clear-filter-btn,
   .opus-row,
@@ -4101,7 +4326,6 @@
   .opus-open-tab,
   .opus-editorial-card,
   .opus-editorial-card-bg,
-  .opus-sidebar-index-tab,
   .opus-inline-link-btn,
   .opus-focus-work-row,
   .opus-related-album-chip,
@@ -4145,6 +4369,7 @@
     transition: none;
   }
 
+  .opus-topbar-search-field,
   .booklet-popover,
   .np-credits-popover {
     animation: none;
@@ -4152,12 +4377,7 @@
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .sidebar-mode-wrap .floating-seg {
-    background: var(--surface-control-track);
-    border-color: var(--border-strong);
-  }
-
-  .sidebar-mode-wrap .floating-seg-opt.is-active {
-    background: var(--surface-control-active);
+  .opus-topbar-search-field {
+    border-bottom-color: var(--border-strong);
   }
 }

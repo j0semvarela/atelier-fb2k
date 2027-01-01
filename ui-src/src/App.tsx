@@ -38,11 +38,7 @@ import type { AudioConsoleTab } from '@/components/AudioConsole';
 import { LibraryView } from '@/components/LibraryView';
 import type { HeroAmbientSnapshot } from '@/components/library/LibraryHeroStage';
 import { PlayerBar } from '@/components/PlayerBar';
-import {
-  OpusStageShell,
-  type OpusActiveSelection,
-  type OpusSidebarNavTarget,
-} from '@/components/classical/OpusStageShell';
+import { OpusStageShell } from '@/components/classical/OpusStageShell';
 import type { SettingsTab } from '@/components/SettingsModal';
 import {
   clearAlbumBookletsCache,
@@ -54,8 +50,6 @@ import {
   setLibraryMode,
   useClassicalLibrary,
   useClassicalPrefs,
-  type ClassicalForm,
-  type ClassicalPeriod,
   type ClassicalSection,
   type LibraryMode,
 } from '@/classical';
@@ -162,15 +156,7 @@ export const App: React.FC = () => {
   const [selectedPlaylistKey, setSelectedPlaylistKey] = useState<string | null>(null);
   const [playlistsViewNonce, setPlaylistsViewNonce] = useState(0);
   const [opusNavNonce, setOpusNavNonce] = useState(0);
-  const [opusNavTarget, setOpusNavTarget] = useState<OpusSidebarNavTarget | null>(null);
-  const [opusActiveSelection, setOpusActiveSelection] = useState<OpusActiveSelection>({
-    composerId: null,
-    albumId: null,
-    period: null,
-    form: null,
-  });
   const [toast, setToast] = useState<string | null>(null);
-  const opusNavTargetSeqRef = useRef(0);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const heroAmbientStageRef = useRef<HTMLDivElement>(null);
@@ -337,11 +323,19 @@ export const App: React.FC = () => {
     [activeTab],
   );
 
+  const handleShortcutSetSidebarOpen = useCallback<React.Dispatch<React.SetStateAction<boolean>>>(
+    (next) => {
+      if (isClassicalMode) return;
+      setSidebarOpen(next);
+    },
+    [isClassicalMode, setSidebarOpen],
+  );
+
   useGlobalShortcuts({
     player,
     activeTab,
     setActiveTab: handleShortcutSetActiveTab,
-    setSidebarOpen,
+    setSidebarOpen: handleShortcutSetSidebarOpen,
     triggerSidebarSearch,
     searchInputRef,
     searchInput,
@@ -421,6 +415,8 @@ export const App: React.FC = () => {
   );
 
   const handleClassicalSectionChange = useCallback((section: ClassicalSection) => {
+    setSearchInput('');
+    setDebouncedQuery('');
     setClassicalSection(section);
     setActiveTab('library');
     setOpusNavNonce((n) => n + 1);
@@ -435,50 +431,6 @@ export const App: React.FC = () => {
     setClassicalSection(section);
     setActiveTab('library');
   }, []);
-
-  const handleSidebarClassicalComposer = useCallback((composerId: string) => {
-    setSearchInput('');
-    setDebouncedQuery('');
-    setClassicalSection('composers');
-    setActiveTab('library');
-    setOpusNavTarget({ kind: 'composer', composerId, nonce: ++opusNavTargetSeqRef.current });
-  }, []);
-
-  const handleSidebarClassicalAlbum = useCallback((albumId: string) => {
-    setSearchInput('');
-    setDebouncedQuery('');
-    setClassicalSection('albums');
-    setActiveTab('library');
-    setOpusNavTarget({ kind: 'album', albumId, nonce: ++opusNavTargetSeqRef.current });
-  }, []);
-
-  const handleSidebarClassicalPeriod = useCallback((period: ClassicalPeriod) => {
-    setSearchInput('');
-    setDebouncedQuery('');
-    setClassicalSection('works');
-    setActiveTab('library');
-    setOpusNavTarget({ kind: 'period', period, nonce: ++opusNavTargetSeqRef.current });
-  }, []);
-
-  const handleSidebarClassicalForm = useCallback((form: ClassicalForm) => {
-    setSearchInput('');
-    setDebouncedQuery('');
-    setClassicalSection('works');
-    setActiveTab('library');
-    setOpusNavTarget({ kind: 'form', form, nonce: ++opusNavTargetSeqRef.current });
-  }, []);
-
-  const playingClassicalLookup = useMemo(() => {
-    const tr = player.playback.track;
-    if (!tr) return null;
-    const lookup = classicalLibrary.classicalIndex.byTrackKey.get(trackKey(tr));
-    if (!lookup) return null;
-    const rec = classicalLibrary.classicalIndex.recordingsById.get(lookup.recordingId);
-    return {
-      composerId: rec?.composerId ?? lookup.track.composerId,
-      albumId: rec?.albumId ?? null,
-    };
-  }, [player.playback.track, classicalLibrary.classicalIndex]);
 
   const playingAlbumTrackPaths = useMemo(() => {
     if (!playingAlbumKey) return undefined;
@@ -702,7 +654,7 @@ export const App: React.FC = () => {
   return (
     <AppActionsProvider value={appActionsValue}>
       <div
-        className={`app-shell ${nowPlayingOpen ? 'is-now-playing' : ''} ${nowPlayingPresence.phase === 'entered' ? 'is-now-playing-settled' : ''} ${hasAlbumTheme ? 'has-album-theme' : ''} ${showWorkspaceHeroAmbient ? 'has-hero-ambient' : ''} ${sidebarOpen && !nowPlayingOpen ? 'has-sidebar-open' : ''} ${showPlayerBar ? 'has-player-bar' : ''}`}
+        className={`app-shell ${nowPlayingOpen ? 'is-now-playing' : ''} ${nowPlayingPresence.phase === 'entered' ? 'is-now-playing-settled' : ''} ${hasAlbumTheme ? 'has-album-theme' : ''} ${showWorkspaceHeroAmbient ? 'has-hero-ambient' : ''} ${!isClassicalMode && sidebarOpen && !nowPlayingOpen ? 'has-sidebar-open' : ''} ${showPlayerBar ? 'has-player-bar' : ''}`}
         data-library-mode={libraryMode}
         style={shellStyle}
         {...dragHandlers}
@@ -757,49 +709,36 @@ export const App: React.FC = () => {
             </div>
           )}
 
-          <Sidebar
-            isOpen={sidebarOpen && activeTab !== 'now-playing'}
-            activeTab={activeTab}
-            onTabChange={handleTabChange}
-            onToggleSidebar={handleToggleSidebar}
-            mode={sidebarMode}
-            onModeChange={setSidebarMode}
-            libraryMode={libraryMode}
-            onLibraryModeChange={handleLibraryModeChange}
-            classicalSection={classicalSection}
-            onClassicalSectionChange={handleClassicalSectionChange}
-            classicalIndex={classicalLibrary.classicalIndex}
-            playingClassicalComposerId={playingClassicalLookup?.composerId ?? null}
-            playingClassicalAlbumId={playingClassicalLookup?.albumId ?? null}
-            activeClassicalComposerId={opusActiveSelection.composerId}
-            activeClassicalAlbumId={opusActiveSelection.albumId}
-            activeClassicalPeriod={opusActiveSelection.period}
-            activeClassicalForm={opusActiveSelection.form}
-            onSelectClassicalComposer={handleSidebarClassicalComposer}
-            onSelectClassicalAlbum={handleSidebarClassicalAlbum}
-            onBrowseClassicalPeriod={handleSidebarClassicalPeriod}
-            onBrowseClassicalForm={handleSidebarClassicalForm}
-            rawAlbums={classicalLibrary.standardAlbums}
-            albums={sortedAllAlbums}
-            playlists={sidebarPlaylists}
-            selectedPlaylistKey={selectedPlaylistKey}
-            onSelectPlaylist={handleSidebarPlaylistSelect}
-            selectedAlbumId={selectedAlbumId}
-            activeFilter={activeFilter}
-            playingAlbumKey={playingAlbumKey}
-            playingArtistKey={playingArtistKey}
-            isPlayingNow={player.playback.state === 'playing'}
-            cacheVersion={library.cacheVersion}
-            searchQuery={searchInput}
-            onSearchChange={setSearchInput}
-            searchInputRef={searchInputRef}
-            searchOpenRequest={sidebarSearchRequest}
-            onConsumeSearchOpenRequest={handleConsumeSidebarSearchRequest}
-            matchBadge={sidebarMatchBadge}
-            onSelectAll={handleSelectAll}
-            onSelectAlbum={handleSidebarAlbumSelect}
-            onSelectFilter={handleSidebarFilterSelect}
-          />
+          {!isClassicalMode && (
+            <Sidebar
+              isOpen={sidebarOpen && activeTab !== 'now-playing'}
+              activeTab={activeTab}
+              onTabChange={handleTabChange}
+              onToggleSidebar={handleToggleSidebar}
+              mode={sidebarMode}
+              onModeChange={setSidebarMode}
+              rawAlbums={classicalLibrary.standardAlbums}
+              albums={sortedAllAlbums}
+              playlists={sidebarPlaylists}
+              selectedPlaylistKey={selectedPlaylistKey}
+              onSelectPlaylist={handleSidebarPlaylistSelect}
+              selectedAlbumId={selectedAlbumId}
+              activeFilter={activeFilter}
+              playingAlbumKey={playingAlbumKey}
+              playingArtistKey={playingArtistKey}
+              isPlayingNow={player.playback.state === 'playing'}
+              cacheVersion={library.cacheVersion}
+              searchQuery={searchInput}
+              onSearchChange={setSearchInput}
+              searchInputRef={searchInputRef}
+              searchOpenRequest={sidebarSearchRequest}
+              onConsumeSearchOpenRequest={handleConsumeSidebarSearchRequest}
+              matchBadge={matchBadge}
+              onSelectAll={handleSelectAll}
+              onSelectAlbum={handleSidebarAlbumSelect}
+              onSelectFilter={handleSidebarFilterSelect}
+            />
+          )}
 
           <div className="app-content-column">
             <Titlebar
@@ -807,6 +746,16 @@ export const App: React.FC = () => {
               onTabChange={handleTabChange}
               sidebarOpen={sidebarOpen}
               onToggleSidebar={handleToggleSidebar}
+              libraryMode={libraryMode}
+              onLibraryModeChange={handleLibraryModeChange}
+              classicalSection={classicalSection}
+              onClassicalSectionChange={handleClassicalSectionChange}
+              opusSearchQuery={searchInput}
+              onOpusSearchChange={setSearchInput}
+              opusSearchInputRef={searchInputRef}
+              opusSearchOpenRequest={sidebarSearchRequest}
+              onConsumeOpusSearchOpenRequest={handleConsumeSidebarSearchRequest}
+              opusMatchBadge={sidebarMatchBadge}
             />
 
             <main className="main-stage">
@@ -828,8 +777,6 @@ export const App: React.FC = () => {
                       onTagsUpdated={classicalLibrary.refreshClassicalTags}
                       onToast={showToast}
                       navigationResetKey={opusNavNonce}
-                      externalNavTarget={opusNavTarget}
-                      onActiveSelectionChange={setOpusActiveSelection}
                       heroAmbientStageRef={heroAmbientStageRef}
                       isHeroAmbientMounted={showWorkspaceHeroAmbient}
                       onHeroAmbientChange={setOpusHeroAmbient}

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import React from 'react';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -12,9 +13,10 @@ vi.mock('foo-webview-sdk', async () => {
 });
 
 import { App } from '@/App';
-import { Sidebar } from '@/components/Sidebar';
+import { ModeSwitcher } from '@/components/ModeSwitcher';
 import { SettingsModal } from '@/components/SettingsModal';
 import { OpusStageShell } from '@/components/classical/OpusStageShell';
+import { OpusTopBar } from '@/components/classical/OpusTopBar';
 import {
   __resetClassicalPrefsForTest,
   __resetComposerPortraitCacheForTest,
@@ -28,7 +30,6 @@ import {
 import * as fbActions from '@/services/fbActions';
 import { playbackClock } from '@/services/playbackClock';
 import { getVolumeSnapshot, syncVolumeState } from '@/services/volumeStore';
-import { buildAlbumGroups } from '@/utils/format';
 
 function buildPopulatedClassicalIndex() {
   const tracks = [
@@ -150,139 +151,228 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
     vi.restoreAllMocks();
   });
 
-  it('renders Atelier | Opus mode switcher in Sidebar, strictly 4 classical sections (no Performers), and navigable live index (Composers | Albums | Periods)', () => {
-    const { tracks, index } = buildPopulatedClassicalIndex();
-    const albums = buildAlbumGroups(tracks);
+  it('renders boxless Atelier / Opus wordmark ModeSwitcher with accessibility, no-drag attributes, and two-way switching', () => {
+    const onChange = vi.fn();
+    const { rerender } = render(<ModeSwitcher mode="standard" onChange={onChange} />);
+
+    const switcher = screen.getByRole('group', { name: 'Library mode' });
+    expect(switcher).toHaveAttribute('data-no-drag', 'true');
+    expect(switcher).toHaveAttribute('data-active-mode', 'standard');
+
+    const atelierBtn = within(switcher).getByRole('button', { name: 'Atelier' });
+    const opusBtn = within(switcher).getByRole('button', { name: 'Opus' });
+
+    expect(atelierBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(opusBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(switcher.querySelector('.mode-switcher-sep')).toHaveAttribute('aria-hidden', 'true');
+
+    fireEvent.click(opusBtn);
+    expect(onChange).toHaveBeenCalledWith('classical');
+
+    rerender(<ModeSwitcher mode="classical" onChange={onChange} />);
+    expect(atelierBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(opusBtn).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(atelierBtn);
+    expect(onChange).toHaveBeenCalledWith('standard');
+  });
+
+  it('renders transparent OpusTopBar with 4 sections, active-section root reset trigger, and expandable search with clear & Escape behavior', () => {
     const onLibraryModeChange = vi.fn();
-    const onClassicalSectionChange = vi.fn();
-    const onSelectClassicalComposer = vi.fn();
-    const onSelectClassicalAlbum = vi.fn();
-    const onBrowseClassicalPeriod = vi.fn();
-    const onBrowseClassicalForm = vi.fn();
+    const onSectionChange = vi.fn();
 
-    const { rerender } = render(
-      <Sidebar
-        isOpen
-        activeTab="library"
-        onTabChange={vi.fn()}
-        onToggleSidebar={vi.fn()}
-        mode="albums"
-        onModeChange={vi.fn()}
-        libraryMode="standard"
-        onLibraryModeChange={onLibraryModeChange}
-        classicalSection="explore"
-        onClassicalSectionChange={onClassicalSectionChange}
-        classicalIndex={index}
-        onSelectClassicalComposer={onSelectClassicalComposer}
-        onSelectClassicalAlbum={onSelectClassicalAlbum}
-        onBrowseClassicalPeriod={onBrowseClassicalPeriod}
-        onBrowseClassicalForm={onBrowseClassicalForm}
-        rawAlbums={albums}
-        albums={albums}
-        selectedAlbumId={null}
-        activeFilter={null}
-        playingAlbumKey={null}
-        playingArtistKey={null}
-        isPlayingNow={false}
-        cacheVersion={0}
-        searchQuery=""
-        onSearchChange={vi.fn()}
-        searchInputRef={{ current: null }}
-        searchOpenRequest={false}
-        onConsumeSearchOpenRequest={vi.fn()}
-        onSelectAll={vi.fn()}
-        onSelectAlbum={vi.fn()}
-        onSelectFilter={vi.fn()}
-      />,
-    );
+    const Harness: React.FC<{ initialSection?: 'explore' | 'composers' | 'works' | 'albums' }> = ({
+      initialSection = 'explore',
+    }) => {
+      const [query, setQuery] = React.useState('');
+      const [section, setSection] = React.useState(initialSection);
+      return (
+        <OpusTopBar
+          libraryMode="classical"
+          onLibraryModeChange={onLibraryModeChange}
+          activeSection={section}
+          onSectionChange={(next) => {
+            onSectionChange(next);
+            setSection(next);
+          }}
+          searchQuery={query}
+          onSearchChange={setQuery}
+          matchBadge={query ? '3' : undefined}
+        />
+      );
+    };
 
-    const switcher = screen.getByRole('radiogroup', { name: 'Library mode' });
-    const atelierOpt = within(switcher).getByRole('radio', { name: 'Atelier' });
-    const opusOpt = within(switcher).getByRole('radio', { name: 'Opus' });
+    render(<Harness />);
 
-    expect(atelierOpt).toHaveAttribute('aria-checked', 'true');
-    expect(opusOpt).toHaveAttribute('aria-checked', 'false');
-
-    fireEvent.click(opusOpt);
-    expect(onLibraryModeChange).toHaveBeenCalledWith('classical');
-
-    // Re-render in Opus mode -> strictly 4 sections (Explore, Composers, Works, Albums & Box Sets) + live index
-    rerender(
-      <Sidebar
-        isOpen
-        activeTab="library"
-        onTabChange={vi.fn()}
-        onToggleSidebar={vi.fn()}
-        mode="albums"
-        onModeChange={vi.fn()}
-        libraryMode="classical"
-        onLibraryModeChange={onLibraryModeChange}
-        classicalSection="explore"
-        onClassicalSectionChange={onClassicalSectionChange}
-        classicalIndex={index}
-        onSelectClassicalComposer={onSelectClassicalComposer}
-        onSelectClassicalAlbum={onSelectClassicalAlbum}
-        onBrowseClassicalPeriod={onBrowseClassicalPeriod}
-        onBrowseClassicalForm={onBrowseClassicalForm}
-        rawAlbums={albums}
-        albums={albums}
-        selectedAlbumId={null}
-        activeFilter={null}
-        playingAlbumKey={null}
-        playingArtistKey={null}
-        isPlayingNow={false}
-        cacheVersion={0}
-        searchQuery=""
-        onSearchChange={vi.fn()}
-        searchInputRef={{ current: null }}
-        searchOpenRequest={false}
-        onConsumeSearchOpenRequest={vi.fn()}
-        onSelectAll={vi.fn()}
-        onSelectAlbum={vi.fn()}
-        onSelectFilter={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByPlaceholderText('Search Opus…')).toBeInTheDocument();
     const nav = screen.getByRole('navigation', { name: 'Opus sections' });
-    expect(within(nav).getAllByRole('button')).toHaveLength(4);
-    expect(within(nav).getByRole('button', { name: /Explore/i })).toHaveAttribute(
+    expect(nav).toHaveAttribute('data-no-drag', 'true');
+    const navButtons = within(nav).getAllByRole('button');
+    expect(navButtons.map((b) => b.textContent)).toEqual([
+      'Explore',
+      'Composers',
+      'Works',
+      'Albums',
+    ]);
+    expect(within(nav).getByRole('button', { name: 'Explore' })).toHaveAttribute(
       'aria-current',
       'page',
     );
-    expect(within(nav).getByRole('button', { name: /Composers/i })).toHaveTextContent('2');
-    expect(within(nav).getByRole('button', { name: /Works/i })).toHaveTextContent('2');
     expect(within(nav).queryByRole('button', { name: /Performers/i })).not.toBeInTheDocument();
-    expect(within(nav).getByRole('button', { name: /Albums & Box Sets/i })).toHaveTextContent('2');
 
-    fireEvent.click(within(nav).getByRole('button', { name: /Works/i }));
-    expect(onClassicalSectionChange).toHaveBeenCalledWith('works');
-
-    // Live navigable index: Composers | Albums | Periods
-    const indexTabs = screen.getByRole('radiogroup', { name: 'Opus sidebar index' });
-    expect(within(indexTabs).getByRole('radio', { name: 'Composers' })).toHaveAttribute(
-      'aria-checked',
-      'true',
+    fireEvent.click(within(nav).getByRole('button', { name: 'Works' }));
+    expect(onSectionChange).toHaveBeenCalledWith('works');
+    expect(within(nav).getByRole('button', { name: 'Works' })).toHaveAttribute(
+      'aria-current',
+      'page',
     );
-    const composersList = screen.getByRole('region', { name: 'Opus composers index' });
-    fireEvent.click(within(composersList).getByRole('button', { name: /Ludwig van Beethoven/i }));
-    expect(onSelectClassicalComposer).toHaveBeenCalledWith('ludwig-van-beethoven');
 
-    // Switch live index to Albums
-    fireEvent.click(within(indexTabs).getByRole('radio', { name: 'Albums' }));
-    const albumsList = screen.getByRole('region', { name: 'Opus albums index' });
+    // Re-clicking active section still notifies parent so drill-down resets to section root
+    fireEvent.click(within(nav).getByRole('button', { name: 'Works' }));
+    expect(onSectionChange).toHaveBeenCalledTimes(2);
+    expect(onSectionChange).toHaveBeenLastCalledWith('works');
+
+    // Search starts collapsed as a discreet magnifying-glass toggle
+    expect(screen.queryByPlaceholderText('Search Opus…')).not.toBeInTheDocument();
+    const openSearchBtn = screen.getByRole('button', { name: 'Search Opus' });
+    expect(openSearchBtn).toHaveAttribute('data-no-drag', 'true');
+    fireEvent.click(openSearchBtn);
+
+    const input = screen.getByPlaceholderText('Search Opus…');
+    expect(input).toHaveAttribute('data-no-drag', 'true');
+
+    // Typing keeps input open even on blur and shows clear button
+    fireEvent.change(input, { target: { value: 'Beethoven' } });
+    fireEvent.blur(input);
+    expect(screen.getByPlaceholderText('Search Opus…')).toHaveValue('Beethoven');
+
+    // Clear button resets query while keeping input open
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(screen.getByPlaceholderText('Search Opus…')).toHaveValue('');
+
+    // Escape clears non-empty query first, then closes when empty
+    fireEvent.change(screen.getByPlaceholderText('Search Opus…'), { target: { value: 'Bach' } });
+    fireEvent.keyDown(screen.getByPlaceholderText('Search Opus…'), { key: 'Escape' });
+    expect(screen.getByPlaceholderText('Search Opus…')).toHaveValue('');
+
+    fireEvent.keyDown(screen.getByPlaceholderText('Search Opus…'), { key: 'Escape' });
+    expect(screen.queryByPlaceholderText('Search Opus…')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Search Opus' })).toBeInTheDocument();
+  });
+
+  it('unmounts left Sidebar completely in Opus mode, resets drill-down on active top-bar click, and restores Atelier Sidebar with preserved sidebarOpen state', async () => {
+    const { tracks } = buildPopulatedClassicalIndex();
+    fbMock.library.getStatus.mockResolvedValue({
+      success: true,
+      enabled: true,
+      count: tracks.length,
+    });
+    fbMock.library.getAll.mockResolvedValue({
+      success: true,
+      tracks: tracks.map((t, index) => ({ ...t, index })),
+    });
+    fbMock.titleformat.evalFieldsBatch.mockResolvedValue({
+      success: true,
+      results: [
+        {
+          path: tracks[0].path,
+          success: true,
+          infoAvailable: true,
+          composer: 'Ludwig van Beethoven',
+          work: 'Symphony No. 9 in D minor, Op. 125',
+          movementName: 'I. Allegro ma non troppo',
+        },
+        {
+          path: tracks[1].path,
+          success: true,
+          infoAvailable: true,
+          composer: 'Ludwig van Beethoven',
+          work: 'Symphony No. 9 in D minor, Op. 125',
+          movementName: 'II. Molto vivace',
+        },
+        {
+          path: tracks[2].path,
+          success: true,
+          infoAvailable: true,
+          composer: 'Johann Sebastian Bach',
+          work: 'Cello Suite No. 1 in G major, BWV 1007',
+          movementName: 'I. Prélude',
+        },
+      ],
+    });
+
+    const { container } = render(<App />);
+
+    // Standard mode starts with Sidebar mounted
+    await waitFor(() => {
+      expect(container.querySelector('aside.sidebar')).not.toBeNull();
+    });
+
+    // Collapse Sidebar in Atelier, then enter Opus, press Ctrl+F, and return to Atelier -> Sidebar stays collapsed!
+    fireEvent.click(screen.getByRole('button', { name: 'Hide Sidebar' }));
+    expect(container.querySelector('aside.sidebar')).toBeNull();
+
+    const switcher = screen.getByRole('group', { name: 'Library mode' });
+    fireEvent.click(within(switcher).getByRole('button', { name: 'Opus' }));
+
+    await waitFor(() => {
+      expect(container.querySelector('.app-shell')).toHaveAttribute(
+        'data-library-mode',
+        'classical',
+      );
+      expect(container.querySelector('.opus-topbar')).not.toBeNull();
+    });
+
+    // Zero left Sidebar and zero sidebar toggle buttons in Opus mode
+    expect(container.querySelector('aside.sidebar')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Hide Sidebar' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Show Sidebar' })).not.toBeInTheDocument();
+
+    // Ctrl+F in Opus opens top-bar search without mutating Atelier sidebarOpen
+    fireEvent.keyDown(window, { key: 'f', ctrlKey: true });
+    expect(await screen.findByPlaceholderText('Search Opus…')).toBeInTheDocument();
+
+    // Navigate to Composers, drill into Beethoven, then re-click active Composers tab to return to root
+    const nav = screen.getByRole('navigation', { name: 'Opus sections' });
+    fireEvent.click(within(nav).getByRole('button', { name: 'Composers' }));
+    const beethovenTile = await screen.findByRole('listitem', { name: /Ludwig van Beethoven/i });
+    fireEvent.click(beethovenTile);
+    expect(screen.getByRole('button', { name: /Back to Composers/i })).toBeInTheDocument();
+
+    fireEvent.click(within(nav).getByRole('button', { name: 'Composers' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /Back to Composers/i })).not.toBeInTheDocument();
+    });
+
+    // Return to Atelier -> sidebarOpen remained false (untouched), then re-open and verify open state also preserves across Opus
+    const opusSwitcher = screen.getByRole('group', { name: 'Library mode' });
+    fireEvent.click(within(opusSwitcher).getByRole('button', { name: 'Atelier' }));
+    await waitFor(() => {
+      expect(container.querySelector('.app-shell')).toHaveAttribute(
+        'data-library-mode',
+        'standard',
+      );
+    });
+    expect(container.querySelector('aside.sidebar')).toBeNull();
+
+    // Re-open Sidebar in Atelier, toggle to Opus and back -> Sidebar returns open
+    fireEvent.click(screen.getByRole('button', { name: 'Show Sidebar' }));
+    expect(container.querySelector('aside.sidebar')).not.toBeNull();
     fireEvent.click(
-      within(albumsList).getByRole('button', { name: /Beethoven: Symphony No\. 9/i }),
+      within(screen.getByRole('group', { name: 'Library mode' })).getByRole('button', {
+        name: 'Opus',
+      }),
     );
-    expect(onSelectClassicalAlbum).toHaveBeenCalledTimes(1);
-
-    // Switch live index to Periods -> shows active periods and forms
-    fireEvent.click(within(indexTabs).getByRole('radio', { name: 'Periods' }));
-    const periodsList = screen.getByRole('region', { name: 'Opus periods index' });
-    fireEvent.click(within(periodsList).getByRole('button', { name: /Baroque/i }));
-    expect(onBrowseClassicalPeriod).toHaveBeenCalledWith('baroque');
-    fireEvent.click(within(periodsList).getByRole('button', { name: /Symphony/i }));
-    expect(onBrowseClassicalForm).toHaveBeenCalledWith('symphony');
+    await waitFor(() => {
+      expect(container.querySelector('aside.sidebar')).toBeNull();
+    });
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Library mode' })).getByRole('button', {
+        name: 'Atelier',
+      }),
+    );
+    await waitFor(() => {
+      expect(container.querySelector('aside.sidebar')).not.toBeNull();
+    });
   });
 
   it('switches between Atelier and Opus in App without stopping playback, clearing the queue, or altering playbackClock / volumeStore', async () => {
@@ -330,8 +420,8 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
     fbMock.player.toggle.mockClear();
     fbMock.queue.clear.mockClear();
 
-    const switcher = screen.getByRole('radiogroup', { name: 'Library mode' });
-    fireEvent.click(within(switcher).getByRole('radio', { name: 'Opus' }));
+    const switcher = screen.getByRole('group', { name: 'Library mode' });
+    fireEvent.click(within(switcher).getByRole('button', { name: 'Opus' }));
 
     await waitFor(() => {
       expect(container.querySelector('.app-shell')).toHaveAttribute(
@@ -349,7 +439,8 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
     expect(getVolumeSnapshot()).toEqual({ volume: 82, volumeDb: -3.5, isMuted: false });
 
     // Switch back to Atelier
-    fireEvent.click(within(switcher).getByRole('radio', { name: 'Atelier' }));
+    const opusSwitcher = screen.getByRole('group', { name: 'Library mode' });
+    fireEvent.click(within(opusSwitcher).getByRole('button', { name: 'Atelier' }));
     await waitFor(() => {
       expect(container.querySelector('.app-shell')).toHaveAttribute(
         'data-library-mode',
@@ -539,8 +630,8 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
 
     const { container } = render(<App />);
 
-    const switcher = await screen.findByRole('radiogroup', { name: 'Library mode' });
-    fireEvent.click(within(switcher).getByRole('radio', { name: 'Opus' }));
+    const switcher = await screen.findByRole('group', { name: 'Library mode' });
+    fireEvent.click(within(switcher).getByRole('button', { name: 'Opus' }));
 
     await waitFor(() => {
       expect(container.querySelector('.app-shell')).toHaveAttribute(
