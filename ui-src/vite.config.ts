@@ -29,10 +29,18 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (!id.includes('node_modules')) return undefined;
-          if (id.includes('foo-webview-sdk')) return 'vendor-sdk';
-          if (id.includes('lucide-react')) return 'vendor-icons';
-          if (id.includes('react') || id.includes('scheduler') || id.includes('@tanstack')) {
+          const norm = id.replace(/\\/g, '/');
+          if (
+            norm.endsWith('/src/classical/composersData.ts') ||
+            norm.endsWith('/src/classical/composerDictionary.ts') ||
+            norm.endsWith('/src/classical/performerRoles.ts')
+          ) {
+            return 'classical-data';
+          }
+          if (!norm.includes('node_modules')) return undefined;
+          if (norm.includes('foo-webview-sdk')) return 'vendor-sdk';
+          if (norm.includes('lucide-react')) return 'vendor-icons';
+          if (norm.includes('react') || norm.includes('scheduler') || norm.includes('@tanstack')) {
             return 'vendor-react';
           }
           return 'vendor';

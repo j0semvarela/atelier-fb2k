@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
   Copy,
@@ -9,10 +9,14 @@ import {
   X,
 } from 'lucide-react';
 import type { ViewTab } from '@/types/models';
-import type { ClassicalSection, LibraryMode } from '@/classical';
+import type { ClassicalSection } from '@/classical/classicalPrefs';
+import type { LibraryMode } from '@/classical/types';
 import { ModeSwitcher } from '@/components/ModeSwitcher';
-import { OpusTopBar } from '@/components/classical/OpusTopBar';
 import { isHostAvailable } from '@/services/fbActions';
+
+const OpusTopBar = lazy(() =>
+  import('@/components/classical/OpusTopBar').then((m) => ({ default: m.OpusTopBar })),
+);
 import {
   clearNativeTitlebarRegions,
   closeWindow,
@@ -352,20 +356,22 @@ export const Titlebar: React.FC<TitlebarProps> = React.memo(
         }}
       >
         {isClassicalBar && onLibraryModeChange && onClassicalSectionChange && onOpusSearchChange ? (
-          <OpusTopBar
-            libraryMode={libraryMode}
-            onLibraryModeChange={onLibraryModeChange}
-            activeSection={classicalSection}
-            onSectionChange={onClassicalSectionChange}
-            searchQuery={opusSearchQuery}
-            onSearchChange={onOpusSearchChange}
-            searchInputRef={opusSearchInputRef}
-            searchOpenRequest={opusSearchOpenRequest}
-            onConsumeSearchOpenRequest={onConsumeOpusSearchOpenRequest}
-            matchBadge={opusMatchBadge}
-            onLayoutChange={handleOpusBarLayoutChange}
-            windowControls={windowControlsNode}
-          />
+          <Suspense fallback={null}>
+            <OpusTopBar
+              libraryMode={libraryMode}
+              onLibraryModeChange={onLibraryModeChange}
+              activeSection={classicalSection}
+              onSectionChange={onClassicalSectionChange}
+              searchQuery={opusSearchQuery}
+              onSearchChange={onOpusSearchChange}
+              searchInputRef={opusSearchInputRef}
+              searchOpenRequest={opusSearchOpenRequest}
+              onConsumeSearchOpenRequest={onConsumeOpusSearchOpenRequest}
+              matchBadge={opusMatchBadge}
+              onLayoutChange={handleOpusBarLayoutChange}
+              windowControls={windowControlsNode}
+            />
+          </Suspense>
         ) : (
           <>
             <div className="titlebar-left">

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ChevronDown, Layers, ListPlus, Play } from 'lucide-react';
 import type { DynamicPalette } from '@/types/models';
 import type {
@@ -10,7 +10,6 @@ import { formatClassicalTechSpec, pluralizeClassical } from '@/classical/labels'
 import { CoverArt } from '@/components/CoverArt';
 import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
 import { BookletButton } from '@/components/classical/BookletButton';
-import { GroupAsWorkModal } from '@/components/classical/GroupAsWorkModal';
 import type { HeroAmbientSnapshot } from '@/components/library/LibraryHeroStage';
 import { useArtwork } from '@/hooks/useArtwork';
 import { artworkCache } from '@/services/artworkCache';
@@ -20,6 +19,12 @@ import {
   getCachedPaletteForPath,
 } from '@/utils/colorExtract';
 import { formatDuration, formatLongDuration, formatTotalDuration } from '@/utils/format';
+
+const GroupAsWorkModal = lazy(() =>
+  import('@/components/classical/GroupAsWorkModal').then((m) => ({
+    default: m.GroupAsWorkModal,
+  })),
+);
 
 export interface OpusAlbumDetailViewProps {
   album: ClassicalAlbumEntry;
@@ -650,15 +655,19 @@ export const OpusAlbumDetailView: React.FC<OpusAlbumDetailViewProps> = React.mem
           )}
         </div>
 
-        <GroupAsWorkModal
-          isOpen={groupModalOpen}
-          tracks={modalTracks}
-          initialComposer={album.composerNames.length === 1 ? album.composerNames[0] : ''}
-          albumTitle={album.title}
-          onClose={handleCloseGroupModal}
-          onTagsUpdated={handleGroupTagsUpdated}
-          onToast={onToast}
-        />
+        {groupModalOpen && (
+          <Suspense fallback={null}>
+            <GroupAsWorkModal
+              isOpen={groupModalOpen}
+              tracks={modalTracks}
+              initialComposer={album.composerNames.length === 1 ? album.composerNames[0] : ''}
+              albumTitle={album.title}
+              onClose={handleCloseGroupModal}
+              onTagsUpdated={handleGroupTagsUpdated}
+              onToast={onToast}
+            />
+          </Suspense>
+        )}
       </div>
     );
   },

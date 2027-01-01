@@ -251,7 +251,7 @@ describe('Opus Works View & Unified Work Detail View', () => {
     vi.restoreAllMocks();
   });
 
-  it('defaults to Catalog view grouped by composer, supports sorting, and toggles cleanly to Gallery view', () => {
+  it('defaults to Catalog view grouped by composer, supports sorting, and toggles cleanly to Gallery view', async () => {
     const { index } = buildWorksFixture();
 
     render(
@@ -268,12 +268,11 @@ describe('Opus Works View & Unified Work Detail View', () => {
       />,
     );
 
+    // Catalog mode is active by default (grouped by composer)
+    const viewModeGroup = await screen.findByRole('radiogroup', { name: 'Works view mode' });
     // No redundant Works H1 or Configure Opus button
     expect(screen.queryByRole('heading', { name: /^Works$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Configure Opus/i })).not.toBeInTheDocument();
-
-    // Catalog mode is active by default (grouped by composer)
-    const viewModeGroup = screen.getByRole('radiogroup', { name: 'Works view mode' });
     expect(within(viewModeGroup).getByRole('radio', { name: 'Catalog' })).toHaveAttribute(
       'aria-checked',
       'true',
@@ -303,7 +302,7 @@ describe('Opus Works View & Unified Work Detail View', () => {
     expect(within(gallery).getByText('Symphony No. 9 in D minor, Op. 125')).toBeInTheDocument();
   });
 
-  it('synchronizes Period and Form filters from Explore jumps and allows refining or clearing filters', () => {
+  it('synchronizes Period and Form filters from Explore jumps and allows refining or clearing filters', async () => {
     const { index } = buildWorksFixture();
 
     render(
@@ -321,10 +320,10 @@ describe('Opus Works View & Unified Work Detail View', () => {
     );
 
     // Jump from Explore Form card ("Concerto") into Works
-    const formsGroup = screen.getByRole('group', { name: 'Forms' });
+    const formsGroup = await screen.findByRole('group', { name: 'Forms' });
     fireEvent.click(within(formsGroup).getByRole('button', { name: /Concerto/i }));
 
-    expect(screen.getByText('Form: Concerto')).toBeInTheDocument();
+    expect(await screen.findByText('Form: Concerto')).toBeInTheDocument();
     const catalog = screen.getByRole('list', { name: 'Works catalog' });
     expect(within(catalog).getAllByRole('listitem')).toHaveLength(1);
     expect(
@@ -376,18 +375,17 @@ describe('Opus Works View & Unified Work Detail View', () => {
 
     // 1. Open single-recording work (Bach Cello Suite No. 1)
     fireEvent.click(
-      screen.getByRole('button', {
+      await screen.findByRole('button', {
         name: /^Cello Suite No\. 1 in G major, BWV 1007/i,
       }),
     );
 
+    // Direct movements list with active track indicator on movement 2
+    const bachMovements = await screen.findByRole('list', { name: /Movements — Yo-Yo Ma/i });
     // Unified single-recording layout: NO redundant "Recordings (1)" selector and NO "Hide movements" button
     expect(screen.queryByRole('region', { name: /^Recordings$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Hide movements/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Show movements/i })).not.toBeInTheDocument();
-
-    // Direct movements list with active track indicator on movement 2
-    const bachMovements = screen.getByRole('list', { name: /Movements — Yo-Yo Ma/i });
     expect(within(bachMovements).getByText('I. Prélude')).toBeInTheDocument();
     const activeMovBtn = within(bachMovements).getByRole('button', { name: /II\. Allemande/i });
     expect(activeMovBtn).toHaveAttribute('aria-current', 'true');
@@ -484,12 +482,12 @@ describe('Opus Works View & Unified Work Detail View', () => {
 
     // Open single-recording Bach work and trigger Play Work
     fireEvent.click(
-      screen.getByRole('button', {
+      await screen.findByRole('button', {
         name: /^Cello Suite No\. 1 in G major, BWV 1007/i,
       }),
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Play Work' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Play Work' }));
 
     await waitFor(() => {
       expect(playSpy).toHaveBeenCalledTimes(1);
@@ -527,7 +525,7 @@ describe('Opus Works View & Unified Work Detail View', () => {
     );
 
     // Trigger Play Work from Explore Compare Interpretations shelf while random order is active
-    const compareShelf = screen.getByRole('region', { name: 'Compare Interpretations' });
+    const compareShelf = await screen.findByRole('region', { name: 'Compare Interpretations' });
     fireEvent.click(
       within(compareShelf).getByRole('button', {
         name: /Play Symphony No\. 9 in D minor, Op\. 125/i,
@@ -544,7 +542,7 @@ describe('Opus Works View & Unified Work Detail View', () => {
     // Click composer name in Hero -> Composer Detail -> open Work -> Back returns to Composer Detail
     const heroComposerBtn = screen.getByRole('button', { name: 'Ludwig van Beethoven' });
     fireEvent.click(heroComposerBtn);
-    expect(screen.getByRole('button', { name: /Back to Composers/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Back to Composers/i })).toBeInTheDocument();
 
     const composerWorks = screen.getByRole('region', { name: 'Composer works' });
     fireEvent.click(
@@ -553,7 +551,7 @@ describe('Opus Works View & Unified Work Detail View', () => {
       }),
     );
 
-    const backToComposerBtn = screen.getByRole('button', {
+    const backToComposerBtn = await screen.findByRole('button', {
       name: /Back to Ludwig van Beethoven/i,
     });
     expect(backToComposerBtn).toBeInTheDocument();

@@ -1,35 +1,42 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Play, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import type { Track } from '@/types/models';
+import type { ClassicalSection } from '@/classical/classicalPrefs';
 import {
   CLASSICAL_PERFORMER_ROLE_LABELS,
-  SHUFFLE_PAUSED_TOAST,
   formatClassicalTechSpec,
   formatRecordingCredits,
+  pluralizeClassical,
+} from '@/classical/labels';
+import {
+  SHUFFLE_PAUSED_TOAST,
   isShuffleOrder,
   playClassicalWork,
   playClassicalWorkNext,
-  pluralizeClassical,
   queueClassicalWork,
-  type ClassicalAlbumDisc,
-  type ClassicalAlbumEntry,
-  type ClassicalForm,
-  type ClassicalLibraryIndex,
-  type ClassicalPeriod,
-  type ClassicalRecordingEntry,
-  type ClassicalSearchResult,
-  type ClassicalSection,
-  type ClassicalWorkEntry,
-} from '@/classical';
+} from '@/classical/playbackActions';
+import type {
+  ClassicalAlbumDisc,
+  ClassicalAlbumEntry,
+  ClassicalForm,
+  ClassicalLibraryIndex,
+  ClassicalPeriod,
+  ClassicalRecordingEntry,
+  ClassicalSearchResult,
+  ClassicalWorkEntry,
+} from '@/classical/types';
 import { CoverArt } from '@/components/CoverArt';
 import { ComposerPortrait } from '@/components/classical/ComposerPortrait';
-import { OpusAlbumDetailView } from '@/components/classical/OpusAlbumDetailView';
-import { OpusAlbumsView } from '@/components/classical/OpusAlbumsView';
-import { OpusComposerDetailView } from '@/components/classical/OpusComposerDetailView';
-import { OpusComposersView } from '@/components/classical/OpusComposersView';
-import { OpusExploreView } from '@/components/classical/OpusExploreView';
-import { OpusWorkDetailView } from '@/components/classical/OpusWorkDetailView';
-import { OpusWorksView, type OpusWorkFilter } from '@/components/classical/OpusWorksView';
+import type { OpusWorkFilter } from '@/components/classical/OpusWorksView';
 import type { HeroAmbientSnapshot } from '@/components/library/LibraryHeroStage';
 import { useSmoothWheelScroll } from '@/hooks/useSmoothWheelScroll';
 import {
@@ -39,6 +46,36 @@ import {
   setPlaybackOrder,
 } from '@/services/fbActions';
 import { formatDuration, trackKey } from '@/utils/format';
+
+const OpusExploreView = lazy(() =>
+  import('@/components/classical/OpusExploreView').then((m) => ({ default: m.OpusExploreView })),
+);
+const OpusComposersView = lazy(() =>
+  import('@/components/classical/OpusComposersView').then((m) => ({
+    default: m.OpusComposersView,
+  })),
+);
+const OpusComposerDetailView = lazy(() =>
+  import('@/components/classical/OpusComposerDetailView').then((m) => ({
+    default: m.OpusComposerDetailView,
+  })),
+);
+const OpusWorksView = lazy(() =>
+  import('@/components/classical/OpusWorksView').then((m) => ({ default: m.OpusWorksView })),
+);
+const OpusWorkDetailView = lazy(() =>
+  import('@/components/classical/OpusWorkDetailView').then((m) => ({
+    default: m.OpusWorkDetailView,
+  })),
+);
+const OpusAlbumsView = lazy(() =>
+  import('@/components/classical/OpusAlbumsView').then((m) => ({ default: m.OpusAlbumsView })),
+);
+const OpusAlbumDetailView = lazy(() =>
+  import('@/components/classical/OpusAlbumDetailView').then((m) => ({
+    default: m.OpusAlbumDetailView,
+  })),
+);
 
 export type { OpusWorkFilter };
 
@@ -784,22 +821,24 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                   <span>Indexing classical metadata…</span>
                 </div>
               )}
-              <OpusExploreView
-                classicalIndex={classicalIndex}
-                playingWorkKey={playingWorkKey}
-                playingRecordingId={playingRecordingId}
-                playingAlbumId={playingAlbumId}
-                isPlaying={isPlaying}
-                cacheVersion={cacheVersion}
-                onPlayRecording={handlePlayRecording}
-                onPlayAlbum={handlePlayAlbum}
-                onSelectWork={handleSelectWork}
-                onSelectComposer={handleSelectComposer}
-                onSelectAlbum={handleSelectAlbum}
-                onBrowsePeriod={handleBrowsePeriod}
-                onBrowseForm={handleBrowseForm}
-                onHeroAmbientChange={onHeroAmbientChange}
-              />
+              <Suspense fallback={null}>
+                <OpusExploreView
+                  classicalIndex={classicalIndex}
+                  playingWorkKey={playingWorkKey}
+                  playingRecordingId={playingRecordingId}
+                  playingAlbumId={playingAlbumId}
+                  isPlaying={isPlaying}
+                  cacheVersion={cacheVersion}
+                  onPlayRecording={handlePlayRecording}
+                  onPlayAlbum={handlePlayAlbum}
+                  onSelectWork={handleSelectWork}
+                  onSelectComposer={handleSelectComposer}
+                  onSelectAlbum={handleSelectAlbum}
+                  onBrowsePeriod={handleBrowsePeriod}
+                  onBrowseForm={handleBrowseForm}
+                  onHeroAmbientChange={onHeroAmbientChange}
+                />
+              </Suspense>
             </>
           ) : isComposerDetailOpen && selectedComposer ? (
             <>
@@ -809,25 +848,27 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                   <span>Indexing classical metadata…</span>
                 </div>
               )}
-              <OpusComposerDetailView
-                composer={selectedComposer}
-                works={selectedComposerWorks}
-                classicalIndex={classicalIndex}
-                playingWorkKey={playingWorkKey}
-                isPlaying={isPlaying}
-                cacheVersion={cacheVersion}
-                onBack={() => setSelectedComposerId(null)}
-                onSelectWork={(workKey, opts) =>
-                  handleSelectWork(workKey, {
-                    ...opts,
-                    origin: { kind: 'composer', id: selectedComposer.id },
-                  })
-                }
-                onSelectAlbum={handleSelectAlbum}
-                onPlayRecording={handlePlayRecording}
-                onPlayAll={handlePlayComposerAll}
-                onHeroAmbientChange={onHeroAmbientChange}
-              />
+              <Suspense fallback={null}>
+                <OpusComposerDetailView
+                  composer={selectedComposer}
+                  works={selectedComposerWorks}
+                  classicalIndex={classicalIndex}
+                  playingWorkKey={playingWorkKey}
+                  isPlaying={isPlaying}
+                  cacheVersion={cacheVersion}
+                  onBack={() => setSelectedComposerId(null)}
+                  onSelectWork={(workKey, opts) =>
+                    handleSelectWork(workKey, {
+                      ...opts,
+                      origin: { kind: 'composer', id: selectedComposer.id },
+                    })
+                  }
+                  onSelectAlbum={handleSelectAlbum}
+                  onPlayRecording={handlePlayRecording}
+                  onPlayAll={handlePlayComposerAll}
+                  onHeroAmbientChange={onHeroAmbientChange}
+                />
+              </Suspense>
             </>
           ) : isWorkDetailOpen && selectedWork ? (
             <>
@@ -837,22 +878,24 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                   <span>Indexing classical metadata…</span>
                 </div>
               )}
-              <OpusWorkDetailView
-                work={selectedWork}
-                compareMode={compareMode}
-                backLabel={workBackLabel}
-                currentTrackKey={currentKey}
-                playingRecordingId={playingRecordingId}
-                isPlaying={isPlaying}
-                cacheVersion={cacheVersion}
-                onBack={handleBackFromWork}
-                onSelectComposer={handleSelectComposer}
-                onPlayRecording={handlePlayRecording}
-                onPlayNext={handlePlayRecordingNext}
-                onQueueRecording={handleQueueRecording}
-                onToast={onToast}
-                onHeroAmbientChange={onHeroAmbientChange}
-              />
+              <Suspense fallback={null}>
+                <OpusWorkDetailView
+                  work={selectedWork}
+                  compareMode={compareMode}
+                  backLabel={workBackLabel}
+                  currentTrackKey={currentKey}
+                  playingRecordingId={playingRecordingId}
+                  isPlaying={isPlaying}
+                  cacheVersion={cacheVersion}
+                  onBack={handleBackFromWork}
+                  onSelectComposer={handleSelectComposer}
+                  onPlayRecording={handlePlayRecording}
+                  onPlayNext={handlePlayRecordingNext}
+                  onQueueRecording={handleQueueRecording}
+                  onToast={onToast}
+                  onHeroAmbientChange={onHeroAmbientChange}
+                />
+              </Suspense>
             </>
           ) : isAlbumDetailOpen && selectedAlbum ? (
             <>
@@ -862,25 +905,27 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                   <span>Indexing classical metadata…</span>
                 </div>
               )}
-              <OpusAlbumDetailView
-                album={selectedAlbum}
-                currentTrackKey={currentKey}
-                isPlaying={isPlaying}
-                cacheVersion={cacheVersion}
-                onBack={() => setSelectedAlbumId(null)}
-                onPlayAlbum={handlePlayAlbum}
-                onPlayDisc={handlePlayDisc}
-                onQueueAlbum={handleQueueAlbum}
-                onSelectComposer={handleSelectComposer}
-                onSelectWork={(workKey) =>
-                  handleSelectWork(workKey, {
-                    origin: { kind: 'album', id: selectedAlbum.id },
-                  })
-                }
-                onTagsUpdated={onTagsUpdated}
-                onToast={onToast}
-                onHeroAmbientChange={onHeroAmbientChange}
-              />
+              <Suspense fallback={null}>
+                <OpusAlbumDetailView
+                  album={selectedAlbum}
+                  currentTrackKey={currentKey}
+                  isPlaying={isPlaying}
+                  cacheVersion={cacheVersion}
+                  onBack={() => setSelectedAlbumId(null)}
+                  onPlayAlbum={handlePlayAlbum}
+                  onPlayDisc={handlePlayDisc}
+                  onQueueAlbum={handleQueueAlbum}
+                  onSelectComposer={handleSelectComposer}
+                  onSelectWork={(workKey) =>
+                    handleSelectWork(workKey, {
+                      origin: { kind: 'album', id: selectedAlbum.id },
+                    })
+                  }
+                  onTagsUpdated={onTagsUpdated}
+                  onToast={onToast}
+                  onHeroAmbientChange={onHeroAmbientChange}
+                />
+              </Suspense>
             </>
           ) : isAlbumsGridOpen ? (
             <div className="opus-stage-inner opus-stage-inner--wide">
@@ -890,14 +935,16 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                   <span>Indexing classical metadata…</span>
                 </div>
               )}
-              <OpusAlbumsView
-                classicalIndex={classicalIndex}
-                playingAlbumId={playingAlbumId}
-                isPlaying={isPlaying}
-                cacheVersion={cacheVersion}
-                onSelectAlbum={handleSelectAlbum}
-                onPlayAlbum={handlePlayAlbum}
-              />
+              <Suspense fallback={null}>
+                <OpusAlbumsView
+                  classicalIndex={classicalIndex}
+                  playingAlbumId={playingAlbumId}
+                  isPlaying={isPlaying}
+                  cacheVersion={cacheVersion}
+                  onSelectAlbum={handleSelectAlbum}
+                  onPlayAlbum={handlePlayAlbum}
+                />
+              </Suspense>
             </div>
           ) : (
             <div className="opus-stage-inner">
@@ -909,24 +956,28 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
               )}
 
               {effectiveSection === 'composers' && !selectedComposer && (
-                <OpusComposersView
-                  classicalIndex={classicalIndex}
-                  onSelectComposer={handleSelectComposer}
-                />
+                <Suspense fallback={null}>
+                  <OpusComposersView
+                    classicalIndex={classicalIndex}
+                    onSelectComposer={handleSelectComposer}
+                  />
+                </Suspense>
               )}
 
               {effectiveSection === 'works' && (
-                <OpusWorksView
-                  classicalIndex={classicalIndex}
-                  filter={workFilter}
-                  onFilterChange={setWorkFilter}
-                  playingWorkKey={playingWorkKey}
-                  isPlaying={isPlaying}
-                  cacheVersion={cacheVersion}
-                  onSelectWork={handleSelectWork}
-                  onSelectComposer={handleSelectComposer}
-                  onPlayRecording={handlePlayRecording}
-                />
+                <Suspense fallback={null}>
+                  <OpusWorksView
+                    classicalIndex={classicalIndex}
+                    filter={workFilter}
+                    onFilterChange={setWorkFilter}
+                    playingWorkKey={playingWorkKey}
+                    isPlaying={isPlaying}
+                    cacheVersion={cacheVersion}
+                    onSelectWork={handleSelectWork}
+                    onSelectComposer={handleSelectComposer}
+                    onPlayRecording={handlePlayRecording}
+                  />
+                </Suspense>
               )}
             </div>
           )}

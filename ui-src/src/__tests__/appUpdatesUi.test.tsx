@@ -316,6 +316,164 @@ describe('App Updates UI & Hook', () => {
         screen.getByText('GitHub API rate limit reached. Try again later.'),
       ).toBeInTheDocument();
     });
+
+    it('covers checking/idle states, assisted download & release notes actions, and clipboard failure toasts', async () => {
+      const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
+      const onToast = vi.fn();
+
+      const { rerender } = render(
+        <SettingsModal
+          isOpen
+          hasActiveTrack
+          initialTab="tools"
+          updates={makeUpdatesState({
+            status: 'checking',
+            lastCheckedAt: null,
+          })}
+          onClose={vi.fn()}
+          onOpenMetadata={vi.fn()}
+          onToast={onToast}
+        />,
+      );
+
+      expect(screen.getAllByText('Checking...').length).toBeGreaterThanOrEqual(1);
+
+      rerender(
+        <SettingsModal
+          isOpen
+          hasActiveTrack
+          initialTab="tools"
+          updates={makeUpdatesState({
+            status: 'idle',
+            lastCheckedAt: null,
+          })}
+          onClose={vi.fn()}
+          onOpenMetadata={vi.fn()}
+          onToast={onToast}
+        />,
+      );
+      expect(screen.getByText('Not checked yet')).toBeInTheDocument();
+
+      // Assisted mode with failing window.open + failing clipboard
+      setMockClipboard({
+        writeText: vi.fn(async () => {
+          throw new Error('denied');
+        }),
+      });
+      const release = makeRelease({
+        publishedAt: 'not-a-date',
+        name: '',
+      });
+      rerender(
+        <SettingsModal
+          isOpen
+          hasActiveTrack
+          initialTab="tools"
+          updates={makeUpdatesState({
+            status: 'available',
+            release,
+            expectedSha256: SAMPLE_SHA256,
+          })}
+          onClose={vi.fn()}
+          onOpenMetadata={vi.fn()}
+          onToast={onToast}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /Download Theme \(\.zip\)/i }));
+      await waitFor(() => {
+        expect(openSpy).toHaveBeenCalledWith(
+          release.themeZip!.downloadUrl,
+          '_blank',
+          'noopener,noreferrer',
+        );
+      });
+      expect(onToast).toHaveBeenCalledWith('Unable to open download link');
+
+      fireEvent.click(screen.getByRole('button', { name: /Release Notes/i }));
+      await waitFor(() => {
+        expect(onToast).toHaveBeenCalledWith('Unable to open GitHub Release page');
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: /Copy PowerShell Updater/i }));
+      await waitFor(() => {
+        expect(onToast).toHaveBeenCalledWith('Unable to access clipboard');
+      });
+
+      // Invalid theme URL + short SHA triggers safe builder error toast & unshortened hash display
+      const badRelease = makeRelease({
+        themeZip: {
+          name: 'bad.zip',
+          downloadUrl: 'http://evil.example.com/bad.zip',
+          size: 10,
+        },
+      });
+      rerender(
+        <SettingsModal
+          isOpen
+          hasActiveTrack
+          initialTab="tools"
+          updates={makeUpdatesState({
+            status: 'available',
+            release: badRelease,
+            expectedSha256: 'shortsha',
+          })}
+          onClose={vi.fn()}
+          onOpenMetadata={vi.fn()}
+          onToast={onToast}
+        />,
+      );
+      expect(screen.getByText('shortsha')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /Copy PowerShell Updater/i }));
+      await waitFor(() => {
+        expect(onToast).toHaveBeenCalledWith('Unable to generate verified PowerShell command');
+      });
+    });
+
+    it('runs native Install Update and Open Theme Folder actions and surfaces native install failures cleanly', async () => {
+      fbMock.isAvailable.mockReturnValue(true);
+      fbMock.webview.getSource.mockResolvedValue({
+        success: true,
+        source: 'activeTemplate',
+        directory: 'C:\\Portable\\foobar2000\\profile\\webview-ui\\atelier',
+        templateName: 'atelier',
+        activeTemplateName: 'atelier',
+        templatesDirectory: 'C:\\Portable\\foobar2000\\profile\\webview-ui',
+      });
+      fbMock.shell.showInExplorer.mockResolvedValueOnce({ success: false, error: 'denied' });
+      fbMock.http.download.mockResolvedValueOnce({ success: false, error: 'Network dropped' });
+
+      const onToast = vi.fn();
+      const updates = makeUpdatesState({
+        status: 'available',
+        release: makeRelease(),
+        expectedSha256: SAMPLE_SHA256,
+      });
+
+      render(
+        <SettingsModal
+          isOpen
+          hasActiveTrack
+          initialTab="tools"
+          updates={updates}
+          onClose={vi.fn()}
+          onOpenMetadata={vi.fn()}
+          onToast={onToast}
+        />,
+      );
+
+      const installBtn = await screen.findByRole('button', { name: /Install Update/i });
+      fireEvent.click(screen.getByRole('button', { name: /Open Theme Folder/i }));
+      await waitFor(() => {
+        expect(onToast).toHaveBeenCalledWith('Unable to open theme folder');
+      });
+
+      fireEvent.click(installBtn);
+      await waitFor(() => {
+        expect(screen.getByText('Network dropped')).toBeInTheDocument();
+      });
+      expect(onToast).toHaveBeenCalledWith('Network dropped');
+    });
   });
 
   describe('PlayerBar update indicator', () => {

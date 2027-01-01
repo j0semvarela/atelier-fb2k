@@ -393,11 +393,11 @@ describe('Opus Explore & Composers Views', () => {
 
     // Clicking View Album in Hero opens OpusAlbumDetailView for the featured album
     fireEvent.click(screen.getByRole('button', { name: 'View Album' }));
-    expect(screen.getByRole('button', { name: /Back to Albums/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Back to Albums/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1, name: heroHeadingAfter! })).toBeInTheDocument();
   });
 
-  it('renders Compare Interpretations only when a work has >= 2 recordings and opens comparator on click', () => {
+  it('renders Compare Interpretations only when a work has >= 2 recordings and opens comparator on click', async () => {
     const { index } = buildExploreAndComposersFixture({ includeSecondRecording: true });
 
     render(
@@ -414,7 +414,7 @@ describe('Opus Explore & Composers Views', () => {
       />,
     );
 
-    const compareShelf = screen.getByRole('region', { name: 'Compare Interpretations' });
+    const compareShelf = await screen.findByRole('region', { name: 'Compare Interpretations' });
     expect(within(compareShelf).getByText('Symphony No. 5 in C-sharp minor')).toBeInTheDocument();
     expect(within(compareShelf).getByText('2 recordings')).toBeInTheDocument();
 
@@ -425,13 +425,13 @@ describe('Opus Explore & Composers Views', () => {
     );
 
     // Navigated to focused work detail with horizontal interpretations selector
-    expect(screen.getByRole('button', { name: /Back to Works/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Back to Works/i })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Compare interpretations' })).toBeInTheDocument();
     expect(screen.getAllByText(/Claudio Abbado/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Herbert von Karajan/).length).toBeGreaterThan(0);
   });
 
-  it('navigates from Explore period card into Works pre-filtered by that period', () => {
+  it('navigates from Explore period card into Works pre-filtered by that period', async () => {
     const { index } = buildExploreAndComposersFixture();
 
     render(
@@ -448,10 +448,10 @@ describe('Opus Explore & Composers Views', () => {
       />,
     );
 
-    const periodsGroup = screen.getByRole('group', { name: 'Periods' });
+    const periodsGroup = await screen.findByRole('group', { name: 'Periods' });
     fireEvent.click(within(periodsGroup).getByRole('button', { name: /Baroque/i }));
 
-    expect(screen.getByText('Period: Baroque')).toBeInTheDocument();
+    expect(await screen.findByText('Period: Baroque')).toBeInTheDocument();
     expect(screen.getByText('Cello Suite No. 1 in G major, BWV 1007')).toBeInTheDocument();
     expect(screen.queryByText('Symphony No. 5 in C-sharp minor')).not.toBeInTheDocument();
   });
@@ -524,7 +524,7 @@ describe('Opus Explore & Composers Views', () => {
     // Click Mahler -> opens enriched OpusComposerDetailView
     fireEvent.click(screen.getByRole('listitem', { name: /Gustav Mahler/i }));
 
-    expect(screen.getByRole('button', { name: /Back to Composers/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Back to Composers/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Gustav Mahler' })).toBeInTheDocument();
     expect(screen.getByText(/1860–1911/)).toBeInTheDocument();
     expect(screen.getByText(/Romantic · Austrian/)).toBeInTheDocument();
@@ -574,7 +574,7 @@ describe('Opus Explore & Composers Views', () => {
     expect(screen.getByRole('list', { name: 'Composers' })).toBeInTheDocument();
   });
 
-  it('opens composer detail when clicking an interactive search result and notifies onClearSearch', () => {
+  it('opens composer detail when clicking an interactive search result and notifies onClearSearch', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: false, status: 404 });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
@@ -617,7 +617,7 @@ describe('Opus Explore & Composers Views', () => {
       />,
     );
 
-    expect(screen.getByRole('button', { name: /Back to Composers/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Back to Composers/i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Gustav Mahler' })).toBeInTheDocument();
   });
 });

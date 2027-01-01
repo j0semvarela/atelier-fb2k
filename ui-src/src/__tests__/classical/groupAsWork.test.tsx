@@ -515,7 +515,7 @@ describe('writeWorkTagBatch & GroupAsWorkModal', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: /Group as Work/i }));
-    const workInput = screen.getByLabelText('Work title') as HTMLInputElement;
+    const workInput = (await screen.findByLabelText('Work title')) as HTMLInputElement;
     fireEvent.change(workInput, { target: { value: 'Carmen Fantasy, Op. 25' } });
 
     const checkboxes = screen.getAllByRole('checkbox') as HTMLInputElement[];

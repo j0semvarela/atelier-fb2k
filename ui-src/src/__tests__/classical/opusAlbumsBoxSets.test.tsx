@@ -215,7 +215,7 @@ describe('Opus Albums & Box Sets Grid & Detail View', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders cover grid with sorting, persisted cover size slider, Box Sets filter, and disc badge', () => {
+  it('renders cover grid with sorting, persisted cover size slider, Box Sets filter, and disc badge', async () => {
     const { index } = buildAlbumsAndBoxSetFixture();
 
     render(
@@ -232,11 +232,10 @@ describe('Opus Albums & Box Sets Grid & Detail View', () => {
       />,
     );
 
+    const grid = await screen.findByRole('list', { name: 'Albums & Box Sets' });
     // No redundant Albums heading or Configure Opus button
     expect(screen.queryByRole('heading', { name: /^Albums/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Configure Opus/i })).not.toBeInTheDocument();
-
-    const grid = screen.getByRole('list', { name: 'Albums & Box Sets' });
     const initialCards = within(grid).getAllByRole('listitem');
     expect(initialCards).toHaveLength(3);
 
@@ -299,14 +298,15 @@ describe('Opus Albums & Box Sets Grid & Detail View', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('listitem', { name: /Beethoven: Late Piano Sonatas/i }));
+    fireEvent.click(
+      await screen.findByRole('listitem', { name: /Beethoven: Late Piano Sonatas/i }),
+    );
 
+    expect(await screen.findByRole('button', { name: /Back to Albums/i })).toBeInTheDocument();
     // Standard single-disc album uses airy editorial scale (NOT .is-compact-boxset)
     const detailRoot = container.querySelector('.opus-album-detail');
     expect(detailRoot).not.toBeNull();
     expect(detailRoot).not.toHaveClass('is-compact-boxset');
-
-    expect(screen.getByRole('button', { name: /Back to Albums/i })).toBeInTheDocument();
     expect(
       screen.getByRole('heading', { level: 1, name: 'Beethoven: Late Piano Sonatas' }),
     ).toBeInTheDocument();
@@ -343,11 +343,13 @@ describe('Opus Albums & Box Sets Grid & Detail View', () => {
 
     // Discreet Group as Work action opens GroupAsWorkModal preloaded with album tracks
     fireEvent.click(screen.getByRole('button', { name: 'Group as Work' }));
-    expect(screen.getByRole('dialog', { name: 'Group tracks as a classical work' })).toBeVisible();
+    expect(
+      await screen.findByRole('dialog', { name: 'Group tracks as a classical work' }),
+    ).toBeVisible();
     expect(screen.getByText('Tracks (3 of 3 selected)')).toBeInTheDocument();
   });
 
-  it('renders strictly single-line track rows in OpusAlbumDetailView with zero composer subtitle below tracks on multi-composer recitals', () => {
+  it('renders strictly single-line track rows in OpusAlbumDetailView with zero composer subtitle below tracks on multi-composer recitals', async () => {
     const t1 = makeTrack({
       path: 'D:\\Classical\\Recital\\01.flac',
       absolutePath: 'D:\\Classical\\Recital\\01.flac',
@@ -398,8 +400,9 @@ describe('Opus Albums & Box Sets Grid & Detail View', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('listitem', { name: /Open album Homage to Heifetz/i }));
+    fireEvent.click(await screen.findByRole('listitem', { name: /Open album Homage to Heifetz/i }));
 
+    await screen.findByRole('button', { name: /Back to Albums/i });
     // Every track row is strictly 1 single line (no .opus-album-track-composer subtitle)
     expect(container.querySelector('.opus-album-track-composer')).toBeNull();
     const trackRows = container.querySelectorAll('.opus-album-track-row');
@@ -430,20 +433,22 @@ describe('Opus Albums & Box Sets Grid & Detail View', () => {
 
     // Open the 12-disc Box Set
     fireEvent.click(
-      screen.getByRole('listitem', { name: /Mahler: Complete Symphonies \(Collector Box\)/i }),
+      await screen.findByRole('listitem', {
+        name: /Mahler: Complete Symphonies \(Collector Box\)/i,
+      }),
     );
+
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: 'Mahler: Complete Symphonies (Collector Box)',
+      }),
+    ).toBeInTheDocument();
 
     // Large Box Set (>= 4 discs or >= 28 tracks) receives .is-compact-boxset density class
     const detailRoot = container.querySelector('.opus-album-detail');
     expect(detailRoot).not.toBeNull();
     expect(detailRoot).toHaveClass('is-compact-boxset');
-
-    expect(
-      screen.getByRole('heading', {
-        level: 1,
-        name: 'Mahler: Complete Symphonies (Collector Box)',
-      }),
-    ).toBeInTheDocument();
 
     // Disc 1 is expanded by default; Discs 2..12 are collapsed
     const disc1Toggle = screen.getByRole('button', { name: /^Disc 1\b/i });
@@ -491,7 +496,7 @@ describe('Opus Albums & Box Sets Grid & Detail View', () => {
     expect(screen.queryByText('I. Opening Movement (Disc 1)')).not.toBeInTheDocument();
   });
 
-  it('auto-expands the disc containing the currently playing track in a 12-disc Box Set and opens Album Detail from Search', () => {
+  it('auto-expands the disc containing the currently playing track in a 12-disc Box Set and opens Album Detail from Search', async () => {
     const { boxTracksByDisc, index } = buildAlbumsAndBoxSetFixture();
     const playingTrack = boxTracksByDisc.get(8)![0];
     const searchRes = searchClassicalIndex(index, 'Collector Box');
@@ -537,7 +542,7 @@ describe('Opus Albums & Box Sets Grid & Detail View', () => {
     );
 
     // Disc 8 (active playing track) is expanded while Disc 1 stays collapsed
-    expect(screen.getByRole('button', { name: /^Disc 8\b/i })).toHaveAttribute(
+    expect(await screen.findByRole('button', { name: /^Disc 8\b/i })).toHaveAttribute(
       'aria-expanded',
       'true',
     );

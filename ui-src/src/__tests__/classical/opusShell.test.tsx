@@ -332,11 +332,11 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
     expect(await screen.findByPlaceholderText('Search Opus…')).toBeInTheDocument();
 
     // Navigate to Composers, drill into Beethoven, then re-click active Composers tab to return to root
-    const nav = screen.getByRole('navigation', { name: 'Opus sections' });
+    const nav = await screen.findByRole('navigation', { name: 'Opus sections' });
     fireEvent.click(within(nav).getByRole('button', { name: 'Composers' }));
     const beethovenTile = await screen.findByRole('listitem', { name: /Ludwig van Beethoven/i });
     fireEvent.click(beethovenTile);
-    expect(screen.getByRole('button', { name: /Back to Composers/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Back to Composers/i })).toBeInTheDocument();
 
     fireEvent.click(within(nav).getByRole('button', { name: 'Composers' }));
     await waitFor(() => {
@@ -429,7 +429,7 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
         'classical',
       );
     });
-    expect(screen.getByText('Your Opus library is empty')).toBeInTheDocument();
+    expect(await screen.findByText('Your Opus library is empty')).toBeInTheDocument();
 
     // Audio continuity invariants: playback & queue untouched
     expect(fbMock.player.stop).not.toHaveBeenCalled();
@@ -484,7 +484,7 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
     );
 
     expect(screen.getByRole('tab', { name: /Opus/i })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByText('18 tracks in Opus')).toBeInTheDocument();
+    expect(await screen.findByText('18 tracks in Opus')).toBeInTheDocument();
     expect(screen.getByText('120 tracks in Atelier')).toBeInTheDocument();
 
     // Wait for suggested library roots to appear and add one
@@ -559,8 +559,10 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
       />,
     );
 
+    expect((await screen.findAllByText('Beethoven: Symphony No. 9')).length).toBeGreaterThanOrEqual(
+      1,
+    );
     expect(screen.queryByRole('button', { name: /Configure Opus/i })).not.toBeInTheDocument();
-    expect(screen.getAllByText('Beethoven: Symphony No. 9').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('FLAC · 24-bit / 96 kHz').length).toBeGreaterThanOrEqual(1);
 
     act(() => {

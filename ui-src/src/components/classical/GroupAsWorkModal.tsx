@@ -35,12 +35,18 @@ export const GroupAsWorkModal: React.FC<GroupAsWorkModalProps> = React.memo(
 
     const [workTitle, setWorkTitle] = useState(initialWorkTitle);
     const [composer, setComposer] = useState(initialComposer);
-    const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
+    const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => {
+      if (!isOpen) return new Set();
+      if (initialSelectedTrackKeys && initialSelectedTrackKeys.length > 0) {
+        return new Set(initialSelectedTrackKeys);
+      }
+      return new Set(tracks.map((tr) => trackKey(tr)));
+    });
     const [saving, setSaving] = useState(false);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
     const mountedRef = useRef(true);
-    const wasOpenRef = useRef(false);
+    const wasOpenRef = useRef(isOpen);
     const savingRef = useRef(false);
     useEffect(() => {
       mountedRef.current = true;

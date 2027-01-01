@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
@@ -20,11 +20,14 @@ import {
 } from 'lucide-react';
 import { ModalShell } from '@/components/ModalShell';
 import { SegmentedControl, ToggleSwitch } from '@/components/FloatingControls';
-import {
-  ClassicalSettingsSection,
-  type ClassicalSummary,
-} from '@/components/classical/ClassicalSettingsSection';
+import type { ClassicalSummary } from '@/components/classical/ClassicalSettingsSection';
 import type { AppUpdatesState } from '@/hooks/useAppUpdates';
+
+const ClassicalSettingsSection = lazy(() =>
+  import('@/components/classical/ClassicalSettingsSection').then((m) => ({
+    default: m.ClassicalSettingsSection,
+  })),
+);
 import {
   setShowRatings,
   setStartupView,
@@ -651,7 +654,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
           )}
 
           {tab === 'opus' && (
-            <ClassicalSettingsSection summary={classicalSummary} onToast={onToast} />
+            <Suspense fallback={null}>
+              <ClassicalSettingsSection summary={classicalSummary} onToast={onToast} />
+            </Suspense>
           )}
 
           {tab === 'tools' && (

@@ -39,21 +39,18 @@ import type { AudioConsoleTab } from '@/components/AudioConsole';
 import { LibraryView } from '@/components/LibraryView';
 import type { HeroAmbientSnapshot } from '@/components/library/LibraryHeroStage';
 import { PlayerBar } from '@/components/PlayerBar';
-import { OpusStageShell } from '@/components/classical/OpusStageShell';
 import type { SettingsTab } from '@/components/SettingsModal';
+import { clearClassicalTagCache } from '@/classical/bridge';
 import {
-  clearAlbumBookletsCache,
-  clearClassicalTagCache,
-  clearComposerPortraitCache,
-  resolveClassicalPlaybackMeta,
-  searchClassicalIndex,
   setClassicalSection,
   setLibraryMode,
-  useClassicalLibrary,
   useClassicalPrefs,
   type ClassicalSection,
-  type LibraryMode,
-} from '@/classical';
+} from '@/classical/classicalPrefs';
+import { resolveClassicalPlaybackMeta } from '@/classical/playbackDisplay';
+import { searchClassicalIndex } from '@/classical/search';
+import type { LibraryMode } from '@/classical/types';
+import { useClassicalLibrary } from '@/classical/useClassicalLibrary';
 import {
   getAllPlaylists,
   isHostAvailable,
@@ -79,10 +76,14 @@ const loadAudioConsole = createIdempotentLoader(() =>
 const loadAlbumDetailPanel = createIdempotentLoader(() =>
   import('@/components/AlbumDetailPanel').then((m) => ({ default: m.AlbumDetailPanel })),
 );
+const loadOpusStageShell = createIdempotentLoader(() =>
+  import('@/components/classical/OpusStageShell').then((m) => ({ default: m.OpusStageShell })),
+);
 const PlaylistsView = lazy(loadPlaylistsView);
 const NowPlayingView = lazy(loadNowPlayingView);
 const AudioConsole = lazy(loadAudioConsole);
 const AlbumDetailPanel = lazy(loadAlbumDetailPanel);
+const OpusStageShell = lazy(loadOpusStageShell);
 
 const ALBUM_EXIT_MS = 200;
 const PLAYLISTS_EXIT_MS = 200;
@@ -559,6 +560,10 @@ export const App: React.FC = () => {
   }, [reloadLibrary]);
   const handleClearCaches = useCallback(async () => {
     clearClassicalTagCache();
+    const [{ clearAlbumBookletsCache }, { clearComposerPortraitCache }] = await Promise.all([
+      import('@/classical/useAlbumBooklets'),
+      import('@/classical/composerPortraits'),
+    ]);
     clearAlbumBookletsCache();
     clearComposerPortraitCache();
     await clearCaches();
@@ -764,25 +769,27 @@ export const App: React.FC = () => {
               <div className={`stage-pane ${activeTab === 'library' ? 'is-visible' : 'is-hidden'}`}>
                 {isClassicalMode ? (
                   <ErrorBoundary label="Opus" resetKey={classicalSection}>
-                    <OpusStageShell
-                      classicalIndex={classicalLibrary.classicalIndex}
-                      activeSection={classicalSection}
-                      searchQuery={debouncedQuery}
-                      searchResult={classicalSearchResult}
-                      isHydrating={classicalLibrary.isHydrating}
-                      currentTrack={player.playback.track}
-                      isPlaying={player.playback.state === 'playing'}
-                      cacheVersion={library.cacheVersion}
-                      onOpenOpusSettings={handleOpenOpusSettings}
-                      onNavigateSection={handleOpusProgrammaticSectionChange}
-                      onClearSearch={handleClearSearch}
-                      onTagsUpdated={classicalLibrary.refreshClassicalTags}
-                      onToast={showToast}
-                      navigationResetKey={opusNavNonce}
-                      heroAmbientStageRef={heroAmbientStageRef}
-                      isHeroAmbientMounted={showWorkspaceHeroAmbient}
-                      onHeroAmbientChange={setOpusHeroAmbient}
-                    />
+                    <Suspense fallback={null}>
+                      <OpusStageShell
+                        classicalIndex={classicalLibrary.classicalIndex}
+                        activeSection={classicalSection}
+                        searchQuery={debouncedQuery}
+                        searchResult={classicalSearchResult}
+                        isHydrating={classicalLibrary.isHydrating}
+                        currentTrack={player.playback.track}
+                        isPlaying={player.playback.state === 'playing'}
+                        cacheVersion={library.cacheVersion}
+                        onOpenOpusSettings={handleOpenOpusSettings}
+                        onNavigateSection={handleOpusProgrammaticSectionChange}
+                        onClearSearch={handleClearSearch}
+                        onTagsUpdated={classicalLibrary.refreshClassicalTags}
+                        onToast={showToast}
+                        navigationResetKey={opusNavNonce}
+                        heroAmbientStageRef={heroAmbientStageRef}
+                        isHeroAmbientMounted={showWorkspaceHeroAmbient}
+                        onHeroAmbientChange={setOpusHeroAmbient}
+                      />
+                    </Suspense>
                   </ErrorBoundary>
                 ) : (
                   <div
