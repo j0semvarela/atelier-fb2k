@@ -612,6 +612,10 @@ export function extractArrangementNote(text: string): {
   cleanText: string;
   arrangementNote?: string;
 };
+export function extractEditorialNote(text: string): {
+  cleanText: string;
+  editorialNote?: string;
+};
 export function parseMovementInfo(text: string): ParsedMovementInfo;
 export function extractPerformers(
   track: Track,
@@ -868,7 +872,7 @@ Re-exporta la API pública completa de `types`, `partition`, `bridge`, `composer
 ### `ui-src/src/classical/classicalPrefs.ts`
 Persistencia dual en `localStorage` (`'atelier.classicalPrefs.v1'`) + `fb.config` (`'atelier.classicalPrefs'`), con sanitización segura de defaults (`libraryMode: 'standard'`, `activeSection: 'explore'`, `partition: DEFAULT_CLASSICAL_PARTITION_CONFIG`), guarda de epoch en hidratación y sincronización `storage` entre ventanas sin eco.
 ```ts
-export type ClassicalSection = 'explore' | 'composers' | 'works' | 'performers' | 'albums';
+export type ClassicalSection = 'explore' | 'composers' | 'works' | 'albums';
 
 export interface ClassicalPreferences {
   libraryMode: LibraryMode;
@@ -978,8 +982,9 @@ export interface ClassicalPlaybackMeta {
   movementTitle: string;
   movementPosition: number;
   movementTotal: number;
-  movementProgressLabel: string; // título limpio del movimiento sin "Mov. X of/de Y" ni "(Arr. ...)"; '' en piezas individuales sin movimiento real
+  movementProgressLabel: string; // título limpio del movimiento sin "Mov. X of/de Y", "(Arr. ...)" ni sufijos remaster/estudio; '' en piezas individuales sin movimiento real
   arrangementNote?: string; // nota extraída de arreglo/transcripción (p. ej. "Arr. Spindler for Violin & Orchestra")
+  editorialNote?: string; // nota editorial de remasterización/estudio (p. ej. "2022 Remastered, Studio 1961") conservada únicamente para tooltips
   creditsList: string[]; // orden: soloists -> conductors -> ensembles (deduplicado, sin compositor)
   primaryCredits: string[]; // máximo 3 créditos principales
   overflowCreditsCount: number; // Math.max(0, creditsList.length - 3)
@@ -1227,34 +1232,9 @@ export function playClassicalWorkNext(recording: ClassicalRecordingEntry): Promi
 
 ---
 
-## 14. Vistas Definitivas `Performers`, `Albums & Box Sets` y Enrutado Completo de Opus (`ola-8`)
+## 14. Vista `Albums & Box Sets` y Enrutado Completo de Opus (`ola-8`, refinado en `ola-8d`)
 
-### Nuevos Componentes Clásicos (`ui-src/src/components/classical/`)
-- **`OpusPerformersView.tsx`:**
-  ```ts
-  export type PerformerRoleFilter = 'all' | ClassicalPerformerRole;
-  export type PerformerSortMode = 'most-recordings' | 'name';
-
-  export interface OpusPerformersViewProps {
-    classicalIndex: ClassicalLibraryIndex;
-    cacheVersion: number;
-    onSelectPerformer: (performerId: string, role: ClassicalPerformerRole) => void;
-  }
-  ```
-- **`OpusPerformerDetailView.tsx`:**
-  ```ts
-  export interface OpusPerformerDetailViewProps {
-    performer: ClassicalPerformerEntry;
-    recordings: readonly ClassicalRecordingEntry[];
-    playingRecordingId: string | null;
-    isPlaying: boolean;
-    cacheVersion: number;
-    onBack: () => void;
-    onSelectWork: (workKey: string, opts?: { compare?: boolean }) => void;
-    onSelectComposer?: (composerId: string) => void;
-    onPlayRecording: (recording: ClassicalRecordingEntry, startMovementIndex?: number) => void;
-  }
-  ```
+### Componentes Clásicos (`ui-src/src/components/classical/`)
 - **`OpusAlbumsView.tsx`:**
   Persiste ordenamiento (`'atelier.opusAlbumSortMode'`) y tamaño de portada (`'atelier.opusCoverSize'`, rango `[156, 284]`).
   ```ts
@@ -1283,13 +1263,15 @@ export function playClassicalWorkNext(recording: ClassicalRecordingEntry): Promi
     onQueueAlbum: (album: ClassicalAlbumEntry) => void;
     onSelectComposer?: (composerId: string) => void;
     onSelectWork?: (workKey: string) => void;
+    onTagsUpdated?: (trackKeys?: readonly string[]) => void;
     onToast?: (msg: string) => void;
+    onHeroAmbientChange?: (ambient: HeroAmbientSnapshot | null) => void;
   }
   ```
 
-### Actualizaciones de Navegación Cruzada (`ola-8`)
-- **`OpusWorksView.tsx` (`OpusWorksViewProps`):** añade prop opcional `onSelectComposer?: (composerId: string) => void` para abrir `OpusComposerDetailView` al pulsar el compositor desde `Works` (`Gallery` e `Index`).
-- **`OpusStageShell.tsx`:** enruta las 5 secciones reales y sus vistas de detalle (`Explore`, `Composers`/`Detail`, `Works`/`Detail`, `Performers`/`Detail`, `Albums & Box Sets`/`Detail`) más búsqueda facetada interactiva y estado vacío tipográfico, con retorno contextual a compositor, intérprete o álbum de origen desde `OpusWorkDetailView`.
+### Actualizaciones de Navegación Cruzada (`ola-8` / `ola-8d`)
+- **`OpusWorksView.tsx` (`OpusWorksViewProps`):** incluye prop opcional `onSelectComposer?: (composerId: string) => void` para abrir `OpusComposerDetailView` al pulsar el compositor desde `Works` (`Catalog` y `Gallery`).
+- **`OpusStageShell.tsx`:** enruta las 4 secciones reales y sus vistas de detalle (`Explore`, `Composers`/`Detail`, `Works`/`Detail`, `Albums & Box Sets`/`Detail`) más búsqueda facetada interactiva y estado vacío tipográfico, con retorno contextual a compositor o álbum de origen desde `OpusWorkDetailView`. Las vistas `OpusPerformersView`, `OpusPerformerDetailView` y `PerformerPortrait` fueron eliminadas en `ola-8d`.
 
 ---
 
@@ -1318,7 +1300,7 @@ export const GroupAsWorkModal: React.NamedExoticComponent<GroupAsWorkModalProps>
 
 ---
 
-## 16. Arte Libre Verificado Wikimedia y Rediseño Editorial de las 5 Vistas (`ola-8c`)
+## 16. Arte Libre Verificado Wikimedia y Rediseño Editorial de Opus (`ola-8c` + `ola-8d`)
 
 ### `ui-src/src/classical/wikimediaMedia.ts`
 Persistencia en memoria + `localStorage` (`'atelier.wikimediaMedia.v1'`, TTL 30 días, caché positivo y negativo). Consulta `https://en.wikipedia.org/w/api.php` (`action=query&prop=pageimages|imageinfo&iiprop=extmetadata|url&piprop=thumbnail|name`) y exige verificación estricta en `extmetadata.LicenseShortName` (`Public domain`, `PD`, `CC0`, `CC BY`, `CC BY-SA`, `CC-BY`).
@@ -1326,7 +1308,6 @@ Persistencia en memoria + `localStorage` (`'atelier.wikimediaMedia.v1'`, TTL 30 
 export const WIKIMEDIA_MEDIA_STORAGE_KEY = 'atelier.wikimediaMedia.v1';
 export const WIKIMEDIA_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const PERIOD_ART_PAGES: Readonly<Partial<Record<KnownClassicalPeriod, string>>>;
-export const INSTRUMENT_PHOTO_PAGES: Readonly<Record<string, string>>;
 
 export interface FetchVerifiedWikimediaOptions {
   allowLiveFallbackForPublicDomain?: boolean;
@@ -1335,7 +1316,6 @@ export interface FetchVerifiedWikimediaOptions {
 }
 
 export function isVerifiedFreeLicense(licenseShortName: unknown): boolean;
-export function getInstrumentPhotoPage(instrumentLabel: string | null | undefined): string | null;
 export function getPeriodArtPage(period: string | null | undefined): string | null;
 export function getCachedWikimediaThumbnail(
   pageTitle: string | null | undefined,
@@ -1374,27 +1354,60 @@ export function isPortraitEligible(deathYear: number | null | undefined): boolea
 - Históricos (`deathYear <= 1965`): Wikipedia REST Summary `thumbnail.source`.
 - Fallecidos post-1965 (`deathYear > 1965`): delega a `fetchVerifiedWikimediaThumbnail` con verificación estricta de licencia libre.
 
-### Nuevo Componente `ui-src/src/components/classical/PerformerPortrait.tsx`
-```ts
-export type PerformerPortraitSize = 'sm' | 'md' | 'lg';
+---
 
-export interface PerformerPortraitProps {
-  name: string;
-  instrumentLabel: string;
-  size?: PerformerPortraitSize;
-  className?: string;
-}
+## 17. Refinamiento Final de Opus: Tipografía 3 Familias, Album Hero, Transparencia Global y Sidebar Vivo (`ola-8d`)
 
-export const PerformerPortrait: React.NamedExoticComponent<PerformerPortraitProps>;
-```
+### Tipografía Offline de 3 Familias (`ui-src/src/main.tsx` + `ui-src/src/styles/classical.css`)
+- **Imports offline (Vite):** `@fontsource/plus-jakarta-sans/400.css`, `@fontsource/plus-jakarta-sans/500.css`, `@fontsource/source-sans-3/300.css`, `@fontsource/source-sans-3/400.css` (adicionales a `@fontsource-variable/newsreader`).
+- **Tokens `:root` en `classical.css`:**
+  - `--font-sans: 'Segoe UI Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;`
+  - `--font-serif: 'Newsreader Variable', 'Newsreader', Georgia, 'Times New Roman', serif;`
+  - `--font-opus-composer: 'Plus Jakarta Sans', var(--font-sans);`
+  - `--font-opus-performers: 'Source Sans 3', var(--font-sans);`
+- **Aplicación:** `NowPlayingView` (`.np-classical-composer` `15px` w500; obra/movimiento `Newsreader` + `Italic`; `.np-classical-credits` `14.5px` / `15.5px` en `.is-single-movement`), `PlayerBar` clásico (`.pb-classical-composer`, `.pb-classical-sub`) y cabeceras Hero.
 
-### Firmas Actualizadas de las 5 Vistas Rediseñadas (`ui-src/src/components/classical/`)
-- **`OpusExploreView.tsx` (`OpusExploreViewProps`):** añade props opcionales `playingAlbumId?: string | null`, `onPlayAlbum?: (album: ClassicalAlbumEntry, startIndex?: number) => void`, `onSelectAlbum?: (albumId: string) => void`. Incluye Hero con botón de dados sin texto, tarjetas de `Periods` (arte PD) y `Forms` (portadas suavizadas), `Recently Added Albums`, `Composer in Focus`, `By Listening Time` abierto, `Hi-Res Masterworks`, `By Scale` (`Chamber & Solo` | `Orchestral & Concertos`) y `Compare Interpretations`.
-- **`OpusComposerDetailView.tsx` (`OpusComposerDetailViewProps`):** añade `export type ComposerWorksViewMode = 'list' | 'grid'`, `export type ComposerWorksSortMode = 'title' | 'duration' | 'recordings'`, y props opcionales `classicalIndex?: ClassicalLibraryIndex`, `onSelectAlbum?: (albumId: string) => void`, `onSelectPerformer?: (performerId: string, role: ClassicalPerformerRole) => void`, `onPlayAll?: (works: readonly ClassicalWorkEntry[]) => void`.
-- **`OpusWorksView.tsx`:** `export type WorksViewMode = 'catalog' | 'gallery'` (default `'catalog'` agrupado por compositor).
-- **`OpusWorkDetailView.tsx` (`OpusWorkDetailViewProps`):** añade props opcionales `classicalIndex?: ClassicalLibraryIndex` y `onSelectPerformer?: (performerId: string, role: ClassicalPerformerRole) => void`. Layout unificado de 1 portada + elenco clicable + movimientos directos para 1 grabación, más barra selectora horizontal de interpretaciones cuando hay 2+.
-- **`OpusPerformersView.tsx` (`OpusPerformersViewProps`):** `cacheVersion?: number` (reemplaza mosaicos de portadas por `PerformerPortrait` B&N + `instrumentLabel` en `Newsreader Italic`).
-- **`OpusAlbumDetailView.tsx`:** cabecera con agrupación limpia de compositores largos (`+N more`), filas estrictamente de 1 sola línea (número, título/movimiento, duración) y acceso ghost a `Group as Work`.
+### Album Hero, Propagación Ambiental Global y Postales sin Borde
+- **`OpusExploreView.tsx` (`OpusExploreViewProps`):** Hero basado en `ClassicalAlbumEntry` (prioriza álbum en reproducción o rota `classicalIndex.albums` con botón de dados sin texto `aria-label="Another album"`, `Play Album`, `View Album`), postales de `Periods`/`Forms` ampliadas (`min-height: 118px`, `border: none; outline: none;`), y callback `onHeroAmbientChange?: (ambient: HeroAmbientSnapshot | null) => void`.
+- **`OpusStageShell.tsx` (`OpusStageShellProps`):**
+  ```ts
+  export type OpusSidebarNavTarget =
+    | { kind: 'composer'; composerId: string; nonce: number }
+    | { kind: 'album'; albumId: string; nonce: number }
+    | { kind: 'period'; period: ClassicalPeriod; nonce: number }
+    | { kind: 'form'; form: ClassicalForm; nonce: number };
+
+  export interface OpusActiveSelection {
+    composerId: string | null;
+    albumId: string | null;
+    period: ClassicalPeriod | null;
+    form: ClassicalForm | null;
+  }
+  // Nuevas props opcionales en OpusStageShellProps:
+  externalNavTarget?: OpusSidebarNavTarget | null;
+  onActiveSelectionChange?: (selection: OpusActiveSelection) => void;
+  heroAmbientStageRef?: React.RefObject<HTMLDivElement | null>;
+  isHeroAmbientMounted?: boolean;
+  onHeroAmbientChange?: (ambient: HeroAmbientSnapshot | null) => void;
+  ```
+- **`App.tsx` + `classical.css`:** `opusHeroAmbient` alimenta el mismo `.lib-hero-ambient` de 3 columnas en `.workspace-body` detrás de `Sidebar` y `AudioConsole` (con `.app-shell.has-hero-ambient .opus-hero-backdrop { opacity: 0; }` y sincronización GPU en scroll).
+- **`OpusComposerDetailView.tsx` / `OpusWorkDetailView.tsx` / `OpusAlbumDetailView.tsx`:** propagan `onHeroAmbientChange` al contenedor raíz; `OpusWorkDetailView` muestra el elenco como texto de crédito limpio sin enlaces a vistas eliminadas.
+
+### Sidebar Izquierdo Vivo en Modo Opus (`ui-src/src/components/Sidebar.tsx`)
+- **4 secciones fijas:** `Explore`, `Composers`, `Works`, `Albums & Box Sets` (sin `Performers`; valores legacy `'performers'` en `classicalPrefs.ts` migran silenciosamente a `'explore'`).
+- **Índice vivo navegable debajo del divisor fino:** mini-selector abierto sin cajitas ni píldoras (`Composers` | `Albums` | `Periods`) + lista scrolleable con nuevas props opcionales en `SidebarProps`:
+  ```ts
+  playingClassicalComposerId?: string | null;
+  playingClassicalAlbumId?: string | null;
+  activeClassicalComposerId?: string | null;
+  activeClassicalAlbumId?: string | null;
+  activeClassicalPeriod?: ClassicalPeriod | null;
+  activeClassicalForm?: ClassicalForm | null;
+  onSelectClassicalComposer?: (composerId: string) => void;
+  onSelectClassicalAlbum?: (albumId: string) => void;
+  onBrowseClassicalPeriod?: (period: ClassicalPeriod) => void;
+  onBrowseClassicalForm?: (form: ClassicalForm) => void;
+  ```
 
 
 

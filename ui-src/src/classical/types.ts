@@ -130,6 +130,7 @@ export interface NormalizedClassicalTrack {
   movementTitle: string;
   movementIndex: number | null;
   arrangementNote?: string;
+  editorialNote?: string;
   catalogNumber: string;
   catalogNormalized: string;
   form: ClassicalForm;

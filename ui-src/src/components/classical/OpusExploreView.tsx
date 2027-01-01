@@ -18,7 +18,6 @@ import {
   formatClassicalTechSpec,
   formatFormLabel,
   formatPeriodLabel,
-  formatRecordingCredits,
   pluralizeClassical,
 } from '@/classical/labels';
 import { getPeriodArtPage } from '@/classical/wikimediaMedia';
@@ -26,6 +25,7 @@ import { useWikimediaThumbnail } from '@/classical/useWikimediaThumbnail';
 import { CoverArt } from '@/components/CoverArt';
 import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
 import { ComposerPortrait } from '@/components/classical/ComposerPortrait';
+import type { HeroAmbientSnapshot } from '@/components/library/LibraryHeroStage';
 import { useArtwork } from '@/hooks/useArtwork';
 import { artworkCache } from '@/services/artworkCache';
 import {
@@ -49,6 +49,7 @@ export interface OpusExploreViewProps {
   onSelectAlbum?: (albumId: string) => void;
   onBrowsePeriod: (period: ClassicalPeriod) => void;
   onBrowseForm: (form: ClassicalForm) => void;
+  onHeroAmbientChange?: (ambient: HeroAmbientSnapshot | null) => void;
 }
 
 type ListeningBucket = 'short' | 'medium' | 'long';
@@ -79,13 +80,37 @@ const SCALE_BUCKETS: readonly { value: ScaleBucket; label: string }[] = [
   { value: 'orchestral', label: 'Orchestral & Concertos' },
 ];
 
-function buildRecordingPaletteKey(
-  rec: Pick<ClassicalRecordingEntry, 'coverTrackPath' | 'coverTrackSubsong'>,
+function buildAlbumPaletteKey(
+  album: Pick<ClassicalAlbumEntry, 'coverTrackPath' | 'coverTrackSubsong'>,
 ): string {
-  const path = rec.coverTrackPath;
+  const path = album.coverTrackPath;
   if (!path) return '';
   if (/\|subsong:\d+$/i.test(path)) return path;
-  return rec.coverTrackSubsong > 0 ? `${path}|subsong:${rec.coverTrackSubsong}` : path;
+  return album.coverTrackSubsong > 0 ? `${path}|subsong:${album.coverTrackSubsong}` : path;
+}
+
+function formatAlbumPerformers(album: ClassicalAlbumEntry): string {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const pushAll = (items: readonly string[]) => {
+    for (let i = 0; i < items.length; i++) {
+      const name = items[i]?.trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(name);
+    }
+  };
+  pushAll(album.soloists);
+  pushAll(album.conductors);
+  pushAll(album.ensembles);
+  if (out.length > 0) return out.join(' · ');
+  const fallback = album.albumArtist.trim();
+  if (fallback && !album.composerNames.some((c) => c.toLowerCase() === fallback.toLowerCase())) {
+    return fallback;
+  }
+  return '';
 }
 
 function storeOpusHeroPalette(key: string, palette: DynamicPalette): void {
@@ -617,7 +642,6 @@ export const OpusExploreView: React.FC<OpusExploreViewProps> = React.memo(
   ({
     classicalIndex,
     playingWorkKey,
-    playingRecordingId,
     playingAlbumId = null,
     isPlaying,
     cacheVersion,
@@ -628,11 +652,14 @@ export const OpusExploreView: React.FC<OpusExploreViewProps> = React.memo(
     onSelectAlbum,
     onBrowsePeriod,
     onBrowseForm,
+    onHeroAmbientChange,
   }) => {
     const allWorks = useMemo(
       () => Array.from(classicalIndex.byWork.values()).filter((w) => w.recordings.length > 0),
       [classicalIndex],
     );
+
+    const allAlbums = classicalIndex.albums;
 
     const allComposers = useMemo(
       () =>
@@ -646,74 +673,66 @@ export const OpusExploreView: React.FC<OpusExploreViewProps> = React.memo(
       [classicalIndex],
     );
 
-    const [manualWorkKey, setManualWorkKey] = useState<string | null>(null);
+    const [manualAlbumId, setManualAlbumId] = useState<string | null>(null);
     const [focusComposerIndex, setFocusComposerIndex] = useState(0);
-    const visitedWorkKeysRef = useRef<Set<string>>(new Set());
+    const visitedAlbumIdsRef = useRef<Set<string>>(new Set());
 
-    // Reset manual hero pick when a new classical work starts playing so Hero follows live playback
+    // Reset manual hero pick when a new classical album starts playing so Hero follows live playback
     useEffect(() => {
-      if (playingWorkKey) {
-        setManualWorkKey(null);
+      if (playingAlbumId) {
+        setManualAlbumId(null);
       }
-    }, [playingWorkKey]);
+    }, [playingAlbumId]);
 
-    const featuredWork = useMemo<ClassicalWorkEntry | null>(() => {
-      if (allWorks.length === 0) return null;
-      if (manualWorkKey) {
-        const picked = classicalIndex.byWork.get(manualWorkKey);
-        if (picked && picked.recordings.length > 0) return picked;
+    const featuredAlbum = useMemo<ClassicalAlbumEntry | null>(() => {
+      if (allAlbums.length === 0) return null;
+      if (manualAlbumId) {
+        const picked = classicalIndex.albumsById.get(manualAlbumId);
+        if (picked) return picked;
       }
-      if (playingWorkKey) {
-        const live = classicalIndex.byWork.get(playingWorkKey);
-        if (live && live.recordings.length > 0) return live;
+      if (playingAlbumId) {
+        const live = classicalIndex.albumsById.get(playingAlbumId);
+        if (live) return live;
       }
-      const firstRecent = classicalIndex.recentRecordings[0];
-      if (firstRecent) {
-        const recentWork = classicalIndex.byWork.get(firstRecent.workKey);
-        if (recentWork && recentWork.recordings.length > 0) return recentWork;
+      const firstRecentAlbumId = classicalIndex.recentRecordings[0]?.albumId;
+      if (firstRecentAlbumId) {
+        const recentAlb = classicalIndex.albumsById.get(firstRecentAlbumId);
+        if (recentAlb) return recentAlb;
       }
-      return allWorks[0] ?? null;
-    }, [allWorks, manualWorkKey, playingWorkKey, classicalIndex]);
-
-    const featuredRecording = useMemo<ClassicalRecordingEntry | null>(() => {
-      if (!featuredWork) return null;
-      if (playingWorkKey === featuredWork.workKey && playingRecordingId) {
-        const liveRec = featuredWork.recordings.find((r) => r.id === playingRecordingId);
-        if (liveRec) return liveRec;
-      }
-      return featuredWork.recordings[0] ?? null;
-    }, [featuredWork, playingWorkKey, playingRecordingId]);
+      return allAlbums[0] ?? null;
+    }, [allAlbums, manualAlbumId, playingAlbumId, classicalIndex]);
 
     const handleRotateComposer = useCallback(() => {
       if (allComposers.length < 2) return;
       setFocusComposerIndex((prev) => (prev + 1) % allComposers.length);
     }, [allComposers.length]);
 
-    const handleAnotherWork = useCallback(() => {
-      if (allWorks.length < 2 || !featuredWork) return;
-      const visited = visitedWorkKeysRef.current;
-      visited.add(featuredWork.workKey);
+    const handleAnotherAlbum = useCallback(() => {
+      if (allAlbums.length < 2 || !featuredAlbum) return;
+      const visited = visitedAlbumIdsRef.current;
+      visited.add(featuredAlbum.id);
 
-      let candidates = allWorks.filter(
-        (w) => w.workKey !== featuredWork.workKey && !visited.has(w.workKey),
-      );
+      let candidates = allAlbums.filter((a) => a.id !== featuredAlbum.id && !visited.has(a.id));
       if (candidates.length === 0) {
         visited.clear();
-        visited.add(featuredWork.workKey);
-        candidates = allWorks.filter((w) => w.workKey !== featuredWork.workKey);
+        visited.add(featuredAlbum.id);
+        candidates = allAlbums.filter((a) => a.id !== featuredAlbum.id);
       }
 
-      const differentComposer = candidates.find((w) => w.composerId !== featuredWork.composerId);
+      const primaryComposerId = featuredAlbum.composerIds[0];
+      const differentComposer = primaryComposerId
+        ? candidates.find((a) => a.composerIds[0] !== primaryComposerId)
+        : undefined;
       const next = differentComposer ?? candidates[0];
       if (next) {
-        visited.add(next.workKey);
-        setManualWorkKey(next.workKey);
+        visited.add(next.id);
+        setManualAlbumId(next.id);
       }
-    }, [allWorks, featuredWork]);
+    }, [allAlbums, featuredAlbum]);
 
-    // Extract chromatic Hero backdrop from featured recording cover
-    const heroCoverUrl = useArtwork(featuredRecording?.coverTrackPath, cacheVersion);
-    const heroPaletteKey = featuredRecording ? buildRecordingPaletteKey(featuredRecording) : '';
+    // Extract chromatic Hero backdrop from featured album cover
+    const heroCoverUrl = useArtwork(featuredAlbum?.coverTrackPath, cacheVersion);
+    const heroPaletteKey = featuredAlbum ? buildAlbumPaletteKey(featuredAlbum) : '';
     const heroCacheKey = `${heroPaletteKey}#v${cacheVersion}`;
 
     const [slots, setSlots] = useState<[HeroBackdropSlot | null, HeroBackdropSlot | null]>([
@@ -792,15 +811,15 @@ export const OpusExploreView: React.FC<OpusExploreViewProps> = React.memo(
     );
 
     useEffect(() => {
-      if (!featuredRecording) return;
+      if (!featuredAlbum) return;
       const seq = ++seqRef.current;
       const releaseUrl = heroCoverUrl ? artworkCache.retainUrl(heroCoverUrl) : null;
 
       const cached =
         opusHeroPaletteCache.get(heroCacheKey) ??
         getCachedPaletteForPath(heroPaletteKey) ??
-        (featuredRecording.coverTrackSubsong === 0
-          ? getCachedPaletteForPath(featuredRecording.coverTrackPath)
+        (featuredAlbum.coverTrackSubsong === 0
+          ? getCachedPaletteForPath(featuredAlbum.coverTrackPath)
           : null);
 
       if (cached) {
@@ -834,7 +853,27 @@ export const OpusExploreView: React.FC<OpusExploreViewProps> = React.memo(
         active = false;
         releaseUrl?.();
       };
-    }, [featuredRecording, heroCacheKey, heroPaletteKey, heroCoverUrl, commitBackdropPalette]);
+    }, [featuredAlbum, heroCacheKey, heroPaletteKey, heroCoverUrl, commitBackdropPalette]);
+
+    useEffect(() => {
+      if (!onHeroAmbientChange) return;
+      if (!featuredAlbum) {
+        onHeroAmbientChange(null);
+        return;
+      }
+      onHeroAmbientChange({
+        slots,
+        phases,
+        hasRecentShelf: false,
+      });
+    }, [onHeroAmbientChange, featuredAlbum, slots, phases]);
+
+    useEffect(() => {
+      if (!onHeroAmbientChange) return;
+      return () => {
+        onHeroAmbientChange(null);
+      };
+    }, [onHeroAmbientChange]);
 
     // Editorial Periods & Forms cards — strictly populated items only
     const populatedPeriods = useMemo(
@@ -1014,24 +1053,43 @@ export const OpusExploreView: React.FC<OpusExploreViewProps> = React.memo(
       [allWorks],
     );
 
-    if (!featuredWork || !featuredRecording) {
+    if (!featuredAlbum) {
       return null;
     }
 
-    const isHeroLive = playingWorkKey === featuredWork.workKey;
-    const heroCredits = formatRecordingCredits(featuredRecording);
+    const isHeroLive = playingAlbumId === featuredAlbum.id;
+    const heroPerformers = formatAlbumPerformers(featuredAlbum);
     const heroTechSpec = formatClassicalTechSpec(
-      featuredRecording.codecSummary,
-      featuredRecording.bitDepth,
-      featuredRecording.maxSampleRate,
+      featuredAlbum.codecSummary,
+      featuredAlbum.bitDepth,
+      featuredAlbum.maxSampleRate,
     );
-    const heroPeriodLabel = formatPeriodLabel(featuredWork.period);
-    const heroFormLabel = formatFormLabel(featuredWork.form);
-    const heroDuration = formatWorkDuration(featuredRecording.totalDuration);
+    const heroDuration = formatWorkDuration(featuredAlbum.totalDuration);
+    const heroComposerPairs = featuredAlbum.composerNames.map((name, idx) => ({
+      id: featuredAlbum.composerIds[idx] ?? '',
+      name,
+    }));
+    const visibleHeroComposers = heroComposerPairs.slice(0, 3);
+    const extraHeroComposersCount = Math.max(0, heroComposerPairs.length - 3);
+    const handleOpenHeroAlbum = () => {
+      if (onSelectAlbum) {
+        onSelectAlbum(featuredAlbum.id);
+      } else if (featuredAlbum.workKeys[0]) {
+        onSelectWork(featuredAlbum.workKeys[0]);
+      }
+    };
+    const handlePlayHeroAlbum = () => {
+      if (onPlayAlbum) {
+        onPlayAlbum(featuredAlbum, 0);
+      } else if (featuredAlbum.recordingIds[0]) {
+        const rec = classicalIndex.recordingsById.get(featuredAlbum.recordingIds[0]);
+        if (rec) onPlayRecording(rec);
+      }
+    };
 
     return (
       <div className="opus-explore">
-        {/* Featured Work Hero with extracted cover ambient glow */}
+        {/* Featured Album Hero with extracted cover ambient glow */}
         <div className="opus-hero-stage-shell">
           <div className="opus-hero-backdrop" aria-hidden="true">
             <div
@@ -1049,27 +1107,30 @@ export const OpusExploreView: React.FC<OpusExploreViewProps> = React.memo(
             <div className="opus-hero-backdrop-scrim" />
           </div>
 
-          <section className="opus-hero-stage" aria-label={`Featured work: ${featuredWork.title}`}>
+          <section
+            className="opus-hero-stage"
+            aria-label={`Featured album: ${featuredAlbum.title}`}
+          >
             <div className="opus-hero-inner">
               <div
                 className="lib-hero-art-wrap opus-hero-art-wrap"
                 role="button"
                 tabIndex={0}
-                aria-label={`View ${featuredWork.title}`}
-                onClick={() => onSelectWork(featuredWork.workKey)}
+                aria-label={`View ${featuredAlbum.title}`}
+                onClick={handleOpenHeroAlbum}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
                     e.stopPropagation();
-                    onSelectWork(featuredWork.workKey);
+                    handleOpenHeroAlbum();
                   }
                 }}
               >
                 <CoverArt
                   src={heroCoverUrl}
-                  path={featuredRecording.coverTrackPath}
+                  path={featuredAlbum.coverTrackPath}
                   cacheVersion={cacheVersion}
-                  alt={featuredRecording.albumTitle || featuredWork.title}
+                  alt={featuredAlbum.title}
                   className="lib-hero-art"
                   iconSize={64}
                 />
@@ -1080,69 +1141,79 @@ export const OpusExploreView: React.FC<OpusExploreViewProps> = React.memo(
                   {isHeroLive ? (
                     <span className="is-live">Now Playing</span>
                   ) : (
-                    <span>Featured Work</span>
+                    <span>Featured Album</span>
                   )}
-                  {heroPeriodLabel && (
+                  {featuredAlbum.year && (
                     <>
                       <span className="lib-hero-dot">·</span>
-                      <span>{heroPeriodLabel}</span>
+                      <span>{featuredAlbum.year}</span>
                     </>
                   )}
-                  {heroFormLabel && (
+                  {featuredAlbum.discCount > 1 && (
                     <>
                       <span className="lib-hero-dot">·</span>
-                      <span>{heroFormLabel}</span>
-                    </>
-                  )}
-                  {featuredRecording.year && (
-                    <>
-                      <span className="lib-hero-dot">·</span>
-                      <span>{featuredRecording.year}</span>
+                      <span>{pluralizeClassical(featuredAlbum.discCount, 'disc', 'discs')}</span>
                     </>
                   )}
                 </div>
 
-                <button
-                  type="button"
-                  className="opus-hero-composer"
-                  onClick={() => onSelectComposer(featuredWork.composerId)}
-                >
-                  {featuredWork.composerName}
-                </button>
+                {visibleHeroComposers.length > 0 && (
+                  <div className="opus-hero-composers">
+                    {visibleHeroComposers.map((comp, idx) => (
+                      <React.Fragment key={comp.id || `${comp.name}-${idx}`}>
+                        {idx > 0 && <span className="opus-meta-dot"> · </span>}
+                        {comp.id ? (
+                          <button
+                            type="button"
+                            className="opus-hero-composer"
+                            onClick={() => onSelectComposer(comp.id)}
+                          >
+                            {comp.name}
+                          </button>
+                        ) : (
+                          <span className="opus-hero-composer opus-hero-composer--static">
+                            {comp.name}
+                          </span>
+                        )}
+                      </React.Fragment>
+                    ))}
+                    {extraHeroComposersCount > 0 && (
+                      <span className="opus-hero-composers-more">+{extraHeroComposersCount}</span>
+                    )}
+                  </div>
+                )}
 
-                <h1 className="opus-hero-title" title={featuredWork.title}>
+                <h1 className="opus-hero-title" title={featuredAlbum.title}>
                   <button
                     type="button"
                     className="opus-hero-title-btn"
-                    onClick={() => onSelectWork(featuredWork.workKey)}
+                    onClick={handleOpenHeroAlbum}
                   >
-                    {featuredWork.title}
+                    {featuredAlbum.title}
                   </button>
                 </h1>
 
-                {heroCredits && <div className="opus-hero-performers">{heroCredits}</div>}
+                {heroPerformers && (
+                  <div className="opus-hero-performers" title={heroPerformers}>
+                    {heroPerformers}
+                  </div>
+                )}
 
                 <div className="lib-hero-meta-row opus-hero-meta-row">
                   {heroTechSpec && (
                     <span
-                      className={`lib-hero-quality ${featuredRecording.isHiRes ? 'is-hires' : ''}`}
+                      className={`lib-hero-quality ${featuredAlbum.isHiRes || featuredAlbum.isDsd ? 'is-hires' : ''}`}
                     >
-                      {featuredRecording.isLossless && (
+                      {featuredAlbum.isLossless && (
                         <LosslessWaveGlyph className="lib-hero-wave" width={17} height={11} />
                       )}
                       <span className="lib-hero-q-spec">{heroTechSpec}</span>
                     </span>
                   )}
                   <span className="lib-hero-tracks">
-                    {featuredRecording.trackCount > 1
-                      ? `${pluralizeClassical(featuredRecording.trackCount, 'movement', 'movements')}${heroDuration ? ` · ${heroDuration}` : ''}`
-                      : heroDuration}
+                    {pluralizeClassical(featuredAlbum.trackCount, 'track', 'tracks')}
+                    {heroDuration ? ` · ${heroDuration}` : ''}
                   </span>
-                  {featuredWork.recordingCount >= 2 && (
-                    <span className="opus-hero-compare-note">
-                      {pluralizeClassical(featuredWork.recordingCount, 'recording', 'recordings')}
-                    </span>
-                  )}
                 </div>
 
                 <div className="lib-hero-actions opus-hero-actions">
@@ -1150,7 +1221,7 @@ export const OpusExploreView: React.FC<OpusExploreViewProps> = React.memo(
                     type="button"
                     className="lib-hero-play-btn opus-hero-play-btn"
                     onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => onPlayRecording(featuredRecording)}
+                    onClick={handlePlayHeroAlbum}
                   >
                     <Play
                       size={14}
@@ -1158,24 +1229,24 @@ export const OpusExploreView: React.FC<OpusExploreViewProps> = React.memo(
                       style={{ marginLeft: 1 }}
                       aria-hidden="true"
                     />
-                    <span>Play Work</span>
+                    <span>Play Album</span>
                   </button>
                   <button
                     type="button"
                     className="opus-hero-ghost-btn"
                     onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => onSelectWork(featuredWork.workKey)}
+                    onClick={handleOpenHeroAlbum}
                   >
-                    <span>View Work</span>
+                    <span>View Album</span>
                   </button>
-                  {allWorks.length > 1 && (
+                  {allAlbums.length > 1 && (
                     <button
                       type="button"
                       className="opus-hero-rotate-btn opus-icon-dice-btn"
-                      aria-label="Another work"
-                      title="Another work"
+                      aria-label="Another album"
+                      title="Another album"
                       onMouseDown={(e) => e.preventDefault()}
-                      onClick={handleAnotherWork}
+                      onClick={handleAnotherAlbum}
                     >
                       <Dices size={16} strokeWidth={1.7} aria-hidden="true" />
                     </button>

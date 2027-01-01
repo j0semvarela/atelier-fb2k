@@ -11,6 +11,7 @@ import { CoverArt } from '@/components/CoverArt';
 import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
 import { BookletButton } from '@/components/classical/BookletButton';
 import { GroupAsWorkModal } from '@/components/classical/GroupAsWorkModal';
+import type { HeroAmbientSnapshot } from '@/components/library/LibraryHeroStage';
 import { useArtwork } from '@/hooks/useArtwork';
 import { artworkCache } from '@/services/artworkCache';
 import {
@@ -33,6 +34,7 @@ export interface OpusAlbumDetailViewProps {
   onSelectWork?: (workKey: string) => void;
   onTagsUpdated?: (trackKeys?: readonly string[]) => void;
   onToast?: (msg: string) => void;
+  onHeroAmbientChange?: (ambient: HeroAmbientSnapshot | null) => void;
 }
 
 interface IndexedAlbumTrack {
@@ -132,6 +134,7 @@ export const OpusAlbumDetailView: React.FC<OpusAlbumDetailViewProps> = React.mem
     onSelectWork,
     onTagsUpdated,
     onToast,
+    onHeroAmbientChange,
   }) => {
     const [groupModalOpen, setGroupModalOpen] = useState(false);
     const [showAllComposers, setShowAllComposers] = useState(false);
@@ -274,6 +277,23 @@ export const OpusAlbumDetailView: React.FC<OpusAlbumDetailViewProps> = React.mem
     ].filter(Boolean);
 
     const backdropGradient = useMemo(() => buildAlbumHeroBackdrop(heroPalette), [heroPalette]);
+
+    useEffect(() => {
+      if (!onHeroAmbientChange) return;
+      const key = paletteKey || album.id;
+      onHeroAmbientChange({
+        slots: [{ key, gradient: backdropGradient }, null],
+        phases: ['active', 'idle'],
+        hasRecentShelf: false,
+      });
+    }, [onHeroAmbientChange, paletteKey, album.id, backdropGradient]);
+
+    useEffect(() => {
+      if (!onHeroAmbientChange) return;
+      return () => {
+        onHeroAmbientChange(null);
+      };
+    }, [onHeroAmbientChange]);
     const allExpanded = album.discCount > 1 && expandedDiscs.size === album.discs.length;
     const allCollapsed = album.discCount > 1 && expandedDiscs.size === 0;
 

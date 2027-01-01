@@ -281,4 +281,58 @@ describe('resolveClassicalPlaybackMeta', () => {
     expect(meta?.creditsLine).toBe('Wiener Philharmoniker');
     expect(meta?.albumDir).toBe('D:\\Classical\\Mozart');
   });
+
+  it('strips remaster, studio, and recording edition suffixes from movementProgressLabel while keeping editorialNote for tooltips', () => {
+    const tracks = [
+      makeTrack({
+        path: 'D:\\Classical\\Rubinstein\\01.flac',
+        absolutePath: 'D:\\Classical\\Rubinstein\\01.flac',
+        title: 'I. Allegro maestoso (2022 Remastered, Studio 1961)',
+        artist: 'Arthur Rubinstein',
+        album: 'Chopin: Piano Concerto No. 1',
+        albumArtist: 'Arthur Rubinstein',
+        genre: 'Classical',
+        trackNumber: 1,
+      }),
+      makeTrack({
+        path: 'D:\\Classical\\Rubinstein\\02.flac',
+        absolutePath: 'D:\\Classical\\Rubinstein\\02.flac',
+        title: 'II. Romanze - Larghetto [Remastered]',
+        artist: 'Arthur Rubinstein',
+        album: 'Chopin: Piano Concerto No. 1',
+        albumArtist: 'Arthur Rubinstein',
+        genre: 'Classical',
+        trackNumber: 2,
+      }),
+    ];
+
+    const rawTags = new Map<string, ClassicalRawTags>([
+      [
+        trackKey(tracks[0]),
+        {
+          composer: 'Frédéric Chopin',
+          work: 'Piano Concerto No. 1 in E minor, Op. 11',
+          movementName: 'I. Allegro maestoso (2022 Remastered, Studio 1961)',
+        },
+      ],
+      [
+        trackKey(tracks[1]),
+        {
+          composer: 'Frédéric Chopin',
+          work: 'Piano Concerto No. 1 in E minor, Op. 11',
+          movementName: 'II. Romanze - Larghetto [Remastered]',
+        },
+      ],
+    ]);
+
+    const index = buildClassicalIndex(normalizeClassicalTracks(tracks, rawTags));
+
+    const m1 = resolveClassicalPlaybackMeta(tracks[0], index);
+    expect(m1?.movementProgressLabel).toBe('I. Allegro maestoso');
+    expect(m1?.editorialNote).toBe('2022 Remastered, Studio 1961');
+
+    const m2 = resolveClassicalPlaybackMeta(tracks[1], index);
+    expect(m2?.movementProgressLabel).toBe('II. Romanze - Larghetto');
+    expect(m2?.editorialNote).toBe('Remastered');
+  });
 });

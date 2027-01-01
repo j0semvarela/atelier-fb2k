@@ -18,7 +18,7 @@ async function loadSdk(): Promise<FbSdk> {
   return mod.default;
 }
 
-export type ClassicalSection = 'explore' | 'composers' | 'works' | 'performers' | 'albums';
+export type ClassicalSection = 'explore' | 'composers' | 'works' | 'albums';
 
 export interface ClassicalPreferences {
   libraryMode: LibraryMode;
@@ -34,7 +34,6 @@ const VALID_SECTIONS: ReadonlySet<ClassicalSection> = new Set<ClassicalSection>(
   'explore',
   'composers',
   'works',
-  'performers',
   'albums',
 ]);
 

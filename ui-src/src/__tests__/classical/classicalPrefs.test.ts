@@ -61,6 +61,19 @@ describe('classicalPrefs — persistence, sanitization & fb.config synchronizati
     expect(prefs.partition.excludedFolders).toEqual(['D:\\OST\\']);
     expect(prefs.partition.excludedGenres).toEqual(['Soundtrack']);
 
+    // Legacy removed 'performers' section migrates safely and silently to 'explore'
+    window.localStorage.setItem(
+      'atelier.classicalPrefs.v1',
+      JSON.stringify({
+        libraryMode: 'classical',
+        activeSection: 'performers',
+      }),
+    );
+    await prepareFreshEnv();
+    const migratedMod = await import('@/classical/classicalPrefs');
+    expect(migratedMod.getClassicalPrefs().libraryMode).toBe('classical');
+    expect(migratedMod.getClassicalPrefs().activeSection).toBe('explore');
+
     // Array or primitive payload falls back cleanly to defaults
     window.localStorage.setItem('atelier.classicalPrefs.v1', JSON.stringify(['corrupt']));
     await prepareFreshEnv();

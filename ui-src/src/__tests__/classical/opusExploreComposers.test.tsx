@@ -254,9 +254,10 @@ describe('Opus Explore & Composers Views', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders icon-only Hero dice button, Recently Added Albums, Composer in Focus, Hi-Res Masterworks, By Scale, and open By Listening Time tabs', async () => {
+  it('renders Album-based Hero with Play Album, View Album, icon-only dice button, ambient callback, Recently Added Albums, Composer in Focus, Hi-Res Masterworks, By Scale, and open By Listening Time tabs', async () => {
     const { index } = buildExploreAndComposersFixture({ includeSecondRecording: false });
     const playSpy = vi.spyOn(fbActions, 'playAlbumTracks').mockResolvedValue(true);
+    const onHeroAmbientChange = vi.fn();
 
     render(
       <OpusStageShell
@@ -269,28 +270,41 @@ describe('Opus Explore & Composers Views', () => {
         isPlaying={false}
         cacheVersion={0}
         onOpenOpusSettings={vi.fn()}
+        onHeroAmbientChange={onHeroAmbientChange}
       />,
     );
+
+    // Global workspace ambient callback receives snapshot from OpusExploreView
+    await waitFor(() => {
+      expect(onHeroAmbientChange).toHaveBeenCalledWith(
+        expect.objectContaining({
+          hasRecentShelf: false,
+          slots: expect.any(Array),
+          phases: expect.any(Array),
+        }),
+      );
+    });
 
     // No redundant top heading or Configure Opus button in populated state
     expect(screen.queryByRole('heading', { name: /^Explore$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Configure Opus/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Open Opus Settings/i })).not.toBeInTheDocument();
 
-    // Hero dice button is strictly icon-only (no visible text) with aria-label and title
-    const diceBtn = screen.getByRole('button', { name: 'Another work' });
-    expect(diceBtn).toHaveAttribute('title', 'Another work');
+    // Hero dice button is strictly icon-only (no visible text) with aria-label and title for album rotation
+    const diceBtn = screen.getByRole('button', { name: 'Another album' });
+    expect(diceBtn).toHaveAttribute('title', 'Another album');
     expect(diceBtn.textContent?.trim()).toBe('');
 
     const heroHeadingBefore = screen.getByRole('heading', { level: 1 }).textContent;
     expect(heroHeadingBefore).toBeTruthy();
+    expect(heroHeadingBefore).not.toMatch(/Untitled Work/i);
 
-    fireEvent.click(screen.getByRole('button', { name: /Play Work/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Play Album/i }));
     await waitFor(() => {
       expect(playSpy).toHaveBeenCalledTimes(1);
     });
 
-    // Clicking dice icon rotates to a different work
+    // Clicking dice icon rotates to a different album
     fireEvent.click(diceBtn);
     const heroHeadingAfter = screen.getByRole('heading', { level: 1 }).textContent;
     expect(heroHeadingAfter).toBeTruthy();
@@ -371,16 +385,10 @@ describe('Opus Explore & Composers Views', () => {
       screen.queryByRole('region', { name: 'Compare Interpretations' }),
     ).not.toBeInTheDocument();
 
-    // Clicking an album in Recently Added Albums opens OpusAlbumDetailView
-    fireEvent.click(
-      within(recentAlbumsShelf).getByRole('button', {
-        name: /Open album Chopin: Piano Concertos/i,
-      }),
-    );
+    // Clicking View Album in Hero opens OpusAlbumDetailView for the featured album
+    fireEvent.click(screen.getByRole('button', { name: 'View Album' }));
     expect(screen.getByRole('button', { name: /Back to Albums/i })).toBeInTheDocument();
-    expect(
-      screen.getByRole('heading', { level: 1, name: 'Chopin: Piano Concertos' }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: heroHeadingAfter! })).toBeInTheDocument();
   });
 
   it('renders Compare Interpretations only when a work has >= 2 recordings and opens comparator on click', () => {
@@ -442,7 +450,7 @@ describe('Opus Explore & Composers Views', () => {
     expect(screen.queryByText('Symphony No. 5 in C-sharp minor')).not.toBeInTheDocument();
   });
 
-  it('renders Composers grid with B&W portraits, sorting, period filter, and enriched Composer Detail with Play All, Grid/List toggle, and related albums/performers', async () => {
+  it('renders Composers grid with B&W portraits, sorting, period filter, and enriched Composer Detail with Play All, Grid/List toggle, and related albums', async () => {
     const mahlerThumb = 'https://upload.wikimedia.org/wikipedia/commons/thumb/mahler.jpg';
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -550,11 +558,10 @@ describe('Opus Explore & Composers Views', () => {
       expect(playSpy).toHaveBeenCalledTimes(1);
     });
 
-    // Related Albums & Performers strips are rendered and interactive
+    // Related Albums strip is rendered and interactive (no dead Performers link strip)
     const relatedAlbums = screen.getByRole('region', { name: 'Related albums' });
     expect(within(relatedAlbums).getByText('Mahler: Symphony No. 5 (Abbado)')).toBeInTheDocument();
-    const relatedPerformers = screen.getByRole('region', { name: 'Related performers' });
-    expect(within(relatedPerformers).getByText('Claudio Abbado')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Related performers' })).not.toBeInTheDocument();
 
     // Back to Composers returns to the grid
     fireEvent.click(screen.getByRole('button', { name: /Back to Composers/i }));

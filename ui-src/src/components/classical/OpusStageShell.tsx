@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Play, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import type { Track } from '@/types/models';
 import {
@@ -15,8 +15,6 @@ import {
   type ClassicalAlbumEntry,
   type ClassicalForm,
   type ClassicalLibraryIndex,
-  type ClassicalPerformerEntry,
-  type ClassicalPerformerRole,
   type ClassicalPeriod,
   type ClassicalRecordingEntry,
   type ClassicalSearchResult,
@@ -30,10 +28,9 @@ import { OpusAlbumsView } from '@/components/classical/OpusAlbumsView';
 import { OpusComposerDetailView } from '@/components/classical/OpusComposerDetailView';
 import { OpusComposersView } from '@/components/classical/OpusComposersView';
 import { OpusExploreView } from '@/components/classical/OpusExploreView';
-import { OpusPerformerDetailView } from '@/components/classical/OpusPerformerDetailView';
-import { OpusPerformersView } from '@/components/classical/OpusPerformersView';
 import { OpusWorkDetailView } from '@/components/classical/OpusWorkDetailView';
 import { OpusWorksView, type OpusWorkFilter } from '@/components/classical/OpusWorksView';
+import type { HeroAmbientSnapshot } from '@/components/library/LibraryHeroStage';
 import { useSmoothWheelScroll } from '@/hooks/useSmoothWheelScroll';
 import {
   getPlaybackOrder,
@@ -44,6 +41,19 @@ import {
 import { formatDuration, trackKey } from '@/utils/format';
 
 export type { OpusWorkFilter };
+
+export type OpusSidebarNavTarget =
+  | { kind: 'composer'; composerId: string; nonce: number }
+  | { kind: 'album'; albumId: string; nonce: number }
+  | { kind: 'period'; period: ClassicalPeriod; nonce: number }
+  | { kind: 'form'; form: ClassicalForm; nonce: number };
+
+export interface OpusActiveSelection {
+  composerId: string | null;
+  albumId: string | null;
+  period: ClassicalPeriod | null;
+  form: ClassicalForm | null;
+}
 
 export interface OpusStageShellProps {
   classicalIndex: ClassicalLibraryIndex;
@@ -60,39 +70,14 @@ export interface OpusStageShellProps {
   onTagsUpdated?: (trackKeys?: readonly string[]) => void;
   onToast?: (msg: string) => void;
   navigationResetKey?: number;
+  externalNavTarget?: OpusSidebarNavTarget | null;
+  onActiveSelectionChange?: (selection: OpusActiveSelection) => void;
+  heroAmbientStageRef?: React.RefObject<HTMLDivElement | null>;
+  isHeroAmbientMounted?: boolean;
+  onHeroAmbientChange?: (ambient: HeroAmbientSnapshot | null) => void;
 }
 
-interface SelectedPerformerRef {
-  id: string;
-  role?: ClassicalPerformerRole;
-}
-
-type WorkOriginRef =
-  | { kind: 'composer'; id: string }
-  | { kind: 'performer'; id: string; role: ClassicalPerformerRole }
-  | { kind: 'album'; id: string };
-
-function findPerformerEntry(
-  classicalIndex: ClassicalLibraryIndex,
-  ref: SelectedPerformerRef | null,
-): ClassicalPerformerEntry | null {
-  if (!ref) return null;
-  if (ref.role === 'conductor') {
-    return classicalIndex.performers.conductors.get(ref.id) ?? null;
-  }
-  if (ref.role === 'ensemble') {
-    return classicalIndex.performers.ensembles.get(ref.id) ?? null;
-  }
-  if (ref.role === 'soloist') {
-    return classicalIndex.performers.soloists.get(ref.id) ?? null;
-  }
-  return (
-    classicalIndex.performers.conductors.get(ref.id) ??
-    classicalIndex.performers.ensembles.get(ref.id) ??
-    classicalIndex.performers.soloists.get(ref.id) ??
-    null
-  );
-}
+type WorkOriginRef = { kind: 'composer'; id: string } | { kind: 'album'; id: string };
 
 export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
   ({
@@ -110,6 +95,11 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
     onTagsUpdated,
     onToast,
     navigationResetKey = 0,
+    externalNavTarget = null,
+    onActiveSelectionChange,
+    heroAmbientStageRef,
+    isHeroAmbientMounted = false,
+    onHeroAmbientChange,
   }) => {
     const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
     useSmoothWheelScroll(scrollEl);
@@ -126,13 +116,11 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
     const [workOrigin, setWorkOrigin] = useState<WorkOriginRef | null>(null);
     const [compareMode, setCompareMode] = useState(false);
     const [workFilter, setWorkFilter] = useState<OpusWorkFilter | null>(null);
-    const [selectedPerformerRef, setSelectedPerformerRef] = useState<SelectedPerformerRef | null>(
-      null,
-    );
     const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
 
     const programmaticNavRef = useRef(false);
     const prevResetKeyRef = useRef(navigationResetKey);
+    const lastExternalNonceRef = useRef<number | null>(null);
 
     const clearDrilldownState = useCallback(() => {
       setSelectedComposerId(null);
@@ -140,7 +128,6 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
       setWorkOrigin(null);
       setCompareMode(false);
       setWorkFilter(null);
-      setSelectedPerformerRef(null);
       setSelectedAlbumId(null);
     }, []);
 
@@ -160,19 +147,64 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
       clearDrilldownState();
     }, [navigationResetKey, clearDrilldownState]);
 
+    // Handle direct jump targets triggered from the live Opus sidebar index
+    useEffect(() => {
+      if (!externalNavTarget || externalNavTarget.nonce === lastExternalNonceRef.current) return;
+      lastExternalNonceRef.current = externalNavTarget.nonce;
+      programmaticNavRef.current = true;
+      if (externalNavTarget.kind === 'composer') {
+        setSelectedComposerId(externalNavTarget.composerId);
+        setSelectedWorkKey(null);
+        setWorkOrigin(null);
+        setCompareMode(false);
+        setWorkFilter(null);
+        setSelectedAlbumId(null);
+      } else if (externalNavTarget.kind === 'album') {
+        setSelectedAlbumId(externalNavTarget.albumId);
+        setSelectedComposerId(null);
+        setSelectedWorkKey(null);
+        setWorkOrigin(null);
+        setCompareMode(false);
+        setWorkFilter(null);
+      } else if (externalNavTarget.kind === 'period') {
+        setWorkFilter({ period: externalNavTarget.period });
+        setSelectedComposerId(null);
+        setSelectedWorkKey(null);
+        setWorkOrigin(null);
+        setCompareMode(false);
+        setSelectedAlbumId(null);
+      } else if (externalNavTarget.kind === 'form') {
+        setWorkFilter({ form: externalNavTarget.form });
+        setSelectedComposerId(null);
+        setSelectedWorkKey(null);
+        setWorkOrigin(null);
+        setCompareMode(false);
+        setSelectedAlbumId(null);
+      }
+    }, [externalNavTarget]);
+
+    // Report active drilldown/filter selection back to Sidebar live index
+    useEffect(() => {
+      onActiveSelectionChange?.({
+        composerId: effectiveSection === 'composers' ? selectedComposerId : null,
+        albumId: effectiveSection === 'albums' ? selectedAlbumId : null,
+        period: effectiveSection === 'works' ? (workFilter?.period ?? null) : null,
+        form: effectiveSection === 'works' ? (workFilter?.form ?? null) : null,
+      });
+    }, [
+      onActiveSelectionChange,
+      effectiveSection,
+      selectedComposerId,
+      selectedAlbumId,
+      workFilter,
+    ]);
+
     // Reset scroll position when changing section or entering/exiting detail views
     useEffect(() => {
       if (scrollEl) {
         scrollEl.scrollTop = 0;
       }
-    }, [
-      scrollEl,
-      effectiveSection,
-      selectedComposerId,
-      selectedWorkKey,
-      selectedPerformerRef,
-      selectedAlbumId,
-    ]);
+    }, [scrollEl, effectiveSection, selectedComposerId, selectedWorkKey, selectedAlbumId]);
 
     const navigateToSection = useCallback(
       (target: ClassicalSection) => {
@@ -195,7 +227,6 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
         setWorkOrigin(null);
         setCompareMode(false);
         setWorkFilter(null);
-        setSelectedPerformerRef(null);
         setSelectedAlbumId(null);
         onClearSearch?.();
         navigateToSection('composers');
@@ -215,7 +246,6 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
         setWorkOrigin(opts?.origin ?? null);
         setCompareMode(Boolean(opts?.compare));
         setSelectedComposerId(null);
-        setSelectedPerformerRef(null);
         setSelectedAlbumId(null);
         onClearSearch?.();
         navigateToSection('works');
@@ -231,12 +261,6 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
       if (origin?.kind === 'composer' && classicalIndex.byComposer.has(origin.id)) {
         setSelectedComposerId(origin.id);
         navigateToSection('composers');
-      } else if (
-        origin?.kind === 'performer' &&
-        findPerformerEntry(classicalIndex, { id: origin.id, role: origin.role })
-      ) {
-        setSelectedPerformerRef({ id: origin.id, role: origin.role });
-        navigateToSection('performers');
       } else if (origin?.kind === 'album' && classicalIndex.albumsById.has(origin.id)) {
         setSelectedAlbumId(origin.id);
         navigateToSection('albums');
@@ -250,7 +274,6 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
         setWorkOrigin(null);
         setCompareMode(false);
         setSelectedComposerId(null);
-        setSelectedPerformerRef(null);
         setSelectedAlbumId(null);
         onClearSearch?.();
         navigateToSection('works');
@@ -265,25 +288,9 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
         setWorkOrigin(null);
         setCompareMode(false);
         setSelectedComposerId(null);
-        setSelectedPerformerRef(null);
         setSelectedAlbumId(null);
         onClearSearch?.();
         navigateToSection('works');
-      },
-      [navigateToSection, onClearSearch],
-    );
-
-    const handleSelectPerformer = useCallback(
-      (performerId: string, role?: ClassicalPerformerRole) => {
-        setSelectedPerformerRef({ id: performerId, role });
-        setSelectedComposerId(null);
-        setSelectedWorkKey(null);
-        setWorkOrigin(null);
-        setCompareMode(false);
-        setWorkFilter(null);
-        setSelectedAlbumId(null);
-        onClearSearch?.();
-        navigateToSection('performers');
       },
       [navigateToSection, onClearSearch],
     );
@@ -296,7 +303,6 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
         setWorkOrigin(null);
         setCompareMode(false);
         setWorkFilter(null);
-        setSelectedPerformerRef(null);
         onClearSearch?.();
         navigateToSection('albums');
       },
@@ -422,21 +428,6 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
       ? (classicalIndex.byWork.get(selectedWorkKey) ?? null)
       : null;
 
-    const selectedPerformer = useMemo(
-      () => findPerformerEntry(classicalIndex, selectedPerformerRef),
-      [classicalIndex, selectedPerformerRef],
-    );
-
-    const selectedPerformerRecordings = useMemo<ClassicalRecordingEntry[]>(() => {
-      if (!selectedPerformer) return [];
-      const out: ClassicalRecordingEntry[] = [];
-      for (let i = 0; i < selectedPerformer.recordingIds.length; i++) {
-        const rec = classicalIndex.recordingsById.get(selectedPerformer.recordingIds[i]);
-        if (rec) out.push(rec);
-      }
-      return out;
-    }, [selectedPerformer, classicalIndex]);
-
     const selectedAlbum = selectedAlbumId
       ? (classicalIndex.albumsById.get(selectedAlbumId) ?? null)
       : null;
@@ -445,13 +436,6 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
       if (workOrigin?.kind === 'composer') {
         const comp = classicalIndex.byComposer.get(workOrigin.id);
         if (comp) return `Back to ${comp.name}`;
-      }
-      if (workOrigin?.kind === 'performer') {
-        const perf = findPerformerEntry(classicalIndex, {
-          id: workOrigin.id,
-          role: workOrigin.role,
-        });
-        if (perf) return `Back to ${perf.name}`;
       }
       if (workOrigin?.kind === 'album') {
         const alb = classicalIndex.albumsById.get(workOrigin.id);
@@ -583,6 +567,71 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
     const isAlbumsGridOpen = Boolean(
       !isEmpty && !isSearching && effectiveSection === 'albums' && !selectedAlbum,
     );
+    const hasHeroAmbientView =
+      isExploreHome || isComposerDetailOpen || isWorkDetailOpen || isAlbumDetailOpen;
+
+    useEffect(() => {
+      if (!onHeroAmbientChange) return;
+      if (!hasHeroAmbientView) {
+        onHeroAmbientChange(null);
+      }
+    }, [onHeroAmbientChange, hasHeroAmbientView]);
+
+    const applyHeroAmbientScroll = useCallback(
+      (scrollTop: number) => {
+        const stageEl = heroAmbientStageRef?.current;
+        if (!stageEl) return;
+        const range = 360;
+        const clampedY = Math.min(Math.max(0, scrollTop), range);
+        const nextOpacity = Math.max(0, 1 - clampedY / range);
+        stageEl.style.transform = `translate3d(0, ${-clampedY}px, 0)`;
+        stageEl.style.opacity = nextOpacity.toFixed(3);
+      },
+      [heroAmbientStageRef],
+    );
+
+    const heroAmbientRafRef = useRef(0);
+    const cancelHeroAmbientRaf = useCallback(() => {
+      if (heroAmbientRafRef.current !== 0) {
+        cancelAnimationFrame(heroAmbientRafRef.current);
+        heroAmbientRafRef.current = 0;
+      }
+    }, []);
+
+    useLayoutEffect(() => {
+      if (!scrollEl || !hasHeroAmbientView || !isHeroAmbientMounted) return;
+      cancelHeroAmbientRaf();
+      applyHeroAmbientScroll(scrollEl.scrollTop);
+    }, [
+      scrollEl,
+      hasHeroAmbientView,
+      isHeroAmbientMounted,
+      applyHeroAmbientScroll,
+      cancelHeroAmbientRaf,
+    ]);
+
+    useEffect(() => {
+      if (!scrollEl || !heroAmbientStageRef || !hasHeroAmbientView) return;
+      const targetEl = scrollEl;
+      const onScroll = () => {
+        if (heroAmbientRafRef.current !== 0) return;
+        heroAmbientRafRef.current = requestAnimationFrame(() => {
+          heroAmbientRafRef.current = 0;
+          applyHeroAmbientScroll(targetEl.scrollTop);
+        });
+      };
+      targetEl.addEventListener('scroll', onScroll, { passive: true });
+      return () => {
+        targetEl.removeEventListener('scroll', onScroll);
+        cancelHeroAmbientRaf();
+      };
+    }, [
+      scrollEl,
+      heroAmbientStageRef,
+      hasHeroAmbientView,
+      applyHeroAmbientScroll,
+      cancelHeroAmbientRaf,
+    ]);
 
     return (
       <div className="opus-stage" data-opus-section={effectiveSection}>
@@ -745,31 +794,40 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                         <span className="opus-section-count">{searchResult.performers.length}</span>
                       </div>
                       <div className="opus-list">
-                        {searchResult.performers.map((performer) => (
-                          <button
-                            key={`${performer.role}:${performer.id}`}
-                            type="button"
-                            className="opus-row opus-row--interactive opus-row--text"
-                            onClick={() => handleSelectPerformer(performer.id, performer.role)}
-                          >
-                            <div className="opus-row-main">
-                              <div className="opus-row-work">{performer.name}</div>
-                              <div className="opus-row-sub">
-                                {performer.instrumentLabel ||
-                                  CLASSICAL_PERFORMER_ROLE_LABELS[performer.role]}
+                        {searchResult.performers.map((performer) => {
+                          const firstRec = performer.recordingIds[0]
+                            ? classicalIndex.recordingsById.get(performer.recordingIds[0])
+                            : undefined;
+                          return (
+                            <button
+                              key={`${performer.role}:${performer.id}`}
+                              type="button"
+                              className="opus-row opus-row--interactive opus-row--text"
+                              onClick={() => {
+                                if (firstRec) {
+                                  handleSelectWork(firstRec.workKey);
+                                }
+                              }}
+                            >
+                              <div className="opus-row-main">
+                                <div className="opus-row-work">{performer.name}</div>
+                                <div className="opus-row-sub">
+                                  {performer.instrumentLabel ||
+                                    CLASSICAL_PERFORMER_ROLE_LABELS[performer.role]}
+                                </div>
                               </div>
-                            </div>
-                            <div className="opus-row-tech">
-                              <span className="opus-tech-dur">
-                                {pluralizeClassical(
-                                  performer.recordingCount,
-                                  'recording',
-                                  'recordings',
-                                )}
-                              </span>
-                            </div>
-                          </button>
-                        ))}
+                              <div className="opus-row-tech">
+                                <span className="opus-tech-dur">
+                                  {pluralizeClassical(
+                                    performer.recordingCount,
+                                    'recording',
+                                    'recordings',
+                                  )}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
                       </div>
                     </section>
                   )}
@@ -810,6 +868,7 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                 onSelectAlbum={handleSelectAlbum}
                 onBrowsePeriod={handleBrowsePeriod}
                 onBrowseForm={handleBrowseForm}
+                onHeroAmbientChange={onHeroAmbientChange}
               />
             </>
           ) : isComposerDetailOpen && selectedComposer ? (
@@ -835,9 +894,9 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                   })
                 }
                 onSelectAlbum={handleSelectAlbum}
-                onSelectPerformer={handleSelectPerformer}
                 onPlayRecording={handlePlayRecording}
                 onPlayAll={handlePlayComposerAll}
+                onHeroAmbientChange={onHeroAmbientChange}
               />
             </>
           ) : isWorkDetailOpen && selectedWork ? (
@@ -850,7 +909,6 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
               )}
               <OpusWorkDetailView
                 work={selectedWork}
-                classicalIndex={classicalIndex}
                 compareMode={compareMode}
                 backLabel={workBackLabel}
                 currentTrackKey={currentKey}
@@ -859,11 +917,11 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                 cacheVersion={cacheVersion}
                 onBack={handleBackFromWork}
                 onSelectComposer={handleSelectComposer}
-                onSelectPerformer={handleSelectPerformer}
                 onPlayRecording={handlePlayRecording}
                 onPlayNext={handlePlayRecordingNext}
                 onQueueRecording={handleQueueRecording}
                 onToast={onToast}
+                onHeroAmbientChange={onHeroAmbientChange}
               />
             </>
           ) : isAlbumDetailOpen && selectedAlbum ? (
@@ -891,6 +949,7 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                 }
                 onTagsUpdated={onTagsUpdated}
                 onToast={onToast}
+                onHeroAmbientChange={onHeroAmbientChange}
               />
             </>
           ) : isAlbumsGridOpen ? (
@@ -939,36 +998,6 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                   onPlayRecording={handlePlayRecording}
                 />
               )}
-
-              {effectiveSection === 'performers' &&
-                (selectedPerformer ? (
-                  <OpusPerformerDetailView
-                    performer={selectedPerformer}
-                    recordings={selectedPerformerRecordings}
-                    playingRecordingId={playingRecordingId}
-                    isPlaying={isPlaying}
-                    cacheVersion={cacheVersion}
-                    onBack={() => setSelectedPerformerRef(null)}
-                    onSelectWork={(workKey, opts) =>
-                      handleSelectWork(workKey, {
-                        ...opts,
-                        origin: {
-                          kind: 'performer',
-                          id: selectedPerformer.id,
-                          role: selectedPerformer.role,
-                        },
-                      })
-                    }
-                    onSelectComposer={handleSelectComposer}
-                    onPlayRecording={handlePlayRecording}
-                  />
-                ) : (
-                  <OpusPerformersView
-                    classicalIndex={classicalIndex}
-                    cacheVersion={cacheVersion}
-                    onSelectPerformer={handleSelectPerformer}
-                  />
-                ))}
             </div>
           )}
         </div>

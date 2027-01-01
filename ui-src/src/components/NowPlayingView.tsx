@@ -353,9 +353,13 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
       ? getWorkTitleDensity(activeClassical.workTitle)
       : 'short';
     const classicalMovementTooltip = activeClassical?.movementProgressLabel
-      ? activeClassical.arrangementNote
-        ? `${activeClassical.movementProgressLabel} (${activeClassical.arrangementNote})`
-        : activeClassical.movementProgressLabel
+      ? [
+          activeClassical.movementProgressLabel,
+          activeClassical.arrangementNote ? `(${activeClassical.arrangementNote})` : '',
+          activeClassical.editorialNote ? `(${activeClassical.editorialNote})` : '',
+        ]
+          .filter(Boolean)
+          .join(' ')
       : '';
     const classicalSingleMeta = isClassicalSingleMovement
       ? [activeClassical?.arrangementNote, releaseYear].filter(Boolean).join(' · ')

@@ -495,6 +495,9 @@ const BARE_OPENING_WORD_RE =
   /^(?:introduction|introduzione|pr[eé]lude|overture|ouvert[uü]re|prologue|vorspiel|sinfonia)$/i;
 const ARRANGEMENT_PAREN_RE =
   /\s*\(((?:arr(?:anged)?\.?|transcr(?:ibed|iption)?\.?|orch(?:estrated|estration)?\.?|bearb\.?|adapt(?:ed)?\.?)\b[^()]*)\)/gi;
+const EDITORIAL_NOISE_CONTENT_RE =
+  /\b(?:remaster(?:ed|ing)?|reissue|re-?edition|studio(?:\s+(?:recording|version|\d{4}))?|recording|recorded(?:\s+(?:in\s+)?\d{4})?|mono(?:\s+version)?|stereo(?:\s+version)?|hi-?res|flac|dsd|sacd|digital\s+(?:transfer|master|version)|anniversary\s+edition|bonus\s+track)\b/i;
+const EDITORIAL_PAREN_OR_BRACKET_RE = /\s*(?:\(([^()]+)\)|\[([^\]]+)\])/g;
 const NOBLE_PARTICLE_SET = new Set([
   'de',
   'di',
@@ -543,6 +546,45 @@ export function extractArrangementNote(text: string): {
   return {
     cleanText: cleaned || trimmed,
     arrangementNote: notes.join(' · '),
+  };
+}
+
+/**
+ * Extracts parenthetical or bracketed editorial remastering / studio / edition notes
+ * such as `(2022 Remastered, Studio 1961)`, `(Remastered 2022)`, `(2018 Remaster)`,
+ * `(1961 Recording)`, or `[Remastered]` from a movement or work title string.
+ */
+export function extractEditorialNote(text: string): {
+  cleanText: string;
+  editorialNote?: string;
+} {
+  const trimmed = text.trim();
+  if (!trimmed) return { cleanText: '' };
+
+  const notes: string[] = [];
+  EDITORIAL_PAREN_OR_BRACKET_RE.lastIndex = 0;
+  const cleaned = trimmed
+    .replace(
+      EDITORIAL_PAREN_OR_BRACKET_RE,
+      (full, parenInner: string | undefined, bracketInner: string | undefined) => {
+        const inner = (parenInner ?? bracketInner ?? '').trim().replace(/\s+/g, ' ');
+        if (!inner || !EDITORIAL_NOISE_CONTENT_RE.test(inner)) {
+          return full;
+        }
+        notes.push(inner);
+        return '';
+      },
+    )
+    .replace(/\s{2,}/g, ' ')
+    .replace(/[\s,;:–—-]+$/, '')
+    .trim();
+
+  if (notes.length === 0) {
+    return { cleanText: trimmed };
+  }
+  return {
+    cleanText: cleaned || trimmed,
+    editorialNote: notes.join(' · '),
   };
 }
 
@@ -1252,12 +1294,14 @@ function normalizeTrackInternal(
   const explicitWork = getExplicitWorkTag(rawTags);
   const rawTitle = (track.title || '').trim();
   const titleArrangement = extractArrangementNote(rawTitle);
-  const cleanRawTitle = titleArrangement.cleanText;
+  const titleEditorial = extractEditorialNote(titleArrangement.cleanText);
+  const cleanRawTitle = titleEditorial.cleanText;
 
   let workTitle = explicitWork;
   let workInferred = false;
   let fallbackMovementText = '';
   let arrangementNote = titleArrangement.arrangementNote;
+  let editorialNote = titleEditorial.editorialNote;
 
   const stripComposer = (value: string): string =>
     stripLeadingComposerPrefix(
@@ -1317,7 +1361,15 @@ function normalizeTrackInternal(
   }
 
   if (!workTitle) {
-    workTitle = cleanRawTitle || rawTitle || 'Untitled Work';
+    const cleanedAlbumFallback = stripStructuralDivisionSuffix(
+      stripComposer(cleanAlbumTitleSuffixes(track.album || '')),
+    );
+    workTitle =
+      cleanRawTitle ||
+      rawTitle ||
+      cleanedAlbumFallback ||
+      extractFilenameStem(track.absolutePath || track.path) ||
+      composerInfo.composerName;
   }
 
   // Movement resolution: MOVEMENTNAME -> MOVEMENT -> album/title split suffix
@@ -1345,8 +1397,12 @@ function normalizeTrackInternal(
   if (movementArr.arrangementNote) {
     arrangementNote = movementArr.arrangementNote;
   }
+  const movementEd = extractEditorialNote(movementArr.cleanText);
+  if (movementEd.editorialNote) {
+    editorialNote = movementEd.editorialNote;
+  }
 
-  const parsedMovement = parseMovementInfo(movementArr.cleanText);
+  const parsedMovement = parseMovementInfo(movementEd.cleanText);
   const movementTitle = parsedMovement.movementTitle;
   const movementIndex = explicitMovementNum ?? parsedMovement.movementIndex;
 
@@ -1404,6 +1460,7 @@ function normalizeTrackInternal(
     movementTitle,
     movementIndex,
     ...(arrangementNote ? { arrangementNote } : {}),
+    ...(editorialNote ? { editorialNote } : {}),
     catalogNumber,
     catalogNormalized,
     form,
@@ -1627,18 +1684,140 @@ function albumTitleMentionsWorkOrComposer(
   return false;
 }
 
+function extractFilenameStem(filePath: string): string {
+  if (!filePath) return '';
+  return filePath
+    .replace(/^.*[\\/]/, '')
+    .replace(/\.[^.]+$/, '')
+    .trim();
+}
+
+function extractMeaningfulCommonPrefix(titles: readonly string[]): string {
+  if (titles.length < 2) return '';
+  const cleaned = titles
+    .map((t) => extractEditorialNote(extractArrangementNote(t).cleanText).cleanText.trim())
+    .filter(Boolean);
+  if (cleaned.length < 2) return '';
+
+  let prefix = cleaned[0];
+  for (let i = 1; i < cleaned.length; i++) {
+    const other = cleaned[i];
+    let j = 0;
+    const max = Math.min(prefix.length, other.length);
+    while (j < max && prefix[j].toLowerCase() === other[j].toLowerCase()) {
+      j++;
+    }
+    prefix = prefix.slice(0, j);
+    if (prefix.length < 4) return '';
+  }
+
+  const trimmed = prefix.replace(/[\s,:;–—-]+$/, '').trim();
+  if (trimmed.length < 4) return '';
+
+  const endsOnBoundary = cleaned.every((t) => {
+    if (t.length <= trimmed.length) return true;
+    return /[\s,:;–—.(-]/.test(t[trimmed.length]);
+  });
+  if (!endsOnBoundary) return '';
+  if (isMovementHeadingPrefix(trimmed)) return '';
+  return trimmed;
+}
+
+function deriveSafeRunFallbackTitle(
+  run: BareMovementRun,
+  tracks: readonly Track[],
+  cleanedAlbum: string,
+  allowAlbumFallback: boolean,
+  discSubtitle?: string,
+): string {
+  const runTitles = run.indices.map((idx) => (tracks[idx]?.title || '').trim()).filter(Boolean);
+  const commonPrefix = extractMeaningfulCommonPrefix(runTitles);
+  if (commonPrefix) {
+    const cleanCommon = stripStructuralDivisionSuffix(
+      stripLeadingComposerPrefix(
+        commonPrefix,
+        run.composerInfo.entry,
+        run.composerInfo.rawName,
+        run.composerInfo.composerName,
+        run.composerInfo.composerSortName,
+      ),
+    );
+    if (cleanCommon) return cleanCommon;
+  }
+
+  if (
+    discSubtitle &&
+    discSubtitle.trim() &&
+    normalizeLookupText(discSubtitle) !== normalizeLookupText(cleanedAlbum)
+  ) {
+    return discSubtitle.trim();
+  }
+
+  if (allowAlbumFallback && cleanedAlbum) {
+    const cleanAlb = stripStructuralDivisionSuffix(
+      stripLeadingComposerPrefix(
+        cleanedAlbum,
+        run.composerInfo.entry,
+        run.composerInfo.rawName,
+        run.composerInfo.composerName,
+        run.composerInfo.composerSortName,
+      ),
+    );
+    if (cleanAlb) return cleanAlb;
+  }
+
+  const firstTrack = tracks[run.indices[0]];
+  const firstCleanTitle = extractEditorialNote(
+    extractArrangementNote((firstTrack?.title || '').trim()).cleanText,
+  ).cleanText;
+  if (firstCleanTitle) {
+    const strippedFirst = stripStructuralDivisionSuffix(
+      stripLeadingComposerPrefix(
+        firstCleanTitle,
+        run.composerInfo.entry,
+        run.composerInfo.rawName,
+        run.composerInfo.composerName,
+        run.composerInfo.composerSortName,
+      ),
+    );
+    if (strippedFirst) return strippedFirst;
+    return firstCleanTitle;
+  }
+
+  if (cleanedAlbum) {
+    return cleanedAlbum;
+  }
+
+  return (
+    extractFilenameStem(firstTrack?.absolutePath || firstTrack?.path || '') ||
+    run.composerInfo.composerName
+  );
+}
+
 function deriveWorkTitlesFromAlbum(
   rawAlbum: string,
   runs: readonly BareMovementRun[],
   albumHasOtherWorks: boolean,
+  tracks: readonly Track[],
+  rawTagsList: ReadonlyArray<ClassicalRawTags | undefined>,
 ): string[] {
   const cleanedAlbum = cleanAlbumTitleSuffixes(rawAlbum);
   if (!cleanedAlbum) {
-    return runs.map((_, idx) => (runs.length > 1 ? `Untitled Work ${idx + 1}` : 'Untitled Work'));
+    return runs.map((run) =>
+      deriveSafeRunFallbackTitle(run, tracks, '', false, rawTagsList[run.indices[0]]?.discSubtitle),
+    );
   }
 
   if (albumHasOtherWorks && !albumTitleMentionsWorkOrComposer(cleanedAlbum, runs)) {
-    return runs.map((_, idx) => (runs.length > 1 ? `Untitled Work ${idx + 1}` : 'Untitled Work'));
+    return runs.map((run) =>
+      deriveSafeRunFallbackTitle(
+        run,
+        tracks,
+        cleanedAlbum,
+        false,
+        rawTagsList[run.indices[0]]?.discSubtitle,
+      ),
+    );
   }
 
   if (runs.length === 1) {
@@ -2119,16 +2298,12 @@ export function normalizeClassicalTracks(
           rawAlbum,
           unanchoredRuns,
           albumHasOtherWorks,
+          tracks,
+          rawTagsList,
         );
         for (let r = 0; r < unanchoredRuns.length; r++) {
           const run = unanchoredRuns[r];
-          const firstDiscSub = rawTagsList[run.indices[0]]?.discSubtitle?.trim();
-          const workTitle =
-            derivedTitles[r] === 'Untitled Work' &&
-            firstDiscSub &&
-            normalizeLookupText(firstDiscSub) !== normalizeLookupText(rawAlbum)
-              ? firstDiscSub
-              : derivedTitles[r];
+          const workTitle = derivedTitles[r];
           for (let t = 0; t < run.indices.length; t++) {
             const idx = run.indices[t];
             albumHints.set(idx, {

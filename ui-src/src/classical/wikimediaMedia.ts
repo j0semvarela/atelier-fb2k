@@ -24,50 +24,6 @@ export const PERIOD_ART_PAGES: Readonly<Partial<Record<KnownClassicalPeriod, str
   '20th-century': 'Water Lilies (Monet series)',
 };
 
-/**
- * Curated mapping from normalized performer instrument/role labels to standard Wikipedia
- * articles whose main image is license-verified before display (rendered monochrome B&W).
- */
-export const INSTRUMENT_PHOTO_PAGES: Readonly<Record<string, string>> = {
-  Violin: 'Violin',
-  Piano: 'Grand piano',
-  Cello: 'Cello',
-  Viola: 'Viola',
-  'Double Bass': 'Double bass',
-  Flute: 'Flute',
-  Clarinet: 'Clarinet',
-  Oboe: 'Oboe',
-  Bassoon: 'Bassoon',
-  Trumpet: 'Trumpet',
-  Horn: 'French horn',
-  Trombone: 'Trombone',
-  Harp: 'Harp',
-  Organ: 'Pipe organ',
-  Harpsichord: 'Harpsichord',
-  Guitar: 'Classical guitar',
-  Lute: 'Lute',
-  Percussion: 'Timpani',
-  Soprano: 'Opera',
-  'Mezzo-Soprano': 'Opera',
-  Contralto: 'Opera',
-  Countertenor: 'Opera',
-  Tenor: 'Opera',
-  Baritone: 'Opera',
-  'Bass-Baritone': 'Opera',
-  Bass: 'Opera',
-  Voice: 'Opera',
-  Conductor: 'Conducting',
-  'Orchestra / Ensemble': 'Symphony orchestra',
-  'Chamber Ensemble': 'Chamber music',
-  'String Quartet': 'String quartet',
-  Choir: 'Choir',
-  Soloist: 'Concert hall',
-};
-
-const INSTRUMENT_PAGE_BY_KEY = new Map<string, string>(
-  Object.entries(INSTRUMENT_PHOTO_PAGES).map(([label, page]) => [normalizeLookupText(label), page]),
-);
-
 const DISALLOWED_LICENSE_RE =
   /(?:all\s+rights\s+reserved|fair\s*use|non[-\s]?free|cc[\s-]?by(?:[\s-]?sa)?[\s-]?(?:nc|nd)|no\s+derivatives|non[-\s]?commercial|restricted|permission\s+required)/i;
 
@@ -229,18 +185,6 @@ function buildMediaWikiQueryUrl(params: Record<string, string>): string {
     ...params,
   });
   return `${WIKIPEDIA_API_BASE}?${qs.toString()}`;
-}
-
-/**
- * Resolves the curated Wikipedia article title for a classical instrument or performer role.
- */
-export function getInstrumentPhotoPage(instrumentLabel: string | null | undefined): string | null {
-  const trimmed = (instrumentLabel ?? '').trim();
-  if (!trimmed) return null;
-  const direct = INSTRUMENT_PHOTO_PAGES[trimmed];
-  if (direct) return direct;
-  const normalized = normalizeLookupText(trimmed);
-  return INSTRUMENT_PAGE_BY_KEY.get(normalized) ?? null;
 }
 
 /**

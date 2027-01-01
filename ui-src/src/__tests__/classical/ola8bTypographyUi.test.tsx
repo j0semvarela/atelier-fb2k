@@ -59,7 +59,7 @@ describe('Ola 8b — Classical Typography Cleanup, NowPlayingView & PlayerBar', 
     vi.restoreAllMocks();
   });
 
-  it('contains zero text-transform: uppercase, zero all-small-caps, and zero backdrop-filter in classical.css, and uses Newsreader Italic for NowPlaying movements', () => {
+  it('contains zero text-transform: uppercase, zero all-small-caps, and zero backdrop-filter in classical.css, defines 3-family typography tokens, and removes borders from editorial postcards', () => {
     const classicalCss = readFileSync(
       path.resolve(__dirname, '../../styles/classical.css'),
       'utf8',
@@ -69,16 +69,32 @@ describe('Ola 8b — Classical Typography Cleanup, NowPlayingView & PlayerBar', 
     expect(classicalCss).not.toMatch(/all-small-caps/i);
     expect(classicalCss).not.toMatch(/backdrop-filter/i);
 
+    expect(classicalCss).toContain("--font-opus-composer: 'Plus Jakarta Sans', var(--font-sans);");
+    expect(classicalCss).toContain("--font-opus-performers: 'Source Sans 3', var(--font-sans);");
+
+    const composerBlock = classicalCss.match(/\.np-classical-composer\s*\{[^}]+\}/);
+    expect(composerBlock?.[0]).toContain('font-family: var(--font-opus-composer)');
+    expect(composerBlock?.[0]).toContain('font-size: 15px');
+
     const movementBlock = classicalCss.match(/\.np-classical-movement\s*\{[^}]+\}/);
     expect(movementBlock).not.toBeNull();
     expect(movementBlock?.[0]).toContain('font-family: var(--font-serif)');
     expect(movementBlock?.[0]).toContain('font-style: italic');
 
+    const creditsBlock = classicalCss.match(/\.np-classical-credits\s*\{[^}]+\}/);
+    expect(creditsBlock?.[0]).toContain('font-family: var(--font-opus-performers)');
+    expect(creditsBlock?.[0]).toContain('font-size: 14.5px');
+
     const singleMovModifier = classicalCss.match(
       /\.np-track-headings--classical\.is-single-movement\s+\.np-classical-credits\s*\{[^}]+\}/,
     );
     expect(singleMovModifier).not.toBeNull();
-    expect(singleMovModifier?.[0]).toContain('font-size: 14px');
+    expect(singleMovModifier?.[0]).toContain('font-size: 15.5px');
+
+    const postcardBlock = classicalCss.match(/\.opus-editorial-card\s*\{[^}]+\}/);
+    expect(postcardBlock).not.toBeNull();
+    expect(postcardBlock?.[0]).toContain('border: none');
+    expect(postcardBlock?.[0]).toContain('min-height: 118px');
   });
 
   it('renders NowPlayingView with .is-single-movement and balanced meta for 1-movement works vs clean italic movement + tooltip for arranged multi-movement works', () => {
@@ -195,6 +211,50 @@ describe('Ola 8b — Classical Typography Cleanup, NowPlayingView & PlayerBar', 
     );
     expect(pb.container.querySelector('.pb-classical-sub')?.getAttribute('title')).toContain(
       '(Arr. Spindler for Violin & Orchestra)',
+    );
+  });
+
+  it('displays cleaned movement without remaster/studio noise while preserving full text in title tooltip', () => {
+    const remasteredTrack = makeTrack({
+      path: 'D:\\Classical\\Chopin_1961\\02.flac',
+      title: 'Piano Concerto No. 1: II. Romanze - Larghetto (2022 Remastered, Studio 1961)',
+      artist: 'Arthur Rubinstein',
+      album: 'Chopin: Piano Concerto No. 1',
+      date: '1961',
+      genre: 'Classical',
+    });
+
+    const remasteredMeta: ClassicalPlaybackMeta = {
+      composerName: 'Frédéric Chopin',
+      workTitle: 'Piano Concerto No. 1 in E minor, Op. 11',
+      movementTitle: 'II. Romanze - Larghetto',
+      movementPosition: 2,
+      movementTotal: 3,
+      movementProgressLabel: 'II. Romanze - Larghetto',
+      editorialNote: '2022 Remastered, Studio 1961',
+      creditsList: ['Arthur Rubinstein', 'New Symphony Orchestra of London'],
+      primaryCredits: ['Arthur Rubinstein', 'New Symphony Orchestra of London'],
+      overflowCreditsCount: 0,
+      creditsLine: 'Arthur Rubinstein · New Symphony Orchestra of London',
+      albumDir: 'D:\\Classical\\Chopin_1961',
+    };
+
+    const { container } = render(
+      <NowPlayingView
+        player={makePlayer({ track: remasteredTrack })}
+        cacheVersion={0}
+        audioConsoleOpen={false}
+        onToggleAudioConsole={vi.fn()}
+        outputPopoverRequest={null}
+        onConsumeOutputPopoverRequest={vi.fn()}
+        classicalMeta={remasteredMeta}
+      />,
+    );
+
+    const movEl = container.querySelector('.np-classical-movement');
+    expect(movEl?.textContent).toBe('II. Romanze - Larghetto');
+    expect(movEl?.getAttribute('title')).toBe(
+      'II. Romanze - Larghetto (2022 Remastered, Studio 1961)',
     );
   });
 });

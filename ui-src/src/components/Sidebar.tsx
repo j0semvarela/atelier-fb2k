@@ -10,7 +10,6 @@ import {
   Disc3,
   LayoutGrid,
   ListMusic,
-  Mic2,
   Music2,
   PanelLeftClose,
   Search,
@@ -19,7 +18,17 @@ import {
   X,
 } from 'lucide-react';
 import type { AlbumGroup, PlaylistInfo, SidebarFilter, SidebarMode, ViewTab } from '@/types/models';
-import type { ClassicalLibraryIndex, ClassicalSection, LibraryMode } from '@/classical';
+import {
+  CLASSICAL_FORM_LABELS,
+  CLASSICAL_FORM_ORDER,
+  CLASSICAL_PERIOD_LABELS,
+  CLASSICAL_PERIOD_ORDER,
+  type ClassicalForm,
+  type ClassicalLibraryIndex,
+  type ClassicalPeriod,
+  type ClassicalSection,
+  type LibraryMode,
+} from '@/classical';
 import { CoverArt } from '@/components/CoverArt';
 import { SegmentedControl } from '@/components/FloatingControls';
 import { useDismissable } from '@/hooks/useDismissable';
@@ -40,6 +49,14 @@ const LIBRARY_MODE_OPTIONS: ReadonlyArray<{ value: LibraryMode; label: string }>
   { value: 'classical', label: 'Opus' },
 ];
 
+type OpusIndexTab = 'composers' | 'albums' | 'periods';
+
+const OPUS_INDEX_TABS: ReadonlyArray<{ value: OpusIndexTab; label: string }> = [
+  { value: 'composers', label: 'Composers' },
+  { value: 'albums', label: 'Albums' },
+  { value: 'periods', label: 'Periods' },
+];
+
 function getPlaylistKey(pl: PlaylistInfo): string {
   return pl.guid || `idx:${pl.index}`;
 }
@@ -56,6 +73,16 @@ interface SidebarProps {
   classicalSection?: ClassicalSection;
   onClassicalSectionChange?: (section: ClassicalSection) => void;
   classicalIndex?: ClassicalLibraryIndex;
+  playingClassicalComposerId?: string | null;
+  playingClassicalAlbumId?: string | null;
+  activeClassicalComposerId?: string | null;
+  activeClassicalAlbumId?: string | null;
+  activeClassicalPeriod?: ClassicalPeriod | null;
+  activeClassicalForm?: ClassicalForm | null;
+  onSelectClassicalComposer?: (composerId: string) => void;
+  onSelectClassicalAlbum?: (albumId: string) => void;
+  onBrowseClassicalPeriod?: (period: ClassicalPeriod) => void;
+  onBrowseClassicalForm?: (form: ClassicalForm) => void;
   rawAlbums: AlbumGroup[];
   albums: AlbumGroup[];
   playlists?: PlaylistInfo[];
@@ -396,6 +423,16 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
     classicalSection = 'explore',
     onClassicalSectionChange,
     classicalIndex,
+    playingClassicalComposerId = null,
+    playingClassicalAlbumId = null,
+    activeClassicalComposerId = null,
+    activeClassicalAlbumId = null,
+    activeClassicalPeriod = null,
+    activeClassicalForm = null,
+    onSelectClassicalComposer,
+    onSelectClassicalAlbum,
+    onBrowseClassicalPeriod,
+    onBrowseClassicalForm,
     rawAlbums,
     albums,
     playlists = EMPTY_PLAYLISTS,
@@ -405,6 +442,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
     activeFilter,
     playingAlbumKey,
     playingArtistKey,
+    isPlayingNow,
     cacheVersion,
     searchQuery,
     onSearchChange,
@@ -417,9 +455,12 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
     onSelectFilter,
   }) => {
     const [menuOpen, setMenuOpen] = useState(false);
+    const [opusIndexTab, setOpusIndexTab] = useState<OpusIndexTab>('composers');
     const showRatings = useShowRatings();
     const [listParentEl, setListParentEl] = useState<HTMLDivElement | null>(null);
+    const [opusListEl, setOpusListEl] = useState<HTMLDivElement | null>(null);
     useSmoothWheelScroll(listParentEl);
+    useSmoothWheelScroll(opusListEl);
     const dropdownRef = useRef<HTMLDivElement>(null);
     const triggerRef = useRef<HTMLButtonElement>(null);
     const menuRef = useRef<HTMLDivElement>(null);
@@ -530,6 +571,52 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
         .filter((sec) => sec.items.length > 0);
     }, [audioSections, query]);
 
+    // Live navigable Opus index lists (Composers | Albums | Periods & Forms)
+    const opusComposers = useMemo(() => {
+      if (!classicalIndex) return [];
+      const list = Array.from(classicalIndex.byComposer.values())
+        .filter((c) => c.workCount > 0)
+        .sort((a, b) => a.sortName.localeCompare(b.sortName));
+      if (!query) return list;
+      return list.filter(
+        (c) => c.name.toLowerCase().includes(query) || c.sortName.toLowerCase().includes(query),
+      );
+    }, [classicalIndex, query]);
+
+    const opusAlbums = useMemo(() => {
+      if (!classicalIndex) return [];
+      const list = [...classicalIndex.albums].sort((a, b) => a.title.localeCompare(b.title));
+      if (!query) return list;
+      return list.filter(
+        (a) =>
+          a.title.toLowerCase().includes(query) ||
+          a.composerNames.some((c) => c.toLowerCase().includes(query)) ||
+          a.albumArtist.toLowerCase().includes(query),
+      );
+    }, [classicalIndex, query]);
+
+    const opusPeriods = useMemo(() => {
+      if (!classicalIndex) return [];
+      const list = CLASSICAL_PERIOD_ORDER.map((period) => ({
+        period,
+        label: CLASSICAL_PERIOD_LABELS[period],
+        count: classicalIndex.byPeriod.get(period)?.length ?? 0,
+      })).filter((item) => item.count > 0);
+      if (!query) return list;
+      return list.filter((p) => p.label.toLowerCase().includes(query));
+    }, [classicalIndex, query]);
+
+    const opusForms = useMemo(() => {
+      if (!classicalIndex) return [];
+      const list = CLASSICAL_FORM_ORDER.map((form) => ({
+        form,
+        label: CLASSICAL_FORM_LABELS[form],
+        count: classicalIndex.byForm.get(form)?.length ?? 0,
+      })).filter((item) => item.count > 0);
+      if (!query) return list;
+      return list.filter((f) => f.label.toLowerCase().includes(query));
+    }, [classicalIndex, query]);
+
     const isLibraryTab = activeTab === 'library';
     const isPlaylistsTab = activeTab === 'playlists';
     const isRecentActive = isLibraryTab && activeFilter?.type === 'recent';
@@ -571,12 +658,6 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
           : undefined
         : matchBadge;
 
-    const classicalPerformerCount = classicalIndex
-      ? classicalIndex.performers.conductors.size +
-        classicalIndex.performers.ensembles.size +
-        classicalIndex.performers.soloists.size
-      : 0;
-
     const classicalNavItems: ReadonlyArray<{
       id: ClassicalSection;
       label: string;
@@ -603,12 +684,6 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
         icon: (
           <BookOpen size={14} strokeWidth={1.8} className="sidebar-cat-icon" aria-hidden="true" />
         ),
-      },
-      {
-        id: 'performers',
-        label: 'Performers',
-        count: classicalPerformerCount,
-        icon: <Mic2 size={14} strokeWidth={1.8} className="sidebar-cat-icon" aria-hidden="true" />,
       },
       {
         id: 'albums',
@@ -854,29 +929,195 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
 
         {/* 3. Classical Navigation (Opus Mode) or Unified Category Dropdown + List (Atelier Mode) */}
         {isClassicalMode ? (
-          <nav className="opus-sidebar-nav" aria-label="Opus sections">
-            {classicalNavItems.map((item) => {
-              const isSelected = isLibraryTab && classicalSection === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`sidebar-item compact opus-sidebar-nav-item ${isSelected ? 'is-selected' : ''}`}
-                  aria-current={isSelected ? 'page' : undefined}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => handleSelectClassicalSection(item.id)}
-                >
-                  {item.icon}
-                  <span className="sidebar-item-text">
-                    <span className="sidebar-item-title">{item.label}</span>
-                  </span>
-                  {item.count !== undefined && (
-                    <span className="sidebar-item-count">{item.count}</span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
+          <>
+            <nav className="opus-sidebar-nav" aria-label="Opus sections">
+              {classicalNavItems.map((item) => {
+                const isSelected = isLibraryTab && classicalSection === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`sidebar-item compact opus-sidebar-nav-item ${isSelected ? 'is-selected' : ''}`}
+                    aria-current={isSelected ? 'page' : undefined}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => handleSelectClassicalSection(item.id)}
+                  >
+                    {item.icon}
+                    <span className="sidebar-item-text">
+                      <span className="sidebar-item-title">{item.label}</span>
+                    </span>
+                    {item.count !== undefined && (
+                      <span className="sidebar-item-count">{item.count}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Live Navigable Opus Index (Composers | Albums | Periods) */}
+            <div className="opus-sidebar-index">
+              <div
+                className="opus-sidebar-index-tabs"
+                role="radiogroup"
+                aria-label="Opus sidebar index"
+              >
+                {OPUS_INDEX_TABS.map((tab) => {
+                  const active = opusIndexTab === tab.value;
+                  return (
+                    <button
+                      key={tab.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      className={`opus-sidebar-index-tab ${active ? 'is-active' : ''}`}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => setOpusIndexTab(tab.value)}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div
+                ref={setOpusListEl}
+                className="sidebar-list opus-sidebar-index-list"
+                role="region"
+                aria-label={`Opus ${opusIndexTab} index`}
+              >
+                {opusIndexTab === 'composers' ? (
+                  opusComposers.length === 0 ? (
+                    <div className="sidebar-empty">
+                      {query ? 'No matching composers.' : 'No composers indexed yet.'}
+                    </div>
+                  ) : (
+                    opusComposers.map((composer) => {
+                      const isSelected = activeClassicalComposerId === composer.id;
+                      const isLive = playingClassicalComposerId === composer.id;
+                      return (
+                        <button
+                          key={composer.id}
+                          type="button"
+                          className={`sidebar-item compact opus-sidebar-index-item ${isSelected ? 'is-selected' : ''} ${isLive ? 'is-playing' : ''}`}
+                          title={`${composer.name} · ${composer.workCount} ${composer.workCount === 1 ? 'work' : 'works'}`}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => onSelectClassicalComposer?.(composer.id)}
+                        >
+                          <span className="sidebar-item-text">
+                            <span className="sidebar-item-title">{composer.name}</span>
+                          </span>
+                          {isLive && isPlayingNow && (
+                            <span className="eq-bars opus-sidebar-eq" aria-label="Playing">
+                              <i />
+                              <i />
+                              <i />
+                            </span>
+                          )}
+                          <span className="sidebar-item-count">{composer.workCount}</span>
+                        </button>
+                      );
+                    })
+                  )
+                ) : opusIndexTab === 'albums' ? (
+                  opusAlbums.length === 0 ? (
+                    <div className="sidebar-empty">
+                      {query ? 'No matching albums.' : 'No classical albums indexed yet.'}
+                    </div>
+                  ) : (
+                    opusAlbums.map((album) => {
+                      const isSelected = activeClassicalAlbumId === album.id;
+                      const isLive = playingClassicalAlbumId === album.id;
+                      const subLabel =
+                        album.composerNames.slice(0, 2).join(', ') || album.albumArtist;
+                      return (
+                        <button
+                          key={album.id}
+                          type="button"
+                          className={`sidebar-item opus-sidebar-index-item opus-sidebar-album-item ${isSelected ? 'is-selected' : ''} ${isLive ? 'is-playing' : ''}`}
+                          title={subLabel ? `${album.title} · ${subLabel}` : album.title}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => onSelectClassicalAlbum?.(album.id)}
+                        >
+                          <CoverArt
+                            path={album.coverTrackPath}
+                            cacheVersion={cacheVersion}
+                            alt={album.title}
+                            className="sidebar-thumb"
+                            iconSize={15}
+                          />
+                          <span className="sidebar-item-text">
+                            <span className="sidebar-item-title">{album.title}</span>
+                            {subLabel && <span className="sidebar-item-artist">{subLabel}</span>}
+                          </span>
+                          {isLive && isPlayingNow && (
+                            <span className="eq-bars opus-sidebar-eq" aria-label="Playing">
+                              <i />
+                              <i />
+                              <i />
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })
+                  )
+                ) : opusPeriods.length === 0 && opusForms.length === 0 ? (
+                  <div className="sidebar-empty">
+                    {query ? 'No matching periods or forms.' : 'No periods or forms indexed yet.'}
+                  </div>
+                ) : (
+                  <div className="opus-sidebar-taxonomy-groups">
+                    {opusPeriods.length > 0 && (
+                      <div className="opus-sidebar-taxonomy-group">
+                        <div className="opus-sidebar-taxonomy-heading">Periods</div>
+                        {opusPeriods.map(({ period, label, count }) => {
+                          const isSelected = activeClassicalPeriod === period;
+                          return (
+                            <button
+                              key={`period-${period}`}
+                              type="button"
+                              className={`sidebar-item compact opus-sidebar-index-item ${isSelected ? 'is-selected' : ''}`}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => onBrowseClassicalPeriod?.(period)}
+                            >
+                              <span className="sidebar-genre-dot" aria-hidden="true" />
+                              <span className="sidebar-item-text">
+                                <span className="sidebar-item-title">{label}</span>
+                              </span>
+                              <span className="sidebar-item-count">{count}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {opusForms.length > 0 && (
+                      <div className="opus-sidebar-taxonomy-group">
+                        <div className="opus-sidebar-taxonomy-heading">Forms</div>
+                        {opusForms.map(({ form, label, count }) => {
+                          const isSelected = activeClassicalForm === form;
+                          return (
+                            <button
+                              key={`form-${form}`}
+                              type="button"
+                              className={`sidebar-item compact opus-sidebar-index-item ${isSelected ? 'is-selected' : ''}`}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => onBrowseClassicalForm?.(form)}
+                            >
+                              <span className="sidebar-genre-dot" aria-hidden="true" />
+                              <span className="sidebar-item-text">
+                                <span className="sidebar-item-title">{label}</span>
+                              </span>
+                              <span className="sidebar-item-count">{count}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </>
         ) : (
           <>
             <div className="sidebar-cat-bar" ref={dropdownRef}>

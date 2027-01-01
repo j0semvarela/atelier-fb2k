@@ -6,21 +6,19 @@ import type {
   ClassicalComposerEntry,
   ClassicalForm,
   ClassicalLibraryIndex,
-  ClassicalPerformerEntry,
-  ClassicalPerformerRole,
   ClassicalRecordingEntry,
   ClassicalWorkEntry,
 } from '@/classical/types';
 import {
   CLASSICAL_FORM_LABELS,
   CLASSICAL_FORM_ORDER,
-  CLASSICAL_PERFORMER_ROLE_LABELS,
   formatClassicalTechSpec,
   formatFormLabel,
   formatPeriodLabel,
   formatRecordingCredits,
   pluralizeClassical,
 } from '@/classical/labels';
+import type { HeroAmbientSnapshot } from '@/components/library/LibraryHeroStage';
 import { CoverArt } from '@/components/CoverArt';
 import { ComposerPortrait } from '@/components/classical/ComposerPortrait';
 import { useArtwork } from '@/hooks/useArtwork';
@@ -45,9 +43,9 @@ export interface OpusComposerDetailViewProps {
   onBack: () => void;
   onSelectWork: (workKey: string, opts?: { compare?: boolean }) => void;
   onSelectAlbum?: (albumId: string) => void;
-  onSelectPerformer?: (performerId: string, role: ClassicalPerformerRole) => void;
   onPlayRecording: (recording: ClassicalRecordingEntry) => void;
   onPlayAll?: (works: readonly ClassicalWorkEntry[]) => void;
+  onHeroAmbientChange?: (ambient: HeroAmbientSnapshot | null) => void;
 }
 
 const VIEW_MODE_OPTIONS: readonly { value: ComposerWorksViewMode; label: string }[] = [
@@ -95,9 +93,9 @@ export const OpusComposerDetailView: React.FC<OpusComposerDetailViewProps> = Rea
     onBack,
     onSelectWork,
     onSelectAlbum,
-    onSelectPerformer,
     onPlayRecording,
     onPlayAll,
+    onHeroAmbientChange,
   }) => {
     const [viewMode, setViewMode] = useState<ComposerWorksViewMode>('list');
     const [selectedForm, setSelectedForm] = useState<ClassicalForm | 'all'>('all');
@@ -228,43 +226,6 @@ export const OpusComposerDetailView: React.FC<OpusComposerDetailViewProps> = Rea
       return out.slice(0, 12);
     }, [classicalIndex, works]);
 
-    const relatedPerformers = useMemo<ClassicalPerformerEntry[]>(() => {
-      if (!classicalIndex) return [];
-      const composerRecIds = new Set<string>();
-      for (let i = 0; i < works.length; i++) {
-        const recs = works[i].recordings;
-        for (let r = 0; r < recs.length; r++) {
-          composerRecIds.add(recs[r].id);
-        }
-      }
-      if (composerRecIds.size === 0) return [];
-
-      const counts = new Map<string, { entry: ClassicalPerformerEntry; hits: number }>();
-      const scanPool = (pool: Map<string, ClassicalPerformerEntry>) => {
-        for (const entry of pool.values()) {
-          let hits = 0;
-          for (let i = 0; i < entry.recordingIds.length; i++) {
-            if (composerRecIds.has(entry.recordingIds[i])) hits++;
-          }
-          if (hits > 0) {
-            counts.set(`${entry.role}:${entry.id}`, { entry, hits });
-          }
-        }
-      };
-
-      scanPool(classicalIndex.performers.conductors);
-      scanPool(classicalIndex.performers.soloists);
-      scanPool(classicalIndex.performers.ensembles);
-
-      return Array.from(counts.values())
-        .sort((a, b) => {
-          if (b.hits !== a.hits) return b.hits - a.hits;
-          return a.entry.name.localeCompare(b.entry.name);
-        })
-        .slice(0, 12)
-        .map((item) => item.entry);
-    }, [classicalIndex, works]);
-
     const handlePlayAllClick = () => {
       if (visibleWorks.length === 0) return;
       if (onPlayAll) {
@@ -282,6 +243,23 @@ export const OpusComposerDetailView: React.FC<OpusComposerDetailViewProps> = Rea
       pluralizeClassical(composer.recordingCount, 'recording', 'recordings'),
     ].join(' · ');
     const backdropGradient = useMemo(() => buildBackdropGradient(heroPalette), [heroPalette]);
+
+    useEffect(() => {
+      if (!onHeroAmbientChange) return;
+      const key = ambientPaletteKey || composer.id;
+      onHeroAmbientChange({
+        slots: [{ key, gradient: backdropGradient }, null],
+        phases: ['active', 'idle'],
+        hasRecentShelf: false,
+      });
+    }, [onHeroAmbientChange, ambientPaletteKey, composer.id, backdropGradient]);
+
+    useEffect(() => {
+      if (!onHeroAmbientChange) return;
+      return () => {
+        onHeroAmbientChange(null);
+      };
+    }, [onHeroAmbientChange]);
 
     return (
       <div className="opus-composer-detail">
@@ -629,36 +607,6 @@ export const OpusComposerDetailView: React.FC<OpusComposerDetailViewProps> = Rea
                     <span className="opus-related-album-copy">
                       <span className="opus-related-album-title">{alb.title}</span>
                       {alb.year && <span className="opus-related-album-year">{alb.year}</span>}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* Discreet Related Performers strip */}
-          {relatedPerformers.length > 0 && onSelectPerformer && (
-            <section className="opus-related-section" aria-label="Related performers">
-              <div className="opus-section-heading">
-                <span>Performers</span>
-                <span className="opus-section-count">{relatedPerformers.length}</span>
-              </div>
-              <div
-                className="opus-related-performers-strip"
-                role="list"
-                aria-label="Composer performers"
-              >
-                {relatedPerformers.map((perf) => (
-                  <button
-                    key={`${perf.role}:${perf.id}`}
-                    type="button"
-                    role="listitem"
-                    className="opus-related-performer-link"
-                    onClick={() => onSelectPerformer(perf.id, perf.role)}
-                  >
-                    <span className="opus-related-performer-name">{perf.name}</span>
-                    <span className="opus-related-performer-role">
-                      {perf.instrumentLabel || CLASSICAL_PERFORMER_ROLE_LABELS[perf.role]}
                     </span>
                   </button>
                 ))}

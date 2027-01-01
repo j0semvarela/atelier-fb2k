@@ -6,7 +6,12 @@ import {
   normalizeLookupText,
   resolveComposer,
 } from './composerDictionary';
-import { normalizeClassicalTrack, parseMovementInfo } from './normalizer';
+import {
+  extractArrangementNote,
+  extractEditorialNote,
+  normalizeClassicalTrack,
+  parseMovementInfo,
+} from './normalizer';
 import type { ClassicalLibraryIndex, PartitionDecision } from './types';
 
 export interface ClassicalPlaybackMeta {
@@ -17,6 +22,7 @@ export interface ClassicalPlaybackMeta {
   movementTotal: number;
   movementProgressLabel: string;
   arrangementNote?: string;
+  editorialNote?: string;
   creditsList: string[];
   primaryCredits: string[];
   overflowCreditsCount: number;
@@ -30,19 +36,28 @@ function buildMovementDisplayLabel(
   workTitle: string,
   movementTitle: string,
   movementTotal: number,
-): string {
-  const cleanMov = movementTitle.trim();
+): { label: string; arrangementNote?: string; editorialNote?: string } {
+  const rawMov = movementTitle.trim();
   const cleanWork = workTitle.trim();
-  if (!cleanMov) return '';
+  if (!rawMov) return { label: '' };
+
+  const arr = extractArrangementNote(rawMov);
+  const ed = extractEditorialNote(arr.cleanText);
+  const cleanMov = ed.cleanText.trim();
+  if (!cleanMov) return { label: '' };
 
   const differsFromWork = normalizeLookupText(cleanMov) !== normalizeLookupText(cleanWork);
-  if (!differsFromWork) return '';
+  if (!differsFromWork) return { label: '' };
 
-  if (movementTotal > 1) {
-    return cleanMov;
+  if (movementTotal > 1 || parseMovementInfo(cleanMov).isLikelyMovement) {
+    return {
+      label: cleanMov,
+      ...(arr.arrangementNote ? { arrangementNote: arr.arrangementNote } : {}),
+      ...(ed.editorialNote ? { editorialNote: ed.editorialNote } : {}),
+    };
   }
 
-  return parseMovementInfo(cleanMov).isLikelyMovement ? cleanMov : '';
+  return { label: '' };
 }
 
 function buildCreditsList(
@@ -103,16 +118,14 @@ export function resolveClassicalPlaybackMeta(
       normalizedTrack.workTitle ||
       track.album ||
       track.title ||
-      'Untitled Work'
+      composerName
     ).trim();
-    const movementTitle = (normalizedTrack.movementTitle || track.title || '').trim();
+    const rawMovementTitle = (normalizedTrack.movementTitle || track.title || '').trim();
     const movementPosition = Math.max(1, lookup.movementPosition);
     const movementTotal = Math.max(1, lookup.movementTotal);
-    const movementProgressLabel = buildMovementDisplayLabel(
-      workTitle,
-      movementTitle,
-      movementTotal,
-    );
+    const movementDisplay = buildMovementDisplayLabel(workTitle, rawMovementTitle, movementTotal);
+    const movementProgressLabel = movementDisplay.label;
+    const movementTitle = movementDisplay.label || rawMovementTitle;
 
     const soloists =
       recording && recording.soloists.length > 0 ? recording.soloists : normalizedTrack.soloists;
@@ -129,7 +142,8 @@ export function resolveClassicalPlaybackMeta(
     const creditsLine = creditsList.join(' · ');
     const albumDir = recording?.albumDir || getParentDir(track.absolutePath || track.path);
 
-    const arrangementNote = normalizedTrack.arrangementNote;
+    const arrangementNote = normalizedTrack.arrangementNote || movementDisplay.arrangementNote;
+    const editorialNote = normalizedTrack.editorialNote || movementDisplay.editorialNote;
 
     return {
       composerName,
@@ -139,6 +153,7 @@ export function resolveClassicalPlaybackMeta(
       movementTotal,
       movementProgressLabel,
       ...(arrangementNote ? { arrangementNote } : {}),
+      ...(editorialNote ? { editorialNote } : {}),
       creditsList,
       primaryCredits,
       overflowCreditsCount,
@@ -154,9 +169,11 @@ export function resolveClassicalPlaybackMeta(
 
   const normalized = normalizeClassicalTrack(track);
   const composerName = normalized.composerName.trim();
-  const workTitle = (normalized.workTitle || track.album || track.title || 'Untitled Work').trim();
-  const movementTitle = (normalized.movementTitle || '').trim();
-  const movementProgressLabel = buildMovementDisplayLabel(workTitle, movementTitle, 1);
+  const workTitle = (normalized.workTitle || track.album || track.title || composerName).trim();
+  const rawMovementTitle = (normalized.movementTitle || '').trim();
+  const movementDisplay = buildMovementDisplayLabel(workTitle, rawMovementTitle, 1);
+  const movementProgressLabel = movementDisplay.label;
+  const movementTitle = movementDisplay.label || rawMovementTitle;
   const creditsList = buildCreditsList(
     normalized.soloists,
     normalized.conductors,
@@ -169,7 +186,8 @@ export function resolveClassicalPlaybackMeta(
   const creditsLine = creditsList.join(' · ');
   const albumDir = getParentDir(track.absolutePath || track.path);
 
-  const arrangementNote = normalized.arrangementNote;
+  const arrangementNote = normalized.arrangementNote || movementDisplay.arrangementNote;
+  const editorialNote = normalized.editorialNote || movementDisplay.editorialNote;
 
   return {
     composerName,
@@ -179,6 +197,7 @@ export function resolveClassicalPlaybackMeta(
     movementTotal: 1,
     movementProgressLabel,
     ...(arrangementNote ? { arrangementNote } : {}),
+    ...(editorialNote ? { editorialNote } : {}),
     creditsList,
     primaryCredits,
     overflowCreditsCount,

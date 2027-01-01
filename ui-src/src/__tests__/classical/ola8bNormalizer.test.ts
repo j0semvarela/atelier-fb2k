@@ -3,6 +3,7 @@ import { makeTrack } from '@/__tests__/helpers/testFixtures';
 import {
   buildClassicalIndex,
   extractArrangementNote,
+  extractEditorialNote,
   normalizeClassicalTrack,
   normalizeClassicalTracks,
   parseMovementInfo,
@@ -193,6 +194,8 @@ describe('Normalizer v2 — real-world fixtures (Eclipse, Homage to Heifetz, Deb
     const work = index.byWork.get(sarasate!.workIds[0]);
     expect(work?.recordings[0].movements).toHaveLength(4);
     expect(work?.title).not.toBe('Eclipse');
+    expect(work?.title).not.toMatch(/Untitled Work/i);
+    expect(work?.title).toBe('Introduction. Allegro moderato');
 
     // When WORK exists on opening track, all 4 tracks adopt that WORK title
     const rawWithWork = new Map<string, ClassicalRawTags>(rawTags);
@@ -379,5 +382,65 @@ describe('Normalizer v2 — real-world fixtures (Eclipse, Homage to Heifetz, Deb
     expect(chopinNorm[0].ensembles).toEqual(['New Symphony Orchestra of London']);
     expect(chopinNorm[1].ensembles).toEqual(['Symphony of the Air']);
     expect(chopinNorm[2].ensembles).toEqual([]);
+  });
+
+  it('never emits "Untitled Work" even for bare movement runs with missing album titles or empty track titles, and strips editorial remaster tags', () => {
+    expect(extractEditorialNote('II. Larghetto (2022 Remastered, Studio 1961)')).toEqual({
+      cleanText: 'II. Larghetto',
+      editorialNote: '2022 Remastered, Studio 1961',
+    });
+    expect(extractEditorialNote('III. Rondo (1961 Recording)')).toEqual({
+      cleanText: 'III. Rondo',
+      editorialNote: '1961 Recording',
+    });
+    expect(extractEditorialNote('IV. Finale [Remastered]')).toEqual({
+      cleanText: 'IV. Finale',
+      editorialNote: 'Remastered',
+    });
+    expect(extractEditorialNote('I. Allegro ma non troppo (Live)')).toEqual({
+      cleanText: 'I. Allegro ma non troppo (Live)',
+    });
+
+    const bareNoAlbum = [
+      makeTrack({
+        path: 'D:\\Classical\\NoAlbum\\01.flac',
+        album: '',
+        title: 'I. Allegro con brio',
+        trackNumber: 1,
+      }),
+      makeTrack({
+        path: 'D:\\Classical\\NoAlbum\\02.flac',
+        album: '',
+        title: 'II. Adagio',
+        trackNumber: 2,
+      }),
+    ];
+    const bareNorm = normalizeClassicalTracks(bareNoAlbum);
+    for (const item of bareNorm) {
+      expect(item.workTitle).not.toMatch(/Untitled Work/i);
+      expect(item.workTitle.length).toBeGreaterThan(0);
+    }
+
+    const emptyTitleWithAlbum = normalizeClassicalTrack(
+      makeTrack({
+        path: 'D:\\Classical\\EmptyTitle\\01.flac',
+        album: 'Bach: Goldberg Variations (2022 Remastered)',
+        title: '',
+      }),
+      { composer: 'Johann Sebastian Bach' },
+    );
+    expect(emptyTitleWithAlbum.workTitle).toBe('Goldberg Variations');
+    expect(emptyTitleWithAlbum.workTitle).not.toMatch(/Untitled Work/i);
+
+    const completelyEmpty = normalizeClassicalTrack(
+      makeTrack({
+        path: 'D:\\Classical\\EmptyAll\\Nocturne_Op9.flac',
+        album: '',
+        title: '',
+      }),
+      { composer: 'Frédéric Chopin' },
+    );
+    expect(completelyEmpty.workTitle).toBe('Nocturne_Op9');
+    expect(completelyEmpty.workTitle).not.toMatch(/Untitled Work/i);
   });
 });

@@ -103,6 +103,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
           activeClassical.workTitle,
           activeClassical.movementProgressLabel,
           activeClassical.arrangementNote ? `(${activeClassical.arrangementNote})` : '',
+          activeClassical.editorialNote ? `(${activeClassical.editorialNote})` : '',
           activeClassical.creditsLine,
         ]
           .filter(Boolean)

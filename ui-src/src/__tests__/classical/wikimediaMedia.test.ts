@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  INSTRUMENT_PHOTO_PAGES,
   PERIOD_ART_PAGES,
   WIKIMEDIA_CACHE_TTL_MS,
   WIKIMEDIA_MEDIA_STORAGE_KEY,
@@ -9,7 +8,6 @@ import {
   clearWikimediaMediaCache,
   fetchVerifiedWikimediaThumbnail,
   getCachedWikimediaThumbnail,
-  getInstrumentPhotoPage,
   getPeriodArtPage,
   isVerifiedFreeLicense,
 } from '@/classical/wikimediaMedia';
@@ -221,17 +219,11 @@ describe('wikimediaMedia — Verified Free-License Wikimedia Commons Lookup & TT
     expect(window.localStorage.getItem(WIKIMEDIA_MEDIA_STORAGE_KEY)).toBeNull();
   });
 
-  it('maps classical periods and performer instruments cleanly (omitting photo for contemporary)', () => {
+  it('maps classical periods cleanly (omitting photo for contemporary)', () => {
     expect(PERIOD_ART_PAGES.baroque).toBe('The Music Lesson');
     expect(PERIOD_ART_PAGES.romantic).toBe('Wanderer above the Sea of Fog');
     expect(getPeriodArtPage('contemporary')).toBeNull();
     expect(getPeriodArtPage('unknown')).toBeNull();
     expect(getPeriodArtPage('baroque')).toBe('The Music Lesson');
-
-    expect(INSTRUMENT_PHOTO_PAGES.Violin).toBe('Violin');
-    expect(INSTRUMENT_PHOTO_PAGES.Piano).toBe('Grand piano');
-    expect(getInstrumentPhotoPage('Orchestra / Ensemble')).toBe('Symphony orchestra');
-    expect(getInstrumentPhotoPage('Conductor')).toBe('Conducting');
-    expect(getInstrumentPhotoPage('violin')).toBe('Violin');
   });
 });

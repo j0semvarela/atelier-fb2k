@@ -48,6 +48,7 @@ export {
   buildCanonicalWorkKey,
   extractArrangementNote,
   extractCatalogNumber,
+  extractEditorialNote,
   extractPerformers,
   inferClassicalForm,
   inferClassicalPeriod,
@@ -91,7 +92,6 @@ export {
 export { useComposerPortrait } from './useComposerPortrait';
 export type { UseComposerPortraitResult } from './useComposerPortrait';
 export {
-  INSTRUMENT_PHOTO_PAGES,
   PERIOD_ART_PAGES,
   WIKIMEDIA_CACHE_TTL_MS,
   WIKIMEDIA_MEDIA_STORAGE_KEY,
@@ -99,7 +99,6 @@ export {
   clearWikimediaMediaCache,
   fetchVerifiedWikimediaThumbnail,
   getCachedWikimediaThumbnail,
-  getInstrumentPhotoPage,
   getPeriodArtPage,
   isVerifiedFreeLicense,
 } from './wikimediaMedia';

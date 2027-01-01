@@ -392,9 +392,10 @@ describe('Opus Works View & Unified Work Detail View', () => {
     const activeMovBtn = within(bachMovements).getByRole('button', { name: /II\. Allemande/i });
     expect(activeMovBtn).toHaveAttribute('aria-current', 'true');
 
-    // Cast member in header is clickable toward Performer Detail
+    // Cast member in header is rendered as clean non-navigating credit text
     const castGroup = screen.getByLabelText('Performers');
-    expect(within(castGroup).getByRole('button', { name: 'Yo-Yo Ma' })).toBeInTheDocument();
+    expect(castGroup).toHaveTextContent('Yo-Yo Ma');
+    expect(within(castGroup).queryByRole('button', { name: 'Yo-Yo Ma' })).not.toBeInTheDocument();
 
     // 2. Return to Works and open 2-recording work (Beethoven Symphony No. 9)
     fireEvent.click(screen.getByRole('button', { name: /Back to Works/i }));
@@ -500,7 +501,7 @@ describe('Opus Works View & Unified Work Detail View', () => {
     });
   });
 
-  it('returns to the originating composer when opening a work from Composer Detail and pauses shuffle on Play Work from Explore', async () => {
+  it('returns to the originating composer when opening a work from Composer Detail and pauses shuffle on Play Work from Explore shelf', async () => {
     const { index } = buildWorksFixture();
     fbMock.player.getOrder.mockResolvedValue({
       success: true,
@@ -525,8 +526,13 @@ describe('Opus Works View & Unified Work Detail View', () => {
       />,
     );
 
-    // Trigger Play Work from Explore Hero while random order is active
-    fireEvent.click(screen.getByRole('button', { name: 'Play Work' }));
+    // Trigger Play Work from Explore Compare Interpretations shelf while random order is active
+    const compareShelf = screen.getByRole('region', { name: 'Compare Interpretations' });
+    fireEvent.click(
+      within(compareShelf).getByRole('button', {
+        name: /Play Symphony No\. 9 in D minor, Op\. 125/i,
+      }),
+    );
     await waitFor(() => {
       expect(playSpy).toHaveBeenCalledTimes(1);
     });

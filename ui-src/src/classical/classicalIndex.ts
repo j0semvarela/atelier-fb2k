@@ -439,7 +439,14 @@ function pickCanonicalWorkTitle(items: readonly NormalizedClassicalTrack[]): str
       best = title;
     }
   }
-  return best || 'Untitled Work';
+  if (best) return best;
+  const first = items[0];
+  return (
+    first?.track.album?.trim() ||
+    first?.track.title?.trim() ||
+    first?.composerName?.trim() ||
+    'Classical Work'
+  );
 }
 
 function pickMajorityNonDefault<T extends string>(values: readonly T[], defaultValue: T): T {

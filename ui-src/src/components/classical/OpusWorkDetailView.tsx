@@ -1,12 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ListPlus, ListStart, Play } from 'lucide-react';
 import type { DynamicPalette } from '@/types/models';
-import type {
-  ClassicalLibraryIndex,
-  ClassicalPerformerRole,
-  ClassicalRecordingEntry,
-  ClassicalWorkEntry,
-} from '@/classical/types';
+import type { ClassicalRecordingEntry, ClassicalWorkEntry } from '@/classical/types';
 import { normalizeLookupText } from '@/classical/composerDictionary';
 import {
   formatClassicalTechSpec,
@@ -17,6 +12,7 @@ import {
 import { CoverArt } from '@/components/CoverArt';
 import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
 import { BookletButton } from '@/components/classical/BookletButton';
+import type { HeroAmbientSnapshot } from '@/components/library/LibraryHeroStage';
 import { useArtwork } from '@/hooks/useArtwork';
 import { artworkCache } from '@/services/artworkCache';
 import {
@@ -30,7 +26,6 @@ export type RecordingSortMode = 'quality' | 'year-desc' | 'year-asc';
 
 export interface OpusWorkDetailViewProps {
   work: ClassicalWorkEntry;
-  classicalIndex?: ClassicalLibraryIndex;
   compareMode?: boolean;
   backLabel?: string;
   currentTrackKey: string | null;
@@ -39,17 +34,11 @@ export interface OpusWorkDetailViewProps {
   cacheVersion: number;
   onBack: () => void;
   onSelectComposer: (composerId: string) => void;
-  onSelectPerformer?: (performerId: string, role: ClassicalPerformerRole) => void;
   onPlayRecording: (recording: ClassicalRecordingEntry, startMovementIndex?: number) => void;
   onPlayNext: (recording: ClassicalRecordingEntry) => void;
   onQueueRecording: (recording: ClassicalRecordingEntry) => void;
   onToast?: (msg: string) => void;
-}
-
-interface CastMemberRef {
-  name: string;
-  role: ClassicalPerformerRole;
-  performerId: string | null;
+  onHeroAmbientChange?: (ambient: HeroAmbientSnapshot | null) => void;
 }
 
 const RECORDING_SORT_OPTIONS: readonly { value: RecordingSortMode; label: string }[] = [
@@ -148,56 +137,24 @@ function buildRecordingCreditLines(rec: ClassicalRecordingEntry): {
   return { lead: rec.albumTitle || rec.workTitle, secondary: '' };
 }
 
-function lookupPerformerId(
-  classicalIndex: ClassicalLibraryIndex | undefined,
-  role: ClassicalPerformerRole,
-  name: string,
-): string | null {
-  if (!classicalIndex) return null;
-  const pool =
-    role === 'conductor'
-      ? classicalIndex.performers.conductors
-      : role === 'ensemble'
-        ? classicalIndex.performers.ensembles
-        : classicalIndex.performers.soloists;
-
-  const normalizedTarget = normalizeLookupText(name);
-  if (!normalizedTarget) return null;
-  if (pool.has(normalizedTarget)) return normalizedTarget;
-
-  for (const entry of pool.values()) {
-    if (normalizeLookupText(entry.name) === normalizedTarget) {
-      return entry.id;
-    }
-  }
-  return null;
-}
-
-function buildRecordingCast(
-  rec: ClassicalRecordingEntry,
-  classicalIndex: ClassicalLibraryIndex | undefined,
-): CastMemberRef[] {
+function buildRecordingCast(rec: ClassicalRecordingEntry): string[] {
   const seen = new Set<string>();
-  const cast: CastMemberRef[] = [];
+  const cast: string[] = [];
 
-  const pushGroup = (names: readonly string[], role: ClassicalPerformerRole) => {
+  const pushGroup = (names: readonly string[]) => {
     for (let i = 0; i < names.length; i++) {
       const name = names[i]?.trim();
       if (!name) continue;
-      const key = `${role}:${normalizeLookupText(name)}`;
-      if (seen.has(key)) continue;
+      const key = normalizeLookupText(name);
+      if (!key || seen.has(key)) continue;
       seen.add(key);
-      cast.push({
-        name,
-        role,
-        performerId: lookupPerformerId(classicalIndex, role, name),
-      });
+      cast.push(name);
     }
   };
 
-  pushGroup(rec.soloists, 'soloist');
-  pushGroup(rec.conductors, 'conductor');
-  pushGroup(rec.ensembles, 'ensemble');
+  pushGroup(rec.soloists);
+  pushGroup(rec.conductors);
+  pushGroup(rec.ensembles);
 
   return cast;
 }
@@ -205,7 +162,6 @@ function buildRecordingCast(
 export const OpusWorkDetailView: React.FC<OpusWorkDetailViewProps> = React.memo(
   ({
     work,
-    classicalIndex,
     compareMode = false,
     backLabel = 'Back to Works',
     currentTrackKey,
@@ -214,11 +170,11 @@ export const OpusWorkDetailView: React.FC<OpusWorkDetailViewProps> = React.memo(
     cacheVersion,
     onBack,
     onSelectComposer,
-    onSelectPerformer,
     onPlayRecording,
     onPlayNext,
     onQueueRecording,
     onToast,
+    onHeroAmbientChange,
   }) => {
     const [recordingSort, setRecordingSort] = useState<RecordingSortMode>('quality');
 
@@ -305,8 +261,8 @@ export const OpusWorkDetailView: React.FC<OpusWorkDetailViewProps> = React.memo(
     }, [activeRecording, heroCoverUrl, heroPaletteKey]);
 
     const activeCast = useMemo(
-      () => (activeRecording ? buildRecordingCast(activeRecording, classicalIndex) : []),
-      [activeRecording, classicalIndex],
+      () => (activeRecording ? buildRecordingCast(activeRecording) : []),
+      [activeRecording],
     );
 
     const periodLabel = formatPeriodLabel(work.period);
@@ -319,6 +275,23 @@ export const OpusWorkDetailView: React.FC<OpusWorkDetailViewProps> = React.memo(
     );
 
     const backdropGradient = useMemo(() => buildWorkHeroBackdrop(heroPalette), [heroPalette]);
+
+    useEffect(() => {
+      if (!onHeroAmbientChange || !activeRecording) return;
+      const key = heroPaletteKey || activeRecording.id;
+      onHeroAmbientChange({
+        slots: [{ key, gradient: backdropGradient }, null],
+        phases: ['active', 'idle'],
+        hasRecentShelf: false,
+      });
+    }, [onHeroAmbientChange, activeRecording, heroPaletteKey, backdropGradient]);
+
+    useEffect(() => {
+      if (!onHeroAmbientChange) return;
+      return () => {
+        onHeroAmbientChange(null);
+      };
+    }, [onHeroAmbientChange]);
     const hasMultipleRecordings = sortedRecordings.length >= 2;
     const isComparing = compareMode && hasMultipleRecordings;
     const selectorAriaLabel = isComparing ? 'Compare interpretations' : 'Recordings';
@@ -409,22 +382,7 @@ export const OpusWorkDetailView: React.FC<OpusWorkDetailViewProps> = React.memo(
 
                   {activeCast.length > 0 ? (
                     <div className="opus-work-hero-cast" aria-label="Performers">
-                      {activeCast.map((member, idx) => (
-                        <React.Fragment key={`${member.role}-${member.name}-${idx}`}>
-                          {idx > 0 && <span className="opus-meta-dot"> · </span>}
-                          {onSelectPerformer && member.performerId ? (
-                            <button
-                              type="button"
-                              className="opus-cast-link"
-                              onClick={() => onSelectPerformer(member.performerId!, member.role)}
-                            >
-                              {member.name}
-                            </button>
-                          ) : (
-                            <span>{member.name}</span>
-                          )}
-                        </React.Fragment>
-                      ))}
+                      {activeCast.join(' · ')}
                     </div>
                   ) : (
                     activeRecording.albumTitle &&

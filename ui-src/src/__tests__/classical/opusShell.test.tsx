@@ -150,11 +150,15 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
     vi.restoreAllMocks();
   });
 
-  it('renders Atelier | Opus mode switcher in Sidebar and shows the 5 classical sections with real counts', () => {
+  it('renders Atelier | Opus mode switcher in Sidebar, strictly 4 classical sections (no Performers), and navigable live index (Composers | Albums | Periods)', () => {
     const { tracks, index } = buildPopulatedClassicalIndex();
     const albums = buildAlbumGroups(tracks);
     const onLibraryModeChange = vi.fn();
     const onClassicalSectionChange = vi.fn();
+    const onSelectClassicalComposer = vi.fn();
+    const onSelectClassicalAlbum = vi.fn();
+    const onBrowseClassicalPeriod = vi.fn();
+    const onBrowseClassicalForm = vi.fn();
 
     const { rerender } = render(
       <Sidebar
@@ -169,6 +173,10 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
         classicalSection="explore"
         onClassicalSectionChange={onClassicalSectionChange}
         classicalIndex={index}
+        onSelectClassicalComposer={onSelectClassicalComposer}
+        onSelectClassicalAlbum={onSelectClassicalAlbum}
+        onBrowseClassicalPeriod={onBrowseClassicalPeriod}
+        onBrowseClassicalForm={onBrowseClassicalForm}
         rawAlbums={albums}
         albums={albums}
         selectedAlbumId={null}
@@ -198,7 +206,7 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
     fireEvent.click(opusOpt);
     expect(onLibraryModeChange).toHaveBeenCalledWith('classical');
 
-    // Re-render in Opus mode -> standard dropdown replaced by the 5 classical sections
+    // Re-render in Opus mode -> strictly 4 sections (Explore, Composers, Works, Albums & Box Sets) + live index
     rerender(
       <Sidebar
         isOpen
@@ -212,6 +220,10 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
         classicalSection="explore"
         onClassicalSectionChange={onClassicalSectionChange}
         classicalIndex={index}
+        onSelectClassicalComposer={onSelectClassicalComposer}
+        onSelectClassicalAlbum={onSelectClassicalAlbum}
+        onBrowseClassicalPeriod={onBrowseClassicalPeriod}
+        onBrowseClassicalForm={onBrowseClassicalForm}
         rawAlbums={albums}
         albums={albums}
         selectedAlbumId={null}
@@ -233,17 +245,44 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
 
     expect(screen.getByPlaceholderText('Search Opus…')).toBeInTheDocument();
     const nav = screen.getByRole('navigation', { name: 'Opus sections' });
+    expect(within(nav).getAllByRole('button')).toHaveLength(4);
     expect(within(nav).getByRole('button', { name: /Explore/i })).toHaveAttribute(
       'aria-current',
       'page',
     );
     expect(within(nav).getByRole('button', { name: /Composers/i })).toHaveTextContent('2');
     expect(within(nav).getByRole('button', { name: /Works/i })).toHaveTextContent('2');
-    expect(within(nav).getByRole('button', { name: /Performers/i })).toBeInTheDocument();
+    expect(within(nav).queryByRole('button', { name: /Performers/i })).not.toBeInTheDocument();
     expect(within(nav).getByRole('button', { name: /Albums & Box Sets/i })).toHaveTextContent('2');
 
     fireEvent.click(within(nav).getByRole('button', { name: /Works/i }));
     expect(onClassicalSectionChange).toHaveBeenCalledWith('works');
+
+    // Live navigable index: Composers | Albums | Periods
+    const indexTabs = screen.getByRole('radiogroup', { name: 'Opus sidebar index' });
+    expect(within(indexTabs).getByRole('radio', { name: 'Composers' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    const composersList = screen.getByRole('region', { name: 'Opus composers index' });
+    fireEvent.click(within(composersList).getByRole('button', { name: /Ludwig van Beethoven/i }));
+    expect(onSelectClassicalComposer).toHaveBeenCalledWith('ludwig-van-beethoven');
+
+    // Switch live index to Albums
+    fireEvent.click(within(indexTabs).getByRole('radio', { name: 'Albums' }));
+    const albumsList = screen.getByRole('region', { name: 'Opus albums index' });
+    fireEvent.click(
+      within(albumsList).getByRole('button', { name: /Beethoven: Symphony No\. 9/i }),
+    );
+    expect(onSelectClassicalAlbum).toHaveBeenCalledTimes(1);
+
+    // Switch live index to Periods -> shows active periods and forms
+    fireEvent.click(within(indexTabs).getByRole('radio', { name: 'Periods' }));
+    const periodsList = screen.getByRole('region', { name: 'Opus periods index' });
+    fireEvent.click(within(periodsList).getByRole('button', { name: /Baroque/i }));
+    expect(onBrowseClassicalPeriod).toHaveBeenCalledWith('baroque');
+    fireEvent.click(within(periodsList).getByRole('button', { name: /Symphony/i }));
+    expect(onBrowseClassicalForm).toHaveBeenCalledWith('symphony');
   });
 
   it('switches between Atelier and Opus in App without stopping playback, clearing the queue, or altering playbackClock / volumeStore', async () => {
@@ -430,13 +469,11 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
     );
 
     expect(screen.queryByRole('button', { name: /Configure Opus/i })).not.toBeInTheDocument();
-    expect(screen.getAllByText('Symphony No. 9 in D minor, Op. 125').length).toBeGreaterThanOrEqual(
-      1,
-    );
+    expect(screen.getAllByText('Beethoven: Symphony No. 9').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('FLAC · 24-bit / 96 kHz').length).toBeGreaterThanOrEqual(1);
 
     act(() => {
-      fireEvent.click(screen.getByRole('button', { name: /Play Work/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Play Album/i }));
     });
     await waitFor(() => {
       expect(playSpy).toHaveBeenCalledTimes(1);
@@ -476,6 +513,42 @@ describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playbac
     expect(classicalCss).toContain('--text-primary: #eae5dc;');
     expect(classicalCss).toContain('@media (prefers-reduced-motion: reduce)');
     expect(classicalCss).toContain('@media (prefers-reduced-transparency: reduce)');
+    expect(classicalCss).toContain('.app-shell.has-hero-ambient .opus-hero-backdrop');
     expect(classicalCss).not.toMatch(/backdrop-filter/i);
+  });
+
+  it('propagates Opus hero ambient backdrop to workspace-level .lib-hero-ambient behind Sidebar and Audio Console in App', async () => {
+    const beethovenTrack = makeTrack({
+      path: 'D:\\Classical\\Beethoven9\\01.flac',
+      absolutePath: 'D:\\Classical\\Beethoven9\\01.flac',
+      title: 'I. Allegro ma non troppo',
+      artist: 'Berliner Philharmoniker',
+      album: 'Beethoven: Symphony No. 9',
+      albumArtist: 'Herbert von Karajan',
+      genre: 'Classical',
+      date: '1963',
+      duration: 940,
+      sampleRate: 96000,
+      codec: 'FLAC',
+    });
+    fbMock.library.getStatus.mockResolvedValue({ success: true, enabled: true, count: 1 });
+    fbMock.library.getAll.mockResolvedValue({
+      success: true,
+      tracks: [{ ...beethovenTrack, index: 0 }],
+    });
+
+    const { container } = render(<App />);
+
+    const switcher = await screen.findByRole('radiogroup', { name: 'Library mode' });
+    fireEvent.click(within(switcher).getByRole('radio', { name: 'Opus' }));
+
+    await waitFor(() => {
+      expect(container.querySelector('.app-shell')).toHaveAttribute(
+        'data-library-mode',
+        'classical',
+      );
+      expect(container.querySelector('.app-shell')).toHaveClass('has-hero-ambient');
+      expect(container.querySelector('.workspace-body > .lib-hero-ambient')).not.toBeNull();
+    });
   });
 });

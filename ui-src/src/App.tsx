@@ -38,7 +38,11 @@ import type { AudioConsoleTab } from '@/components/AudioConsole';
 import { LibraryView } from '@/components/LibraryView';
 import type { HeroAmbientSnapshot } from '@/components/library/LibraryHeroStage';
 import { PlayerBar } from '@/components/PlayerBar';
-import { OpusStageShell } from '@/components/classical/OpusStageShell';
+import {
+  OpusStageShell,
+  type OpusActiveSelection,
+  type OpusSidebarNavTarget,
+} from '@/components/classical/OpusStageShell';
 import type { SettingsTab } from '@/components/SettingsModal';
 import {
   clearAlbumBookletsCache,
@@ -50,6 +54,8 @@ import {
   setLibraryMode,
   useClassicalLibrary,
   useClassicalPrefs,
+  type ClassicalForm,
+  type ClassicalPeriod,
   type ClassicalSection,
   type LibraryMode,
 } from '@/classical';
@@ -143,6 +149,7 @@ export const App: React.FC = () => {
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
   const [albumTheme, setAlbumTheme] = useState<DynamicPalette | null>(null);
   const [heroAmbient, setHeroAmbient] = useState<HeroAmbientSnapshot | null>(null);
+  const [opusHeroAmbient, setOpusHeroAmbient] = useState<HeroAmbientSnapshot | null>(null);
   const [studioOpen, setStudioOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>('interface');
@@ -155,7 +162,15 @@ export const App: React.FC = () => {
   const [selectedPlaylistKey, setSelectedPlaylistKey] = useState<string | null>(null);
   const [playlistsViewNonce, setPlaylistsViewNonce] = useState(0);
   const [opusNavNonce, setOpusNavNonce] = useState(0);
+  const [opusNavTarget, setOpusNavTarget] = useState<OpusSidebarNavTarget | null>(null);
+  const [opusActiveSelection, setOpusActiveSelection] = useState<OpusActiveSelection>({
+    composerId: null,
+    albumId: null,
+    period: null,
+    form: null,
+  });
   const [toast, setToast] = useState<string | null>(null);
+  const opusNavTargetSeqRef = useRef(0);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const heroAmbientStageRef = useRef<HTMLDivElement>(null);
@@ -421,6 +436,50 @@ export const App: React.FC = () => {
     setActiveTab('library');
   }, []);
 
+  const handleSidebarClassicalComposer = useCallback((composerId: string) => {
+    setSearchInput('');
+    setDebouncedQuery('');
+    setClassicalSection('composers');
+    setActiveTab('library');
+    setOpusNavTarget({ kind: 'composer', composerId, nonce: ++opusNavTargetSeqRef.current });
+  }, []);
+
+  const handleSidebarClassicalAlbum = useCallback((albumId: string) => {
+    setSearchInput('');
+    setDebouncedQuery('');
+    setClassicalSection('albums');
+    setActiveTab('library');
+    setOpusNavTarget({ kind: 'album', albumId, nonce: ++opusNavTargetSeqRef.current });
+  }, []);
+
+  const handleSidebarClassicalPeriod = useCallback((period: ClassicalPeriod) => {
+    setSearchInput('');
+    setDebouncedQuery('');
+    setClassicalSection('works');
+    setActiveTab('library');
+    setOpusNavTarget({ kind: 'period', period, nonce: ++opusNavTargetSeqRef.current });
+  }, []);
+
+  const handleSidebarClassicalForm = useCallback((form: ClassicalForm) => {
+    setSearchInput('');
+    setDebouncedQuery('');
+    setClassicalSection('works');
+    setActiveTab('library');
+    setOpusNavTarget({ kind: 'form', form, nonce: ++opusNavTargetSeqRef.current });
+  }, []);
+
+  const playingClassicalLookup = useMemo(() => {
+    const tr = player.playback.track;
+    if (!tr) return null;
+    const lookup = classicalLibrary.classicalIndex.byTrackKey.get(trackKey(tr));
+    if (!lookup) return null;
+    const rec = classicalLibrary.classicalIndex.recordingsById.get(lookup.recordingId);
+    return {
+      composerId: rec?.composerId ?? lookup.track.composerId,
+      albumId: rec?.albumId ?? null,
+    };
+  }, [player.playback.track, classicalLibrary.classicalIndex]);
+
   const playingAlbumTrackPaths = useMemo(() => {
     if (!playingAlbumKey) return undefined;
     const alb = albumById.get(playingAlbumKey);
@@ -635,8 +694,10 @@ export const App: React.FC = () => {
   } as React.CSSProperties;
 
   const showPlayerBar = !nowPlayingOpen && Boolean(player.playback.track);
+  const activeHeroAmbient = isClassicalMode ? opusHeroAmbient : heroAmbient;
   const showWorkspaceHeroAmbient =
-    !isClassicalMode && activeTab === 'library' && selectedAlbum === null && heroAmbient !== null;
+    activeTab === 'library' &&
+    (isClassicalMode ? opusHeroAmbient !== null : selectedAlbum === null && heroAmbient !== null);
 
   return (
     <AppActionsProvider value={appActionsValue}>
@@ -665,29 +726,29 @@ export const App: React.FC = () => {
         </div>
 
         <div className="workspace-body">
-          {showWorkspaceHeroAmbient && (
+          {showWorkspaceHeroAmbient && activeHeroAmbient && (
             <div
-              className={`lib-hero-ambient ${heroAmbient.hasRecentShelf ? 'has-recent-shelf' : ''}`}
+              className={`lib-hero-ambient ${activeHeroAmbient.hasRecentShelf ? 'has-recent-shelf' : ''}`}
               aria-hidden="true"
             >
               <div ref={heroAmbientStageRef} className="lib-hero-ambient-stage">
                 <div
                   className="lib-hero-backdrop-layer"
-                  data-phase={heroAmbient.phases[0]}
-                  data-key={heroAmbient.slots[0]?.key ?? ''}
+                  data-phase={activeHeroAmbient.phases[0]}
+                  data-key={activeHeroAmbient.slots[0]?.key ?? ''}
                   style={
-                    heroAmbient.slots[0]
-                      ? { backgroundImage: heroAmbient.slots[0].gradient }
+                    activeHeroAmbient.slots[0]
+                      ? { backgroundImage: activeHeroAmbient.slots[0].gradient }
                       : undefined
                   }
                 />
                 <div
                   className="lib-hero-backdrop-layer"
-                  data-phase={heroAmbient.phases[1]}
-                  data-key={heroAmbient.slots[1]?.key ?? ''}
+                  data-phase={activeHeroAmbient.phases[1]}
+                  data-key={activeHeroAmbient.slots[1]?.key ?? ''}
                   style={
-                    heroAmbient.slots[1]
-                      ? { backgroundImage: heroAmbient.slots[1].gradient }
+                    activeHeroAmbient.slots[1]
+                      ? { backgroundImage: activeHeroAmbient.slots[1].gradient }
                       : undefined
                   }
                 />
@@ -708,6 +769,16 @@ export const App: React.FC = () => {
             classicalSection={classicalSection}
             onClassicalSectionChange={handleClassicalSectionChange}
             classicalIndex={classicalLibrary.classicalIndex}
+            playingClassicalComposerId={playingClassicalLookup?.composerId ?? null}
+            playingClassicalAlbumId={playingClassicalLookup?.albumId ?? null}
+            activeClassicalComposerId={opusActiveSelection.composerId}
+            activeClassicalAlbumId={opusActiveSelection.albumId}
+            activeClassicalPeriod={opusActiveSelection.period}
+            activeClassicalForm={opusActiveSelection.form}
+            onSelectClassicalComposer={handleSidebarClassicalComposer}
+            onSelectClassicalAlbum={handleSidebarClassicalAlbum}
+            onBrowseClassicalPeriod={handleSidebarClassicalPeriod}
+            onBrowseClassicalForm={handleSidebarClassicalForm}
             rawAlbums={classicalLibrary.standardAlbums}
             albums={sortedAllAlbums}
             playlists={sidebarPlaylists}
@@ -757,6 +828,11 @@ export const App: React.FC = () => {
                       onTagsUpdated={classicalLibrary.refreshClassicalTags}
                       onToast={showToast}
                       navigationResetKey={opusNavNonce}
+                      externalNavTarget={opusNavTarget}
+                      onActiveSelectionChange={setOpusActiveSelection}
+                      heroAmbientStageRef={heroAmbientStageRef}
+                      isHeroAmbientMounted={showWorkspaceHeroAmbient}
+                      onHeroAmbientChange={setOpusHeroAmbient}
                     />
                   </ErrorBoundary>
                 ) : (

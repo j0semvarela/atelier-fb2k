@@ -1,7 +1,11 @@
 /* ==================== Opus (Classical Mode) Visual System & Editorial Shell ==================== */
 
 :root {
+  --font-sans:
+    'Segoe UI Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-serif: 'Newsreader Variable', 'Newsreader', Georgia, 'Times New Roman', serif;
+  --font-opus-composer: 'Plus Jakarta Sans', var(--font-sans);
+  --font-opus-performers: 'Source Sans 3', var(--font-sans);
 }
 
 /* Strictly scoped ivory/parchment neutral shift — preserves dark canvas, smoked glass & cover accents */
@@ -55,13 +59,11 @@
 
 .opus-sidebar-nav {
   position: relative;
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 10px 12px calc(var(--playerbar-offset) + 22px);
+  padding: 8px 12px 10px;
 }
 
 .opus-sidebar-nav::before {
@@ -83,7 +85,7 @@
 
 .opus-sidebar-nav-item {
   width: 100%;
-  height: 34px;
+  height: 32px;
   border: none;
   background: transparent;
   text-align: left;
@@ -97,6 +99,108 @@
 .opus-sidebar-nav-item:hover .sidebar-cat-icon,
 .opus-sidebar-nav-item.is-selected .sidebar-cat-icon {
   color: var(--text-primary);
+}
+
+/* Live Navigable Opus Sidebar Index (Composers | Albums | Periods) */
+.opus-sidebar-index {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--border-hairline);
+  overflow: hidden;
+}
+
+.opus-sidebar-index-tabs {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 16px 6px;
+  flex-shrink: 0;
+}
+
+.opus-sidebar-index-tab {
+  position: relative;
+  padding: 2px 0 5px;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-silky);
+}
+
+.opus-sidebar-index-tab:hover {
+  color: var(--text-primary);
+}
+
+.opus-sidebar-index-tab.is-active {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.opus-sidebar-index-tab.is-active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1.5px;
+  border-radius: 1px;
+  background: var(--text-primary);
+  opacity: 0.82;
+  pointer-events: none;
+}
+
+.opus-sidebar-index-list {
+  padding-top: 4px;
+}
+
+.opus-sidebar-index-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  text-align: left;
+  font: inherit;
+}
+
+.opus-sidebar-album-item {
+  height: 44px;
+}
+
+.opus-sidebar-album-item .sidebar-item-text {
+  display: flex;
+  flex-direction: column;
+}
+
+.opus-sidebar-eq {
+  height: 10px;
+  flex-shrink: 0;
+}
+
+.opus-sidebar-taxonomy-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 2px 0 10px;
+}
+
+.opus-sidebar-taxonomy-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.opus-sidebar-taxonomy-heading {
+  padding: 4px 8px 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-muted);
 }
 
 /* ==================== Opus Main Stage Shell (Open Editorial Composition) ==================== */
@@ -695,6 +799,11 @@
   mask-image: linear-gradient(180deg, #000 0%, #000 54%, rgba(0, 0, 0, 0.46) 78%, transparent 100%);
 }
 
+/* Defer to unified 3-column workspace ambient backdrop behind Sidebar & Audio Console */
+.app-shell.has-hero-ambient .opus-hero-backdrop {
+  opacity: 0;
+}
+
 .opus-hero-backdrop-scrim {
   position: absolute;
   inset: 0;
@@ -743,16 +852,25 @@
   color: var(--text-muted);
 }
 
-.opus-hero-composer {
+.opus-hero-composers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
   margin: 4px 0 0;
+  max-width: 100%;
+}
+
+.opus-hero-composer {
+  margin: 0;
   padding: 0;
   border: none;
   background: transparent;
-  font-family: inherit;
-  font-size: 14px;
+  font-family: var(--font-opus-composer);
+  font-size: 14.5px;
   font-weight: 500;
-  letter-spacing: -0.005em;
-  color: var(--text-secondary);
+  letter-spacing: 0.012em;
+  color: rgba(234, 229, 220, 0.78);
   cursor: pointer;
   text-align: left;
   max-width: 100%;
@@ -762,8 +880,19 @@
   transition: color var(--motion-fast) var(--ease-silky);
 }
 
+.opus-hero-composer--static {
+  cursor: default;
+}
+
 .opus-hero-composer:hover {
   color: var(--text-primary);
+}
+
+.opus-hero-composers-more {
+  font-family: var(--font-opus-composer);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-muted);
 }
 
 .opus-hero-title {
@@ -807,10 +936,12 @@
 .opus-hero-performers {
   margin-top: 2px;
   max-width: 100%;
-  font-size: clamp(13.5px, 1.1vw, 15.5px);
+  font-family: var(--font-opus-performers);
+  font-size: clamp(14px, 1.12vw, 15.5px);
   font-weight: 400;
-  line-height: 1.35;
-  color: var(--text-secondary);
+  letter-spacing: 0.005em;
+  line-height: 1.38;
+  color: rgba(234, 229, 220, 0.68);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -980,41 +1111,43 @@
 
 .opus-editorial-card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(172px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px;
 }
 
 .opus-editorial-card {
   position: relative;
   display: flex;
   align-items: flex-end;
-  min-height: 84px;
-  padding: 13px 15px;
-  border: 1px solid color-mix(in srgb, var(--text-primary) 9%, transparent);
-  border-radius: 11px;
+  min-height: 118px;
+  padding: 16px 18px;
+  border: none;
+  outline: none;
+  border-radius: 12px;
   overflow: hidden;
   isolation: isolate;
   background:
     radial-gradient(
       ellipse 90% 90% at 82% 20%,
-      color-mix(in srgb, var(--text-primary) 6%, transparent) 0%,
+      color-mix(in srgb, var(--text-primary) 5%, transparent) 0%,
       transparent 72%
     ),
-    color-mix(in srgb, var(--text-primary) 3.5%, var(--bg-base));
+    color-mix(in srgb, var(--text-primary) 3%, var(--bg-base));
   text-align: left;
   font: inherit;
   cursor: pointer;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.34);
   transition:
     transform var(--motion-hover-out) var(--ease-spring-out),
-    border-color var(--motion-fast) var(--ease-silky);
+    box-shadow var(--motion-hover-out) var(--ease-spring-out);
 }
 
 .opus-editorial-card:hover {
-  transform: translate3d(0, -2px, 0);
-  border-color: var(--border-strong);
+  transform: translate3d(0, -3px, 0);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.46);
   transition:
     transform var(--motion-hover-in) var(--ease-spring-in),
-    border-color var(--motion-fast) var(--ease-silky);
+    box-shadow var(--motion-hover-in) var(--ease-spring-in);
 }
 
 .opus-editorial-card:focus-visible {
@@ -1104,9 +1237,10 @@
 
 .opus-editorial-card-title {
   font-family: var(--font-serif);
-  font-size: 16.5px;
-  font-weight: 500;
-  line-height: 1.22;
+  font-size: 21px;
+  font-weight: 400;
+  line-height: 1.18;
+  letter-spacing: -0.012em;
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -1114,7 +1248,7 @@
 }
 
 .opus-editorial-card-count {
-  font-size: 11px;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
 }
@@ -1720,11 +1854,6 @@
   opacity: 1;
 }
 
-.opus-portrait-img--instrument {
-  object-position: center;
-  filter: grayscale(100%) contrast(1.18) brightness(0.86);
-}
-
 .opus-portrait-vignette {
   position: absolute;
   inset: 0;
@@ -2069,46 +2198,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.opus-related-performers-strip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 18px;
-  padding-top: 4px;
-}
-
-.opus-related-performer-link {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 7px;
-  padding: 5px 8px;
-  margin-left: -8px;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  text-align: left;
-  font: inherit;
-  cursor: pointer;
-  transition: background-color var(--motion-fast) var(--ease-silky);
-}
-
-.opus-related-performer-link:hover {
-  background: var(--bg-hover);
-}
-
-.opus-related-performer-name {
-  font-family: var(--font-serif);
-  font-size: 14.5px;
-  font-weight: 500;
-  color: var(--text-primary);
-}
-
-.opus-related-performer-role {
-  font-family: var(--font-serif);
-  font-style: italic;
-  font-size: 12.5px;
-  color: var(--text-secondary);
-}
-
 .opus-row-cover-btn {
   position: relative;
   width: 44px;
@@ -2324,28 +2413,13 @@
 }
 
 .opus-work-hero-cast {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 4px;
   margin-top: 4px;
-  font-size: 14px;
+  font-family: var(--font-opus-performers);
+  font-size: 14.5px;
+  font-weight: 400;
+  letter-spacing: 0.005em;
   line-height: 1.42;
-  color: var(--text-secondary);
-}
-
-.opus-cast-link {
-  padding: 0;
-  border: none;
-  background: transparent;
-  font: inherit;
-  color: var(--text-primary);
-  cursor: pointer;
-  transition: opacity var(--motion-fast) var(--ease-silky);
-}
-
-.opus-cast-link:hover {
-  opacity: 0.78;
+  color: rgba(234, 229, 220, 0.72);
 }
 
 .opus-interpretations-section {
@@ -2855,200 +2929,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ==================== Performers Directory & Detail View ==================== */
-
-.opus-performers-view,
-.opus-performer-detail {
-  display: flex;
-  flex-direction: column;
-  gap: 24px;
-}
-
-.opus-performers-controls {
-  align-items: center;
-}
-
-.opus-performer-role-seg .floating-seg {
-  display: inline-flex;
-  flex-wrap: wrap;
-}
-
-.opus-performer-role-seg .floating-seg-opt {
-  white-space: nowrap;
-}
-
-.opus-performers-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(182px, 1fr));
-  gap: 30px 24px;
-}
-
-.opus-performer-tile {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  padding: 0;
-  border: none;
-  background: transparent;
-  text-align: left;
-  font: inherit;
-  cursor: pointer;
-  min-width: 0;
-}
-
-.opus-performer-tile:focus-visible {
-  outline: 2px solid var(--border-strong);
-  outline-offset: 4px;
-  border-radius: 12px;
-}
-
-.opus-performer-tile-copy {
-  padding: 11px 2px 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.opus-performer-tile-name {
-  font-family: var(--font-serif);
-  font-size: 16px;
-  font-weight: 500;
-  line-height: 1.24;
-  color: var(--text-primary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.opus-performer-tile-role {
-  font-family: var(--font-serif);
-  font-style: italic;
-  font-size: 13px;
-  font-weight: 400;
-  line-height: 1.28;
-  letter-spacing: 0;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.opus-performer-tile-counts {
-  margin-top: 1px;
-  font-size: 11.5px;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.opus-performer-detail-head {
-  display: flex;
-  align-items: flex-end;
-  gap: 26px;
-  padding-bottom: 22px;
-  border-bottom: 1px solid var(--border-hairline);
-}
-
-.opus-performer-detail-portrait {
-  flex-shrink: 0;
-}
-
-.opus-performer-detail-eyebrow {
-  font-family: var(--font-serif);
-  font-style: italic;
-  font-size: 14.5px;
-  font-weight: 400;
-  color: var(--text-secondary);
-}
-
-.opus-performer-recordings-list {
-  display: flex;
-  flex-direction: column;
-  border-top: 1px solid var(--border-hairline);
-}
-
-.opus-performer-rec-row {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  padding: 16px 6px;
-  border-bottom: 1px solid var(--border-hairline);
-  transition: background-color var(--motion-fast) var(--ease-silky);
-}
-
-.opus-performer-rec-row:hover {
-  background: var(--bg-hover);
-}
-
-.opus-performer-rec-row.is-current {
-  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
-}
-
-.opus-performer-rec-cover-wrap {
-  position: relative;
-  width: 76px;
-  height: 76px;
-  border-radius: 8px;
-  flex-shrink: 0;
-}
-
-.opus-performer-rec-cover {
-  width: 100%;
-  height: 100%;
-  border-radius: 8px;
-  box-shadow:
-    0 10px 24px rgba(0, 0, 0, 0.42),
-    0 2px 6px rgba(0, 0, 0, 0.22) !important;
-}
-
-.opus-performer-rec-body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.opus-performer-rec-work-btn {
-  align-self: flex-start;
-  max-width: 100%;
-  padding: 0;
-  border: none;
-  background: transparent;
-  font-family: var(--font-serif);
-  font-size: 17px;
-  font-weight: 500;
-  line-height: 1.26;
-  color: var(--text-primary);
-  text-align: left;
-  cursor: pointer;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  transition: opacity var(--motion-fast) var(--ease-silky);
-}
-
-.opus-performer-rec-work-btn:hover {
-  opacity: 0.82;
-}
-
-.opus-performer-rec-sub {
-  font-size: 12.5px;
-  color: var(--text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.opus-performer-rec-actions {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-}
-
 /* ==================== Albums & Box Sets Grid (Coherent with LibraryView) ==================== */
 
 .opus-albums-view {
@@ -3255,9 +3135,11 @@
   align-items: baseline;
   gap: 3px 5px;
   margin-top: 2px;
+  font-family: var(--font-opus-composer);
   font-size: 14.5px;
   font-weight: 500;
-  color: var(--text-primary);
+  letter-spacing: 0.012em;
+  color: rgba(234, 229, 220, 0.82);
 }
 
 .opus-album-composers-more-btn {
@@ -3291,9 +3173,12 @@
 }
 
 .opus-album-hero-performers {
-  font-size: 13px;
+  font-family: var(--font-opus-performers);
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0.005em;
   line-height: 1.4;
-  color: var(--text-secondary);
+  color: rgba(234, 229, 220, 0.68);
 }
 
 .opus-album-hero-meta {
@@ -3611,14 +3496,9 @@
     margin: 0 20px 0 14px;
   }
 
-  .opus-composer-detail-head,
-  .opus-performer-detail-head {
+  .opus-composer-detail-head {
     flex-direction: column;
     align-items: flex-start;
-  }
-
-  .opus-performer-rec-row {
-    flex-wrap: wrap;
   }
 
   .opus-album-hero-content {
@@ -3663,12 +3543,12 @@
   max-width: 100%;
   padding-block: 1px;
   margin-block: -1px;
-  font-family: inherit;
-  font-size: 10px;
+  font-family: var(--font-opus-composer);
+  font-size: 10.5px;
   font-weight: 500;
   line-height: 1.2;
-  letter-spacing: 0;
-  color: var(--text-secondary);
+  letter-spacing: 0.012em;
+  color: rgba(234, 229, 220, 0.76);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3683,6 +3563,8 @@
 }
 
 .pb-track-artist.pb-classical-sub {
+  font-family: var(--font-opus-performers);
+  font-weight: 400;
   line-height: 1.22;
 }
 
@@ -3697,12 +3579,12 @@
 .np-classical-composer {
   max-width: 100%;
   margin: 0 0 6px;
-  font-family: inherit;
-  font-size: clamp(14px, 1.05vw, 15px);
+  font-family: var(--font-opus-composer);
+  font-size: 15px;
   font-weight: 500;
   line-height: 1.32;
-  letter-spacing: -0.005em;
-  color: var(--text-secondary);
+  letter-spacing: 0.015em;
+  color: rgba(234, 229, 220, 0.78);
   text-shadow: 0 1px 8px color-mix(in srgb, var(--bg-base) 32%, transparent);
   white-space: nowrap;
   overflow: hidden;
@@ -3781,12 +3663,12 @@
 .np-classical-credits {
   flex: 0 1 auto;
   min-width: 0;
-  font-family: inherit;
-  font-size: 13px;
+  font-family: var(--font-opus-performers);
+  font-size: 14.5px;
   font-weight: 400;
-  letter-spacing: 0;
+  letter-spacing: 0.005em;
   line-height: 1.44;
-  color: var(--text-secondary);
+  color: rgba(234, 229, 220, 0.68);
   text-shadow: 0 1px 8px color-mix(in srgb, var(--bg-base) 26%, transparent);
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -3797,7 +3679,7 @@
 }
 
 .np-track-headings--classical.is-single-movement .np-classical-credits {
-  font-size: 14px;
+  font-size: 15.5px;
   line-height: 1.48;
   color: rgba(234, 229, 220, 0.78);
 }
@@ -4219,12 +4101,11 @@
   .opus-open-tab,
   .opus-editorial-card,
   .opus-editorial-card-bg,
+  .opus-sidebar-index-tab,
   .opus-inline-link-btn,
   .opus-focus-work-row,
   .opus-related-album-chip,
-  .opus-related-performer-link,
   .opus-catalog-composer-btn,
-  .opus-cast-link,
   .opus-interpretation-item,
   .opus-interpretation-play-btn,
   .opus-album-composers-more-btn,
@@ -4243,9 +4124,6 @@
   .opus-movement-row,
   .opus-work-card-composer--btn,
   .opus-inline-composer-btn,
-  .opus-performer-art-wrap,
-  .opus-performer-rec-row,
-  .opus-performer-rec-work-btn,
   .opus-album-composer-link,
   .opus-disc-bulk-btn,
   .opus-disc-toggle-btn,
