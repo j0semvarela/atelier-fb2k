@@ -16,8 +16,13 @@
 
 <br/>
 
-Built with **React 19**, **TypeScript**, and [`foo_ui_webview2`](https://github.com/NereaFantasia/foo_ui_webview2) for large local lossless libraries —<br/>
-combining Swiss editorial typography, a dedicated **Opus Classical Mode**, artwork-calibrated dark atmosphere, and off-main-thread forensic audio inspection.
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/brand/tagline-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/brand/tagline-light.svg" />
+    <img src="./docs/brand/tagline-dark.svg" alt="Crafted for unhurried lossless listening — from albums to symphonies. For foobar2000 v2 (x64), Opus Classical Mode, Studio DSP." width="680" />
+  </picture>
+</p>
 
 [<kbd>&nbsp;Screenshots&nbsp;</kbd>](#screenshots)&nbsp;&nbsp;[<kbd>&nbsp;Highlights&nbsp;</kbd>](#highlights)&nbsp;&nbsp;[<kbd>&nbsp;Installation&nbsp;</kbd>](#installation)&nbsp;&nbsp;[<kbd>&nbsp;Shortcuts&nbsp;</kbd>](#keyboard-shortcuts)&nbsp;&nbsp;[<kbd>&nbsp;Changelog&nbsp;</kbd>](./CHANGELOG.md)
 
