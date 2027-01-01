@@ -72,7 +72,7 @@ powershell -ExecutionPolicy Bypass -File .\Install.ps1 -TargetDir "D:\Portable\f
 
 ```powershell
 Get-FileHash .\atelier-ui.zip -Algorithm SHA256
-Get-FileHash .\atelier-v1.8.0-theme.zip -Algorithm SHA256
+Get-FileHash .\atelier-v1.9.0-theme.zip -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
@@ -80,7 +80,7 @@ Get-Content .\SHA256SUMS.txt
 
 ## Privacy & Troubleshooting
 
-- **100% Local & Offline by Default:** Atelier communicates only with your local foobar2000 process via `foo_ui_webview2`. Optional outbound requests occur strictly under explicit user action: downloading `foo_ui_webview2` from official GitHub Releases during installation, and on-demand synced lyrics lookup against [LRCLIB](https://lrclib.net) when you manually click the lookup button inside the Lyrics panel.
+- **100% Local & Offline-First:** Atelier communicates locally with your foobar2000 process via `foo_ui_webview2` with zero telemetry. Optional outbound requests are limited to: downloading `foo_ui_webview2` from official GitHub Releases during installation (opt-in), checking official `j0semvarela/atelier-fb2k` GitHub Releases for updates under `Settings → Tools & System → Updates` (toggleable, allowlisted HTTPS with `SHA-256` verification), on-demand synced lyrics lookup against [LRCLIB](https://lrclib.net) when clicked, and cached public-domain / CC-licensed Wikimedia portraits and period art thumbnails in Opus Classical Mode.
 - **Blank window or theme not listed:** Verify `foobar2000 v2.x x64`, `foo_ui_webview2 v2.2.0+`, and that `<profile>\webview-ui\default\index.html` (or `atelier\index.html`) and `assets\` exist. If you have multiple themes, press **`Ctrl + P` → Display → WebView2 UI** and select **`atelier`**.
 - **Reloading after an upgrade:** Press `F5` inside foobar2000.
 

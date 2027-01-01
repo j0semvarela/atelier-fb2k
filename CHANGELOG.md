@@ -8,6 +8,43 @@ All notable changes to **Atelier for foobar2000** are documented in this file.
 
 ---
 
+## [1.9.0] - 2026-12-31
+
+### Added
+- **Opus Classical Mode — Dual-Mode Library Switcher, Hybrid Partition Engine & Top-Bar Navigation (`ModeSwitcher.tsx`, `OpusTopBar.tsx`, `OpusStageShell.tsx`, `ClassicalSettingsSection.tsx`, `partition.ts`, `bridge.ts`, `classicalPrefs.ts`, `useClassicalLibrary.ts`, `classical.css`):**
+  - Added a borderless dual editorial wordmark switcher (`Atelier / Opus`) in the titlebar allowing instant switching between Standard (`Atelier`) and Classical (`Opus`) modes without stopping playback, clearing the queue, or duplicating your foobar2000 library.
+  - Added a zero-duplication hybrid partition engine with configurable classical folder roots, genre allowlists/exclusions, priority modes (`Folders first` / `Metadata first`), and `%ATELIER_MODE%` tag overrides managed in `Settings → Opus`, backed by non-blocking chunked tag hydration (`bridge.ts`).
+  - Replaced the left sidebar in Opus mode with a transparent full-width `OpusTopBar` (`Explore · Composers · Works · Albums`), active-section root reset, and expandable `Ctrl+F` search while preserving Standard mode's `sidebarOpen` state.
+- **Musicological Normalizer, 253-Composer Dictionary, Performer Roles, In-Memory Index & Faceted Search (`composersData.ts`, `composerDictionary.ts`, `performerRoles.ts`, `normalizer.ts`, `classicalIndex.ts`, `search.ts`, `labels.ts`):**
+  - Added a local factual dictionary of 253 classical composers (canonical names, multilingual aliases, lifespans, nationalities, and historical periods) plus curated conductor and soloist/instrument role resolvers.
+  - Added a musicological normalizer parsing catalog numbers (`BWV`, `K.`, `Op.`, `Hob.`, `D.`, `RV`, `S.`, `WoO`, `TWV`, `Sz.`, `L.`, `Wq.`), multi-movement hierarchies, structural division suffixes, arrangement/editorial notes, and canonical work keys.
+  - Added a high-performance in-memory classical index and diacritic-insensitive faceted search engine with multilingual classical form synonyms across composers, works, recordings, performers, and albums.
+- **Opus Editorial Views — Explore, Composers, Works & Albums / Box Sets (`OpusExploreView.tsx`, `OpusComposersView.tsx`, `OpusComposerDetailView.tsx`, `OpusWorksView.tsx`, `OpusWorkDetailView.tsx`, `OpusAlbumsView.tsx`, `OpusAlbumDetailView.tsx`, `ComposerPortrait.tsx`, `composerPortraits.ts`, `wikimediaMedia.ts`):**
+  - **Explore:** Album-based adaptive Hero (with icon-only dice rotation and global workspace ambient wash), populated *Periods & Forms* borderless postcards with verified CC/public-domain Wikimedia art, *Recently Added Albums*, *Composer in Focus*, *Hi-Res Masterworks*, *By Scale*, *By Listening Time* (`Under 20 min`, `20–45 min`, `45+ min`), and *Compare Interpretations* (rendered when a work has 2+ recordings).
+  - **Composers:** Grid with cached historical B&W portraits (strictly public-domain / pre-1955; local typographic monograms for living composers), chronological/name sorting, period filtering, and enriched Composer Detail with *Play All*, List/Grid toggle, and Related Albums.
+  - **Works & Unified Work Detail:** Catalog (grouped by composer) and Gallery views with period/form filter sync, unified single-recording vs. horizontal multi-recording interpretation selector, and gapless *Play Work* (`playbackActions.ts`) that automatically pauses active shuffle/random playback order.
+  - **Albums & Box Sets:** Cover grid with persisted cover-size slider, *Box Sets* quick filter, disc badges, airy editorial detail view with single-line track rows, and collapsible multi-disc Box Set sections (auto-expanding the disc containing the active track, with *Expand all*, *Collapse all*, and *Play Disc*).
+- **Classical Now Playing & PlayerBar Hierarchy, `Group as Work` Tagger, PDF Booklets & Offline Typography (`playbackDisplay.ts`, `NowPlayingView.tsx`, `PlayerBar.tsx`, `GroupAsWorkModal.tsx`, `BookletButton.tsx`, `useAlbumBooklets.ts`, `main.tsx`):**
+  - Bundled `@fontsource-variable/newsreader` and `@fontsource/source-sans-3` offline (`OFL-1.1`) for classical editorial typography (composer in `Newsreader`, work title, movement progress, and performer credits in `Source Sans 3`) across `Opus`, `Now Playing`, and `PlayerBar` whenever a classical track is active.
+  - Added `GroupAsWorkModal` in Album Detail to batch-write canonical `WORK` and `COMPOSER` tags to selected tracks via `writeWorkTagBatch`, and added `BookletButton` to detect and launch sidecar `.pdf` booklets in album folders across `OpusAlbumDetailView`, `OpusWorkDetailView`, `AlbumDetailPanel`, and `NowPlayingView`.
+- **In-App GitHub Releases Update Checker & Verified SHA-256 Updater (`updateChecker.ts`, `updateInstaller.ts`, `useAppUpdates.ts`, `SettingsModal.tsx`, `PlayerBar.tsx`, `modals.css`, `playerbar.css`):**
+  - Added an in-app update checker under `Settings → Tools & System → Updates` querying official `j0semvarela/atelier-fb2k` GitHub Releases with 6-hour caching, deferred 3-second startup check (toggleable), subtle `PlayerBar` indicator dot, plain-text release highlights (no raw HTML), strict HTTPS host allowlist, and mandatory `SHA-256` verification from `SHA256SUMS.txt`.
+  - Added dual honest update execution: native verified atomic theme installation with `.bak` rollback when running from a local WebView2 theme folder, and assisted direct `.zip` download + verified 1-line PowerShell updater command + *Open Theme Folder* action otherwise.
+
+### Changed
+- **Code-Splitting of Opus Views & Classical Data (`App.tsx`, `Titlebar.tsx`, `SettingsModal.tsx`, `OpusStageShell.tsx`, `OpusAlbumDetailView.tsx`, `GroupAsWorkModal.tsx`, `vite.config.ts`):**
+  - Lazy-loaded `OpusStageShell`, `OpusTopBar`, `ClassicalSettingsSection`, `GroupAsWorkModal`, and all 7 Opus subviews (`OpusExploreView`, `OpusComposersView`, `OpusComposerDetailView`, `OpusWorksView`, `OpusWorkDetailView`, `OpusAlbumsView`, `OpusAlbumDetailView`) behind silent `React.lazy` + `Suspense` boundaries, dynamically imported cache-clearing helpers, and split pure classical musicological dictionaries (`composersData`, `composerDictionary`, `performerRoles`) into a dedicated `classical-data` chunk.
+  - Reduced the main entry chunk `dist/assets/index-*.js` from `569.31 kB` down to `377.10 kB` (`114.23 kB` gzip) with zero Vite chunk size warnings, keeping Opus UI completely unloaded during Standard (`Atelier`) startup.
+- **Expanded Automated Test Coverage (`ui-src/src/__tests__/classical/`, `updateChecker.test.ts`, `updateInstaller.test.ts`, `appUpdatesUi.test.tsx`):**
+  - Expanded the Vitest + React Testing Library suite from `44` files / `662` tests to `70` test files / `842` tests passing under strict ESLint (`--max-warnings 0`), TypeScript, Prettier, and per-file V8 coverage thresholds.
+
+### Fixed
+- **Opus State Retention & Typography Consistency (`GroupAsWorkModal.tsx`, `OpusAlbumDetailView.tsx`, `OpusStageShell.tsx`, `normalizer.ts`):**
+  - Initialized `GroupAsWorkModal` selection synchronously on lazy open to eliminate a 1-frame `0 selected` flash and preserved in-progress modal edits across active playback ticks.
+  - Unified UI copy to 100% English across Opus and Updates, prevented composer subtitle duplication on multi-composer recital tracklists, and isolated Opus parchment neutral CSS tokens strictly under `.app-shell[data-library-mode='classical']`.
+
+---
+
 ## [1.8.0] - 2026-12-26
 
 ### Added
@@ -248,7 +285,8 @@ All notable changes to **Atelier for foobar2000** are documented in this file.
 
 - Initial open-source release of **Atelier for foobar2000** (Dark-Cinema Matte React 19 + TypeScript UI for `foo_ui_webview2` v2.2.0+, editorial Library & 3D Showcase, synced `.lrc` lyrics, Studio Analyzer, floating Mini-Player, and universal `Install.ps1` / CI release packaging).
 
-[Unreleased]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.8.0...HEAD
+[Unreleased]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.9.0...HEAD
+[1.9.0]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.8.0...v1.9.0
 [1.8.0]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/j0semvarela/atelier-fb2k/compare/v1.5.0...v1.6.0

@@ -17,7 +17,7 @@
 <br/>
 
 Built with **React 19**, **TypeScript**, and [`foo_ui_webview2`](https://github.com/NereaFantasia/foo_ui_webview2) for large local lossless libraries —<br/>
-combining Swiss editorial typography, artwork-calibrated dark atmosphere, and off-main-thread forensic audio inspection.
+combining Swiss editorial typography, a dedicated **Opus Classical Mode**, artwork-calibrated dark atmosphere, and off-main-thread forensic audio inspection.
 
 [Screenshots](#screenshots) · [Highlights](#highlights) · [Installation](#installation) · [Shortcuts](#keyboard-shortcuts) · [Development](#development) · [Changelog](./CHANGELOG.md)
 
@@ -166,6 +166,18 @@ combining Swiss editorial typography, artwork-calibrated dark atmosphere, and of
 <table>
   <tr>
     <td width="50%" valign="top">
+      <strong>Opus Classical Mode</strong>
+      <br/>
+      Dedicated classical listening mode via the dual <code>Atelier / Opus</code> wordmark switcher with hybrid folder/metadata partitioning, transparent top-bar navigation (<em>Explore · Composers · Works · Albums</em>), gapless <em>Play Work</em> (auto-pausing shuffle), B&amp;W composer portraits, Box Sets, PDF Booklets, and bundled offline <em>Newsreader</em> + <em>Source Sans 3</em> typography.
+    </td>
+    <td width="50%" valign="top">
+      <strong>In-App Updates (GitHub Releases)</strong>
+      <br/>
+      Built-in release checker under <em>Settings → Tools &amp; System → Updates</em> with 6-hour caching, allowlisted HTTPS verification, direct <code>.zip</code> theme download, verified <code>SHA-256</code> PowerShell updater helper, and native atomic updates when running from a local WebView2 theme folder.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
       <strong>Monochrome Dark &amp; Smoked Glass</strong>
       <br/>
       Consolidated monochrome theme (<code>liquid-dark</code>) with WCAG AA smoked-glass overlays across <code>PlayerBar</code>, popovers, menus, and modals — plus complete <code>prefers-reduced-transparency</code> fallbacks.
@@ -180,7 +192,7 @@ combining Swiss editorial typography, artwork-calibrated dark atmosphere, and of
     <td width="50%" valign="top">
       <strong>Now Playing &amp; Minimalist Player Bar</strong>
       <br/>
-      Independent seekbar modes (<em>Minimal</em> in <code>PlayerBar</code>, 600-pt RMS <em>Waveform</em> in <em>Now Playing</em>), inline expandable volume with <code>0.00 dB</code> lock, frameless synced <code>.lrc</code> / <a href="https://lrclib.net">LRCLIB</a> lyrics, and full-res lightbox.
+      Independent seekbar modes (<em>Minimal</em> in <code>PlayerBar</code>, 600-pt RMS <em>Waveform</em> in <em>Now Playing</em>), inline expandable volume with <code>0.00 dB</code> lock, classical composer/work/movement hierarchy, frameless synced <code>.lrc</code> / <a href="https://lrclib.net">LRCLIB</a> lyrics, and full-res lightbox.
     </td>
     <td width="50%" valign="top">
       <strong>Monochrome DAC Audio Console</strong>
@@ -197,7 +209,7 @@ combining Swiss editorial typography, artwork-calibrated dark atmosphere, and of
     <td width="50%" valign="top">
       <strong>Fluid Motion &amp; Code-Split Startup</strong>
       <br/>
-      Damped-spring MSD scrolling across all views, tactile spring transport choreography, GPU-only presence transitions, and lazy-split JS/CSS views cutting startup critical path by <strong>&minus;24.30% raw / &minus;24.53% gzip</strong>.
+      Damped-spring MSD scrolling across all views, tactile spring transport choreography, GPU-only presence transitions, and lazy-split JS/CSS views keeping Opus UI completely off the Standard-mode startup critical path.
     </td>
   </tr>
   <tr>
@@ -209,10 +221,20 @@ combining Swiss editorial typography, artwork-calibrated dark atmosphere, and of
     <td width="50%" valign="top">
       <strong>Playlists, Tag Editor &amp; Reliability</strong>
       <br/>
-      2×2 mosaic covers, smart autoplaylists with <code>contentVersion</code> guards, hardened multi-value Tag Editor, atomic cache clearing, diagnostic log export, Error Boundaries, and native foobar2000 menus.
+      2×2 mosaic covers, smart autoplaylists with <code>contentVersion</code> guards, hardened multi-value Tag Editor, <em>Group as Work</em> classical batch tagger, atomic cache clearing, diagnostic log export, Error Boundaries, and native foobar2000 menus.
     </td>
   </tr>
 </table>
+
+<details>
+<summary>Opus Classical Mode — Editorial Architecture &amp; Repertoire Engine</summary>
+
+- **Zero-Duplication Hybrid Partitioning:** Separates classical repertoire from your standard library using configurable folder roots, genre rules, exclusions, priority (`Folders first` / `Metadata first`), and `%ATELIER_MODE%` overrides in `Settings → Opus` — without duplicating files or altering your foobar2000 library. Switching `Atelier / Opus` keeps active playback, `playbackClock`, and the queue completely uninterrupted.
+- **Musicological Normalizer &amp; Dictionaries:** Resolves 253 canonical composers (with multilingual aliases, lifespans, nationalities, and historical eras), conductor and soloist/instrument roles, catalog numbers (`BWV`, `K.`, `Op.`, `Hob.`, `D.`, `RV`, `S.`, `WoO`, `TWV`, `Sz.`, `L.`, `Wq.`), multi-movement work hierarchies, and arrangement/editorial notes directly from standard audio tags.
+- **Dedicated Top-Bar Listening Room (`Explore · Composers · Works · Albums`):** Unmounts the left sidebar for a wide editorial canvas with Album-based Hero, populated Periods &amp; Forms postcards, *Recently Added Albums*, *Composer in Focus*, *Hi-Res Masterworks*, *By Scale*, *By Listening Time*, *Compare Interpretations*, historical B&amp;W composer portraits (public-domain / CC-verified only; local monograms for living composers), Catalog/Gallery Works views, unified Work Detail with gapless *Play Work* (auto-pausing shuffle), collapsible multi-disc Box Sets, *Group as Work* batch tagger, and sidecar PDF *Booklet / Notes* launcher.
+- **Faceted Multilingual Search:** Instant client-side search across composers, works, recordings, performers, and albums with multilingual genre/form synonyms (e.g. *sinfonía / symphonie / symphony*, *cuarteto / quartet*, *sonata*, catalog numbers, and diacritic-insensitive matching).
+
+</details>
 
 <details>
 <summary>Technical DSP &amp; Forensic Audit Specifications</summary>
@@ -267,7 +289,7 @@ Releases from `v1.6.0` onward include `SHA256SUMS.txt` alongside `atelier-ui.zip
 ```powershell
 # Compare against the hash listed in SHA256SUMS.txt
 Get-FileHash .\atelier-ui.zip -Algorithm SHA256
-Get-FileHash .\atelier-v1.8.0-theme.zip -Algorithm SHA256
+Get-FileHash .\atelier-v1.9.0-theme.zip -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
@@ -366,10 +388,11 @@ powershell -ExecutionPolicy Bypass -File .\Build_UI.ps1 -PackageZip
 ```text
 ui-src/
   src/
-    components/     # Views, ErrorBoundary, and feature UI modules
+    classical/      # Opus hybrid partitioner, normalizer, dictionaries, index & search
+    components/     # Views, Opus classical views, ErrorBoundary, and feature UI modules
     contexts/       # Lightweight AppActionsContext
-    hooks/          # Playback, library, artwork, queue & shortcut hooks
-    services/       # SDK bridge, audio engine, signal path & cache
+    hooks/          # Playback, library, artwork, queue, updates & shortcut hooks
+    services/       # SDK bridge, audio engine, signal path, updater & cache
     styles/         # Feature-scoped stylesheets (core via app.css + lazy-split view CSS)
     utils/          # Pure DSP, forensic audit worker, Canvas & PNG export
     __tests__/      # Vitest + RTL unit & integration suites (V8 coverage)
@@ -403,11 +426,11 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for architecture rules, coding standard
 - **No Proprietary Redistribution**: This repository contains **source code only** and does **not** redistribute foobar2000 binaries, third-party encoders, or proprietary DLLs.
 - **Artwork & Media in Screenshots**: All album artwork, track titles, and artist names shown in screenshots belong to their respective copyright holders, are displayed solely for illustrative purposes of the user interface, and will be removed promptly upon request.
 - **Trademarks**: `foobar2000`, `Windows`, `WebView2`, `ASIO`, `DSD`, and all other product or technology names mentioned are trademarks or registered trademarks of their respective owners.
-- **Privacy & Network**: Atelier runs **100% locally and offline** by default, communicating only with your local foobar2000 process via `foo_ui_webview2`. Optional external requests occur strictly under explicit user action: downloading `foo_ui_webview2` from official GitHub Releases during installation (opt-in via the installer checkbox or `-InstallWebView2`), and on-demand synced lyrics lookup against [LRCLIB](https://lrclib.net) when you manually click the online lookup button inside the Lyrics panel (`SyncedLyricsPanel`; sends track title, artist, album, and duration only).
+- **Privacy & Network**: Atelier runs **100% locally and offline-first** with zero telemetry, communicating locally with your foobar2000 process via `foo_ui_webview2`. Optional outbound requests are limited to: downloading `foo_ui_webview2` from official GitHub Releases during installation (opt-in via the installer checkbox or `-InstallWebView2`), checking official `j0semvarela/atelier-fb2k` GitHub Releases for updates under `Settings → Tools & System → Updates` (toggleable startup check cached for 6 hours, allowlisted HTTPS with `SHA-256` verification), on-demand synced lyrics lookup against [LRCLIB](https://lrclib.net) when you manually click the online lookup button inside `SyncedLyricsPanel` (sends track title, artist, album, and duration only), and cached public-domain / CC-licensed Wikimedia thumbnail fetches for historical composers and period cards in Opus Classical Mode.
 - **Powered by**:
   - **[`foo_ui_webview2`](https://github.com/NereaFantasia/foo_ui_webview2)** (`GPL-3.0-or-later`, optional user-initiated download — never bundled in this repository or release archives)
   - **[`foo-webview-sdk`](https://github.com/NereaFantasia/foo_ui_webview2)** (`MIT`)
-  - React (`MIT`), TanStack Virtual (`MIT`), Lucide Icons (`ISC`), and optional on-demand lyrics lookup via [LRCLIB](https://lrclib.net)
+  - React (`MIT`), TanStack Virtual (`MIT`), Lucide Icons (`ISC`), bundled offline `Newsreader` &amp; `Source Sans 3` fonts (`OFL-1.1`), and optional on-demand lyrics lookup via [LRCLIB](https://lrclib.net)
 
 ---
 
