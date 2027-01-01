@@ -6,11 +6,13 @@
 
 <br/>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/brand/atelier-opus-light.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="./docs/brand/atelier-opus-dark.svg" />
-  <img src="./docs/brand/atelier-opus-light.svg" alt="Atelier / Opus — Monochrome WebView2 Interface for foobar2000 v2 (x64)" width="290" />
-</picture>
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/brand/atelier-opus-light.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/brand/atelier-opus-dark.svg" />
+    <img src="./docs/brand/atelier-opus-light.svg" alt="Atelier / Opus — Monochrome WebView2 Interface for foobar2000 v2 (x64)" width="290" />
+  </picture>
+</p>
 
 <br/>
 
