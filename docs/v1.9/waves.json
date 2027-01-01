@@ -128,6 +128,28 @@
       ],
       "maxRetries": 2,
       "pauseAfter": true
+    },
+    {
+      "id": "ola-8b",
+      "name": "Normalizer v2, instrument roles, Group as Work tagger, and global typography/NowPlaying polish",
+      "allowPaths": [
+        "ui-src/src/**",
+        "docs/v1.9/STATE.md",
+        "docs/v1.9/CONTRACTS.md"
+      ],
+      "maxRetries": 2,
+      "pauseAfter": false
+    },
+    {
+      "id": "ola-8c",
+      "name": "Opus editorial redesign: Explore art/shelves, Composers, Works detail, Performers B&W instruments, and clean Album detail",
+      "allowPaths": [
+        "ui-src/src/**",
+        "docs/v1.9/STATE.md",
+        "docs/v1.9/CONTRACTS.md"
+      ],
+      "maxRetries": 2,
+      "pauseAfter": true
     }
   ]
 }
