@@ -1,11 +1,17 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
+  BookOpen,
   Check,
   ChevronRight,
+  Copy,
+  Download,
+  ExternalLink,
   FileText,
+  FolderOpen,
   Keyboard,
   Palette,
   PictureInPicture2,
+  RefreshCw,
   RotateCw,
   Settings,
   Tag,
@@ -14,6 +20,14 @@ import {
 } from 'lucide-react';
 import { ModalShell } from '@/components/ModalShell';
 import { SegmentedControl, ToggleSwitch } from '@/components/FloatingControls';
+import type { ClassicalSummary } from '@/components/classical/ClassicalSettingsSection';
+import type { AppUpdatesState } from '@/hooks/useAppUpdates';
+
+const ClassicalSettingsSection = lazy(() =>
+  import('@/components/classical/ClassicalSettingsSection').then((m) => ({
+    default: m.ClassicalSettingsSection,
+  })),
+);
 import {
   setShowRatings,
   setStartupView,
@@ -26,21 +40,33 @@ import { clearAlbumExtraMetaCache, isHostAvailable, openPreferences } from '@/se
 import { openMiniPlayerPopup } from '@/services/windowsIntegration';
 import { artworkCache } from '@/services/artworkCache';
 import { formatDiagReport, getDiagEntries, logDiag, useDiagEntries } from '@/services/diagLog';
+import {
+  buildPowerShellUpdateCommand,
+  detectUpdateCapabilities,
+  installReleaseUpdate,
+  openThemeFolder,
+  openTrustedUrl,
+  type NativeInstallStage,
+  type UpdateCapabilities,
+} from '@/services/updateInstaller';
 import { clearPaletteCache } from '@/utils/colorExtract';
 import { clearWaveformCache } from '@/services/waveformCache';
+
+export type SettingsTab = 'interface' | 'opus' | 'tools' | 'shortcuts';
 
 interface SettingsModalProps {
   isOpen: boolean;
   hasActiveTrack: boolean;
+  initialTab?: SettingsTab;
+  classicalSummary?: ClassicalSummary;
+  updates?: AppUpdatesState;
   onClose: () => void;
   onOpenMetadata: () => void;
   onClearCaches?: () => void | Promise<void>;
   onToast?: (msg: string) => void;
 }
 
-type SettingsTab = 'interface' | 'tools' | 'shortcuts';
-
-const SETTINGS_TAB_ORDER: readonly SettingsTab[] = ['interface', 'tools', 'shortcuts'];
+const SETTINGS_TAB_ORDER: readonly SettingsTab[] = ['interface', 'opus', 'tools', 'shortcuts'];
 
 const STARTUP_VIEW_OPTIONS: ReadonlyArray<{ value: StartupView; label: string }> = [
   { value: 'library', label: 'Library' },
@@ -55,6 +81,40 @@ const SCRUBBER_OPTIONS = [
 
 const setPlayerBarScrubberMode = (mode: ScrubberMode) => setScrubberMode('bar', mode);
 const setNowPlayingScrubberMode = (mode: ScrubberMode) => setScrubberMode('now-playing', mode);
+
+const DEFAULT_UPDATE_CAPABILITIES: UpdateCapabilities = {
+  mode: 'assisted',
+  canInstallNatively: false,
+  canOpenThemeFolder: false,
+  themeDirectory: null,
+  themeSlot: 'atelier',
+  source: 'standalone',
+};
+
+function formatReleaseDate(raw: string): string {
+  if (!raw) return '';
+  const dt = new Date(raw);
+  if (Number.isNaN(dt.getTime())) return '';
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(dt);
+}
+
+function formatLastCheckedTime(ts: number): string {
+  const dt = new Date(ts);
+  if (Number.isNaN(dt.getTime())) return '';
+  return new Intl.DateTimeFormat('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(dt);
+}
+
+function shortenSha256(hash: string): string {
+  if (hash.length <= 16) return hash;
+  return `${hash.slice(0, 8)}…${hash.slice(-8)}`;
+}
 
 const SHORTCUT_GROUPS: Array<{
   title: string;
@@ -89,22 +149,40 @@ const SHORTCUT_GROUPS: Array<{
 ];
 
 export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
-  ({ isOpen, hasActiveTrack, onClose, onOpenMetadata, onClearCaches, onToast }) => {
+  ({
+    isOpen,
+    hasActiveTrack,
+    initialTab,
+    classicalSummary,
+    updates,
+    onClose,
+    onOpenMetadata,
+    onClearCaches,
+    onToast,
+  }) => {
     const prefs = useUiPrefs();
     const playerBarScrubberMode = useScrubberMode('bar');
     const nowPlayingScrubberMode = useScrubberMode('now-playing');
     const diagEntries = useDiagEntries();
-    const [tab, setTab] = useState<SettingsTab>('interface');
+    const [tab, setTab] = useState<SettingsTab>(initialTab ?? 'interface');
     const [cacheCleared, setCacheCleared] = useState(false);
     const [clearingCaches, setClearingCaches] = useState(false);
     const [diagCopied, setDiagCopied] = useState(false);
     const [miniPlayerOpening, setMiniPlayerOpening] = useState(false);
     const [openingPreferences, setOpeningPreferences] = useState(false);
+    const [updateCapabilities, setUpdateCapabilities] = useState<UpdateCapabilities>(
+      DEFAULT_UPDATE_CAPABILITIES,
+    );
+    const [updaterCopied, setUpdaterCopied] = useState(false);
+    const [installingUpdate, setInstallingUpdate] = useState(false);
+    const [installStage, setInstallStage] = useState<NativeInstallStage | null>(null);
+    const [installError, setInstallError] = useState<string | null>(null);
 
     const mountedRef = useRef(true);
     const clearingCachesRef = useRef(false);
     const miniPlayerOpeningRef = useRef(false);
     const openingPreferencesRef = useRef(false);
+    const installingUpdateRef = useRef(false);
     const tabRefs = useRef<Partial<Record<SettingsTab, HTMLButtonElement | null>>>({});
 
     useEffect(() => {
@@ -115,11 +193,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
     }, []);
 
     useEffect(() => {
+      if (isOpen && initialTab) {
+        setTab(initialTab);
+      }
       if (!isOpen) {
         setCacheCleared(false);
         setDiagCopied(false);
+        setUpdaterCopied(false);
+        setInstallError(null);
       }
-    }, [isOpen]);
+    }, [isOpen, initialTab]);
+
+    const markUpdateSeen = updates?.markUpdateSeen;
+    const hasUnseenUpdate = Boolean(updates?.hasUnseenUpdate);
+    useEffect(() => {
+      if (isOpen && tab === 'tools' && hasUnseenUpdate && markUpdateSeen) {
+        markUpdateSeen();
+      }
+    }, [isOpen, tab, hasUnseenUpdate, markUpdateSeen]);
+
+    const hasUpdatesProp = updates !== undefined;
+    useEffect(() => {
+      if (!isOpen || tab !== 'tools' || !hasUpdatesProp) return;
+      let cancelled = false;
+      void detectUpdateCapabilities().then((caps) => {
+        if (!cancelled && mountedRef.current) {
+          setUpdateCapabilities(caps);
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }, [isOpen, tab, hasUpdatesProp]);
+
+    const activeReleaseTag = updates?.release?.tagName ?? '';
+    useEffect(() => {
+      setUpdaterCopied(false);
+      setInstallError(null);
+    }, [activeReleaseTag]);
 
     const diagCount = diagEntries.length;
     const latestDiagId = diagCount > 0 ? diagEntries[diagCount - 1].id : 0;
@@ -238,6 +349,134 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
       }
     };
 
+    const handleDownloadTheme = async () => {
+      const url = updates?.release?.themeZip?.downloadUrl;
+      if (!url) return;
+      const ok = await openTrustedUrl(url);
+      if (!mountedRef.current) return;
+      if (!ok) {
+        onToast?.('Unable to open download link');
+      }
+    };
+
+    const handleOpenReleaseNotes = async () => {
+      const url = updates?.release?.htmlUrl;
+      if (!url) return;
+      const ok = await openTrustedUrl(url);
+      if (!mountedRef.current) return;
+      if (!ok) {
+        onToast?.('Unable to open GitHub Release page');
+      }
+    };
+
+    const handleCopyPowerShellUpdater = async () => {
+      if (!updates?.release) return;
+      let command: string;
+      try {
+        command = buildPowerShellUpdateCommand(updates.release, {
+          themeSlot: updateCapabilities.themeSlot,
+          expectedSha256: updates.expectedSha256,
+          targetDirectory: updateCapabilities.themeDirectory,
+        });
+      } catch (err) {
+        logDiag('settings', 'Failed to build PowerShell update command', err);
+        if (mountedRef.current) {
+          onToast?.('Unable to generate verified PowerShell command');
+        }
+        return;
+      }
+
+      try {
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(command);
+        } else {
+          throw new Error('Clipboard API unavailable');
+        }
+        if (!mountedRef.current) return;
+        setUpdaterCopied(true);
+        onToast?.('PowerShell updater command copied');
+      } catch (err) {
+        logDiag('settings', 'Failed to copy PowerShell updater command', err);
+        if (!mountedRef.current) return;
+        setUpdaterCopied(false);
+        onToast?.('Unable to access clipboard');
+      }
+    };
+
+    const handleOpenThemeFolder = async () => {
+      const ok = await openThemeFolder(updateCapabilities.themeDirectory);
+      if (!mountedRef.current) return;
+      if (!ok) {
+        onToast?.('Unable to open theme folder');
+      }
+    };
+
+    const handleInstallUpdate = async () => {
+      if (!updates?.release || installingUpdateRef.current) return;
+      installingUpdateRef.current = true;
+      setInstallingUpdate(true);
+      setInstallStage('downloading');
+      setInstallError(null);
+      try {
+        const res = await installReleaseUpdate(updates.release, updates.expectedSha256, {
+          themeDirectory: updateCapabilities.themeDirectory ?? undefined,
+          onProgress: (stage) => {
+            if (mountedRef.current) setInstallStage(stage);
+          },
+        });
+        if (!mountedRef.current) return;
+        if (!res.ok) {
+          const msg = res.error ?? 'Unable to install update automatically.';
+          setInstallError(msg);
+          onToast?.(msg);
+        }
+      } catch (err) {
+        logDiag('settings', 'Native update installation threw unexpectedly', err);
+        if (mountedRef.current) {
+          const msg = 'Unable to install update automatically.';
+          setInstallError(msg);
+          onToast?.(msg);
+        }
+      } finally {
+        installingUpdateRef.current = false;
+        if (mountedRef.current) {
+          setInstallingUpdate(false);
+          setInstallStage(null);
+        }
+      }
+    };
+
+    const updateStatusSummary = (() => {
+      if (!updates) return '';
+      if (updates.status === 'checking') return 'Checking...';
+      if (updates.status === 'available' && updates.release) {
+        return `Update available: v${updates.release.version}`;
+      }
+      if (updates.status === 'up-to-date') return 'Up to date';
+      if (updates.status === 'error') {
+        return updates.errorMessage || 'Unable to check for updates';
+      }
+      return 'Not checked yet';
+    })();
+
+    const canRunNativeInstall = Boolean(
+      updateCapabilities.canInstallNatively &&
+      updates?.release?.themeZip &&
+      updates?.expectedSha256,
+    );
+    const canCopyPowerShell = Boolean(
+      updates?.release?.themeZip &&
+      (updates.expectedSha256 || updates.release.checksumsFile || updates.release.themeZip.digest),
+    );
+    const installButtonLabel =
+      installStage === 'downloading'
+        ? 'Downloading…'
+        : installStage === 'verifying'
+          ? 'Verifying…'
+          : installStage === 'installing'
+            ? 'Installing…'
+            : 'Install Update';
+
     const handleTabKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
       if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') {
         return;
@@ -282,6 +521,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
         </button>
         <button
           ref={(el) => {
+            tabRefs.current.opus = el;
+          }}
+          type="button"
+          role="tab"
+          aria-selected={tab === 'opus'}
+          className={`modal-tab ${tab === 'opus' ? 'is-active' : ''}`}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => setTab('opus')}
+        >
+          <BookOpen size={13} strokeWidth={1.8} aria-hidden="true" />
+          <span>Opus</span>
+        </button>
+        <button
+          ref={(el) => {
             tabRefs.current.tools = el;
           }}
           type="button"
@@ -293,6 +546,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
         >
           <Wrench size={13} strokeWidth={1.8} aria-hidden="true" />
           <span>Tools &amp; System</span>
+          {hasUnseenUpdate && <span className="modal-tab-dot" aria-hidden="true" />}
         </button>
         <button
           ref={(el) => {
@@ -397,6 +651,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                 </div>
               </div>
             </section>
+          )}
+
+          {tab === 'opus' && (
+            <Suspense fallback={null}>
+              <ClassicalSettingsSection summary={classicalSummary} onToast={onToast} />
+            </Suspense>
           )}
 
           {tab === 'tools' && (
@@ -571,8 +831,219 @@ export const SettingsModal: React.FC<SettingsModalProps> = React.memo(
                 </button>
               </div>
 
+              {updates && (
+                <section className="settings-updates-section" aria-label="Updates">
+                  <div className="settings-updates-heading">Updates</div>
+
+                  <div className="settings-updates-status-row">
+                    <div className="settings-updates-status-copy">
+                      <div className="settings-row-title">Atelier v{updates.currentVersion}</div>
+                      <div
+                        className={`settings-row-sub settings-updates-status-text ${
+                          updates.status === 'available'
+                            ? 'is-available'
+                            : updates.status === 'error'
+                              ? 'is-error'
+                              : ''
+                        }`}
+                      >
+                        <span>{updateStatusSummary}</span>
+                        {updates.lastCheckedAt !== null && updates.status !== 'checking' && (
+                          <span className="settings-updates-checked-at">
+                            {' · '}Last checked {formatLastCheckedTime(updates.lastCheckedAt)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="settings-update-btn-secondary"
+                      disabled={updates.status === 'checking' || installingUpdate}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => void updates.checkForUpdates(true)}
+                    >
+                      <RefreshCw
+                        size={12}
+                        strokeWidth={1.8}
+                        className={updates.status === 'checking' ? 'is-spinning' : undefined}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {updates.status === 'checking' ? 'Checking...' : 'Check for Updates'}
+                      </span>
+                    </button>
+                  </div>
+
+                  <div className="settings-row settings-updates-toggle-row">
+                    <div>
+                      <div className="settings-row-title">Check for updates on startup</div>
+                      <div className="settings-row-sub">
+                        Silently check GitHub Releases every 6 hours
+                      </div>
+                    </div>
+                    <ToggleSwitch
+                      checked={updates.autoCheckEnabled}
+                      onChange={updates.setAutoCheckEnabled}
+                      ariaLabel="Check for updates on startup"
+                    />
+                  </div>
+
+                  {updates.status === 'available' && updates.release && (
+                    <div className="settings-updates-release">
+                      <div className="settings-updates-release-head">
+                        <span className="settings-updates-release-title">
+                          {updates.release.name || `Atelier v${updates.release.version}`}
+                        </span>
+                        {updates.release.publishedAt && (
+                          <span className="settings-updates-release-date">
+                            {formatReleaseDate(updates.release.publishedAt)}
+                          </span>
+                        )}
+                      </div>
+
+                      {updates.release.highlights.length > 0 && (
+                        <ul className="settings-updates-highlights">
+                          {updates.release.highlights.map((item, idx) => (
+                            <li key={`${idx}-${item}`}>{item}</li>
+                          ))}
+                        </ul>
+                      )}
+
+                      {updates.expectedSha256 && (
+                        <div
+                          className="settings-updates-checksum"
+                          title={`SHA-256: ${updates.expectedSha256}`}
+                        >
+                          <span className="settings-updates-checksum-label">SHA-256</span>
+                          <code className="settings-updates-checksum-value">
+                            {shortenSha256(updates.expectedSha256)}
+                          </code>
+                        </div>
+                      )}
+
+                      {installError && (
+                        <div className="settings-updates-inline-error" role="status">
+                          {installError}
+                        </div>
+                      )}
+
+                      <div className="settings-updates-actions">
+                        {canRunNativeInstall ? (
+                          <>
+                            <button
+                              type="button"
+                              className="settings-update-btn-primary"
+                              disabled={installingUpdate}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => void handleInstallUpdate()}
+                            >
+                              <Download size={13} strokeWidth={1.8} aria-hidden="true" />
+                              <span>{installButtonLabel}</span>
+                            </button>
+
+                            {canCopyPowerShell && (
+                              <button
+                                type="button"
+                                className="settings-update-btn-secondary"
+                                disabled={installingUpdate}
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => void handleCopyPowerShellUpdater()}
+                              >
+                                {updaterCopied ? (
+                                  <>
+                                    <Check size={12} strokeWidth={1.8} aria-hidden="true" />
+                                    <span>Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy size={12} strokeWidth={1.8} aria-hidden="true" />
+                                    <span>Copy PowerShell Updater</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              className="settings-update-btn-link"
+                              disabled={installingUpdate}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => void handleOpenReleaseNotes()}
+                            >
+                              <span>View on GitHub</span>
+                              <ExternalLink size={11} strokeWidth={1.8} aria-hidden="true" />
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            {updates.release.themeZip && (
+                              <button
+                                type="button"
+                                className="settings-update-btn-primary"
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => void handleDownloadTheme()}
+                              >
+                                <Download size={13} strokeWidth={1.8} aria-hidden="true" />
+                                <span>Download Theme (.zip)</span>
+                              </button>
+                            )}
+
+                            {canCopyPowerShell && (
+                              <button
+                                type="button"
+                                className="settings-update-btn-secondary"
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => void handleCopyPowerShellUpdater()}
+                              >
+                                {updaterCopied ? (
+                                  <>
+                                    <Check size={12} strokeWidth={1.8} aria-hidden="true" />
+                                    <span>Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy size={12} strokeWidth={1.8} aria-hidden="true" />
+                                    <span>Copy PowerShell Updater</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              className="settings-update-btn-link"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => void handleOpenReleaseNotes()}
+                            >
+                              <span>Release Notes</span>
+                              <ExternalLink size={11} strokeWidth={1.8} aria-hidden="true" />
+                            </button>
+                          </>
+                        )}
+
+                        {updateCapabilities.canOpenThemeFolder && (
+                          <button
+                            type="button"
+                            className="settings-update-btn-link"
+                            disabled={installingUpdate}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => void handleOpenThemeFolder()}
+                          >
+                            <FolderOpen size={12} strokeWidth={1.8} aria-hidden="true" />
+                            <span>Open Theme Folder</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </section>
+              )}
+
               <div className="settings-system-foot">
-                <span>Atelier · WebView2 Interface</span>
+                <span>
+                  Atelier{updates ? ` v${updates.currentVersion}` : ''} · WebView2 Interface
+                </span>
                 <span className={`settings-host-status ${hostConnected ? 'is-live' : ''}`}>
                   {hostConnected ? 'foobar2000 Connected' : 'Standalone Preview'}
                 </span>

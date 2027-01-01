@@ -810,6 +810,21 @@
   pointer-events: none;
 }
 
+.pb-settings-btn.has-update {
+  color: var(--text-primary);
+}
+
+.pb-update-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--bitperfect);
+  pointer-events: none;
+}
+
 .queue-count-dot {
   position: absolute;
   top: -2px;

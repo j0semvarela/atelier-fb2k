@@ -19,7 +19,9 @@ import {
   useAmbientBackdrop,
 } from '@/components/now-playing/NowPlayingBackdrop';
 import { NowPlayingSidePanel } from '@/components/now-playing/NowPlayingSidePanel';
-import { getTrackQualityInfo, trackKey } from '@/utils/format';
+import type { ClassicalPlaybackMeta } from '@/classical';
+import { BookletButton } from '@/components/classical/BookletButton';
+import { getParentDir, getTrackQualityInfo, trackKey } from '@/utils/format';
 import {
   fetchTrackExplicit,
   getTrackRating,
@@ -33,7 +35,14 @@ const ArtworkLightbox = lazy(() =>
   import('@/components/ArtworkLightbox').then((m) => ({ default: m.ArtworkLightbox })),
 );
 
-interface NowPlayingViewProps {
+function getWorkTitleDensity(workTitle: string): 'short' | 'medium' | 'long' {
+  const len = workTitle.trim().length;
+  if (len <= 32) return 'short';
+  if (len <= 58) return 'medium';
+  return 'long';
+}
+
+export interface NowPlayingViewProps {
   player: PlaybackHookResult;
   cacheVersion: number;
   audioConsoleOpen: boolean;
@@ -45,6 +54,7 @@ interface NowPlayingViewProps {
   onNavigateToTrackAlbum?: (track: Track) => void;
   onToast?: (msg: string) => void;
   presencePhase?: PresencePhase;
+  classicalMeta?: ClassicalPlaybackMeta | null;
 }
 
 export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
@@ -60,6 +70,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
     onNavigateToTrackAlbum,
     onToast,
     presencePhase = 'entered',
+    classicalMeta,
   }) => {
     const isExiting = presencePhase === 'exiting';
     const { playback, coverUrl, outputState, refreshOutputDevices, selectOutputDevice } = player;
@@ -72,10 +83,12 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
     const [trackRating, setTrackRating] = useState<number>(0);
     const [volOpen, setVolOpen] = useState(false);
     const [outputOpen, setOutputOpen] = useState(false);
+    const [creditsPopoverOpen, setCreditsPopoverOpen] = useState(false);
     const [volHudVisible, setVolHudVisible] = useState(false);
     const [isZenIdle, setIsZenIdle] = useState(false);
 
     const volPopoverRef = useRef<HTMLDivElement>(null);
+    const creditsPopoverRef = useRef<HTMLDivElement>(null);
     const volHudTimerRef = useRef<number | null>(null);
     const zenTimerRef = useRef<number | null>(null);
     const lastZenResetRef = useRef(0);
@@ -115,6 +128,7 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
         sidePanel !== 'none' ||
         volOpen ||
         outputOpen ||
+        creditsPopoverOpen ||
         audioConsoleOpen ||
         lightboxOpen ||
         playback.state !== 'playing'
@@ -154,16 +168,33 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
         window.removeEventListener('mousedown', onActiveInput);
         window.removeEventListener('keydown', onActiveInput);
       };
-    }, [isExiting, sidePanel, volOpen, outputOpen, audioConsoleOpen, lightboxOpen, playback.state]);
+    }, [
+      isExiting,
+      sidePanel,
+      volOpen,
+      outputOpen,
+      creditsPopoverOpen,
+      audioConsoleOpen,
+      lightboxOpen,
+      playback.state,
+    ]);
 
     useEffect(() => {
       if (!isExiting) return;
       setVolOpen(false);
       setOutputOpen(false);
+      setCreditsPopoverOpen(false);
       setLightboxOpen(false);
     }, [isExiting]);
 
+    useEffect(() => {
+      setCreditsPopoverOpen(false);
+    }, [trackSig]);
+
     useDismissable(volOpen && !isExiting, volPopoverRef, () => setVolOpen(false));
+    useDismissable(creditsPopoverOpen && !isExiting, creditsPopoverRef, () =>
+      setCreditsPopoverOpen(false),
+    );
 
     const closeAudioConsoleIfOpen = useCallback(() => {
       if (!audioConsoleOpen) return;
@@ -314,6 +345,33 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
     const isBitPerfectVol = isUnityVolume(volumeState);
     const releaseYear = track?.date ? String(track.date).match(/\d{4}/)?.[0] || '' : '';
     const stageStyle = computeBackdropStageStyle(ambientBackdrop);
+    const activeClassical = track && classicalMeta ? classicalMeta : null;
+    const isClassicalSingleMovement = Boolean(
+      activeClassical && !activeClassical.movementProgressLabel,
+    );
+    const classicalTitleDensity = activeClassical
+      ? getWorkTitleDensity(activeClassical.workTitle)
+      : 'short';
+    const classicalMovementTooltip = activeClassical?.movementProgressLabel
+      ? [
+          activeClassical.movementProgressLabel,
+          activeClassical.arrangementNote ? `(${activeClassical.arrangementNote})` : '',
+          activeClassical.editorialNote ? `(${activeClassical.editorialNote})` : '',
+        ]
+          .filter(Boolean)
+          .join(' ')
+      : '';
+    const classicalSingleMeta = isClassicalSingleMovement
+      ? [activeClassical?.arrangementNote, releaseYear].filter(Boolean).join(' · ')
+      : '';
+    const classicalPrimaryCreditsText = activeClassical
+      ? activeClassical.primaryCredits.length > 0
+        ? activeClassical.primaryCredits.join(' · ')
+        : activeClassical.creditsLine
+      : '';
+    const bookletAlbumDir = track
+      ? activeClassical?.albumDir || getParentDir(track.absolutePath || track.path)
+      : '';
 
     return (
       <div
@@ -393,45 +451,142 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                         void showNowPlayingContextMenu();
                       }}
                     >
-                      <div className="np-track-headings">
-                        {track.album && (
-                          <button
-                            type="button"
-                            className="np-album-kicker"
-                            title={`Open album: ${track.album}`}
-                            onClick={() => onNavigateToTrackAlbum?.(track)}
-                          >
-                            <span className="np-album-kicker-name">{track.album}</span>
-                            {releaseYear && (
-                              <span className="np-album-kicker-year">· {releaseYear}</span>
+                      <div
+                        className={`np-track-headings ${activeClassical ? `np-track-headings--classical${isClassicalSingleMovement ? ' is-single-movement' : ''}` : ''}`}
+                      >
+                        {activeClassical ? (
+                          <>
+                            {activeClassical.composerName && (
+                              <div
+                                className="np-classical-composer"
+                                title={activeClassical.composerName}
+                              >
+                                {activeClassical.composerName}
+                              </div>
                             )}
-                          </button>
+
+                            <div className="np-title-line">
+                              <h1
+                                className="np-title np-classical-work"
+                                data-title-density={classicalTitleDensity}
+                                title={activeClassical.workTitle}
+                              >
+                                {activeClassical.workTitle}
+                                {isExplicit && (
+                                  <span className="explicit-badge np-explicit" title="Explicit">
+                                    E
+                                  </span>
+                                )}
+                              </h1>
+                            </div>
+
+                            {activeClassical.movementProgressLabel && (
+                              <div
+                                className="np-classical-movement"
+                                title={classicalMovementTooltip}
+                              >
+                                {activeClassical.movementProgressLabel}
+                              </div>
+                            )}
+
+                            {classicalPrimaryCreditsText && (
+                              <div className="np-classical-credits-row" ref={creditsPopoverRef}>
+                                <div
+                                  className="np-classical-credits"
+                                  title={activeClassical.creditsLine}
+                                >
+                                  {classicalPrimaryCreditsText}
+                                </div>
+                                {activeClassical.overflowCreditsCount > 0 && (
+                                  <div className="np-credits-overflow-wrap">
+                                    <button
+                                      type="button"
+                                      className={`np-credits-overflow-btn ${creditsPopoverOpen ? 'is-open' : ''}`}
+                                      onMouseDown={(e) => e.preventDefault()}
+                                      onClick={() => setCreditsPopoverOpen((prev) => !prev)}
+                                      title={activeClassical.creditsLine}
+                                      aria-label={`Show all ${activeClassical.creditsList.length} performers`}
+                                      aria-haspopup="dialog"
+                                      aria-expanded={creditsPopoverOpen}
+                                    >
+                                      +{activeClassical.overflowCreditsCount}
+                                    </button>
+                                    {creditsPopoverOpen && (
+                                      <div
+                                        className="output-popover np-credits-popover"
+                                        role="dialog"
+                                        aria-label="Full performer credits"
+                                      >
+                                        <div className="output-popover-header np-credits-popover-header">
+                                          <div className="output-popover-heading">
+                                            <div className="output-popover-title">Performers</div>
+                                            <div className="output-popover-sub">
+                                              {activeClassical.creditsList.length} credited
+                                            </div>
+                                          </div>
+                                        </div>
+                                        <ul className="np-credits-popover-list">
+                                          {activeClassical.creditsList.map((credit) => (
+                                            <li key={credit} className="np-credits-popover-item">
+                                              {credit}
+                                            </li>
+                                          ))}
+                                        </ul>
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {classicalSingleMeta && (
+                              <div className="np-classical-single-meta" title={classicalSingleMeta}>
+                                {classicalSingleMeta}
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            {track.album && (
+                              <button
+                                type="button"
+                                className="np-album-kicker"
+                                title={`Open album: ${track.album}`}
+                                onClick={() => onNavigateToTrackAlbum?.(track)}
+                              >
+                                <span className="np-album-kicker-name">{track.album}</span>
+                                {releaseYear && (
+                                  <span className="np-album-kicker-year">· {releaseYear}</span>
+                                )}
+                              </button>
+                            )}
+
+                            <div className="np-title-line">
+                              <h1 className="np-title" title={track.title}>
+                                {track.title || 'Untitled Track'}
+                                {isExplicit && (
+                                  <span className="explicit-badge np-explicit" title="Explicit">
+                                    E
+                                  </span>
+                                )}
+                              </h1>
+                            </div>
+
+                            <div className="np-artist-row">
+                              <button
+                                type="button"
+                                className="np-artist np-link-btn"
+                                title={track.artist ? `View artist: ${track.artist}` : undefined}
+                                onClick={() => {
+                                  const artistName = track.albumArtist || track.artist;
+                                  if (artistName) onNavigateToArtist?.(artistName);
+                                }}
+                              >
+                                {track.artist || 'Unknown Artist'}
+                              </button>
+                            </div>
+                          </>
                         )}
-
-                        <div className="np-title-line">
-                          <h1 className="np-title" title={track.title}>
-                            {track.title || 'Untitled Track'}
-                            {isExplicit && (
-                              <span className="explicit-badge np-explicit" title="Explicit">
-                                E
-                              </span>
-                            )}
-                          </h1>
-                        </div>
-
-                        <div className="np-artist-row">
-                          <button
-                            type="button"
-                            className="np-artist np-link-btn"
-                            title={track.artist ? `View artist: ${track.artist}` : undefined}
-                            onClick={() => {
-                              const artistName = track.albumArtist || track.artist;
-                              if (artistName) onNavigateToArtist?.(artistName);
-                            }}
-                          >
-                            {track.artist || 'Unknown Artist'}
-                          </button>
-                        </div>
 
                         {showRatings && (
                           <div
@@ -460,6 +615,13 @@ export const NowPlayingView: React.FC<NowPlayingViewProps> = React.memo(
                             ))}
                           </div>
                         )}
+
+                        <BookletButton
+                          albumDir={bookletAlbumDir}
+                          cacheVersion={cacheVersion}
+                          variant="compact"
+                          onToast={onToast}
+                        />
                       </div>
                     </div>
 

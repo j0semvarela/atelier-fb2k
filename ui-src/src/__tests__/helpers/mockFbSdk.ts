@@ -98,6 +98,8 @@ type HttpRequestMock = Mock<
   (url: string, opts?: HttpRequestOptions) => Promise<MockResponse<HttpGetSuccess>>
 >;
 
+type HttpDownloadMock = MockedMethod<FbSdk['http']['download']>;
+
 type HttpAbortMock = Mock<
   (
     requestId: string,
@@ -163,6 +165,8 @@ export interface MockFbSdk {
     | 'getChanges'
     | 'getTracks'
     | 'getRecentlyAdded'
+    | 'getRoots'
+    | 'query'
     | 'invalidateCache'
     | 'rescan'
     | 'refresh'
@@ -198,17 +202,20 @@ export interface MockFbSdk {
     | 'playTrack'
     | 'replaceAllAndPlay'
   >;
-  metadata: MockedNamespace<'metadata', 'read' | 'write'>;
-  shell: MockedNamespace<'shell', 'showInExplorer'>;
-  file: MockedNamespace<'file', 'read'>;
+  metadata: MockedNamespace<'metadata', 'read' | 'write' | 'writeBatch'>;
+  shell: MockedNamespace<'shell', 'showInExplorer' | 'openWith' | 'openExternal' | 'spawn'>;
+  file: MockedNamespace<'file', 'read' | 'list' | 'delete'>;
+  dialog: MockedNamespace<'dialog', 'openFolder'>;
   lyrics: MockedNamespace<'lyrics', 'get' | 'exists' | 'save'>;
   http: {
     get: HttpGetMock;
     request: HttpRequestMock;
+    download: HttpDownloadMock;
     abort: HttpAbortMock;
   };
   menu: MockedNamespace<'menu', 'showNativePopup'>;
-  misc: MockedNamespace<'misc', 'showPreferences'>;
+  misc: MockedNamespace<'misc', 'showPreferences' | 'getProfilePath'>;
+  webview: MockedNamespace<'webview', 'getSource'>;
   ui: MockedNamespace<
     'ui',
     | 'startDrag'
@@ -588,6 +595,42 @@ function createMetadataWriteImpl(sdk: MockFbSdk) {
   };
 }
 
+function createMetadataWriteBatchImpl(sdk: MockFbSdk) {
+  return async (items: Parameters<FbSdk['metadata']['writeBatch']>[0]) => {
+    if (!sdk.isAvailable()) return hostUnavailableFailure('metadata.writeBatch');
+    const list = Array.isArray(items) ? items : [];
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i];
+      if (!item || typeof item.path !== 'string') continue;
+      const tags = item.tags;
+      const hasTags = Boolean(
+        tags && typeof tags === 'object' && !Array.isArray(tags) && Object.keys(tags).length > 0,
+      );
+      if (!hasTags) continue;
+      const subsong =
+        typeof item.cueIndex === 'number' && item.cueIndex >= 0
+          ? item.cueIndex
+          : extractSubsong(item.path);
+      queueMicrotask(() => {
+        sdk.emit('metadata:writeComplete', {
+          operation: 'write',
+          path: item.path,
+          subsong,
+          code: 0,
+          success: true,
+          status: 'success',
+        });
+      });
+    }
+    return {
+      success: true as const,
+      successCount: list.length,
+      failCount: 0,
+      errors: [],
+    };
+  };
+}
+
 function wireDefaultImplementations(sdk: MockFbSdk): void {
   const gated =
     <Args extends unknown[], R>(method: string, factory: (...args: Args) => R | Promise<R>) =>
@@ -708,6 +751,12 @@ function wireDefaultImplementations(sdk: MockFbSdk): void {
   );
   sdk.library.getRecentlyAdded.mockImplementation(
     gated('library.getRecentlyAdded', () => ({ success: true as const, tracks: [] })),
+  );
+  sdk.library.getRoots.mockImplementation(
+    gated('library.getRoots', () => ({ success: true as const, enabled: true, roots: [] })),
+  );
+  sdk.library.query.mockImplementation(
+    gated('library.query', () => ({ success: true as const, total: 0, tracks: [] })),
   );
   sdk.library.invalidateCache.mockImplementation(
     gated('library.invalidateCache', () => ({ success: true as const })),
@@ -830,12 +879,38 @@ function wireDefaultImplementations(sdk: MockFbSdk): void {
     })),
   );
   sdk.metadata.write.mockImplementation(createMetadataWriteImpl(sdk));
+  sdk.metadata.writeBatch.mockImplementation(createMetadataWriteBatchImpl(sdk));
 
   sdk.shell.showInExplorer.mockImplementation(
     gated('shell.showInExplorer', () => ({ success: true as const })),
   );
+  sdk.shell.openWith.mockImplementation(
+    gated('shell.openWith', () => ({ success: true as const })),
+  );
+  sdk.shell.openExternal.mockImplementation(
+    gated('shell.openExternal', () => ({ success: true as const })),
+  );
+  sdk.shell.spawn.mockImplementation(
+    gated('shell.spawn', () => ({
+      success: true as const,
+      processId: 1234,
+      exited: true,
+      exitCode: 0,
+    })),
+  );
   sdk.file.read.mockImplementation(
     gated('file.read', () => ({ success: false as const, error: 'Not found' })),
+  );
+  sdk.file.list.mockImplementation(
+    gated('file.list', () => ({ success: true as const, files: [], directories: [], items: [] })),
+  );
+  sdk.file.delete.mockImplementation(gated('file.delete', () => ({ success: true as const })));
+  sdk.dialog.openFolder.mockImplementation(
+    gated('dialog.openFolder', () => ({
+      success: true as const,
+      canceled: true,
+      folderPath: '',
+    })),
   );
   sdk.lyrics.get.mockImplementation(
     gated('lyrics.get', () => ({ success: true as const, available: false, lyrics: '' })),
@@ -858,6 +933,14 @@ function wireDefaultImplementations(sdk: MockFbSdk): void {
     }),
   );
   sdk.http.request.mockImplementation(createHttpRequestImpl(sdk));
+  sdk.http.download.mockImplementation(
+    gated('http.download', (_url: string, saveTo: string) => ({
+      success: true as const,
+      status: 200,
+      bytesWritten: 1024,
+      path: saveTo,
+    })),
+  );
   sdk.http.abort.mockImplementation(gated('http.abort', () => ({ success: true as const })));
 
   sdk.menu.showNativePopup.mockImplementation(
@@ -865,6 +948,18 @@ function wireDefaultImplementations(sdk: MockFbSdk): void {
   );
   sdk.misc.showPreferences.mockImplementation(
     gated('misc.showPreferences', () => ({ success: true as const })),
+  );
+  sdk.misc.getProfilePath.mockImplementation(
+    gated('misc.getProfilePath', () => ({
+      success: false as const,
+      error: 'Profile path not mocked',
+    })),
+  );
+  sdk.webview.getSource.mockImplementation(
+    gated('webview.getSource', () => ({
+      success: false as const,
+      error: 'Webview source not mocked',
+    })),
   );
 
   sdk.ui.startDrag.mockImplementation(gated('ui.startDrag', () => ({ success: true as const })));
@@ -1184,6 +1279,8 @@ export function createMockFbSdk(): MockFbSdk {
       getChanges: vi.fn(),
       getTracks: vi.fn(),
       getRecentlyAdded: vi.fn(),
+      getRoots: vi.fn(),
+      query: vi.fn(),
       invalidateCache: vi.fn(),
       rescan: vi.fn(),
       refresh: vi.fn(),
@@ -1230,12 +1327,21 @@ export function createMockFbSdk(): MockFbSdk {
     metadata: {
       read: vi.fn(),
       write: vi.fn(),
+      writeBatch: vi.fn(),
     },
     shell: {
       showInExplorer: vi.fn(),
+      openWith: vi.fn(),
+      openExternal: vi.fn(),
+      spawn: vi.fn(),
     },
     file: {
       read: vi.fn(),
+      list: vi.fn(),
+      delete: vi.fn(),
+    },
+    dialog: {
+      openFolder: vi.fn(),
     },
     lyrics: {
       get: vi.fn(),
@@ -1245,6 +1351,7 @@ export function createMockFbSdk(): MockFbSdk {
     http: {
       get: vi.fn(),
       request: vi.fn(),
+      download: vi.fn(),
       abort: vi.fn(),
     },
     menu: {
@@ -1252,6 +1359,10 @@ export function createMockFbSdk(): MockFbSdk {
     },
     misc: {
       showPreferences: vi.fn(),
+      getProfilePath: vi.fn(),
+    },
+    webview: {
+      getSource: vi.fn(),
     },
     ui: {
       startDrag: vi.fn(),

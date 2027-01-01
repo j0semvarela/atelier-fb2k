@@ -757,7 +757,7 @@ export const Sidebar: React.FC<SidebarProps> = React.memo(
           </div>
         </div>
 
-        {/* 3. Unified View & Category Dropdown (Includes Playlists, Zero Duplicate Search Icon) */}
+        {/* 3. Unified Category Dropdown + List (Atelier Mode) */}
         <div className="sidebar-cat-bar" ref={dropdownRef}>
           <button
             ref={triggerRef}

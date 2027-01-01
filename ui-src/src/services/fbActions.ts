@@ -2,6 +2,7 @@ import fb from 'foo-webview-sdk';
 import type {
   AlbumArtType,
   MetadataWriteCompletePayload,
+  PlaybackOrder,
   PlaylistInfo,
   PlaylistTrackPartial,
   Track,
@@ -656,6 +657,32 @@ export async function playPlaylistTrack(
     return Boolean(res.success);
   } catch (err) {
     logDiag('playback', 'playPlaylistTrack IPC failed', err);
+    return false;
+  }
+}
+
+export async function getPlaybackOrder(): Promise<PlaybackOrder | null> {
+  if (!fb.isAvailable()) return null;
+  try {
+    const res = await fb.player.getOrder();
+    return res.success ? res.orderName : null;
+  } catch (err) {
+    logDiag('playback', 'getPlaybackOrder IPC failed', err);
+    return null;
+  }
+}
+
+export async function setPlaybackOrder(order: PlaybackOrder): Promise<boolean> {
+  if (!fb.isAvailable()) return false;
+  try {
+    const res = await fb.player.setOrder(order);
+    if (!res.success) {
+      logDiag('playback', 'setPlaybackOrder returned unsuccessful response', res);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    logDiag('playback', 'setPlaybackOrder IPC failed', err);
     return false;
   }
 }

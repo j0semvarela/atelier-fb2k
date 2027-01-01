@@ -14,6 +14,7 @@ import type { AlbumExtraMeta, AlbumGroup, DynamicPalette, Track } from '@/types/
 import { CoverArt } from '@/components/CoverArt';
 import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
 import { MoreIcon, PlayIcon, ShuffleIcon } from '@/components/PlaybackIcons';
+import { BookletButton } from '@/components/classical/BookletButton';
 
 const ArtworkLightbox = lazy(() =>
   import('@/components/ArtworkLightbox').then((m) => ({ default: m.ArtworkLightbox })),
@@ -32,6 +33,7 @@ import {
   formatLongDuration,
   formatSampleRate,
   getAlbumQualityInfo,
+  getParentDir,
   isDsdCodec,
   isLosslessCodec,
   resolveAlbumQualityWithEncodings,
@@ -335,6 +337,7 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
     const heroIsHiRes = heroQuality.isHiRes;
     const heroSpec = heroQuality.spec;
     const heroTier = heroQuality.tier;
+    const albumDir = getParentDir(album.coverTrackPath || album.tracks[0]?.path || '');
 
     const scrollToTop = () => {
       const prefersReduced =
@@ -615,6 +618,12 @@ export const AlbumDetailPanel: React.FC<AlbumDetailPanelProps> = React.memo(
                   >
                     {justQueued ? <Check size={16} /> : <ListPlus size={16} />}
                   </button>
+                  <BookletButton
+                    albumDir={albumDir}
+                    cacheVersion={cacheVersion}
+                    variant="header"
+                    onToast={onToast}
+                  />
                 </div>
               </div>
             </header>

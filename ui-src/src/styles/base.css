@@ -350,9 +350,22 @@ svg {
   pointer-events: none;
 }
 
-.titlebar-left,
+.titlebar-left {
+  pointer-events: none;
+}
+
+.titlebar-left > * {
+  pointer-events: auto;
+}
+
 .titlebar-right {
   pointer-events: auto;
+}
+
+.titlebar.is-opus-mode {
+  padding: 0 10px 0 18px;
+  pointer-events: auto;
+  -webkit-app-region: drag;
 }
 
 .app-shell.is-now-playing .titlebar {
