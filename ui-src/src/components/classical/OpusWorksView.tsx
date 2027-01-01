@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { ArrowUpDown, Check, ChevronDown, Layers, Play, X } from 'lucide-react';
 import type {
+  ClassicalComposerEntry,
   ClassicalForm,
   ClassicalLibraryIndex,
   ClassicalPeriod,
@@ -19,12 +20,11 @@ import {
   pluralizeClassical,
 } from '@/classical/labels';
 import { CoverArt } from '@/components/CoverArt';
-import { SegmentedControl, type SegmentedOption } from '@/components/FloatingControls';
 import { useDismissable } from '@/hooks/useDismissable';
 import { formatDuration, formatTotalDuration } from '@/utils/format';
 
 export type WorksSortMode = 'composer' | 'title' | 'recordings' | 'duration';
-export type WorksViewMode = 'gallery' | 'index';
+export type WorksViewMode = 'catalog' | 'gallery';
 
 export interface OpusWorkFilter {
   period?: ClassicalPeriod;
@@ -45,9 +45,9 @@ export interface OpusWorksViewProps {
 
 type OpenMenuKind = 'period' | 'form' | 'sort' | null;
 
-const VIEW_MODE_OPTIONS: readonly SegmentedOption<WorksViewMode>[] = [
+const VIEW_MODE_OPTIONS: readonly { value: WorksViewMode; label: string }[] = [
+  { value: 'catalog', label: 'Catalog' },
   { value: 'gallery', label: 'Gallery' },
-  { value: 'index', label: 'Index' },
 ];
 
 const SORT_OPTIONS: readonly { value: WorksSortMode; label: string }[] = [
@@ -56,6 +56,13 @@ const SORT_OPTIONS: readonly { value: WorksSortMode; label: string }[] = [
   { value: 'recordings', label: 'Recordings' },
   { value: 'duration', label: 'Duration' },
 ];
+
+interface ComposerWorkGroup {
+  composerId: string;
+  composerName: string;
+  composer: ClassicalComposerEntry | undefined;
+  works: ClassicalWorkEntry[];
+}
 
 function formatWorkDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return '';
@@ -80,7 +87,7 @@ export const OpusWorksView: React.FC<OpusWorksViewProps> = React.memo(
     onPlayRecording,
   }) => {
     const [sortMode, setSortMode] = useState<WorksSortMode>('composer');
-    const [viewMode, setViewMode] = useState<WorksViewMode>('gallery');
+    const [viewMode, setViewMode] = useState<WorksViewMode>('catalog');
     const [openMenu, setOpenMenu] = useState<OpenMenuKind>(null);
 
     const periodMenuRef = useRef<HTMLDivElement>(null);
@@ -198,6 +205,28 @@ export const OpusWorksView: React.FC<OpusWorksViewProps> = React.memo(
       return copy;
     }, [allWorks, hasActiveFilter, activePeriod, activeForm, sortMode, classicalIndex]);
 
+    const groupedByComposer = useMemo<ComposerWorkGroup[]>(() => {
+      if (sortMode !== 'composer') return [];
+      const groups: ComposerWorkGroup[] = [];
+      let current: ComposerWorkGroup | null = null;
+
+      for (let i = 0; i < visibleWorks.length; i++) {
+        const work = visibleWorks[i];
+        if (!current || current.composerId !== work.composerId) {
+          current = {
+            composerId: work.composerId,
+            composerName: work.composerName,
+            composer: classicalIndex.byComposer.get(work.composerId),
+            works: [work],
+          };
+          groups.push(current);
+        } else {
+          current.works.push(work);
+        }
+      }
+      return groups;
+    }, [visibleWorks, sortMode, classicalIndex]);
+
     const periodTriggerLabel = activePeriod
       ? `Period: ${CLASSICAL_PERIOD_LABELS[activePeriod]}`
       : 'All periods';
@@ -205,6 +234,88 @@ export const OpusWorksView: React.FC<OpusWorksViewProps> = React.memo(
       ? `Form: ${CLASSICAL_FORM_LABELS[activeForm]}`
       : 'All forms';
     const activeSortLabel = SORT_OPTIONS.find((opt) => opt.value === sortMode)?.label ?? 'Composer';
+
+    const renderCatalogRow = (work: ClassicalWorkEntry, showComposerInline: boolean) => {
+      const primaryRec = work.recordings[0];
+      if (!primaryRec) return null;
+
+      const isCurrent = playingWorkKey === work.workKey;
+      const formLabel = formatFormLabel(work.form);
+      const showCatalog = Boolean(
+        work.catalogNumber && !work.title.toLowerCase().includes(work.catalogNumber.toLowerCase()),
+      );
+      const credits = formatRecordingCredits(primaryRec);
+      const techSpec = formatClassicalTechSpec(
+        primaryRec.codecSummary,
+        primaryRec.bitDepth,
+        primaryRec.maxSampleRate,
+      );
+      const subParts = [formLabel, credits || primaryRec.albumTitle].filter(Boolean);
+
+      return (
+        <div
+          key={work.workKey}
+          role="listitem"
+          aria-label={`${work.title} by ${work.composerName}`}
+          className={`opus-row opus-work-row opus-catalog-row ${isCurrent ? 'is-current' : ''} ${isCurrent && isPlaying ? 'is-playing' : ''}`}
+        >
+          <button
+            type="button"
+            className="opus-row-cover-btn"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onPlayRecording(primaryRec, 0)}
+            aria-label={`Play Work: ${work.title}`}
+            title={`Play Work: ${work.title}`}
+          >
+            <CoverArt
+              path={primaryRec.coverTrackPath}
+              cacheVersion={cacheVersion}
+              alt={primaryRec.albumTitle || work.title}
+              className="opus-work-row-cover"
+              iconSize={16}
+            />
+            <span className="opus-row-cover-play" aria-hidden="true">
+              <Play size={14} fill="currentColor" style={{ marginLeft: 1 }} />
+            </span>
+          </button>
+
+          <div className="opus-row-main">
+            {showComposerInline &&
+              (onSelectComposer ? (
+                <button
+                  type="button"
+                  className="opus-inline-composer-btn"
+                  onClick={() => onSelectComposer(work.composerId)}
+                >
+                  {work.composerName}
+                </button>
+              ) : (
+                <div className="opus-row-composer">{work.composerName}</div>
+              ))}
+            <button
+              type="button"
+              className="opus-row-main-btn"
+              onClick={() => onSelectWork(work.workKey, { compare: work.recordingCount >= 2 })}
+            >
+              <div className="opus-row-work">
+                {work.title}
+                {showCatalog && <span className="opus-row-catalog"> · {work.catalogNumber}</span>}
+              </div>
+              {subParts.length > 0 && <div className="opus-row-sub">{subParts.join(' · ')}</div>}
+            </button>
+          </div>
+
+          <div className="opus-row-tech">
+            <span className="opus-tech-meta">
+              {pluralizeClassical(work.recordingCount, 'recording', 'recordings')}
+            </span>
+            <span className="opus-tech-dur">
+              {[formatWorkDuration(primaryRec.totalDuration), techSpec].filter(Boolean).join(' · ')}
+            </span>
+          </div>
+        </div>
+      );
+    };
 
     return (
       <div className="opus-works-view">
@@ -412,13 +523,25 @@ export const OpusWorksView: React.FC<OpusWorksViewProps> = React.memo(
               )}
             </div>
 
-            <div className="opus-sort-seg-wrap">
-              <SegmentedControl
-                options={VIEW_MODE_OPTIONS}
-                value={viewMode}
-                onChange={setViewMode}
-                ariaLabel="Works view mode"
-              />
+            <span className="opus-controls-divider" aria-hidden="true" />
+
+            <div className="opus-open-tabs" role="radiogroup" aria-label="Works view mode">
+              {VIEW_MODE_OPTIONS.map((opt) => {
+                const active = viewMode === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    className={`opus-open-tab ${active ? 'is-active' : ''}`}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setViewMode(opt.value)}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -440,7 +563,50 @@ export const OpusWorksView: React.FC<OpusWorksViewProps> = React.memo(
               </div>
             )}
           </div>
-        ) : viewMode === 'gallery' ? (
+        ) : viewMode === 'catalog' ? (
+          sortMode === 'composer' ? (
+            <div className="opus-works-catalog" role="list" aria-label="Works catalog">
+              {groupedByComposer.map((group) => {
+                const periodLabel = group.composer ? formatPeriodLabel(group.composer.period) : '';
+                const composerSub = [group.composer?.lifespan, periodLabel]
+                  .filter(Boolean)
+                  .join(' · ');
+
+                return (
+                  <section
+                    key={group.composerId}
+                    className="opus-catalog-composer-group"
+                    aria-label={group.composerName}
+                  >
+                    <div className="opus-catalog-composer-head">
+                      {onSelectComposer ? (
+                        <button
+                          type="button"
+                          className="opus-catalog-composer-btn"
+                          onClick={() => onSelectComposer(group.composerId)}
+                        >
+                          {group.composerName}
+                        </button>
+                      ) : (
+                        <span className="opus-catalog-composer-name">{group.composerName}</span>
+                      )}
+                      {composerSub && (
+                        <span className="opus-catalog-composer-sub">{composerSub}</span>
+                      )}
+                    </div>
+                    <div className="opus-list">
+                      {group.works.map((work) => renderCatalogRow(work, false))}
+                    </div>
+                  </section>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="opus-list opus-works-catalog" role="list" aria-label="Works catalog">
+              {visibleWorks.map((work) => renderCatalogRow(work, true))}
+            </div>
+          )
+        ) : (
           <div className="opus-works-gallery" role="list" aria-label="Works gallery">
             {visibleWorks.map((work) => {
               const primaryRec = work.recordings[0];
@@ -543,100 +709,6 @@ export const OpusWorksView: React.FC<OpusWorksViewProps> = React.memo(
                     {subLine && <div className="opus-work-card-sub">{subLine}</div>}
                   </div>
                 </article>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="opus-list opus-works-index" role="list" aria-label="Works index">
-            {visibleWorks.map((work) => {
-              const primaryRec = work.recordings[0];
-              if (!primaryRec) return null;
-
-              const isCurrent = playingWorkKey === work.workKey;
-              const formLabel = formatFormLabel(work.form);
-              const periodLabel = formatPeriodLabel(work.period);
-              const showCatalog = Boolean(
-                work.catalogNumber &&
-                !work.title.toLowerCase().includes(work.catalogNumber.toLowerCase()),
-              );
-              const credits = formatRecordingCredits(primaryRec);
-              const techSpec = formatClassicalTechSpec(
-                primaryRec.codecSummary,
-                primaryRec.bitDepth,
-                primaryRec.maxSampleRate,
-              );
-              const subParts = [formLabel, periodLabel, credits || primaryRec.albumTitle].filter(
-                Boolean,
-              );
-
-              return (
-                <div
-                  key={work.workKey}
-                  role="listitem"
-                  className={`opus-row opus-work-row opus-works-index-row ${isCurrent ? 'is-current' : ''} ${isCurrent && isPlaying ? 'is-playing' : ''}`}
-                >
-                  <button
-                    type="button"
-                    className="opus-row-cover-btn"
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => onPlayRecording(primaryRec, 0)}
-                    aria-label={`Play Work: ${work.title}`}
-                    title={`Play Work: ${work.title}`}
-                  >
-                    <CoverArt
-                      path={primaryRec.coverTrackPath}
-                      cacheVersion={cacheVersion}
-                      alt={primaryRec.albumTitle || work.title}
-                      className="opus-work-row-cover"
-                      iconSize={16}
-                    />
-                    <span className="opus-row-cover-play" aria-hidden="true">
-                      <Play size={14} fill="currentColor" style={{ marginLeft: 1 }} />
-                    </span>
-                  </button>
-
-                  <div className="opus-row-main">
-                    {onSelectComposer ? (
-                      <button
-                        type="button"
-                        className="opus-inline-composer-btn"
-                        onClick={() => onSelectComposer(work.composerId)}
-                      >
-                        {work.composerName}
-                      </button>
-                    ) : (
-                      <div className="opus-row-composer">{work.composerName}</div>
-                    )}
-                    <button
-                      type="button"
-                      className="opus-row-main-btn"
-                      onClick={() =>
-                        onSelectWork(work.workKey, { compare: work.recordingCount >= 2 })
-                      }
-                    >
-                      <div className="opus-row-work">
-                        {work.title}
-                        {showCatalog && (
-                          <span className="opus-row-catalog"> · {work.catalogNumber}</span>
-                        )}
-                      </div>
-                      {subParts.length > 0 && (
-                        <div className="opus-row-sub">{subParts.join(' · ')}</div>
-                      )}
-                    </button>
-                  </div>
-
-                  <div className="opus-row-tech">
-                    <span className="opus-tech-meta">
-                      {pluralizeClassical(work.recordingCount, 'recording', 'recordings')}
-                    </span>
-                    <span className="opus-tech-dur">
-                      {[formatWorkDuration(primaryRec.totalDuration), techSpec]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </span>
-                  </div>
-                </div>
               );
             })}
           </div>

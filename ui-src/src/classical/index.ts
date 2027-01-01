@@ -85,10 +85,30 @@ export {
   fetchComposerPortrait,
   getCachedComposerPortrait,
   getComposerMonogram,
+  isHistoricalPublicDomainComposer,
   isPortraitEligible,
 } from './composerPortraits';
 export { useComposerPortrait } from './useComposerPortrait';
 export type { UseComposerPortraitResult } from './useComposerPortrait';
+export {
+  INSTRUMENT_PHOTO_PAGES,
+  PERIOD_ART_PAGES,
+  WIKIMEDIA_CACHE_TTL_MS,
+  WIKIMEDIA_MEDIA_STORAGE_KEY,
+  __resetWikimediaMediaCacheForTest,
+  clearWikimediaMediaCache,
+  fetchVerifiedWikimediaThumbnail,
+  getCachedWikimediaThumbnail,
+  getInstrumentPhotoPage,
+  getPeriodArtPage,
+  isVerifiedFreeLicense,
+} from './wikimediaMedia';
+export type { FetchVerifiedWikimediaOptions } from './wikimediaMedia';
+export { useWikimediaThumbnail } from './useWikimediaThumbnail';
+export type {
+  UseWikimediaThumbnailOptions,
+  UseWikimediaThumbnailResult,
+} from './useWikimediaThumbnail';
 export {
   SHUFFLE_PAUSED_TOAST,
   isShuffleOrder,

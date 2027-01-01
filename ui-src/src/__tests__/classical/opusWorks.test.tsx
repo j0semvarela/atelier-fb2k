@@ -13,6 +13,7 @@ import { OpusStageShell } from '@/components/classical/OpusStageShell';
 import {
   SHUFFLE_PAUSED_TOAST,
   __resetComposerPortraitCacheForTest,
+  __resetWikimediaMediaCacheForTest,
   buildClassicalIndex,
   clearAlbumBookletsCache,
   normalizeClassicalTracks,
@@ -58,7 +59,7 @@ function buildWorksFixture() {
     makeTrack({
       path: 'D:\\Classical\\Beethoven9_Abbado\\01.flac',
       absolutePath: 'D:\\Classical\\Beethoven9_Abbado\\01.flac',
-      title: 'I. Allegro ma non troppo',
+      title: 'I. Allegro ma non troppo (Live)',
       artist: 'Berliner Philharmoniker',
       album: 'Beethoven: Symphony No. 9 (2000)',
       albumArtist: 'Claudio Abbado',
@@ -73,7 +74,7 @@ function buildWorksFixture() {
     makeTrack({
       path: 'D:\\Classical\\Beethoven9_Abbado\\02.flac',
       absolutePath: 'D:\\Classical\\Beethoven9_Abbado\\02.flac',
-      title: 'II. Molto vivace',
+      title: 'II. Molto vivace (Live)',
       artist: 'Berliner Philharmoniker',
       album: 'Beethoven: Symphony No. 9 (2000)',
       albumArtist: 'Claudio Abbado',
@@ -164,7 +165,7 @@ function buildWorksFixture() {
       {
         composer: 'Ludwig van Beethoven',
         work: 'Symphony No. 9 in D minor, Op. 125',
-        movementName: 'I. Allegro ma non troppo',
+        movementName: 'I. Allegro ma non troppo (Live)',
         conductor: 'Claudio Abbado',
         orchestra: 'Berliner Philharmoniker',
         bitDepth: 16,
@@ -176,7 +177,7 @@ function buildWorksFixture() {
       {
         composer: 'Ludwig van Beethoven',
         work: 'Symphony No. 9 in D minor, Op. 125',
-        movementName: 'II. Molto vivace',
+        movementName: 'II. Molto vivace (Live)',
         conductor: 'Claudio Abbado',
         orchestra: 'Berliner Philharmoniker',
         bitDepth: 16,
@@ -226,13 +227,14 @@ function buildWorksFixture() {
   };
 }
 
-describe('Opus Works View & Work Detail Comparator', () => {
+describe('Opus Works View & Unified Work Detail View', () => {
   const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
     window.localStorage.clear();
     clearAlbumBookletsCache();
     __resetComposerPortraitCacheForTest();
+    __resetWikimediaMediaCacheForTest();
     resetMockFbSdk(fbMock);
     fbMock.isAvailable.mockReturnValue(true);
     globalThis.fetch = vi
@@ -243,12 +245,13 @@ describe('Opus Works View & Work Detail Comparator', () => {
   afterEach(() => {
     clearAlbumBookletsCache();
     __resetComposerPortraitCacheForTest();
+    __resetWikimediaMediaCacheForTest();
     window.localStorage.clear();
     globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
   });
 
-  it('defaults to Gallery view with covers and recording badges, switches to Index view, and sorts works', () => {
+  it('defaults to Catalog view grouped by composer, supports sorting, and toggles cleanly to Gallery view', () => {
     const { index } = buildWorksFixture();
 
     render(
@@ -269,18 +272,18 @@ describe('Opus Works View & Work Detail Comparator', () => {
     expect(screen.queryByRole('heading', { name: /^Works$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Configure Opus/i })).not.toBeInTheDocument();
 
-    // Gallery mode is active by default
+    // Catalog mode is active by default (grouped by composer)
     const viewModeGroup = screen.getByRole('radiogroup', { name: 'Works view mode' });
-    expect(within(viewModeGroup).getByRole('radio', { name: 'Gallery' })).toHaveAttribute(
+    expect(within(viewModeGroup).getByRole('radio', { name: 'Catalog' })).toHaveAttribute(
       'aria-checked',
       'true',
     );
-    const gallery = screen.getByRole('list', { name: 'Works gallery' });
-    expect(within(gallery).getAllByRole('listitem')).toHaveLength(3);
-    expect(within(gallery).getByText('2 recordings')).toBeInTheDocument();
-    expect(within(gallery).getByText('Symphony No. 9 in D minor, Op. 125')).toBeInTheDocument();
+    const catalog = screen.getByRole('list', { name: 'Works catalog' });
+    expect(within(catalog).getAllByRole('listitem')).toHaveLength(3);
+    expect(within(catalog).getByText('2 recordings')).toBeInTheDocument();
+    expect(within(catalog).getByText('Symphony No. 9 in D minor, Op. 125')).toBeInTheDocument();
     expect(
-      within(gallery).getByRole('button', {
+      within(catalog).getByRole('button', {
         name: /Play Work: Symphony No\. 9 in D minor, Op\. 125/i,
       }),
     ).toBeInTheDocument();
@@ -289,15 +292,15 @@ describe('Opus Works View & Work Detail Comparator', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sort works' }));
     const sortMenu = screen.getByRole('listbox', { name: 'Sort works options' });
     fireEvent.click(within(sortMenu).getByRole('option', { name: 'Recordings' }));
-    const sortedCards = within(gallery).getAllByRole('listitem');
-    expect(sortedCards[0]).toHaveTextContent('Symphony No. 9 in D minor, Op. 125');
+    const sortedRows = within(catalog).getAllByRole('listitem');
+    expect(sortedRows[0]).toHaveTextContent('Symphony No. 9 in D minor, Op. 125');
 
-    // Toggle to Index view (compact editorial list with cover thumbnails)
-    fireEvent.click(within(viewModeGroup).getByRole('radio', { name: 'Index' }));
-    expect(screen.queryByRole('list', { name: 'Works gallery' })).not.toBeInTheDocument();
-    const indexList = screen.getByRole('list', { name: 'Works index' });
-    expect(within(indexList).getAllByRole('listitem')).toHaveLength(3);
-    expect(within(indexList).getByText('Symphony No. 9 in D minor, Op. 125')).toBeInTheDocument();
+    // Toggle to Gallery view
+    fireEvent.click(within(viewModeGroup).getByRole('radio', { name: 'Gallery' }));
+    expect(screen.queryByRole('list', { name: 'Works catalog' })).not.toBeInTheDocument();
+    const gallery = screen.getByRole('list', { name: 'Works gallery' });
+    expect(within(gallery).getAllByRole('listitem')).toHaveLength(3);
+    expect(within(gallery).getByText('Symphony No. 9 in D minor, Op. 125')).toBeInTheDocument();
   });
 
   it('synchronizes Period and Form filters from Explore jumps and allows refining or clearing filters', () => {
@@ -317,20 +320,20 @@ describe('Opus Works View & Work Detail Comparator', () => {
       />,
     );
 
-    // Jump from Explore Form chip ("Concerto") into Works
+    // Jump from Explore Form card ("Concerto") into Works
     const formsGroup = screen.getByRole('group', { name: 'Forms' });
     fireEvent.click(within(formsGroup).getByRole('button', { name: /Concerto/i }));
 
     expect(screen.getByText('Form: Concerto')).toBeInTheDocument();
-    const gallery = screen.getByRole('list', { name: 'Works gallery' });
-    expect(within(gallery).getAllByRole('listitem')).toHaveLength(1);
+    const catalog = screen.getByRole('list', { name: 'Works catalog' });
+    expect(within(catalog).getAllByRole('listitem')).toHaveLength(1);
     expect(
-      within(gallery).getByText('Piano Concerto No. 1 in E minor, Op. 11'),
+      within(catalog).getByText('Piano Concerto No. 1 in E minor, Op. 11'),
     ).toBeInTheDocument();
 
     // Clear filter restores all 3 works
     fireEvent.click(screen.getByRole('button', { name: /Clear filter/i }));
-    expect(within(gallery).getAllByRole('listitem')).toHaveLength(3);
+    expect(within(catalog).getAllByRole('listitem')).toHaveLength(3);
 
     // Filter by Period dropdown ("Baroque")
     fireEvent.click(screen.getByRole('button', { name: 'Filter works by period' }));
@@ -338,11 +341,11 @@ describe('Opus Works View & Work Detail Comparator', () => {
     fireEvent.click(within(periodMenu).getByRole('option', { name: /Baroque/i }));
 
     expect(screen.getByText('Period: Baroque')).toBeInTheDocument();
-    expect(within(gallery).getAllByRole('listitem')).toHaveLength(1);
-    expect(within(gallery).getByText('Cello Suite No. 1 in G major, BWV 1007')).toBeInTheDocument();
+    expect(within(catalog).getAllByRole('listitem')).toHaveLength(1);
+    expect(within(catalog).getByText('Cello Suite No. 1 in G major, BWV 1007')).toBeInTheDocument();
   });
 
-  it('opens OpusWorkDetailView, collapses movements on multi-recording works, expands on single-recording works, and supports booklet & queue actions', async () => {
+  it('renders unified 1-recording OpusWorkDetailView (single cover, direct movements, clickable cast, no Recordings 1 or Hide movements) vs 2+ recording horizontal selector', async () => {
     const { tracks, index } = buildWorksFixture();
     fbMock.file.list.mockImplementation(async (dirPath: string) => {
       if (dirPath.includes('Beethoven9_Karajan')) {
@@ -371,10 +374,33 @@ describe('Opus Works View & Work Detail Comparator', () => {
       />,
     );
 
-    // Open multi-recording work (Beethoven 9: 2 recordings)
+    // 1. Open single-recording work (Bach Cello Suite No. 1)
     fireEvent.click(
-      screen.getByRole('listitem', {
-        name: /Symphony No\. 9 in D minor, Op\. 125 by Ludwig van Beethoven/i,
+      screen.getByRole('button', {
+        name: /^Cello Suite No\. 1 in G major, BWV 1007/i,
+      }),
+    );
+
+    // Unified single-recording layout: NO redundant "Recordings (1)" selector and NO "Hide movements" button
+    expect(screen.queryByRole('region', { name: /^Recordings$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Hide movements/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Show movements/i })).not.toBeInTheDocument();
+
+    // Direct movements list with active track indicator on movement 2
+    const bachMovements = screen.getByRole('list', { name: /Movements — Yo-Yo Ma/i });
+    expect(within(bachMovements).getByText('I. Prélude')).toBeInTheDocument();
+    const activeMovBtn = within(bachMovements).getByRole('button', { name: /II\. Allemande/i });
+    expect(activeMovBtn).toHaveAttribute('aria-current', 'true');
+
+    // Cast member in header is clickable toward Performer Detail
+    const castGroup = screen.getByLabelText('Performers');
+    expect(within(castGroup).getByRole('button', { name: 'Yo-Yo Ma' })).toBeInTheDocument();
+
+    // 2. Return to Works and open 2-recording work (Beethoven Symphony No. 9)
+    fireEvent.click(screen.getByRole('button', { name: /Back to Works/i }));
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: /^Symphony No\. 9 in D minor, Op\. 125/i,
       }),
     );
 
@@ -383,61 +409,51 @@ describe('Opus Works View & Work Detail Comparator', () => {
       screen.getByRole('heading', { level: 1, name: 'Symphony No. 9 in D minor, Op. 125' }),
     ).toBeInTheDocument();
 
-    // Both recordings shown with technical badges
-    expect(screen.getByText('Herbert von Karajan')).toBeInTheDocument();
-    expect(screen.getByText('Claudio Abbado')).toBeInTheDocument();
-    expect(screen.getByText('FLAC · 24-bit / 96 kHz')).toBeInTheDocument();
-    expect(screen.getByText('FLAC · 16-bit / 44.1 kHz')).toBeInTheDocument();
+    // Compact horizontal interpretations selector bar is shown with 2 recordings
+    const selectorList = screen.getByRole('list', { name: 'Available interpretations' });
+    expect(within(selectorList).getAllByRole('listitem')).toHaveLength(2);
 
-    // BookletButton appears for the Karajan recording with PDF
+    // Highest quality recording (Karajan 24-bit / 96 kHz) is active by default
+    expect(screen.getByText('FLAC · 24-bit / 96 kHz')).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Booklet / Notes' })).toBeInTheDocument();
     });
 
-    // Movements are COLLAPSED by default when a work has multiple recordings
-    const toggleButtons = screen.getAllByRole('button', { name: /Show movements/i });
-    expect(toggleButtons).toHaveLength(2);
-    expect(screen.queryByRole('list', { name: /Movements — Herbert von Karajan/i })).toBeNull();
-
-    // Expand Karajan recording movements
-    fireEvent.click(toggleButtons[0]);
+    // Movements of the active Karajan recording are displayed directly without needing expansion
     const karajanMovements = screen.getByRole('list', {
       name: /Movements — Herbert von Karajan/i,
     });
     expect(within(karajanMovements).getByText('I. Allegro ma non troppo')).toBeInTheDocument();
     expect(within(karajanMovements).getByText('II. Molto vivace')).toBeInTheDocument();
 
-    // Clicking movement 2 plays from movementIndex=1 in strict order
+    // Clicking movement 2 plays Karajan recording from movementIndex=1 in strict order
     fireEvent.click(within(karajanMovements).getByRole('button', { name: /II\. Molto vivace/i }));
     await waitFor(() => {
       expect(playSpy).toHaveBeenCalledTimes(1);
     });
     expect(playSpy).toHaveBeenCalledWith([tracks[0], tracks[1]], 1);
 
-    // Secondary actions: Play Next & Add to Queue on Karajan recording
-    const karajanBlock = screen.getByRole('article', { name: 'Herbert von Karajan' });
-    fireEvent.click(within(karajanBlock).getByRole('button', { name: 'Play Next' }));
+    // Header actions: Play Next & Add to Queue apply to active recording (Karajan)
+    fireEvent.click(screen.getByRole('button', { name: 'Play Next' }));
     await waitFor(() => {
       expect(nextSpy).toHaveBeenCalledWith([tracks[0], tracks[1]]);
     });
-    fireEvent.click(within(karajanBlock).getByRole('button', { name: 'Add to Queue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add to Queue' }));
     await waitFor(() => {
       expect(queueSpy).toHaveBeenCalledWith([tracks[0], tracks[1]]);
     });
 
-    // Return to Works and open single-recording work (Bach Cello Suite No. 1)
-    fireEvent.click(screen.getByRole('button', { name: /Back to Works/i }));
-    fireEvent.click(
-      screen.getByRole('listitem', {
-        name: /Cello Suite No\. 1 in G major, BWV 1007 by Johann Sebastian Bach/i,
-      }),
-    );
+    // Switching to Abbado recording updates active header, tech spec, and movements immediately
+    const abbadoCard = within(selectorList).getByRole('listitem', { name: 'Claudio Abbado' });
+    fireEvent.click(within(abbadoCard).getByRole('button', { name: /^Claudio Abbado/i }));
 
-    // Movements are EXPANDED by default for a single-recording work, showing active movement indicator
-    const bachMovements = screen.getByRole('list', { name: /Movements — Yo-Yo Ma/i });
-    expect(within(bachMovements).getByText('I. Prélude')).toBeInTheDocument();
-    const activeMovBtn = within(bachMovements).getByRole('button', { name: /II\. Allemande/i });
-    expect(activeMovBtn).toHaveAttribute('aria-current', 'true');
+    expect(screen.getByText('FLAC · 16-bit / 44.1 kHz')).toBeInTheDocument();
+    const abbadoMovements = screen.getByRole('list', {
+      name: /Movements — Claudio Abbado/i,
+    });
+    expect(
+      within(abbadoMovements).getByText('I. Allegro ma non troppo (Live)'),
+    ).toBeInTheDocument();
   });
 
   it('pauses shuffle and emits the Shuffle paused toast when triggering Play Work while shuffle is enabled', async () => {
@@ -467,8 +483,8 @@ describe('Opus Works View & Work Detail Comparator', () => {
 
     // Open single-recording Bach work and trigger Play Work
     fireEvent.click(
-      screen.getByRole('listitem', {
-        name: /Cello Suite No\. 1 in G major, BWV 1007 by Johann Sebastian Bach/i,
+      screen.getByRole('button', {
+        name: /^Cello Suite No\. 1 in G major, BWV 1007/i,
       }),
     );
 

@@ -1,5 +1,10 @@
 import { readJson, writeJson } from '@/utils/storage';
 import { normalizeLookupText } from './composerDictionary';
+import {
+  clearWikimediaMediaCache,
+  fetchVerifiedWikimediaThumbnail,
+  getCachedWikimediaThumbnail,
+} from './wikimediaMedia';
 
 export const COMPOSER_PORTRAIT_STORAGE_KEY = 'atelier.composerPortraits.v1';
 export const MAX_PUBLIC_DOMAIN_DEATH_YEAR = 1965;
@@ -122,16 +127,26 @@ function persistCacheEntry(key: string, entry: CachedPortraitEntry): void {
 }
 
 /**
- * Legal / IP guardrail (SPEC §6):
- * Remote portraits may only be fetched for historical composers who passed away
- * on or before 1965, avoiding copyrighted photographs of living or recent composers.
+ * Returns true for historical composers who passed away on or before 1965,
+ * eligible for direct public-domain Wikipedia REST summary portrait lookup.
  */
-export function isPortraitEligible(deathYear: number | null | undefined): boolean {
+export function isHistoricalPublicDomainComposer(deathYear: number | null | undefined): boolean {
   return (
     typeof deathYear === 'number' &&
     Number.isFinite(deathYear) &&
     deathYear <= MAX_PUBLIC_DOMAIN_DEATH_YEAR
   );
+}
+
+/**
+ * Legal / IP guardrail (SPEC §6):
+ * - Living composers (`deathYear === null | undefined`) are strictly blocked (monogram only).
+ * - Historical composers (`deathYear <= 1965`) use direct public-domain summary lookup.
+ * - Deceased post-1965 composers (`deathYear > 1965`, e.g. Ginastera, Shostakovich, Britten)
+ *   are eligible ONLY via strict Wikimedia Commons free-license verification.
+ */
+export function isPortraitEligible(deathYear: number | null | undefined): boolean {
+  return typeof deathYear === 'number' && Number.isFinite(deathYear);
 }
 
 /**
@@ -179,6 +194,10 @@ export function getCachedComposerPortrait(
     return { hit: true, url: null };
   }
 
+  if (!isHistoricalPublicDomainComposer(deathYear)) {
+    return getCachedWikimediaThumbnail(canonicalName);
+  }
+
   hydrateStorageOnce();
   const key = buildCacheKey(canonicalName);
   if (!key) return { hit: true, url: null };
@@ -202,9 +221,12 @@ function isAbortError(err: unknown): boolean {
 }
 
 /**
- * Fetches a public-domain composer portrait thumbnail URL from Wikipedia's REST summary API.
- * Strictly extracts ONLY `thumbnail.source` (never biographies or extracts).
- * Caches positive and negative results in memory and localStorage for 30 days.
+ * Fetches a composer portrait thumbnail URL:
+ * - Living composers (`deathYear === null`): strictly returns `null` without network calls.
+ * - Historical composers (`deathYear <= 1965`): Wikipedia REST summary `thumbnail.source`
+ *   (never biographies or extracts), cached in memory and localStorage for 30 days.
+ * - Deceased post-1965 composers (`deathYear > 1965`): strictly verifies free license
+ *   (`Public domain`, `PD`, `CC0`, `CC BY`, `CC BY-SA`) via Wikimedia Commons API before display.
  */
 export async function fetchComposerPortrait(
   canonicalName: string,
@@ -218,6 +240,13 @@ export async function fetchComposerPortrait(
 
   if (signal?.aborted) {
     return null;
+  }
+
+  if (!isHistoricalPublicDomainComposer(deathYear)) {
+    return fetchVerifiedWikimediaThumbnail(trimmedName, {
+      allowLiveFallbackForPublicDomain: false,
+      signal,
+    });
   }
 
   const cached = getCachedComposerPortrait(trimmedName, deathYear);
@@ -345,6 +374,7 @@ export async function fetchComposerPortrait(
 export function clearComposerPortraitCache(): void {
   memoryCache.clear();
   storageHydrated = true;
+  clearWikimediaMediaCache();
   if (typeof window !== 'undefined') {
     try {
       window.localStorage.removeItem(COMPOSER_PORTRAIT_STORAGE_KEY);

@@ -1,7 +1,13 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ChevronDown, ListPlus, ListStart, Play } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, ListPlus, ListStart, Play } from 'lucide-react';
 import type { DynamicPalette } from '@/types/models';
-import type { ClassicalRecordingEntry, ClassicalWorkEntry } from '@/classical/types';
+import type {
+  ClassicalLibraryIndex,
+  ClassicalPerformerRole,
+  ClassicalRecordingEntry,
+  ClassicalWorkEntry,
+} from '@/classical/types';
+import { normalizeLookupText } from '@/classical/composerDictionary';
 import {
   formatClassicalTechSpec,
   formatFormLabel,
@@ -9,7 +15,6 @@ import {
   pluralizeClassical,
 } from '@/classical/labels';
 import { CoverArt } from '@/components/CoverArt';
-import { SegmentedControl, type SegmentedOption } from '@/components/FloatingControls';
 import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
 import { BookletButton } from '@/components/classical/BookletButton';
 import { useArtwork } from '@/hooks/useArtwork';
@@ -25,6 +30,7 @@ export type RecordingSortMode = 'quality' | 'year-desc' | 'year-asc';
 
 export interface OpusWorkDetailViewProps {
   work: ClassicalWorkEntry;
+  classicalIndex?: ClassicalLibraryIndex;
   compareMode?: boolean;
   backLabel?: string;
   currentTrackKey: string | null;
@@ -33,13 +39,20 @@ export interface OpusWorkDetailViewProps {
   cacheVersion: number;
   onBack: () => void;
   onSelectComposer: (composerId: string) => void;
+  onSelectPerformer?: (performerId: string, role: ClassicalPerformerRole) => void;
   onPlayRecording: (recording: ClassicalRecordingEntry, startMovementIndex?: number) => void;
   onPlayNext: (recording: ClassicalRecordingEntry) => void;
   onQueueRecording: (recording: ClassicalRecordingEntry) => void;
   onToast?: (msg: string) => void;
 }
 
-const RECORDING_SORT_OPTIONS: readonly SegmentedOption<RecordingSortMode>[] = [
+interface CastMemberRef {
+  name: string;
+  role: ClassicalPerformerRole;
+  performerId: string | null;
+}
+
+const RECORDING_SORT_OPTIONS: readonly { value: RecordingSortMode; label: string }[] = [
   { value: 'quality', label: 'Quality' },
   { value: 'year-desc', label: 'Newest' },
   { value: 'year-asc', label: 'Oldest' },
@@ -135,9 +148,64 @@ function buildRecordingCreditLines(rec: ClassicalRecordingEntry): {
   return { lead: rec.albumTitle || rec.workTitle, secondary: '' };
 }
 
+function lookupPerformerId(
+  classicalIndex: ClassicalLibraryIndex | undefined,
+  role: ClassicalPerformerRole,
+  name: string,
+): string | null {
+  if (!classicalIndex) return null;
+  const pool =
+    role === 'conductor'
+      ? classicalIndex.performers.conductors
+      : role === 'ensemble'
+        ? classicalIndex.performers.ensembles
+        : classicalIndex.performers.soloists;
+
+  const normalizedTarget = normalizeLookupText(name);
+  if (!normalizedTarget) return null;
+  if (pool.has(normalizedTarget)) return normalizedTarget;
+
+  for (const entry of pool.values()) {
+    if (normalizeLookupText(entry.name) === normalizedTarget) {
+      return entry.id;
+    }
+  }
+  return null;
+}
+
+function buildRecordingCast(
+  rec: ClassicalRecordingEntry,
+  classicalIndex: ClassicalLibraryIndex | undefined,
+): CastMemberRef[] {
+  const seen = new Set<string>();
+  const cast: CastMemberRef[] = [];
+
+  const pushGroup = (names: readonly string[], role: ClassicalPerformerRole) => {
+    for (let i = 0; i < names.length; i++) {
+      const name = names[i]?.trim();
+      if (!name) continue;
+      const key = `${role}:${normalizeLookupText(name)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      cast.push({
+        name,
+        role,
+        performerId: lookupPerformerId(classicalIndex, role, name),
+      });
+    }
+  };
+
+  pushGroup(rec.soloists, 'soloist');
+  pushGroup(rec.conductors, 'conductor');
+  pushGroup(rec.ensembles, 'ensemble');
+
+  return cast;
+}
+
 export const OpusWorkDetailView: React.FC<OpusWorkDetailViewProps> = React.memo(
   ({
     work,
+    classicalIndex,
     compareMode = false,
     backLabel = 'Back to Works',
     currentTrackKey,
@@ -146,6 +214,7 @@ export const OpusWorkDetailView: React.FC<OpusWorkDetailViewProps> = React.memo(
     cacheVersion,
     onBack,
     onSelectComposer,
+    onSelectPerformer,
     onPlayRecording,
     onPlayNext,
     onQueueRecording,
@@ -158,37 +227,28 @@ export const OpusWorkDetailView: React.FC<OpusWorkDetailViewProps> = React.memo(
       [work.recordings, recordingSort],
     );
 
-    // Expanded by default when the work has a single recording; collapsed when comparing multiple
-    const [expandedIds, setExpandedIds] = useState<Set<string>>(() =>
-      work.recordings.length === 1 && work.recordings[0]
-        ? new Set([work.recordings[0].id])
-        : new Set(),
-    );
+    const [selectedRecordingId, setSelectedRecordingId] = useState<string | null>(null);
 
     useEffect(() => {
-      setExpandedIds(
-        work.recordings.length === 1 && work.recordings[0]
-          ? new Set([work.recordings[0].id])
-          : new Set(),
-      );
-    }, [work.workKey, work.recordings]);
+      setSelectedRecordingId(null);
+    }, [work.workKey]);
 
-    const toggleRecordingMovements = useCallback((recordingId: string) => {
-      setExpandedIds((prev) => {
-        const next = new Set(prev);
-        if (next.has(recordingId)) {
-          next.delete(recordingId);
-        } else {
-          next.add(recordingId);
-        }
-        return next;
-      });
-    }, []);
+    const activeRecording = useMemo<ClassicalRecordingEntry | null>(() => {
+      if (sortedRecordings.length === 0) return null;
+      if (selectedRecordingId) {
+        const match = sortedRecordings.find((r) => r.id === selectedRecordingId);
+        if (match) return match;
+      }
+      if (playingRecordingId) {
+        const liveMatch = sortedRecordings.find((r) => r.id === playingRecordingId);
+        if (liveMatch) return liveMatch;
+      }
+      return sortedRecordings[0] ?? null;
+    }, [sortedRecordings, selectedRecordingId, playingRecordingId]);
 
-    // Ambient backdrop extracted from primary recording cover
-    const primaryRecording = sortedRecordings[0] ?? work.recordings[0] ?? null;
-    const heroCoverUrl = useArtwork(primaryRecording?.coverTrackPath, cacheVersion);
-    const heroPaletteKey = primaryRecording ? buildRecordingPaletteKey(primaryRecording) : '';
+    // Ambient backdrop extracted from active recording cover
+    const heroCoverUrl = useArtwork(activeRecording?.coverTrackPath, cacheVersion);
+    const heroPaletteKey = activeRecording ? buildRecordingPaletteKey(activeRecording) : '';
 
     const [heroPalette, setHeroPalette] = useState<DynamicPalette>(() => {
       const cached = heroPaletteKey ? getCachedPaletteForPath(heroPaletteKey) : null;
@@ -197,7 +257,7 @@ export const OpusWorkDetailView: React.FC<OpusWorkDetailViewProps> = React.memo(
     const seqRef = useRef(0);
 
     useEffect(() => {
-      if (!primaryRecording) {
+      if (!activeRecording) {
         setHeroPalette(DEFAULT_PALETTE);
         return;
       }
@@ -207,8 +267,8 @@ export const OpusWorkDetailView: React.FC<OpusWorkDetailViewProps> = React.memo(
 
       const cached =
         getCachedPaletteForPath(heroPaletteKey) ??
-        (primaryRecording.coverTrackSubsong === 0
-          ? getCachedPaletteForPath(primaryRecording.coverTrackPath)
+        (activeRecording.coverTrackSubsong === 0
+          ? getCachedPaletteForPath(activeRecording.coverTrackPath)
           : null);
 
       if (cached) {
@@ -242,28 +302,51 @@ export const OpusWorkDetailView: React.FC<OpusWorkDetailViewProps> = React.memo(
         active = false;
         releaseUrl?.();
       };
-    }, [primaryRecording, heroCoverUrl, heroPaletteKey]);
+    }, [activeRecording, heroCoverUrl, heroPaletteKey]);
+
+    const activeCast = useMemo(
+      () => (activeRecording ? buildRecordingCast(activeRecording, classicalIndex) : []),
+      [activeRecording, classicalIndex],
+    );
 
     const periodLabel = formatPeriodLabel(work.period);
     const formLabel = formatFormLabel(work.form);
     const showCatalog = Boolean(
       work.catalogNumber && !work.title.toLowerCase().includes(work.catalogNumber.toLowerCase()),
     );
-    const headerMetaParts = [
-      periodLabel,
-      formLabel,
-      showCatalog ? work.catalogNumber : '',
-      pluralizeClassical(work.recordingCount, 'recording', 'recordings'),
-    ].filter(Boolean);
+    const workEyebrowParts = [periodLabel, formLabel, showCatalog ? work.catalogNumber : ''].filter(
+      Boolean,
+    );
 
     const backdropGradient = useMemo(() => buildWorkHeroBackdrop(heroPalette), [heroPalette]);
-    const isComparing = compareMode && sortedRecordings.length >= 2;
-    const sectionAriaLabel = isComparing ? 'Compare interpretations' : 'Work recordings';
-    const sectionTitle = isComparing ? 'Compare Interpretations' : 'Recordings';
+    const hasMultipleRecordings = sortedRecordings.length >= 2;
+    const isComparing = compareMode && hasMultipleRecordings;
+    const selectorAriaLabel = isComparing ? 'Compare interpretations' : 'Recordings';
+    const selectorHeading = isComparing ? 'Compare Interpretations' : 'Recordings';
+
+    if (!activeRecording) {
+      return null;
+    }
+
+    const activeLead = buildRecordingCreditLines(activeRecording).lead;
+    const activeTechSpec = formatClassicalTechSpec(
+      activeRecording.codecSummary,
+      activeRecording.bitDepth,
+      activeRecording.maxSampleRate,
+    );
+    const activeDuration = formatWorkDuration(activeRecording.totalDuration);
+    const activeMetaFacts = [
+      activeRecording.year,
+      activeDuration,
+      activeRecording.movements.length > 1
+        ? pluralizeClassical(activeRecording.movements.length, 'movement', 'movements')
+        : '',
+    ].filter(Boolean);
+    const isActiveRecPlaying = playingRecordingId === activeRecording.id && isPlaying;
 
     return (
       <div className="opus-work-detail">
-        {/* Cinematic Editorial Work Header with Ambient Cover Glow */}
+        {/* Unified Cinematic Editorial Header (1 large cover + clickable cast + actions) */}
         <div className="opus-hero-stage-shell opus-work-hero-shell">
           <div className="opus-hero-backdrop" aria-hidden="true">
             <div
@@ -274,7 +357,7 @@ export const OpusWorkDetailView: React.FC<OpusWorkDetailViewProps> = React.memo(
             <div className="opus-hero-backdrop-scrim" />
           </div>
 
-          <header className="opus-work-hero-stage">
+          <header className="opus-work-hero-stage opus-album-hero-stage">
             <div className="opus-work-hero-inner-wrap">
               <div className="opus-detail-nav">
                 <button
@@ -288,21 +371,32 @@ export const OpusWorkDetailView: React.FC<OpusWorkDetailViewProps> = React.memo(
                 </button>
               </div>
 
-              <div className="opus-work-hero-content">
-                {primaryRecording && (
-                  <div className="opus-work-hero-art-wrap">
-                    <CoverArt
-                      src={heroCoverUrl}
-                      path={primaryRecording.coverTrackPath}
-                      cacheVersion={cacheVersion}
-                      alt={primaryRecording.albumTitle || work.title}
-                      className="opus-work-hero-art"
-                      iconSize={52}
-                    />
-                  </div>
-                )}
+              <div className="opus-album-hero-content opus-work-unified-hero">
+                <div className="opus-album-hero-art-wrap opus-work-unified-art-wrap">
+                  <CoverArt
+                    src={heroCoverUrl}
+                    path={activeRecording.coverTrackPath}
+                    cacheVersion={cacheVersion}
+                    alt={activeRecording.albumTitle || work.title}
+                    className="opus-album-hero-art"
+                    iconSize={64}
+                  />
+                  {isActiveRecPlaying && (
+                    <div className="album-playing-pill" aria-label="Now playing">
+                      <span className="eq-bars">
+                        <i />
+                        <i />
+                        <i />
+                      </span>
+                    </div>
+                  )}
+                </div>
 
-                <div className="opus-work-hero-copy">
+                <div className="opus-album-hero-copy opus-work-hero-copy">
+                  {workEyebrowParts.length > 0 && (
+                    <div className="opus-work-hero-eyebrow">{workEyebrowParts.join(' · ')}</div>
+                  )}
+
                   <button
                     type="button"
                     className="opus-hero-composer"
@@ -310,242 +404,254 @@ export const OpusWorkDetailView: React.FC<OpusWorkDetailViewProps> = React.memo(
                   >
                     {work.composerName}
                   </button>
+
                   <h1 className="opus-work-hero-title">{work.title}</h1>
-                  {headerMetaParts.length > 0 && (
-                    <div className="opus-work-focus-meta">{headerMetaParts.join(' · ')}</div>
+
+                  {activeCast.length > 0 ? (
+                    <div className="opus-work-hero-cast" aria-label="Performers">
+                      {activeCast.map((member, idx) => (
+                        <React.Fragment key={`${member.role}-${member.name}-${idx}`}>
+                          {idx > 0 && <span className="opus-meta-dot"> · </span>}
+                          {onSelectPerformer && member.performerId ? (
+                            <button
+                              type="button"
+                              className="opus-cast-link"
+                              onClick={() => onSelectPerformer(member.performerId!, member.role)}
+                            >
+                              {member.name}
+                            </button>
+                          ) : (
+                            <span>{member.name}</span>
+                          )}
+                        </React.Fragment>
+                      ))}
+                    </div>
+                  ) : (
+                    activeRecording.albumTitle &&
+                    activeRecording.albumTitle !== work.title && (
+                      <div className="opus-work-hero-cast">{activeRecording.albumTitle}</div>
+                    )
                   )}
+
+                  <div className="opus-recording-meta opus-album-hero-meta">
+                    {activeMetaFacts.length > 0 && (
+                      <span className="opus-recording-facts">{activeMetaFacts.join(' · ')}</span>
+                    )}
+                    {activeTechSpec && (
+                      <span
+                        className={`opus-recording-tech ${activeRecording.isHiRes ? 'is-hires' : ''}`}
+                      >
+                        {activeRecording.isLossless && (
+                          <LosslessWaveGlyph
+                            className="opus-recording-wave"
+                            width={15}
+                            height={10}
+                          />
+                        )}
+                        <span>{activeTechSpec}</span>
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="opus-recording-actions opus-album-hero-actions">
+                    <button
+                      type="button"
+                      className="opus-rec-play-btn opus-album-play-btn"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => onPlayRecording(activeRecording, 0)}
+                    >
+                      <Play
+                        size={14}
+                        fill="currentColor"
+                        style={{ marginLeft: 1 }}
+                        aria-hidden="true"
+                      />
+                      <span>Play Work</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="opus-rec-action-btn"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => onPlayNext(activeRecording)}
+                    >
+                      <ListStart size={14} strokeWidth={1.75} aria-hidden="true" />
+                      <span>Play Next</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="opus-rec-action-btn"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => onQueueRecording(activeRecording)}
+                    >
+                      <ListPlus size={14} strokeWidth={1.75} aria-hidden="true" />
+                      <span>Add to Queue</span>
+                    </button>
+
+                    <BookletButton
+                      albumDir={activeRecording.albumDir}
+                      cacheVersion={cacheVersion}
+                      variant="header"
+                      onToast={onToast}
+                    />
+                  </div>
                 </div>
               </div>
             </div>
           </header>
         </div>
 
-        {/* Comparable Recordings & Collapsible Movements */}
+        {/* Body: Compact Recording Selector (2+ recordings only) + Direct Movements List */}
         <div className="opus-work-detail-body">
-          <section className="opus-list-section" aria-label={sectionAriaLabel}>
-            <div className="opus-work-section-bar">
-              <div className="opus-section-heading opus-work-section-heading">
-                <span>{sectionTitle}</span>
-                <span className="opus-section-count">{sortedRecordings.length}</span>
+          {hasMultipleRecordings && (
+            <section className="opus-interpretations-section" aria-label={selectorAriaLabel}>
+              <div className="opus-work-section-bar">
+                <div className="opus-section-heading opus-work-section-heading">
+                  <span>
+                    {selectorHeading} ({sortedRecordings.length})
+                  </span>
+                </div>
+
+                <div className="opus-open-tabs" role="radiogroup" aria-label="Sort recordings">
+                  {RECORDING_SORT_OPTIONS.map((opt) => {
+                    const active = recordingSort === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        className={`opus-open-tab ${active ? 'is-active' : ''}`}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => setRecordingSort(opt.value)}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              {sortedRecordings.length >= 2 && (
-                <div className="opus-sort-seg-wrap">
-                  <SegmentedControl
-                    options={RECORDING_SORT_OPTIONS}
-                    value={recordingSort}
-                    onChange={setRecordingSort}
-                    ariaLabel="Sort recordings"
-                  />
-                </div>
-              )}
-            </div>
+              <div
+                className="opus-interpretations-bar"
+                role="list"
+                aria-label="Available interpretations"
+              >
+                {sortedRecordings.map((rec) => {
+                  const isSelected = rec.id === activeRecording.id;
+                  const isRecPlaying = playingRecordingId === rec.id && isPlaying;
+                  const { lead, secondary } = buildRecordingCreditLines(rec);
+                  const spec = formatClassicalTechSpec(
+                    rec.codecSummary,
+                    rec.bitDepth,
+                    rec.maxSampleRate,
+                  );
+                  const metaLine = [rec.year, formatWorkDuration(rec.totalDuration), spec]
+                    .filter(Boolean)
+                    .join(' · ');
 
-            <div className="opus-recordings-list">
-              {sortedRecordings.map((rec, recIdx) => {
-                const isRecCurrent = playingRecordingId === rec.id;
-                const isExpanded = expandedIds.has(rec.id);
-                const movementsPanelId = `opus-movements-${recIdx}-${rec.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
-                const { lead, secondary } = buildRecordingCreditLines(rec);
-                const techSpec = formatClassicalTechSpec(
-                  rec.codecSummary,
-                  rec.bitDepth,
-                  rec.maxSampleRate,
-                );
-                const totalDur = formatWorkDuration(rec.totalDuration);
-                const metaFacts = [
-                  rec.year,
-                  totalDur,
-                  rec.movements.length > 1
-                    ? pluralizeClassical(rec.movements.length, 'movement', 'movements')
-                    : '',
-                ].filter(Boolean);
-
-                return (
-                  <article
-                    key={rec.id}
-                    className={`opus-recording-block ${isRecCurrent ? 'is-current' : ''} ${isRecCurrent && isPlaying ? 'is-playing' : ''}`}
-                    aria-label={lead}
-                  >
-                    <div className="opus-recording-main">
-                      <div className="opus-recording-cover-wrap">
+                  return (
+                    <article
+                      key={rec.id}
+                      role="listitem"
+                      aria-label={lead}
+                      className={`opus-interpretation-item ${isSelected ? 'is-selected' : ''} ${isRecPlaying ? 'is-playing' : ''}`}
+                    >
+                      <button
+                        type="button"
+                        className="opus-interpretation-select-btn"
+                        aria-pressed={isSelected}
+                        onClick={() => setSelectedRecordingId(rec.id)}
+                      >
                         <CoverArt
                           path={rec.coverTrackPath}
                           cacheVersion={cacheVersion}
                           alt={rec.albumTitle || work.title}
-                          className="opus-recording-cover"
-                          iconSize={28}
+                          className="opus-interpretation-thumb"
+                          iconSize={20}
                         />
-                        {isRecCurrent && isPlaying && (
-                          <div
-                            className="album-playing-pill opus-rec-playing-pill"
-                            aria-label="Now playing"
-                          >
-                            <span className="eq-bars">
+                        <span className="opus-interpretation-copy">
+                          <span className="opus-interpretation-lead">{lead}</span>
+                          {secondary && secondary !== lead && (
+                            <span className="opus-interpretation-sub">{secondary}</span>
+                          )}
+                          {metaLine && <span className="opus-interpretation-meta">{metaLine}</span>}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="opus-interpretation-play-btn"
+                        aria-label={`Play Work — ${lead}`}
+                        title={`Play Work — ${lead}`}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          setSelectedRecordingId(rec.id);
+                          onPlayRecording(rec, 0);
+                        }}
+                      >
+                        <Play
+                          size={13}
+                          fill="currentColor"
+                          style={{ marginLeft: 1 }}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    </article>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {activeRecording.movements.length > 0 && (
+            <section className="opus-work-movements-section" aria-label="Work movements">
+              <ol className="opus-movements-list" aria-label={`Movements — ${activeLead}`}>
+                {activeRecording.movements.map((mov, movIndex) => {
+                  const isMovCurrent = currentTrackKey === mov.trackKey;
+                  const movTitle =
+                    mov.movementTitle ||
+                    mov.track.track.title ||
+                    `Movement ${mov.movementPosition}`;
+
+                  return (
+                    <li key={`${activeRecording.id}-${mov.trackKey}-${movIndex}`}>
+                      <button
+                        type="button"
+                        className={`opus-movement-row ${isMovCurrent ? 'is-current' : ''} ${isMovCurrent && isPlaying ? 'is-playing' : ''}`}
+                        aria-current={isMovCurrent ? 'true' : undefined}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => onPlayRecording(activeRecording, movIndex)}
+                      >
+                        <span className="opus-movement-num">
+                          {isMovCurrent && isPlaying ? (
+                            <span className="eq-bars opus-movement-eq" aria-label="Playing">
                               <i />
                               <i />
                               <i />
                             </span>
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="opus-recording-info">
-                        <div className="opus-recording-lead">{lead}</div>
-                        {secondary && secondary !== lead && (
-                          <div className="opus-recording-credits">{secondary}</div>
-                        )}
-
-                        <div className="opus-recording-meta">
-                          {metaFacts.length > 0 && (
-                            <span className="opus-recording-facts">{metaFacts.join(' · ')}</span>
+                          ) : (
+                            <>
+                              <span className="opus-movement-num-text">{mov.movementPosition}</span>
+                              <Play
+                                size={11}
+                                fill="currentColor"
+                                className="opus-movement-play-icon"
+                                aria-hidden="true"
+                              />
+                            </>
                           )}
-                          {techSpec && (
-                            <span
-                              className={`opus-recording-tech ${rec.isHiRes ? 'is-hires' : ''}`}
-                            >
-                              {rec.isLossless && (
-                                <LosslessWaveGlyph
-                                  className="opus-recording-wave"
-                                  width={15}
-                                  height={10}
-                                />
-                              )}
-                              <span>{techSpec}</span>
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="opus-recording-actions">
-                          <button
-                            type="button"
-                            className="opus-rec-play-btn"
-                            onMouseDown={(e) => e.preventDefault()}
-                            onClick={() => onPlayRecording(rec, 0)}
-                          >
-                            <Play
-                              size={13}
-                              fill="currentColor"
-                              style={{ marginLeft: 1 }}
-                              aria-hidden="true"
-                            />
-                            <span>Play Work</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            className="opus-rec-action-btn"
-                            onMouseDown={(e) => e.preventDefault()}
-                            onClick={() => onPlayNext(rec)}
-                          >
-                            <ListStart size={13} strokeWidth={1.75} aria-hidden="true" />
-                            <span>Play Next</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            className="opus-rec-action-btn"
-                            onMouseDown={(e) => e.preventDefault()}
-                            onClick={() => onQueueRecording(rec)}
-                          >
-                            <ListPlus size={13} strokeWidth={1.75} aria-hidden="true" />
-                            <span>Add to Queue</span>
-                          </button>
-
-                          <BookletButton
-                            albumDir={rec.albumDir}
-                            cacheVersion={cacheVersion}
-                            variant="header"
-                            onToast={onToast}
-                          />
-                        </div>
-                      </div>
-                    </div>
-
-                    {rec.movements.length > 0 && (
-                      <div className="opus-recording-movements-wrap">
-                        <button
-                          type="button"
-                          className={`opus-movements-toggle ${isExpanded ? 'is-expanded' : ''}`}
-                          aria-expanded={isExpanded}
-                          aria-controls={movementsPanelId}
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => toggleRecordingMovements(rec.id)}
-                        >
-                          <ChevronDown
-                            size={14}
-                            strokeWidth={1.8}
-                            className="opus-movements-chevron"
-                            aria-hidden="true"
-                          />
-                          <span>{isExpanded ? 'Hide movements' : 'Show movements'}</span>
-                          <span className="opus-movements-toggle-count">
-                            · {pluralizeClassical(rec.movements.length, 'movement', 'movements')}
-                          </span>
-                        </button>
-
-                        {isExpanded && (
-                          <ol
-                            id={movementsPanelId}
-                            className="opus-movements-list"
-                            aria-label={`Movements — ${lead}`}
-                          >
-                            {rec.movements.map((mov, movIndex) => {
-                              const isMovCurrent = currentTrackKey === mov.trackKey;
-                              const movTitle =
-                                mov.movementTitle ||
-                                mov.track.track.title ||
-                                `Movement ${mov.movementPosition}`;
-                              return (
-                                <li key={`${rec.id}-${mov.trackKey}-${movIndex}`}>
-                                  <button
-                                    type="button"
-                                    className={`opus-movement-row ${isMovCurrent ? 'is-current' : ''} ${isMovCurrent && isPlaying ? 'is-playing' : ''}`}
-                                    aria-current={isMovCurrent ? 'true' : undefined}
-                                    onMouseDown={(e) => e.preventDefault()}
-                                    onClick={() => onPlayRecording(rec, movIndex)}
-                                  >
-                                    <span className="opus-movement-num">
-                                      {isMovCurrent && isPlaying ? (
-                                        <span
-                                          className="eq-bars opus-movement-eq"
-                                          aria-label="Playing"
-                                        >
-                                          <i />
-                                          <i />
-                                          <i />
-                                        </span>
-                                      ) : (
-                                        <>
-                                          <span className="opus-movement-num-text">
-                                            {mov.movementPosition}
-                                          </span>
-                                          <Play
-                                            size={11}
-                                            fill="currentColor"
-                                            className="opus-movement-play-icon"
-                                            aria-hidden="true"
-                                          />
-                                        </>
-                                      )}
-                                    </span>
-                                    <span className="opus-movement-title">{movTitle}</span>
-                                    <span className="opus-movement-dur">
-                                      {formatDuration(mov.duration)}
-                                    </span>
-                                  </button>
-                                </li>
-                              );
-                            })}
-                          </ol>
-                        )}
-                      </div>
-                    )}
-                  </article>
-                );
-              })}
-            </div>
-          </section>
+                        </span>
+                        <span className="opus-movement-title">{movTitle}</span>
+                        <span className="opus-movement-dur">{formatDuration(mov.duration)}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ol>
+            </section>
+          )}
         </div>
       </div>
     );

@@ -134,12 +134,17 @@ export const OpusAlbumDetailView: React.FC<OpusAlbumDetailViewProps> = React.mem
     onToast,
   }) => {
     const [groupModalOpen, setGroupModalOpen] = useState(false);
+    const [showAllComposers, setShowAllComposers] = useState(false);
     const modalTracks = useMemo(() => album.tracks.map((item) => item.track), [album.tracks]);
     const albumTrackKeys = useMemo(() => album.tracks.map((item) => item.trackKey), [album.tracks]);
     const handleCloseGroupModal = useCallback(() => setGroupModalOpen(false), []);
     const handleGroupTagsUpdated = useCallback(() => {
       onTagsUpdated?.(albumTrackKeys);
     }, [onTagsUpdated, albumTrackKeys]);
+
+    useEffect(() => {
+      setShowAllComposers(false);
+    }, [album.id]);
     const albumCoverUrl = useArtwork(album.coverTrackPath, cacheVersion);
     const paletteKey = buildAlbumPaletteKey(album);
 
@@ -348,12 +353,7 @@ export const OpusAlbumDetailView: React.FC<OpusAlbumDetailViewProps> = React.mem
                         )}
                       </span>
 
-                      <span className="opus-album-track-main">
-                        <span className="opus-album-track-title">{displayTitle}</span>
-                        {!run.grouped && isMultiComposer && item.composerName && (
-                          <span className="opus-album-track-composer">{item.composerName}</span>
-                        )}
-                      </span>
+                      <span className="opus-album-track-title">{displayTitle}</span>
 
                       <span className="opus-movement-dur">
                         {formatDuration(item.track.duration)}
@@ -417,22 +417,33 @@ export const OpusAlbumDetailView: React.FC<OpusAlbumDetailViewProps> = React.mem
 
                   {composerPairs.length > 0 && (
                     <div className="opus-album-hero-composers">
-                      {composerPairs.map((c, idx) => (
-                        <React.Fragment key={c.id || `${c.name}-${idx}`}>
-                          {idx > 0 && <span className="opus-meta-dot"> · </span>}
-                          {onSelectComposer && c.id ? (
-                            <button
-                              type="button"
-                              className="opus-album-composer-link"
-                              onClick={() => onSelectComposer(c.id)}
-                            >
-                              {c.name}
-                            </button>
-                          ) : (
-                            <span>{c.name}</span>
-                          )}
-                        </React.Fragment>
-                      ))}
+                      {(showAllComposers ? composerPairs : composerPairs.slice(0, 4)).map(
+                        (c, idx) => (
+                          <React.Fragment key={c.id || `${c.name}-${idx}`}>
+                            {idx > 0 && <span className="opus-meta-dot"> · </span>}
+                            {onSelectComposer && c.id ? (
+                              <button
+                                type="button"
+                                className="opus-album-composer-link"
+                                onClick={() => onSelectComposer(c.id)}
+                              >
+                                {c.name}
+                              </button>
+                            ) : (
+                              <span>{c.name}</span>
+                            )}
+                          </React.Fragment>
+                        ),
+                      )}
+                      {composerPairs.length > 4 && (
+                        <button
+                          type="button"
+                          className="opus-album-composers-more-btn"
+                          onClick={() => setShowAllComposers((prev) => !prev)}
+                        >
+                          {showAllComposers ? 'Show less' : `+${composerPairs.length - 4} more`}
+                        </button>
+                      )}
                     </div>
                   )}
 

@@ -1316,6 +1316,87 @@ export const GroupAsWorkModal: React.NamedExoticComponent<GroupAsWorkModalProps>
 - **`OpusAlbumDetailView.tsx` (`OpusAlbumDetailViewProps`):** `onTagsUpdated?: (trackKeys?: readonly string[]) => void` (integra acción `Group as Work` que abre `GroupAsWorkModal` con `tracks` memoizados y callbacks estabilizados).
 - **`OpusStageShell.tsx` (`OpusStageShellProps`):** `onTagsUpdated?: (trackKeys?: readonly string[]) => void` (conectada en `App.tsx` a `classicalLibrary.refreshClassicalTags` para re-hidratar tags clásicos de forma dirigida sin borrar cachés de portada/waveform ni sobrescribir el toast de confirmación).
 
+---
+
+## 16. Arte Libre Verificado Wikimedia y Rediseño Editorial de las 5 Vistas (`ola-8c`)
+
+### `ui-src/src/classical/wikimediaMedia.ts`
+Persistencia en memoria + `localStorage` (`'atelier.wikimediaMedia.v1'`, TTL 30 días, caché positivo y negativo). Consulta `https://en.wikipedia.org/w/api.php` (`action=query&prop=pageimages|imageinfo&iiprop=extmetadata|url&piprop=thumbnail|name`) y exige verificación estricta en `extmetadata.LicenseShortName` (`Public domain`, `PD`, `CC0`, `CC BY`, `CC BY-SA`, `CC-BY`).
+```ts
+export const WIKIMEDIA_MEDIA_STORAGE_KEY = 'atelier.wikimediaMedia.v1';
+export const WIKIMEDIA_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+export const PERIOD_ART_PAGES: Readonly<Partial<Record<KnownClassicalPeriod, string>>>;
+export const INSTRUMENT_PHOTO_PAGES: Readonly<Record<string, string>>;
+
+export interface FetchVerifiedWikimediaOptions {
+  allowLiveFallbackForPublicDomain?: boolean;
+  signal?: AbortSignal;
+  thumbWidth?: number;
+}
+
+export function isVerifiedFreeLicense(licenseShortName: unknown): boolean;
+export function getInstrumentPhotoPage(instrumentLabel: string | null | undefined): string | null;
+export function getPeriodArtPage(period: string | null | undefined): string | null;
+export function getCachedWikimediaThumbnail(
+  pageTitle: string | null | undefined,
+): { hit: boolean; url: string | null };
+export function fetchVerifiedWikimediaThumbnail(
+  pageTitle: string,
+  opts?: FetchVerifiedWikimediaOptions,
+): Promise<string | null>;
+export function clearWikimediaMediaCache(): void;
+export function __resetWikimediaMediaCacheForTest(): void;
+```
+
+### `ui-src/src/classical/useWikimediaThumbnail.ts`
+```ts
+export interface UseWikimediaThumbnailOptions {
+  allowLiveFallbackForPublicDomain?: boolean;
+  thumbWidth?: number;
+}
+
+export interface UseWikimediaThumbnailResult {
+  url: string | null;
+  isLoading: boolean;
+}
+
+export function useWikimediaThumbnail(
+  pageTitle: string | null | undefined,
+  opts?: UseWikimediaThumbnailOptions,
+): UseWikimediaThumbnailResult;
+```
+
+### Actualización de `ui-src/src/classical/composerPortraits.ts`
+```ts
+export function isHistoricalPublicDomainComposer(deathYear: number | null | undefined): boolean;
+export function isPortraitEligible(deathYear: number | null | undefined): boolean; // true para cualquier compositor fallecido; false para compositores vivos (null/undefined)
+```
+- Históricos (`deathYear <= 1965`): Wikipedia REST Summary `thumbnail.source`.
+- Fallecidos post-1965 (`deathYear > 1965`): delega a `fetchVerifiedWikimediaThumbnail` con verificación estricta de licencia libre.
+
+### Nuevo Componente `ui-src/src/components/classical/PerformerPortrait.tsx`
+```ts
+export type PerformerPortraitSize = 'sm' | 'md' | 'lg';
+
+export interface PerformerPortraitProps {
+  name: string;
+  instrumentLabel: string;
+  size?: PerformerPortraitSize;
+  className?: string;
+}
+
+export const PerformerPortrait: React.NamedExoticComponent<PerformerPortraitProps>;
+```
+
+### Firmas Actualizadas de las 5 Vistas Rediseñadas (`ui-src/src/components/classical/`)
+- **`OpusExploreView.tsx` (`OpusExploreViewProps`):** añade props opcionales `playingAlbumId?: string | null`, `onPlayAlbum?: (album: ClassicalAlbumEntry, startIndex?: number) => void`, `onSelectAlbum?: (albumId: string) => void`. Incluye Hero con botón de dados sin texto, tarjetas de `Periods` (arte PD) y `Forms` (portadas suavizadas), `Recently Added Albums`, `Composer in Focus`, `By Listening Time` abierto, `Hi-Res Masterworks`, `By Scale` (`Chamber & Solo` | `Orchestral & Concertos`) y `Compare Interpretations`.
+- **`OpusComposerDetailView.tsx` (`OpusComposerDetailViewProps`):** añade `export type ComposerWorksViewMode = 'list' | 'grid'`, `export type ComposerWorksSortMode = 'title' | 'duration' | 'recordings'`, y props opcionales `classicalIndex?: ClassicalLibraryIndex`, `onSelectAlbum?: (albumId: string) => void`, `onSelectPerformer?: (performerId: string, role: ClassicalPerformerRole) => void`, `onPlayAll?: (works: readonly ClassicalWorkEntry[]) => void`.
+- **`OpusWorksView.tsx`:** `export type WorksViewMode = 'catalog' | 'gallery'` (default `'catalog'` agrupado por compositor).
+- **`OpusWorkDetailView.tsx` (`OpusWorkDetailViewProps`):** añade props opcionales `classicalIndex?: ClassicalLibraryIndex` y `onSelectPerformer?: (performerId: string, role: ClassicalPerformerRole) => void`. Layout unificado de 1 portada + elenco clicable + movimientos directos para 1 grabación, más barra selectora horizontal de interpretaciones cuando hay 2+.
+- **`OpusPerformersView.tsx` (`OpusPerformersViewProps`):** `cacheVersion?: number` (reemplaza mosaicos de portadas por `PerformerPortrait` B&N + `instrumentLabel` en `Newsreader Italic`).
+- **`OpusAlbumDetailView.tsx`:** cabecera con agrupación limpia de compositores largos (`+N more`), filas estrictamente de 1 sola línea (número, título/movimiento, duración) y acceso ghost a `Group as Work`.
+
+
 
 
 

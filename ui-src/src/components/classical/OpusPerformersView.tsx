@@ -1,46 +1,24 @@
 import React, { useMemo, useState } from 'react';
-import type {
-  ClassicalLibraryIndex,
-  ClassicalPerformerEntry,
-  ClassicalPerformerRole,
-} from '@/classical/types';
+import type { ClassicalLibraryIndex, ClassicalPerformerRole } from '@/classical/types';
 import { CLASSICAL_PERFORMER_ROLE_LABELS, pluralizeClassical } from '@/classical/labels';
-import { CoverArt } from '@/components/CoverArt';
-import { SegmentedControl, type SegmentedOption } from '@/components/FloatingControls';
+import { PerformerPortrait } from '@/components/classical/PerformerPortrait';
 
 export type PerformerRoleFilter = 'all' | ClassicalPerformerRole;
 export type PerformerSortMode = 'most-recordings' | 'name';
 
 export interface OpusPerformersViewProps {
   classicalIndex: ClassicalLibraryIndex;
-  cacheVersion: number;
+  cacheVersion?: number;
   onSelectPerformer: (performerId: string, role: ClassicalPerformerRole) => void;
 }
 
-const PERFORMER_SORT_OPTIONS: readonly SegmentedOption<PerformerSortMode>[] = [
+const PERFORMER_SORT_OPTIONS: readonly { value: PerformerSortMode; label: string }[] = [
   { value: 'most-recordings', label: 'Most recordings' },
   { value: 'name', label: 'Name' },
 ];
 
-function collectPerformerCovers(
-  performer: ClassicalPerformerEntry,
-  classicalIndex: ClassicalLibraryIndex,
-): string[] {
-  const seen = new Set<string>();
-  const covers: string[] = [];
-  for (let i = 0; i < performer.recordingIds.length; i++) {
-    const rec = classicalIndex.recordingsById.get(performer.recordingIds[i]);
-    if (!rec || !rec.coverTrackPath) continue;
-    if (seen.has(rec.coverTrackPath)) continue;
-    seen.add(rec.coverTrackPath);
-    covers.push(rec.coverTrackPath);
-    if (covers.length >= 4) break;
-  }
-  return covers;
-}
-
 export const OpusPerformersView: React.FC<OpusPerformersViewProps> = React.memo(
-  ({ classicalIndex, cacheVersion, onSelectPerformer }) => {
+  ({ classicalIndex, onSelectPerformer }) => {
     const [roleFilter, setRoleFilter] = useState<PerformerRoleFilter>('all');
     const [sortMode, setSortMode] = useState<PerformerSortMode>('most-recordings');
 
@@ -56,7 +34,7 @@ export const OpusPerformersView: React.FC<OpusPerformersViewProps> = React.memo(
       };
     }, [classicalIndex]);
 
-    const roleOptions = useMemo<readonly SegmentedOption<PerformerRoleFilter>[]>(
+    const roleOptions = useMemo<readonly { value: PerformerRoleFilter; label: string }[]>(
       () => [
         { value: 'all', label: `All (${allPerformers.length})` },
         { value: 'conductor', label: `Conductors (${conductors.length})` },
@@ -98,22 +76,42 @@ export const OpusPerformersView: React.FC<OpusPerformersViewProps> = React.memo(
     return (
       <div className="opus-performers-view">
         <div className="opus-controls-bar opus-performers-controls">
-          <div className="opus-sort-seg-wrap opus-performer-role-seg">
-            <SegmentedControl
-              options={roleOptions}
-              value={roleFilter}
-              onChange={setRoleFilter}
-              ariaLabel="Filter performers by role"
-            />
+          <div className="opus-open-tabs" role="radiogroup" aria-label="Filter performers by role">
+            {roleOptions.map((opt) => {
+              const active = roleFilter === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  className={`opus-open-tab ${active ? 'is-active' : ''}`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setRoleFilter(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
           </div>
 
-          <div className="opus-sort-seg-wrap">
-            <SegmentedControl
-              options={PERFORMER_SORT_OPTIONS}
-              value={sortMode}
-              onChange={setSortMode}
-              ariaLabel="Sort performers"
-            />
+          <div className="opus-open-tabs" role="radiogroup" aria-label="Sort performers">
+            {PERFORMER_SORT_OPTIONS.map((opt) => {
+              const active = sortMode === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  className={`opus-open-tab ${active ? 'is-active' : ''}`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setSortMode(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -129,8 +127,7 @@ export const OpusPerformersView: React.FC<OpusPerformersViewProps> = React.memo(
         ) : (
           <div className="opus-performers-grid" role="list" aria-label="Performers">
             {visiblePerformers.map((performer) => {
-              const covers = collectPerformerCovers(performer, classicalIndex);
-              const roleLabel =
+              const instrumentLabel =
                 performer.instrumentLabel || CLASSICAL_PERFORMER_ROLE_LABELS[performer.role];
               const countsLine = `${pluralizeClassical(performer.recordingCount, 'recording', 'recordings')} · ${pluralizeClassical(performer.workCount, 'work', 'works')}`;
               const tileKey = `${performer.role}:${performer.id}`;
@@ -142,51 +139,21 @@ export const OpusPerformersView: React.FC<OpusPerformersViewProps> = React.memo(
                   role="listitem"
                   className="opus-performer-tile"
                   onClick={() => onSelectPerformer(performer.id, performer.role)}
-                  aria-label={`${performer.name}, ${roleLabel}`}
+                  aria-label={`${performer.name}, ${instrumentLabel}`}
                 >
-                  <div className="opus-performer-art-wrap">
-                    {covers.length >= 4 ? (
-                      <div className="opus-performer-mosaic opus-performer-mosaic--4">
-                        {covers.slice(0, 4).map((coverPath, idx) => (
-                          <CoverArt
-                            key={`${tileKey}-c-${idx}`}
-                            path={coverPath}
-                            cacheVersion={cacheVersion}
-                            alt=""
-                            className="opus-performer-mosaic-cell"
-                            iconSize={20}
-                          />
-                        ))}
-                      </div>
-                    ) : covers.length >= 2 ? (
-                      <div className="opus-performer-mosaic opus-performer-mosaic--2">
-                        {covers.slice(0, 2).map((coverPath, idx) => (
-                          <CoverArt
-                            key={`${tileKey}-c-${idx}`}
-                            path={coverPath}
-                            cacheVersion={cacheVersion}
-                            alt=""
-                            className="opus-performer-mosaic-cell"
-                            iconSize={24}
-                          />
-                        ))}
-                      </div>
-                    ) : (
-                      <CoverArt
-                        path={covers[0]}
-                        cacheVersion={cacheVersion}
-                        alt={performer.name}
-                        className="opus-performer-cover"
-                        iconSize={36}
-                      />
-                    )}
+                  <div className="opus-composer-tile-portrait-wrap">
+                    <PerformerPortrait
+                      name={performer.name}
+                      instrumentLabel={instrumentLabel}
+                      size="md"
+                    />
                   </div>
 
                   <div className="opus-performer-tile-copy">
                     <div className="opus-performer-tile-name" title={performer.name}>
                       {performer.name}
                     </div>
-                    <div className="opus-performer-tile-role">{roleLabel}</div>
+                    <div className="opus-performer-tile-role">{instrumentLabel}</div>
                     <div className="opus-performer-tile-counts">{countsLine}</div>
                   </div>
                 </button>

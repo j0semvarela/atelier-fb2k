@@ -6,7 +6,6 @@ import {
   formatPeriodLabel,
   pluralizeClassical,
 } from '@/classical/labels';
-import { SegmentedControl, type SegmentedOption } from '@/components/FloatingControls';
 import { ComposerPortrait } from '@/components/classical/ComposerPortrait';
 
 export type ComposerSortMode = 'last-name' | 'chronological' | 'most-works';
@@ -16,7 +15,7 @@ export interface OpusComposersViewProps {
   onSelectComposer: (composerId: string) => void;
 }
 
-const COMPOSER_SORT_OPTIONS: readonly SegmentedOption<ComposerSortMode>[] = [
+const COMPOSER_SORT_OPTIONS: readonly { value: ComposerSortMode; label: string }[] = [
   { value: 'last-name', label: 'Last name' },
   { value: 'chronological', label: 'Chronological' },
   { value: 'most-works', label: 'Most works' },
@@ -85,7 +84,7 @@ export const OpusComposersView: React.FC<OpusComposersViewProps> = React.memo(
               <>
                 <button
                   type="button"
-                  className={`opus-filter-pill ${effectivePeriod === 'all' ? 'is-active' : ''}`}
+                  className={`opus-open-tab ${effectivePeriod === 'all' ? 'is-active' : ''}`}
                   aria-pressed={effectivePeriod === 'all'}
                   onClick={() => setSelectedPeriod('all')}
                 >
@@ -97,7 +96,7 @@ export const OpusComposersView: React.FC<OpusComposersViewProps> = React.memo(
                     <button
                       key={period}
                       type="button"
-                      className={`opus-filter-pill ${active ? 'is-active' : ''}`}
+                      className={`opus-open-tab ${active ? 'is-active' : ''}`}
                       aria-pressed={active}
                       onClick={() => setSelectedPeriod(active ? 'all' : period)}
                     >
@@ -109,13 +108,23 @@ export const OpusComposersView: React.FC<OpusComposersViewProps> = React.memo(
             )}
           </div>
 
-          <div className="opus-sort-seg-wrap">
-            <SegmentedControl
-              options={COMPOSER_SORT_OPTIONS}
-              value={sortMode}
-              onChange={setSortMode}
-              ariaLabel="Sort composers"
-            />
+          <div className="opus-open-tabs" role="radiogroup" aria-label="Sort composers">
+            {COMPOSER_SORT_OPTIONS.map((opt) => {
+              const active = sortMode === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  className={`opus-open-tab ${active ? 'is-active' : ''}`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setSortMode(opt.value)}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
           </div>
         </div>
 

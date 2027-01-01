@@ -3,7 +3,6 @@ import { ArrowUpDown, Check, ChevronDown, Disc3, Play } from 'lucide-react';
 import type { ClassicalAlbumEntry, ClassicalLibraryIndex } from '@/classical/types';
 import { pluralizeClassical } from '@/classical/labels';
 import { CoverArt } from '@/components/CoverArt';
-import { SegmentedControl, type SegmentedOption } from '@/components/FloatingControls';
 import { ThinSlider } from '@/components/ThinSlider';
 import { useDismissable } from '@/hooks/useDismissable';
 import { formatSampleRate } from '@/utils/format';
@@ -92,7 +91,7 @@ export const OpusAlbumsView: React.FC<OpusAlbumsViewProps> = React.memo(
     const hasBoxSets = boxSetCount > 0;
     const effectiveFilter: OpusAlbumFilterMode = hasBoxSets ? filterMode : 'all';
 
-    const filterOptions = useMemo<readonly SegmentedOption<OpusAlbumFilterMode>[]>(
+    const filterOptions = useMemo<readonly { value: OpusAlbumFilterMode; label: string }[]>(
       () => [
         { value: 'all', label: `All (${allAlbums.length})` },
         { value: 'box-sets', label: `Box Sets (${boxSetCount})` },
@@ -153,13 +152,23 @@ export const OpusAlbumsView: React.FC<OpusAlbumsViewProps> = React.memo(
         <div className="opus-controls-bar opus-albums-controls">
           <div className="opus-albums-controls-left">
             {hasBoxSets && (
-              <div className="opus-sort-seg-wrap">
-                <SegmentedControl
-                  options={filterOptions}
-                  value={effectiveFilter}
-                  onChange={setFilterMode}
-                  ariaLabel="Filter albums"
-                />
+              <div className="opus-open-tabs" role="radiogroup" aria-label="Filter albums">
+                {filterOptions.map((opt) => {
+                  const active = effectiveFilter === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      className={`opus-open-tab ${active ? 'is-active' : ''}`}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => setFilterMode(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
               </div>
             )}
             <span className="opus-albums-count">

@@ -12,6 +12,7 @@ vi.mock('foo-webview-sdk', async () => {
 import { OpusStageShell } from '@/components/classical/OpusStageShell';
 import {
   __resetComposerPortraitCacheForTest,
+  __resetWikimediaMediaCacheForTest,
   buildClassicalIndex,
   clearAlbumBookletsCache,
   normalizeClassicalTracks,
@@ -197,6 +198,7 @@ describe('Opus Albums & Box Sets Grid & Detail View', () => {
     window.localStorage.clear();
     clearAlbumBookletsCache();
     __resetComposerPortraitCacheForTest();
+    __resetWikimediaMediaCacheForTest();
     resetMockFbSdk(fbMock);
     fbMock.isAvailable.mockReturnValue(true);
     globalThis.fetch = vi
@@ -207,6 +209,7 @@ describe('Opus Albums & Box Sets Grid & Detail View', () => {
   afterEach(() => {
     clearAlbumBookletsCache();
     __resetComposerPortraitCacheForTest();
+    __resetWikimediaMediaCacheForTest();
     window.localStorage.clear();
     globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
@@ -332,6 +335,74 @@ describe('Opus Albums & Box Sets Grid & Detail View', () => {
     await waitFor(() => {
       expect(onToast).toHaveBeenCalledWith('Added “Beethoven: Late Piano Sonatas” to queue');
     });
+
+    // Discreet Group as Work action opens GroupAsWorkModal preloaded with album tracks
+    fireEvent.click(screen.getByRole('button', { name: 'Group as Work' }));
+    expect(screen.getByRole('dialog', { name: 'Group tracks as a classical work' })).toBeVisible();
+    expect(screen.getByText('Tracks (3 of 3 selected)')).toBeInTheDocument();
+  });
+
+  it('renders strictly single-line track rows in OpusAlbumDetailView with zero composer subtitle below tracks on multi-composer recitals', () => {
+    const t1 = makeTrack({
+      path: 'D:\\Classical\\Recital\\01.flac',
+      absolutePath: 'D:\\Classical\\Recital\\01.flac',
+      title: 'Estrellita',
+      artist: 'Jascha Heifetz',
+      album: 'Homage to Heifetz',
+      albumArtist: 'Jascha Heifetz',
+      genre: 'Classical',
+      date: '2015',
+      trackNumber: 1,
+      discNumber: 1,
+      duration: 215,
+      sampleRate: 96000,
+      codec: 'FLAC',
+    });
+    const t2 = makeTrack({
+      path: 'D:\\Classical\\Recital\\02.flac',
+      absolutePath: 'D:\\Classical\\Recital\\02.flac',
+      title: 'La fille aux cheveux de lin',
+      artist: 'Jascha Heifetz',
+      album: 'Homage to Heifetz',
+      albumArtist: 'Jascha Heifetz',
+      genre: 'Classical',
+      date: '2015',
+      trackNumber: 2,
+      discNumber: 1,
+      duration: 170,
+      sampleRate: 96000,
+      codec: 'FLAC',
+    });
+    const rawTags = new Map<string, ClassicalRawTags>([
+      [t1.path, { composer: 'Manuel Ponce', work: 'Estrellita' }],
+      [t2.path, { composer: 'Claude Debussy', work: 'La fille aux cheveux de lin' }],
+    ]);
+    const index = buildClassicalIndex(normalizeClassicalTracks([t1, t2], rawTags));
+
+    const { container } = render(
+      <OpusStageShell
+        classicalIndex={index}
+        activeSection="albums"
+        searchQuery=""
+        searchResult={null}
+        isHydrating={false}
+        currentTrack={null}
+        isPlaying={false}
+        cacheVersion={0}
+        onOpenOpusSettings={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('listitem', { name: /Open album Homage to Heifetz/i }));
+
+    // Every track row is strictly 1 single line (no .opus-album-track-composer subtitle)
+    expect(container.querySelector('.opus-album-track-composer')).toBeNull();
+    const trackRows = container.querySelectorAll('.opus-album-track-row');
+    expect(trackRows).toHaveLength(2);
+    expect(trackRows[0].textContent).toContain('Estrellita');
+    expect(trackRows[0].textContent).not.toContain('Manuel Ponce');
+    expect(trackRows[1].textContent).toContain('La fille aux cheveux de lin');
+    expect(trackRows[1].textContent).not.toContain('Claude Debussy');
   });
 
   it('collapses 12-disc Box Set by default (except Disc 1), supports individual expansion, Expand all, Collapse all, Play Disc, and track playback', async () => {

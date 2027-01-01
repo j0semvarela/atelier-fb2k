@@ -12,6 +12,7 @@ vi.mock('foo-webview-sdk', async () => {
 import { OpusStageShell } from '@/components/classical/OpusStageShell';
 import {
   __resetComposerPortraitCacheForTest,
+  __resetWikimediaMediaCacheForTest,
   buildClassicalIndex,
   normalizeClassicalTracks,
   searchClassicalIndex,
@@ -44,7 +45,7 @@ function buildExploreAndComposersFixture(opts: FixtureOptions = {}) {
       sampleRate: 44100,
       codec: 'FLAC',
     }),
-    // Medium work (20–45 min): Chopin Piano Concerto No. 1 (2400s = 40 min) — Romantic, Concerto
+    // Medium work (20–45 min): Chopin Piano Concerto No. 1 (2400s = 40 min) — Romantic, Concerto (Hi-Res)
     makeTrack({
       path: 'D:\\Classical\\ChopinConcertos\\01.flac',
       absolutePath: 'D:\\Classical\\ChopinConcertos\\01.flac',
@@ -75,7 +76,7 @@ function buildExploreAndComposersFixture(opts: FixtureOptions = {}) {
       sampleRate: 96000,
       codec: 'FLAC',
     }),
-    // Long work (45+ min): Mahler Symphony No. 5 (4200s = 70 min) — Romantic, Symphony
+    // Long work (45+ min): Mahler Symphony No. 5 (4200s = 70 min) — Romantic, Symphony (Hi-Res)
     makeTrack({
       path: 'D:\\Classical\\Mahler5_Abbado\\01.flac',
       absolutePath: 'D:\\Classical\\Mahler5_Abbado\\01.flac',
@@ -237,18 +238,23 @@ describe('Opus Explore & Composers Views', () => {
   beforeEach(() => {
     window.localStorage.clear();
     __resetComposerPortraitCacheForTest();
+    __resetWikimediaMediaCacheForTest();
     resetMockFbSdk(fbMock);
     fbMock.isAvailable.mockReturnValue(true);
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValue({ ok: false, status: 404 }) as unknown as typeof fetch;
   });
 
   afterEach(() => {
     __resetComposerPortraitCacheForTest();
+    __resetWikimediaMediaCacheForTest();
     window.localStorage.clear();
     globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
   });
 
-  it('omits redundant section heading and Configure Opus button in populated state, rotates Another work, and filters By Listening Time', async () => {
+  it('renders icon-only Hero dice button, Recently Added Albums, Composer in Focus, Hi-Res Masterworks, By Scale, and open By Listening Time tabs', async () => {
     const { index } = buildExploreAndComposersFixture({ includeSecondRecording: false });
     const playSpy = vi.spyOn(fbActions, 'playAlbumTracks').mockResolvedValue(true);
 
@@ -271,7 +277,11 @@ describe('Opus Explore & Composers Views', () => {
     expect(screen.queryByRole('button', { name: /Configure Opus/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Open Opus Settings/i })).not.toBeInTheDocument();
 
-    // Hero displays featured work + Play Work + View Work + Another work
+    // Hero dice button is strictly icon-only (no visible text) with aria-label and title
+    const diceBtn = screen.getByRole('button', { name: 'Another work' });
+    expect(diceBtn).toHaveAttribute('title', 'Another work');
+    expect(diceBtn.textContent?.trim()).toBe('');
+
     const heroHeadingBefore = screen.getByRole('heading', { level: 1 }).textContent;
     expect(heroHeadingBefore).toBeTruthy();
 
@@ -280,13 +290,13 @@ describe('Opus Explore & Composers Views', () => {
       expect(playSpy).toHaveBeenCalledTimes(1);
     });
 
-    // Clicking "Another work" rotates to a different work
-    fireEvent.click(screen.getByRole('button', { name: /Another work/i }));
+    // Clicking dice icon rotates to a different work
+    fireEvent.click(diceBtn);
     const heroHeadingAfter = screen.getByRole('heading', { level: 1 }).textContent;
     expect(heroHeadingAfter).toBeTruthy();
     expect(heroHeadingAfter).not.toBe(heroHeadingBefore);
 
-    // Editorial taxonomy strip displays ONLY populated periods & forms
+    // Editorial Periods & Forms cards display ONLY populated eras and forms
     const periodsGroup = screen.getByRole('group', { name: 'Periods' });
     expect(within(periodsGroup).getByRole('button', { name: /Baroque/i })).toBeInTheDocument();
     expect(within(periodsGroup).getByRole('button', { name: /Romantic/i })).toBeInTheDocument();
@@ -298,6 +308,35 @@ describe('Opus Explore & Composers Views', () => {
     expect(within(formsGroup).getByRole('button', { name: /Symphony/i })).toBeInTheDocument();
     expect(within(formsGroup).getByRole('button', { name: /Concerto/i })).toBeInTheDocument();
     expect(within(formsGroup).queryByRole('button', { name: /Opera/i })).not.toBeInTheDocument();
+
+    // Recently Added Albums (unique albums, not repeated works)
+    const recentAlbumsShelf = screen.getByRole('region', { name: 'Recently Added Albums' });
+    expect(within(recentAlbumsShelf).getByText('Bach: Cello Suites')).toBeInTheDocument();
+    expect(within(recentAlbumsShelf).getByText('Chopin: Piano Concertos')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Recently Added Works' })).not.toBeInTheDocument();
+
+    // Composer in Focus spotlight strip with dice rotation
+    const focusSection = screen.getByRole('region', { name: 'Composer in Focus' });
+    expect(within(focusSection).getByRole('button', { name: 'Another composer' })).toBeVisible();
+
+    // Hi-Res Masterworks shelf shows 24-bit/96kHz works
+    const hiResShelf = screen.getByRole('region', { name: 'Hi-Res Masterworks' });
+    expect(
+      within(hiResShelf).getByText('Piano Concerto No. 1 in E minor, Op. 11'),
+    ).toBeInTheDocument();
+    expect(within(hiResShelf).getByText('Symphony No. 5 in C-sharp minor')).toBeInTheDocument();
+
+    // By Scale shelf switches between Chamber & Solo and Orchestral & Concertos
+    const scaleShelf = screen.getByRole('region', { name: 'By Scale' });
+    const scaleTabs = within(scaleShelf).getByRole('radiogroup', {
+      name: 'Filter works by scale',
+    });
+    fireEvent.click(within(scaleTabs).getByRole('radio', { name: 'Chamber & Solo' }));
+    expect(
+      within(scaleShelf).getByText('Cello Suite No. 1 in G major, BWV 1007'),
+    ).toBeInTheDocument();
+    fireEvent.click(within(scaleTabs).getByRole('radio', { name: 'Orchestral & Concertos' }));
+    expect(within(scaleShelf).getByText('Symphony No. 5 in C-sharp minor')).toBeInTheDocument();
 
     // By Listening Time filters accurately across Under 20 min / 20–45 min / 45+ min
     const timeShelf = screen.getByRole('region', { name: 'By Listening Time' });
@@ -331,6 +370,17 @@ describe('Opus Explore & Composers Views', () => {
     expect(
       screen.queryByRole('region', { name: 'Compare Interpretations' }),
     ).not.toBeInTheDocument();
+
+    // Clicking an album in Recently Added Albums opens OpusAlbumDetailView
+    fireEvent.click(
+      within(recentAlbumsShelf).getByRole('button', {
+        name: /Open album Chopin: Piano Concertos/i,
+      }),
+    );
+    expect(screen.getByRole('button', { name: /Back to Albums/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { level: 1, name: 'Chopin: Piano Concertos' }),
+    ).toBeInTheDocument();
   });
 
   it('renders Compare Interpretations only when a work has >= 2 recordings and opens comparator on click', () => {
@@ -360,14 +410,14 @@ describe('Opus Explore & Composers Views', () => {
       }),
     );
 
-    // Navigated to focused work comparator showing both recordings
+    // Navigated to focused work detail with horizontal interpretations selector
     expect(screen.getByRole('button', { name: /Back to Works/i })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Compare interpretations' })).toBeInTheDocument();
-    expect(screen.getByText(/Claudio Abbado/)).toBeInTheDocument();
-    expect(screen.getByText(/Herbert von Karajan/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Claudio Abbado/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Herbert von Karajan/).length).toBeGreaterThan(0);
   });
 
-  it('navigates from Explore period chip into Works pre-filtered by that period', () => {
+  it('navigates from Explore period card into Works pre-filtered by that period', () => {
     const { index } = buildExploreAndComposersFixture();
 
     render(
@@ -392,7 +442,7 @@ describe('Opus Explore & Composers Views', () => {
     expect(screen.queryByText('Symphony No. 5 in C-sharp minor')).not.toBeInTheDocument();
   });
 
-  it('renders Composers editorial grid with B&W portraits/monograms, sorting, period filter, and navigates to Composer Detail grouped by works', async () => {
+  it('renders Composers grid with B&W portraits, sorting, period filter, and enriched Composer Detail with Play All, Grid/List toggle, and related albums/performers', async () => {
     const mahlerThumb = 'https://upload.wikimedia.org/wikipedia/commons/thumb/mahler.jpg';
     const fetchMock = vi.fn(async (input: string | URL | Request) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -457,7 +507,7 @@ describe('Opus Explore & Composers Views', () => {
     expect(screen.queryByText('Johann Sebastian Bach')).not.toBeInTheDocument();
     expect(screen.getByText('Gustav Mahler')).toBeInTheDocument();
 
-    // Click Mahler -> opens OpusComposerDetailView grouped by works (1 work with 2 recordings, not 2 separate album rows)
+    // Click Mahler -> opens enriched OpusComposerDetailView
     fireEvent.click(screen.getByRole('listitem', { name: /Gustav Mahler/i }));
 
     expect(screen.getByRole('button', { name: /Back to Composers/i })).toBeInTheDocument();
@@ -465,11 +515,32 @@ describe('Opus Explore & Composers Views', () => {
     expect(screen.getByText(/1860–1911/)).toBeInTheDocument();
     expect(screen.getByText(/Romantic · Austrian/)).toBeInTheDocument();
 
+    // Play All button plays composer works in order
+    fireEvent.click(screen.getByRole('button', { name: 'Play All' }));
+    await waitFor(() => {
+      expect(playSpy).toHaveBeenCalledTimes(1);
+    });
+    playSpy.mockClear();
+
     const worksSection = screen.getByRole('region', { name: 'Composer works' });
     expect(within(worksSection).getAllByText('Symphony No. 5 in C-sharp minor')).toHaveLength(1);
     expect(within(worksSection).getByText('2 recordings')).toBeInTheDocument();
 
-    // Direct play from composer detail plays the work's movements
+    // Toggle List -> Grid inside Composer Detail
+    const viewModeGroup = within(worksSection).getByRole('radiogroup', {
+      name: 'Composer works view mode',
+    });
+    expect(within(viewModeGroup).getByRole('radio', { name: 'List' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    fireEvent.click(within(viewModeGroup).getByRole('radio', { name: 'Grid' }));
+    expect(
+      within(worksSection).getByRole('list', { name: 'Composer works grid' }),
+    ).toBeInTheDocument();
+
+    // Switch back to List and trigger direct play
+    fireEvent.click(within(viewModeGroup).getByRole('radio', { name: 'List' }));
     fireEvent.click(
       within(worksSection).getByRole('button', {
         name: /Play Symphony No\. 5 in C-sharp minor/i,
@@ -478,6 +549,12 @@ describe('Opus Explore & Composers Views', () => {
     await waitFor(() => {
       expect(playSpy).toHaveBeenCalledTimes(1);
     });
+
+    // Related Albums & Performers strips are rendered and interactive
+    const relatedAlbums = screen.getByRole('region', { name: 'Related albums' });
+    expect(within(relatedAlbums).getByText('Mahler: Symphony No. 5 (Abbado)')).toBeInTheDocument();
+    const relatedPerformers = screen.getByRole('region', { name: 'Related performers' });
+    expect(within(relatedPerformers).getByText('Claudio Abbado')).toBeInTheDocument();
 
     // Back to Composers returns to the grid
     fireEvent.click(screen.getByRole('button', { name: /Back to Composers/i }));

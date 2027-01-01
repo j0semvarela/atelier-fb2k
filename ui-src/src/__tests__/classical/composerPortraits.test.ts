@@ -8,48 +8,143 @@ import {
   fetchComposerPortrait,
   getCachedComposerPortrait,
   getComposerMonogram,
+  isHistoricalPublicDomainComposer,
   isPortraitEligible,
 } from '@/classical/composerPortraits';
+import { __resetWikimediaMediaCacheForTest } from '@/classical/wikimediaMedia';
 
-describe('composerPortraits — Public-Domain Legal Guardrails, Wikipedia REST Summary & Caching', () => {
+describe('composerPortraits — Legal Guardrails, Verified Free Licenses & Caching', () => {
   const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
     window.localStorage.clear();
     __resetComposerPortraitCacheForTest();
+    __resetWikimediaMediaCacheForTest();
   });
 
   afterEach(() => {
     __resetComposerPortraitCacheForTest();
+    __resetWikimediaMediaCacheForTest();
     window.localStorage.clear();
     globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
   });
 
-  it('enforces strict deathYear <= 1965 eligibility and blocks requests for living or post-1965 composers', async () => {
+  it('strictly blocks living composers while routing historical (<= 1965) and post-1965 deceased composers safely', async () => {
     const fetchMock = vi.fn();
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     expect(MAX_PUBLIC_DOMAIN_DEATH_YEAR).toBe(1965);
     expect(isPortraitEligible(null)).toBe(false);
     expect(isPortraitEligible(undefined)).toBe(false);
-    expect(isPortraitEligible(1966)).toBe(false);
-    expect(isPortraitEligible(1975)).toBe(false);
+    expect(isPortraitEligible(1983)).toBe(true);
     expect(isPortraitEligible(1965)).toBe(true);
-    expect(isPortraitEligible(1911)).toBe(true);
-    expect(isPortraitEligible(1750)).toBe(true);
 
-    // Living composer (Arvo Pärt, deathYear === null)
+    expect(isHistoricalPublicDomainComposer(null)).toBe(false);
+    expect(isHistoricalPublicDomainComposer(1983)).toBe(false);
+    expect(isHistoricalPublicDomainComposer(1966)).toBe(false);
+    expect(isHistoricalPublicDomainComposer(1965)).toBe(true);
+    expect(isHistoricalPublicDomainComposer(1911)).toBe(true);
+
+    // Living composer (Arvo Pärt, deathYear === null) -> strictly blocked, zero requests
     await expect(fetchComposerPortrait('Arvo Pärt', null)).resolves.toBeNull();
-    // Recent composer (Dmitri Shostakovich, died 1975 > 1965)
-    await expect(fetchComposerPortrait('Dmitri Shostakovich', 1975)).resolves.toBeNull();
-    // Boundary year 1966 > 1965
-    await expect(fetchComposerPortrait('Example Composer', 1966)).resolves.toBeNull();
-
+    await expect(fetchComposerPortrait('Thomas Adès', undefined)).resolves.toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('fetches thumbnail.source from Wikipedia REST summary, caches in memory and localStorage, and ignores biographies', async () => {
+  it('verifies free license on Wikimedia Commons for post-1965 deceased composers (e.g. Alberto Ginastera) and rejects non-free images', async () => {
+    const ginasteraUrl = 'https://upload.wikimedia.org/wikipedia/commons/thumb/ginastera-pd.jpg';
+    const copyrightedUrl = 'https://upload.wikimedia.org/wikipedia/en/thumb/copyrighted.jpg';
+
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes('titles=Alberto+Ginastera')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            query: {
+              pages: {
+                '10': {
+                  pageimage: 'Alberto_Ginastera.jpg',
+                  thumbnail: { source: ginasteraUrl },
+                },
+              },
+            },
+          }),
+        };
+      }
+      if (url.includes('File%3AAlberto_Ginastera.jpg')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            query: {
+              pages: {
+                '11': {
+                  imageinfo: [
+                    {
+                      url: ginasteraUrl,
+                      extmetadata: {
+                        LicenseShortName: { value: 'Public domain' },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          }),
+        };
+      }
+      if (url.includes('titles=Dmitri+Shostakovich')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            query: {
+              pages: {
+                '20': {
+                  pageimage: 'Shostakovich_FairUse.jpg',
+                  thumbnail: { source: copyrightedUrl },
+                },
+              },
+            },
+          }),
+        };
+      }
+      if (url.includes('File%3AShostakovich_FairUse.jpg')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            query: {
+              pages: {
+                '21': {
+                  imageinfo: [
+                    {
+                      url: copyrightedUrl,
+                      extmetadata: {
+                        LicenseShortName: { value: 'All rights reserved' },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          }),
+        };
+      }
+      return { ok: false, status: 404 };
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    // Post-1965 composer with verified Public domain license -> allowed
+    await expect(fetchComposerPortrait('Alberto Ginastera', 1983)).resolves.toBe(ginasteraUrl);
+    // Post-1965 composer with All rights reserved -> strictly blocked (falls back to monogram)
+    await expect(fetchComposerPortrait('Dmitri Shostakovich', 1975)).resolves.toBeNull();
+  });
+
+  it('fetches thumbnail.source from Wikipedia REST summary for historical composers, caches in memory and localStorage, and ignores biographies', async () => {
     const portraitUrl = 'https://upload.wikimedia.org/wikipedia/commons/thumb/mahler-portrait.jpg';
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,

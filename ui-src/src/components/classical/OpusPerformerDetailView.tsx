@@ -9,6 +9,7 @@ import {
 } from '@/classical/labels';
 import { CoverArt } from '@/components/CoverArt';
 import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
+import { PerformerPortrait } from '@/components/classical/PerformerPortrait';
 import { formatDuration, formatTotalDuration } from '@/utils/format';
 
 export interface OpusPerformerDetailViewProps {
@@ -41,7 +42,8 @@ export const OpusPerformerDetailView: React.FC<OpusPerformerDetailViewProps> = R
     onSelectComposer,
     onPlayRecording,
   }) => {
-    const roleLabel = performer.instrumentLabel || CLASSICAL_PERFORMER_ROLE_LABELS[performer.role];
+    const instrumentLabel =
+      performer.instrumentLabel || CLASSICAL_PERFORMER_ROLE_LABELS[performer.role];
 
     const sortedRecordings = useMemo(() => {
       const copy = [...recordings];
@@ -55,19 +57,6 @@ export const OpusPerformerDetailView: React.FC<OpusPerformerDetailViewProps> = R
       });
       return copy;
     }, [recordings]);
-
-    const featuredCovers = useMemo(() => {
-      const seen = new Set<string>();
-      const out: string[] = [];
-      for (let i = 0; i < sortedRecordings.length; i++) {
-        const path = sortedRecordings[i].coverTrackPath;
-        if (!path || seen.has(path)) continue;
-        seen.add(path);
-        out.push(path);
-        if (out.length >= 4) break;
-      }
-      return out;
-    }, [sortedRecordings]);
 
     const factualSummary = `${pluralizeClassical(performer.recordingCount, 'recording', 'recordings')} · ${pluralizeClassical(performer.workCount, 'work', 'works')}`;
 
@@ -86,46 +75,12 @@ export const OpusPerformerDetailView: React.FC<OpusPerformerDetailViewProps> = R
         </div>
 
         <header className="opus-performer-detail-head">
-          <div className="opus-performer-detail-art">
-            {featuredCovers.length >= 4 ? (
-              <div className="opus-performer-mosaic opus-performer-mosaic--4">
-                {featuredCovers.slice(0, 4).map((coverPath, idx) => (
-                  <CoverArt
-                    key={`detail-c-${idx}`}
-                    path={coverPath}
-                    cacheVersion={cacheVersion}
-                    alt=""
-                    className="opus-performer-mosaic-cell"
-                    iconSize={18}
-                  />
-                ))}
-              </div>
-            ) : featuredCovers.length >= 2 ? (
-              <div className="opus-performer-mosaic opus-performer-mosaic--2">
-                {featuredCovers.slice(0, 2).map((coverPath, idx) => (
-                  <CoverArt
-                    key={`detail-c-${idx}`}
-                    path={coverPath}
-                    cacheVersion={cacheVersion}
-                    alt=""
-                    className="opus-performer-mosaic-cell"
-                    iconSize={22}
-                  />
-                ))}
-              </div>
-            ) : (
-              <CoverArt
-                path={featuredCovers[0]}
-                cacheVersion={cacheVersion}
-                alt={performer.name}
-                className="opus-performer-cover"
-                iconSize={38}
-              />
-            )}
+          <div className="opus-performer-detail-portrait">
+            <PerformerPortrait name={performer.name} instrumentLabel={instrumentLabel} size="lg" />
           </div>
 
           <div className="opus-composer-detail-copy">
-            <div className="opus-composer-detail-eyebrow">{roleLabel}</div>
+            <div className="opus-performer-detail-eyebrow">{instrumentLabel}</div>
             <h1 className="opus-composer-detail-name">{performer.name}</h1>
             <div className="opus-composer-detail-meta">{factualSummary}</div>
           </div>

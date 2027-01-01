@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Dices, Layers, Play } from 'lucide-react';
+import { ArrowRight, ChevronLeft, ChevronRight, Dices, Disc3, Layers, Play } from 'lucide-react';
 import type { DynamicPalette } from '@/types/models';
 import type {
+  ClassicalAlbumEntry,
+  ClassicalComposerEntry,
   ClassicalForm,
   ClassicalLibraryIndex,
   ClassicalPeriod,
@@ -19,9 +21,11 @@ import {
   formatRecordingCredits,
   pluralizeClassical,
 } from '@/classical/labels';
+import { getPeriodArtPage } from '@/classical/wikimediaMedia';
+import { useWikimediaThumbnail } from '@/classical/useWikimediaThumbnail';
 import { CoverArt } from '@/components/CoverArt';
-import { SegmentedControl, type SegmentedOption } from '@/components/FloatingControls';
 import { LosslessWaveGlyph } from '@/components/LosslessWaveGlyph';
+import { ComposerPortrait } from '@/components/classical/ComposerPortrait';
 import { useArtwork } from '@/hooks/useArtwork';
 import { artworkCache } from '@/services/artworkCache';
 import {
@@ -29,22 +33,26 @@ import {
   extractPaletteFromUrl,
   getCachedPaletteForPath,
 } from '@/utils/colorExtract';
-import { formatDuration, formatTotalDuration } from '@/utils/format';
+import { formatDuration, formatSampleRate, formatTotalDuration } from '@/utils/format';
 
 export interface OpusExploreViewProps {
   classicalIndex: ClassicalLibraryIndex;
   playingWorkKey: string | null;
   playingRecordingId: string | null;
+  playingAlbumId?: string | null;
   isPlaying: boolean;
   cacheVersion: number;
   onPlayRecording: (recording: ClassicalRecordingEntry) => void;
+  onPlayAlbum?: (album: ClassicalAlbumEntry, startIndex?: number) => void;
   onSelectWork: (workKey: string, opts?: { compare?: boolean }) => void;
   onSelectComposer: (composerId: string) => void;
+  onSelectAlbum?: (albumId: string) => void;
   onBrowsePeriod: (period: ClassicalPeriod) => void;
   onBrowseForm: (form: ClassicalForm) => void;
 }
 
 type ListeningBucket = 'short' | 'medium' | 'long';
+type ScaleBucket = 'chamber' | 'orchestral';
 type SlotIndex = 0 | 1;
 type HeroSlotPhase = 'idle' | 'outgoing' | 'active';
 
@@ -57,10 +65,18 @@ const CROSSFADE_CLEANUP_MS = 680;
 const MAX_HERO_PALETTE_CACHE = 80;
 const opusHeroPaletteCache = new Map<string, DynamicPalette>();
 
-const LISTENING_BUCKET_OPTIONS: readonly SegmentedOption<ListeningBucket>[] = [
+const CHAMBER_FORMS = new Set<ClassicalForm>(['solo', 'sonata', 'quartet', 'chamber', 'suite']);
+const ORCHESTRAL_FORMS = new Set<ClassicalForm>(['symphony', 'concerto', 'opera', 'choral']);
+
+const LISTENING_BUCKETS: readonly { value: ListeningBucket; label: string }[] = [
   { value: 'short', label: 'Under 20 min' },
   { value: 'medium', label: '20–45 min' },
   { value: 'long', label: '45+ min' },
+];
+
+const SCALE_BUCKETS: readonly { value: ScaleBucket; label: string }[] = [
+  { value: 'chamber', label: 'Chamber & Solo' },
+  { value: 'orchestral', label: 'Orchestral & Concertos' },
 ];
 
 function buildRecordingPaletteKey(
@@ -104,6 +120,134 @@ function matchesListeningBucket(durationSec: number, bucket: ListeningBucket): b
   if (bucket === 'medium') return durationSec >= 20 * 60 && durationSec <= 45 * 60;
   return durationSec > 45 * 60;
 }
+
+function getAlbumPrimaryCredit(album: ClassicalAlbumEntry): string {
+  if (album.composerNames.length > 0) {
+    if (album.composerNames.length <= 2) return album.composerNames.join(', ');
+    return `${album.composerNames.slice(0, 2).join(', ')} +${album.composerNames.length - 2}`;
+  }
+  return album.albumArtist;
+}
+
+function formatCompactAlbumQuality(album: ClassicalAlbumEntry): string {
+  const sr = formatSampleRate(album.maxSampleRate);
+  if (album.isDsd) return sr || 'DSD';
+  if (album.bitDepth && sr) return `${album.bitDepth}-bit/${sr.replace(/\s+/g, '')}`;
+  if (sr) return sr.replace(/\s+/g, '');
+  return album.codecSummary;
+}
+
+function recordingQualityScore(rec: ClassicalRecordingEntry): number {
+  let score = 0;
+  if (rec.isDsd) score += 4_000_000;
+  else if (rec.isHiRes) score += 3_000_000;
+  else if (rec.isLossless) score += 2_000_000;
+  score += (rec.bitDepth ?? 0) * 10_000;
+  score += Math.min(rec.maxSampleRate || 0, 999_999);
+  return score;
+}
+
+interface PeriodEditorialCardProps {
+  period: ClassicalPeriod;
+  label: string;
+  count: number;
+  onSelect: () => void;
+}
+
+const PeriodEditorialCard: React.FC<PeriodEditorialCardProps> = React.memo(
+  ({ period, label, count, onSelect }) => {
+    const artPage = getPeriodArtPage(period);
+    const { url } = useWikimediaThumbnail(artPage, {
+      allowLiveFallbackForPublicDomain: true,
+      thumbWidth: 520,
+    });
+    const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
+    const [failedUrl, setFailedUrl] = useState<string | null>(null);
+
+    useEffect(() => {
+      setFailedUrl((prev) => (prev && prev !== url ? null : prev));
+    }, [url]);
+
+    const showImage = Boolean(url && failedUrl !== url);
+    const isLoaded = Boolean(showImage && loadedUrl === url);
+
+    return (
+      <button
+        type="button"
+        className={`opus-editorial-card opus-period-card opus-period-card--${period} ${isLoaded ? 'has-art' : ''}`}
+        onClick={onSelect}
+      >
+        {showImage && url && (
+          <img
+            src={url}
+            alt=""
+            aria-hidden="true"
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            draggable={false}
+            className={`opus-editorial-card-bg ${isLoaded ? 'is-loaded' : ''}`}
+            onLoad={() => setLoadedUrl(url)}
+            onError={() => setFailedUrl(url)}
+          />
+        )}
+        <div className="opus-editorial-card-scrim" aria-hidden="true" />
+        <div className="opus-editorial-card-copy">
+          <span className="opus-editorial-card-title">{label}</span>
+          <span className="opus-editorial-card-count">
+            {pluralizeClassical(count, 'work', 'works')}
+          </span>
+        </div>
+      </button>
+    );
+  },
+);
+
+PeriodEditorialCard.displayName = 'PeriodEditorialCard';
+
+interface FormEditorialCardProps {
+  form: ClassicalForm;
+  label: string;
+  count: number;
+  sampleCoverPath?: string;
+  cacheVersion: number;
+  onSelect: () => void;
+}
+
+const FormEditorialCard: React.FC<FormEditorialCardProps> = React.memo(
+  ({ label, count, sampleCoverPath, cacheVersion, onSelect }) => {
+    const coverUrl = useArtwork(sampleCoverPath, cacheVersion);
+
+    return (
+      <button
+        type="button"
+        className={`opus-editorial-card opus-form-card ${coverUrl ? 'has-art' : ''}`}
+        onClick={onSelect}
+      >
+        {coverUrl && (
+          <img
+            src={coverUrl}
+            alt=""
+            aria-hidden="true"
+            loading="lazy"
+            decoding="async"
+            draggable={false}
+            className="opus-editorial-card-bg opus-form-card-bg is-loaded"
+          />
+        )}
+        <div className="opus-editorial-card-scrim opus-form-card-scrim" aria-hidden="true" />
+        <div className="opus-editorial-card-copy">
+          <span className="opus-editorial-card-title">{label}</span>
+          <span className="opus-editorial-card-count">
+            {pluralizeClassical(count, 'work', 'works')}
+          </span>
+        </div>
+      </button>
+    );
+  },
+);
+
+FormEditorialCard.displayName = 'FormEditorialCard';
 
 interface OpusHorizontalShelfProps {
   title: string;
@@ -278,6 +422,7 @@ interface OpusWorkCardProps {
   isPlaying: boolean;
   badgeText?: string;
   subtitleOverride?: string;
+  showHiResGlyph?: boolean;
   onSelect: () => void;
   onPlay: () => void;
 }
@@ -291,6 +436,7 @@ const OpusWorkCard: React.FC<OpusWorkCardProps> = React.memo(
     isPlaying,
     badgeText,
     subtitleOverride,
+    showHiResGlyph = false,
     onSelect,
     onPlay,
   }) => {
@@ -362,7 +508,14 @@ const OpusWorkCard: React.FC<OpusWorkCardProps> = React.memo(
           <div className="opus-work-card-title" title={work.title}>
             {work.title}
           </div>
-          {metaLine && <div className="opus-work-card-sub">{metaLine}</div>}
+          {metaLine && (
+            <div className={`opus-work-card-sub ${showHiResGlyph ? 'is-hires' : ''}`}>
+              {showHiResGlyph && (
+                <LosslessWaveGlyph className="opus-recording-wave" width={13} height={9} />
+              )}
+              <span>{metaLine}</span>
+            </div>
+          )}
         </div>
       </article>
     );
@@ -371,16 +524,108 @@ const OpusWorkCard: React.FC<OpusWorkCardProps> = React.memo(
 
 OpusWorkCard.displayName = 'OpusWorkCard';
 
+interface OpusRecentAlbumCardProps {
+  album: ClassicalAlbumEntry;
+  cacheVersion: number;
+  isCurrent: boolean;
+  isPlaying: boolean;
+  onSelect: () => void;
+  onPlay?: () => void;
+}
+
+const OpusRecentAlbumCard: React.FC<OpusRecentAlbumCardProps> = React.memo(
+  ({ album, cacheVersion, isCurrent, isPlaying, onSelect, onPlay }) => {
+    const primaryCredit = getAlbumPrimaryCredit(album);
+    const qualityTag = formatCompactAlbumQuality(album);
+    const metaLine = [album.year, qualityTag].filter(Boolean).join(' · ');
+
+    return (
+      <article
+        className={`opus-work-card opus-recent-album-card ${isCurrent ? 'is-playing' : ''}`}
+        role="button"
+        tabIndex={0}
+        aria-label={`Open album ${album.title}`}
+        onClick={onSelect}
+        onKeyDown={(e) => {
+          if (e.target !== e.currentTarget) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            e.stopPropagation();
+            onSelect();
+          }
+        }}
+      >
+        <div className="opus-work-card-art-wrap">
+          <CoverArt
+            path={album.coverTrackPath}
+            cacheVersion={cacheVersion}
+            alt={album.title}
+            className="opus-work-card-cover"
+            iconSize={40}
+          />
+          {onPlay && (
+            <button
+              type="button"
+              className="album-card-play"
+              title={`Play ${album.title}`}
+              aria-label={`Play ${album.title}`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onPlay();
+              }}
+            >
+              <Play size={16} fill="currentColor" style={{ marginLeft: 1 }} aria-hidden="true" />
+            </button>
+          )}
+          {album.discCount > 1 && (
+            <span className="opus-work-card-badge">
+              <Disc3 size={10} strokeWidth={1.9} aria-hidden="true" />
+              <span>{album.discCount} discs</span>
+            </span>
+          )}
+          {isCurrent && isPlaying && (
+            <div className="album-playing-pill" aria-label="Now playing">
+              <span className="eq-bars">
+                <i />
+                <i />
+                <i />
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="opus-work-card-meta">
+          <div className="opus-work-card-title" title={album.title}>
+            {album.title}
+          </div>
+          {primaryCredit && (
+            <div className="opus-recent-album-composer" title={primaryCredit}>
+              {primaryCredit}
+            </div>
+          )}
+          {metaLine && <div className="opus-work-card-sub">{metaLine}</div>}
+        </div>
+      </article>
+    );
+  },
+);
+
+OpusRecentAlbumCard.displayName = 'OpusRecentAlbumCard';
+
 export const OpusExploreView: React.FC<OpusExploreViewProps> = React.memo(
   ({
     classicalIndex,
     playingWorkKey,
     playingRecordingId,
+    playingAlbumId = null,
     isPlaying,
     cacheVersion,
     onPlayRecording,
+    onPlayAlbum,
     onSelectWork,
     onSelectComposer,
+    onSelectAlbum,
     onBrowsePeriod,
     onBrowseForm,
   }) => {
@@ -389,7 +634,20 @@ export const OpusExploreView: React.FC<OpusExploreViewProps> = React.memo(
       [classicalIndex],
     );
 
+    const allComposers = useMemo(
+      () =>
+        Array.from(classicalIndex.byComposer.values())
+          .filter((c) => c.workCount > 0)
+          .sort((a, b) => {
+            if (b.workCount !== a.workCount) return b.workCount - a.workCount;
+            if (b.recordingCount !== a.recordingCount) return b.recordingCount - a.recordingCount;
+            return a.sortName.localeCompare(b.sortName);
+          }),
+      [classicalIndex],
+    );
+
     const [manualWorkKey, setManualWorkKey] = useState<string | null>(null);
+    const [focusComposerIndex, setFocusComposerIndex] = useState(0);
     const visitedWorkKeysRef = useRef<Set<string>>(new Set());
 
     // Reset manual hero pick when a new classical work starts playing so Hero follows live playback
@@ -425,6 +683,11 @@ export const OpusExploreView: React.FC<OpusExploreViewProps> = React.memo(
       }
       return featuredWork.recordings[0] ?? null;
     }, [featuredWork, playingWorkKey, playingRecordingId]);
+
+    const handleRotateComposer = useCallback(() => {
+      if (allComposers.length < 2) return;
+      setFocusComposerIndex((prev) => (prev + 1) % allComposers.length);
+    }, [allComposers.length]);
 
     const handleAnotherWork = useCallback(() => {
       if (allWorks.length < 2 || !featuredWork) return;
@@ -573,7 +836,7 @@ export const OpusExploreView: React.FC<OpusExploreViewProps> = React.memo(
       };
     }, [featuredRecording, heroCacheKey, heroPaletteKey, heroCoverUrl, commitBackdropPalette]);
 
-    // Editorial taxonomy strips — strictly populated periods & forms only
+    // Editorial Periods & Forms cards — strictly populated items only
     const populatedPeriods = useMemo(
       () =>
         CLASSICAL_PERIOD_ORDER.map((period) => ({
@@ -586,36 +849,66 @@ export const OpusExploreView: React.FC<OpusExploreViewProps> = React.memo(
 
     const populatedForms = useMemo(
       () =>
-        CLASSICAL_FORM_ORDER.map((form) => ({
-          form,
-          label: CLASSICAL_FORM_LABELS[form],
-          count: classicalIndex.byForm.get(form)?.length ?? 0,
-        })).filter((item) => item.count > 0),
+        CLASSICAL_FORM_ORDER.map((form) => {
+          const workKeys = classicalIndex.byForm.get(form) ?? [];
+          let sampleCoverPath: string | undefined;
+          for (let i = 0; i < workKeys.length; i++) {
+            const w = classicalIndex.byWork.get(workKeys[i]);
+            const path = w?.recordings[0]?.coverTrackPath;
+            if (path) {
+              sampleCoverPath = path;
+              break;
+            }
+          }
+          return {
+            form,
+            label: CLASSICAL_FORM_LABELS[form],
+            count: workKeys.length,
+            sampleCoverPath,
+          };
+        }).filter((item) => item.count > 0),
       [classicalIndex],
     );
 
-    // Shelf 1: Recently Added Works (complete works only, deduplicated by workKey)
-    const recentWorks = useMemo(() => {
+    // Shelf 1: Recently Added Albums (unique albums only — avoids repeated covers from multi-work discs)
+    const recentAlbums = useMemo<ClassicalAlbumEntry[]>(() => {
       const seen = new Set<string>();
-      const out: Array<{ work: ClassicalWorkEntry; recording: ClassicalRecordingEntry }> = [];
+      const out: ClassicalAlbumEntry[] = [];
       for (let i = 0; i < classicalIndex.recentRecordings.length; i++) {
         const rec = classicalIndex.recentRecordings[i];
-        if (seen.has(rec.workKey)) continue;
-        const work = classicalIndex.byWork.get(rec.workKey);
-        if (!work) continue;
-        seen.add(rec.workKey);
-        out.push({ work, recording: rec });
+        if (!rec.albumId || seen.has(rec.albumId)) continue;
+        const album = classicalIndex.albumsById.get(rec.albumId);
+        if (!album) continue;
+        seen.add(rec.albumId);
+        out.push(album);
       }
       if (out.length === 0) {
-        for (let i = 0; i < allWorks.length && out.length < 18; i++) {
-          const work = allWorks[i];
-          if (work.recordings[0]) {
-            out.push({ work, recording: work.recordings[0] });
-          }
+        for (let i = 0; i < classicalIndex.albums.length && out.length < 18; i++) {
+          const album = classicalIndex.albums[i];
+          if (seen.has(album.id)) continue;
+          seen.add(album.id);
+          out.push(album);
         }
       }
       return out.slice(0, 18);
-    }, [classicalIndex, allWorks]);
+    }, [classicalIndex]);
+
+    // Editorial Strip: Composer in Focus
+    const focusComposer = useMemo<ClassicalComposerEntry | null>(() => {
+      if (allComposers.length === 0) return null;
+      return allComposers[focusComposerIndex % allComposers.length] ?? allComposers[0] ?? null;
+    }, [allComposers, focusComposerIndex]);
+
+    const focusComposerWorks = useMemo(() => {
+      if (!focusComposer) return [];
+      const items: Array<{ work: ClassicalWorkEntry; recording: ClassicalRecordingEntry }> = [];
+      for (let i = 0; i < focusComposer.workIds.length && items.length < 4; i++) {
+        const work = classicalIndex.byWork.get(focusComposer.workIds[i]);
+        const rec = work?.recordings[0];
+        if (work && rec) items.push({ work, recording: rec });
+      }
+      return items;
+    }, [focusComposer, classicalIndex]);
 
     // Shelf 2: By Listening Time
     const worksByBucket = useMemo(() => {
@@ -655,7 +948,61 @@ export const OpusExploreView: React.FC<OpusExploreViewProps> = React.memo(
     const activeBucket = selectedBucket ?? defaultBucket;
     const activeBucketItems = worksByBucket[activeBucket];
 
-    // Shelf 3: Compare Interpretations (strictly only when >= 2 recordings exist for a work)
+    // Shelf 3: Hi-Res Masterworks (deduplicated by albumId, rendered only when Hi-Res / DSD exists)
+    const hiResMasterworks = useMemo(() => {
+      const candidates: Array<{ work: ClassicalWorkEntry; recording: ClassicalRecordingEntry }> =
+        [];
+      for (let i = 0; i < allWorks.length; i++) {
+        const work = allWorks[i];
+        const hiResRec = work.recordings.find((r) => r.isHiRes || r.isDsd);
+        if (hiResRec) {
+          candidates.push({ work, recording: hiResRec });
+        }
+      }
+      candidates.sort((a, b) => {
+        const qDiff = recordingQualityScore(b.recording) - recordingQualityScore(a.recording);
+        if (qDiff !== 0) return qDiff;
+        return a.work.title.localeCompare(b.work.title);
+      });
+
+      const seenAlbums = new Set<string>();
+      const deduped: Array<{ work: ClassicalWorkEntry; recording: ClassicalRecordingEntry }> = [];
+      for (let i = 0; i < candidates.length && deduped.length < 16; i++) {
+        const item = candidates[i];
+        const dedupeKey =
+          item.recording.albumId || item.recording.coverTrackPath || item.work.workKey;
+        if (seenAlbums.has(dedupeKey)) continue;
+        seenAlbums.add(dedupeKey);
+        deduped.push(item);
+      }
+      return deduped;
+    }, [allWorks]);
+
+    // Shelf 4: By Scale (Chamber & Solo | Orchestral & Concertos)
+    const worksByScale = useMemo(() => {
+      const chamber: Array<{ work: ClassicalWorkEntry; recording: ClassicalRecordingEntry }> = [];
+      const orchestral: Array<{ work: ClassicalWorkEntry; recording: ClassicalRecordingEntry }> =
+        [];
+      for (let i = 0; i < allWorks.length; i++) {
+        const work = allWorks[i];
+        const primary = work.recordings[0];
+        if (!primary) continue;
+        if (CHAMBER_FORMS.has(work.form)) {
+          chamber.push({ work, recording: primary });
+        } else if (ORCHESTRAL_FORMS.has(work.form)) {
+          orchestral.push({ work, recording: primary });
+        }
+      }
+      return { chamber, orchestral };
+    }, [allWorks]);
+
+    const hasScaleContent = worksByScale.chamber.length > 0 || worksByScale.orchestral.length > 0;
+    const defaultScale: ScaleBucket = worksByScale.chamber.length > 0 ? 'chamber' : 'orchestral';
+    const [selectedScale, setSelectedScale] = useState<ScaleBucket | null>(null);
+    const activeScale = selectedScale ?? defaultScale;
+    const activeScaleItems = worksByScale[activeScale];
+
+    // Shelf 5: Compare Interpretations (strictly only when >= 2 recordings exist for a work)
     const comparableWorks = useMemo(
       () =>
         allWorks
@@ -815,7 +1162,7 @@ export const OpusExploreView: React.FC<OpusExploreViewProps> = React.memo(
                   </button>
                   <button
                     type="button"
-                    className="lib-hero-secondary-btn opus-hero-secondary-btn"
+                    className="opus-hero-ghost-btn"
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => onSelectWork(featuredWork.workKey)}
                   >
@@ -824,12 +1171,13 @@ export const OpusExploreView: React.FC<OpusExploreViewProps> = React.memo(
                   {allWorks.length > 1 && (
                     <button
                       type="button"
-                      className="opus-hero-rotate-btn"
+                      className="opus-hero-rotate-btn opus-icon-dice-btn"
+                      aria-label="Another work"
+                      title="Another work"
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={handleAnotherWork}
                     >
-                      <Dices size={14} strokeWidth={1.7} aria-hidden="true" />
-                      <span>Another work</span>
+                      <Dices size={16} strokeWidth={1.7} aria-hidden="true" />
                     </button>
                   )}
                 </div>
@@ -838,42 +1186,44 @@ export const OpusExploreView: React.FC<OpusExploreViewProps> = React.memo(
           </section>
         </div>
 
-        {/* Open Editorial Strip of Populated Periods & Forms */}
+        {/* Editorial Periods (public-domain classical art) & Forms (softened library covers) */}
         {(populatedPeriods.length > 0 || populatedForms.length > 0) && (
-          <section className="opus-taxonomy-strip" aria-label="Browse by period and form">
+          <section className="opus-editorial-strips" aria-label="Browse by period and form">
             {populatedPeriods.length > 0 && (
-              <div className="opus-taxonomy-group" role="group" aria-label="Periods">
-                <span className="opus-taxonomy-label">Periods</span>
-                <div className="opus-taxonomy-items">
+              <div className="opus-editorial-strip-block">
+                <div className="opus-editorial-strip-head">
+                  <h2 className="opus-editorial-strip-title">Periods</h2>
+                </div>
+                <div className="opus-editorial-card-grid" role="group" aria-label="Periods">
                   {populatedPeriods.map(({ period, label, count }) => (
-                    <button
+                    <PeriodEditorialCard
                       key={period}
-                      type="button"
-                      className="opus-taxonomy-link"
-                      onClick={() => onBrowsePeriod(period)}
-                    >
-                      <span>{label}</span>
-                      <span className="opus-taxonomy-count">{count}</span>
-                    </button>
+                      period={period}
+                      label={label}
+                      count={count}
+                      onSelect={() => onBrowsePeriod(period)}
+                    />
                   ))}
                 </div>
               </div>
             )}
 
             {populatedForms.length > 0 && (
-              <div className="opus-taxonomy-group" role="group" aria-label="Forms">
-                <span className="opus-taxonomy-label">Forms</span>
-                <div className="opus-taxonomy-items">
-                  {populatedForms.map(({ form, label, count }) => (
-                    <button
+              <div className="opus-editorial-strip-block">
+                <div className="opus-editorial-strip-head">
+                  <h2 className="opus-editorial-strip-title">Forms</h2>
+                </div>
+                <div className="opus-editorial-card-grid" role="group" aria-label="Forms">
+                  {populatedForms.map(({ form, label, count, sampleCoverPath }) => (
+                    <FormEditorialCard
                       key={form}
-                      type="button"
-                      className="opus-taxonomy-link"
-                      onClick={() => onBrowseForm(form)}
-                    >
-                      <span>{label}</span>
-                      <span className="opus-taxonomy-count">{count}</span>
-                    </button>
+                      form={form}
+                      label={label}
+                      count={count}
+                      sampleCoverPath={sampleCoverPath}
+                      cacheVersion={cacheVersion}
+                      onSelect={() => onBrowseForm(form)}
+                    />
                   ))}
                 </div>
               </div>
@@ -881,43 +1231,162 @@ export const OpusExploreView: React.FC<OpusExploreViewProps> = React.memo(
           </section>
         )}
 
-        {/* Horizontal Shelf: Recently Added Works */}
-        {recentWorks.length > 0 && (
+        {/* Horizontal Shelf: Recently Added Albums (unique covers, no work repetition) */}
+        {recentAlbums.length > 0 && (
           <OpusHorizontalShelf
-            title="Recently Added Works"
-            ariaLabel="Recently Added Works"
-            itemCount={recentWorks.length}
+            title="Recently Added Albums"
+            ariaLabel="Recently Added Albums"
+            itemCount={recentAlbums.length}
           >
-            {recentWorks.map(({ work, recording }) => (
-              <div key={`recent-${work.workKey}`} className="opus-shelf-item">
-                <OpusWorkCard
-                  work={work}
-                  recording={recording}
+            {recentAlbums.map((album) => (
+              <div key={`recent-album-${album.id}`} className="opus-shelf-item">
+                <OpusRecentAlbumCard
+                  album={album}
                   cacheVersion={cacheVersion}
-                  isCurrent={playingWorkKey === work.workKey}
+                  isCurrent={playingAlbumId === album.id}
                   isPlaying={isPlaying}
-                  onSelect={() => onSelectWork(work.workKey)}
-                  onPlay={() => onPlayRecording(recording)}
+                  onSelect={() => {
+                    if (onSelectAlbum) {
+                      onSelectAlbum(album.id);
+                    } else if (album.workKeys[0]) {
+                      onSelectWork(album.workKeys[0]);
+                    }
+                  }}
+                  onPlay={onPlayAlbum ? () => onPlayAlbum(album, 0) : undefined}
                 />
               </div>
             ))}
           </OpusHorizontalShelf>
         )}
 
-        {/* Horizontal Shelf: By Listening Time */}
+        {/* Editorial Spotlight: Composer in Focus */}
+        {focusComposer && focusComposerWorks.length > 0 && (
+          <section className="opus-composer-focus" aria-label="Composer in Focus">
+            <div className="opus-composer-focus-header">
+              <div className="opus-composer-focus-eyebrow-group">
+                <h2 className="opus-shelf-title">Composer in Focus</h2>
+                {allComposers.length > 1 && (
+                  <button
+                    type="button"
+                    className="opus-icon-dice-btn"
+                    aria-label="Another composer"
+                    title="Another composer"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={handleRotateComposer}
+                  >
+                    <Dices size={15} strokeWidth={1.7} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                className="opus-inline-link-btn"
+                onClick={() => onSelectComposer(focusComposer.id)}
+              >
+                <span>Explore repertoire</span>
+                <ArrowRight size={13} strokeWidth={1.8} aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="opus-composer-focus-body">
+              <button
+                type="button"
+                className="opus-composer-focus-identity"
+                onClick={() => onSelectComposer(focusComposer.id)}
+              >
+                <ComposerPortrait
+                  name={focusComposer.name}
+                  deathYear={focusComposer.deathYear}
+                  size="lg"
+                  className="opus-composer-focus-portrait"
+                />
+                <div className="opus-composer-focus-copy">
+                  <div className="opus-composer-focus-name">{focusComposer.name}</div>
+                  <div className="opus-composer-focus-sub">
+                    {[focusComposer.lifespan, formatPeriodLabel(focusComposer.period)]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </div>
+                  <div className="opus-composer-focus-counts">
+                    {pluralizeClassical(focusComposer.workCount, 'work', 'works')} ·{' '}
+                    {pluralizeClassical(focusComposer.recordingCount, 'recording', 'recordings')}
+                  </div>
+                </div>
+              </button>
+
+              <div className="opus-composer-focus-works" role="list" aria-label="Highlighted works">
+                {focusComposerWorks.map(({ work, recording }) => (
+                  <div
+                    key={`focus-${work.workKey}`}
+                    role="listitem"
+                    className="opus-focus-work-row"
+                  >
+                    <button
+                      type="button"
+                      className="opus-row-cover-btn opus-focus-work-cover-btn"
+                      aria-label={`Play ${work.title}`}
+                      title={`Play ${work.title}`}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => onPlayRecording(recording)}
+                    >
+                      <CoverArt
+                        path={recording.coverTrackPath}
+                        cacheVersion={cacheVersion}
+                        alt={recording.albumTitle || work.title}
+                        className="opus-work-row-cover"
+                        iconSize={16}
+                      />
+                      <span className="opus-row-cover-play" aria-hidden="true">
+                        <Play size={13} fill="currentColor" style={{ marginLeft: 1 }} />
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="opus-focus-work-main"
+                      onClick={() => onSelectWork(work.workKey)}
+                    >
+                      <span className="opus-focus-work-title">{work.title}</span>
+                      <span className="opus-focus-work-meta">
+                        {[formatFormLabel(work.form), formatWorkDuration(recording.totalDuration)]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Horizontal Shelf: By Listening Time (open borderless inline tabs) */}
         <OpusHorizontalShelf
           title="By Listening Time"
           ariaLabel="By Listening Time"
           itemCount={activeBucketItems.length}
           emptyMessage="No works in this listening time range yet."
           headerRight={
-            <div className="opus-duration-seg-wrap">
-              <SegmentedControl
-                options={LISTENING_BUCKET_OPTIONS}
-                value={activeBucket}
-                onChange={setSelectedBucket}
-                ariaLabel="Filter works by listening time"
-              />
+            <div
+              className="opus-open-tabs"
+              role="radiogroup"
+              aria-label="Filter works by listening time"
+            >
+              {LISTENING_BUCKETS.map((opt) => {
+                const active = activeBucket === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    className={`opus-open-tab ${active ? 'is-active' : ''}`}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setSelectedBucket(opt.value)}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
             </div>
           }
         >
@@ -935,6 +1404,82 @@ export const OpusExploreView: React.FC<OpusExploreViewProps> = React.memo(
             </div>
           ))}
         </OpusHorizontalShelf>
+
+        {/* Horizontal Shelf: Hi-Res Masterworks (audiophile shelf, rendered only when populated) */}
+        {hiResMasterworks.length > 0 && (
+          <OpusHorizontalShelf
+            title="Hi-Res Masterworks"
+            ariaLabel="Hi-Res Masterworks"
+            itemCount={hiResMasterworks.length}
+          >
+            {hiResMasterworks.map(({ work, recording }) => {
+              const spec = formatClassicalTechSpec(
+                recording.codecSummary,
+                recording.bitDepth,
+                recording.maxSampleRate,
+              );
+              return (
+                <div key={`hires-${recording.id}`} className="opus-shelf-item">
+                  <OpusWorkCard
+                    work={work}
+                    recording={recording}
+                    cacheVersion={cacheVersion}
+                    isCurrent={playingWorkKey === work.workKey}
+                    isPlaying={isPlaying}
+                    subtitleOverride={spec || formatWorkDuration(recording.totalDuration)}
+                    showHiResGlyph
+                    onSelect={() => onSelectWork(work.workKey)}
+                    onPlay={() => onPlayRecording(recording)}
+                  />
+                </div>
+              );
+            })}
+          </OpusHorizontalShelf>
+        )}
+
+        {/* Horizontal Shelf: By Scale (Chamber & Solo | Orchestral & Concertos) */}
+        {hasScaleContent && (
+          <OpusHorizontalShelf
+            title="By Scale"
+            ariaLabel="By Scale"
+            itemCount={activeScaleItems.length}
+            emptyMessage="No works in this ensemble scale yet."
+            headerRight={
+              <div className="opus-open-tabs" role="radiogroup" aria-label="Filter works by scale">
+                {SCALE_BUCKETS.map((opt) => {
+                  const active = activeScale === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      className={`opus-open-tab ${active ? 'is-active' : ''}`}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => setSelectedScale(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            }
+          >
+            {activeScaleItems.map(({ work, recording }) => (
+              <div key={`scale-${activeScale}-${work.workKey}`} className="opus-shelf-item">
+                <OpusWorkCard
+                  work={work}
+                  recording={recording}
+                  cacheVersion={cacheVersion}
+                  isCurrent={playingWorkKey === work.workKey}
+                  isPlaying={isPlaying}
+                  onSelect={() => onSelectWork(work.workKey)}
+                  onPlay={() => onPlayRecording(recording)}
+                />
+              </div>
+            ))}
+          </OpusHorizontalShelf>
+        )}
 
         {/* Horizontal Shelf: Compare Interpretations (only when >= 2 recordings exist) */}
         {comparableWorks.length > 0 && (

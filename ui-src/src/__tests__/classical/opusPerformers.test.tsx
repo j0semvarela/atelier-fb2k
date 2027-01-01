@@ -13,6 +13,7 @@ import { OpusStageShell } from '@/components/classical/OpusStageShell';
 import {
   SHUFFLE_PAUSED_TOAST,
   __resetComposerPortraitCacheForTest,
+  __resetWikimediaMediaCacheForTest,
   buildClassicalIndex,
   clearAlbumBookletsCache,
   normalizeClassicalTracks,
@@ -94,7 +95,7 @@ function buildPerformersFixture() {
       sampleRate: 96000,
       codec: 'FLAC',
     }),
-    // Rec 4: Bach Cello Suite No. 1 — Yo-Yo Ma (Soloist)
+    // Rec 4: Bach Cello Suite No. 1 — Yo-Yo Ma (Soloist -> Cello)
     makeTrack({
       path: 'D:\\Classical\\BachSuites\\01.flac',
       absolutePath: 'D:\\Classical\\BachSuites\\01.flac',
@@ -112,7 +113,7 @@ function buildPerformersFixture() {
       sampleRate: 44100,
       codec: 'FLAC',
     }),
-    // Rec 5: Chopin Ballade No. 1 — Krystian Zimerman (Soloist)
+    // Rec 5: Chopin Ballade No. 1 — Krystian Zimerman (Soloist -> Piano)
     makeTrack({
       path: 'D:\\Classical\\ChopinBallades\\01.flac',
       absolutePath: 'D:\\Classical\\ChopinBallades\\01.flac',
@@ -218,6 +219,7 @@ describe('Opus Performers Directory & Detail View', () => {
     window.localStorage.clear();
     clearAlbumBookletsCache();
     __resetComposerPortraitCacheForTest();
+    __resetWikimediaMediaCacheForTest();
     resetMockFbSdk(fbMock);
     fbMock.isAvailable.mockReturnValue(true);
     globalThis.fetch = vi
@@ -228,15 +230,58 @@ describe('Opus Performers Directory & Detail View', () => {
   afterEach(() => {
     clearAlbumBookletsCache();
     __resetComposerPortraitCacheForTest();
+    __resetWikimediaMediaCacheForTest();
     window.localStorage.clear();
     globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
   });
 
-  it('filters performers by role tabs (All, Conductors, Orchestras & Ensembles, Soloists) with real counts and sorts by Most recordings / Name', () => {
+  it('displays real instrument labels, B&W Wikimedia instrument photography (zero cover mosaics), open role filters, and sorting', async () => {
+    const celloPhoto = 'https://upload.wikimedia.org/wikipedia/commons/thumb/cello-bw.jpg';
+    globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes('titles=Cello')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            query: {
+              pages: {
+                '1': {
+                  pageimage: 'Cello_Photo.jpg',
+                  thumbnail: { source: celloPhoto },
+                },
+              },
+            },
+          }),
+        };
+      }
+      if (url.includes('File%3ACello_Photo.jpg')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            query: {
+              pages: {
+                '2': {
+                  imageinfo: [
+                    {
+                      url: celloPhoto,
+                      extmetadata: { LicenseShortName: { value: 'CC BY-SA 4.0' } },
+                    },
+                  ],
+                },
+              },
+            },
+          }),
+        };
+      }
+      return { ok: false, status: 404 };
+    }) as unknown as typeof fetch;
+
     const { index } = buildPerformersFixture();
 
-    render(
+    const { container } = render(
       <OpusStageShell
         classicalIndex={index}
         activeSection="performers"
@@ -250,9 +295,17 @@ describe('Opus Performers Directory & Detail View', () => {
       />,
     );
 
-    // No redundant section H1 or Configure Opus button
+    // No redundant section H1 or Configure Opus button, and ZERO cover mosaics
     expect(screen.queryByRole('heading', { name: /^Performers$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Configure Opus/i })).not.toBeInTheDocument();
+    expect(container.querySelector('.opus-performer-mosaic')).toBeNull();
+
+    // Verified B&W instrument photo loads for Yo-Yo Ma (Cello)
+    await waitFor(() => {
+      const celloImg = screen.getByAltText('Yo-Yo Ma — Cello');
+      expect(celloImg).toHaveAttribute('src', celloPhoto);
+      expect(celloImg).toHaveClass('opus-portrait-img--instrument');
+    });
 
     const roleGroup = screen.getByRole('radiogroup', { name: 'Filter performers by role' });
     const allTab = within(roleGroup).getByRole('radio', { name: 'All (6)' });
@@ -272,6 +325,7 @@ describe('Opus Performers Directory & Detail View', () => {
     const conductorTiles = within(grid).getAllByRole('listitem');
     expect(conductorTiles).toHaveLength(2);
     expect(conductorTiles[0]).toHaveTextContent('Herbert von Karajan');
+    expect(conductorTiles[0]).toHaveTextContent('Conductor');
     expect(conductorTiles[0]).toHaveTextContent('2 recordings · 2 works');
     expect(conductorTiles[1]).toHaveTextContent('Claudio Abbado');
 
@@ -287,17 +341,19 @@ describe('Opus Performers Directory & Detail View', () => {
     expect(within(grid).getAllByRole('listitem')).toHaveLength(2);
     expect(within(grid).getByText('Berliner Philharmoniker')).toBeInTheDocument();
     expect(within(grid).getByText('Wiener Philharmoniker')).toBeInTheDocument();
-    expect(within(grid).queryByText('Herbert von Karajan')).not.toBeInTheDocument();
+    expect(within(grid).getAllByText('Orchestra / Ensemble')).toHaveLength(2);
 
-    // Filter: Soloists
+    // Filter: Soloists -> shows real instrumentLabel ("Cello", "Piano") instead of "Soloist"
     fireEvent.click(soloistsTab);
     expect(within(grid).getAllByRole('listitem')).toHaveLength(2);
     expect(within(grid).getByText('Yo-Yo Ma')).toBeInTheDocument();
+    expect(within(grid).getByText('Cello')).toBeInTheDocument();
     expect(within(grid).getByText('Krystian Zimerman')).toBeInTheDocument();
-    expect(within(grid).queryByText('Berliner Philharmoniker')).not.toBeInTheDocument();
+    expect(within(grid).getByText('Piano')).toBeInTheDocument();
+    expect(within(grid).queryByText(/^Soloist$/i)).not.toBeInTheDocument();
   });
 
-  it('opens OpusPerformerDetailView, triggers Play Work with shuffle pause, and navigates to OpusWorkDetailView and back', async () => {
+  it('opens OpusPerformerDetailView with instrument portrait, triggers Play Work with shuffle pause, and navigates to OpusWorkDetailView and back', async () => {
     const { tracks, index } = buildPerformersFixture();
     fbMock.player.getOrder.mockResolvedValue({
       success: true,
@@ -307,7 +363,7 @@ describe('Opus Performers Directory & Detail View', () => {
     const playSpy = vi.spyOn(fbActions, 'playAlbumTracks').mockResolvedValue(true);
     const onToast = vi.fn();
 
-    render(
+    const { container } = render(
       <OpusStageShell
         classicalIndex={index}
         activeSection="performers"
@@ -330,6 +386,8 @@ describe('Opus Performers Directory & Detail View', () => {
       screen.getByRole('heading', { level: 1, name: 'Herbert von Karajan' }),
     ).toBeInTheDocument();
     expect(screen.getByText('2 recordings · 2 works')).toBeInTheDocument();
+    expect(container.querySelector('.opus-portrait--instrument')).not.toBeNull();
+    expect(container.querySelector('.opus-performer-mosaic')).toBeNull();
 
     const recordingsRegion = screen.getByRole('region', { name: 'Performer recordings' });
     expect(
@@ -377,7 +435,7 @@ describe('Opus Performers Directory & Detail View', () => {
     expect(screen.getByRole('list', { name: 'Performers' })).toBeInTheDocument();
   });
 
-  it('supports cross-navigation: clicking composer from Works opens Composer Detail and clicking performer from Search opens Performer Detail', () => {
+  it('supports cross-navigation: clicking composer from Works Catalog opens Composer Detail and clicking performer from Search opens Performer Detail', () => {
     const { index } = buildPerformersFixture();
     const onClearSearch = vi.fn();
 
@@ -396,9 +454,9 @@ describe('Opus Performers Directory & Detail View', () => {
       />,
     );
 
-    // Clicking a composer name directly from Works Gallery opens OpusComposerDetailView
-    const gallery = screen.getByRole('list', { name: 'Works gallery' });
-    fireEvent.click(within(gallery).getByRole('button', { name: 'Ludwig van Beethoven' }));
+    // Clicking a composer header directly from Works Catalog opens OpusComposerDetailView
+    const catalog = screen.getByRole('list', { name: 'Works catalog' });
+    fireEvent.click(within(catalog).getByRole('button', { name: 'Ludwig van Beethoven' }));
 
     expect(screen.getByRole('button', { name: /Back to Composers/i })).toBeInTheDocument();
     expect(

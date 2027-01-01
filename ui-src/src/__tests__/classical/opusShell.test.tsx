@@ -17,6 +17,8 @@ import { SettingsModal } from '@/components/SettingsModal';
 import { OpusStageShell } from '@/components/classical/OpusStageShell';
 import {
   __resetClassicalPrefsForTest,
+  __resetComposerPortraitCacheForTest,
+  __resetWikimediaMediaCacheForTest,
   buildClassicalIndex,
   getClassicalPrefs,
   normalizeClassicalTracks,
@@ -123,18 +125,28 @@ function buildPopulatedClassicalIndex() {
 }
 
 describe('Opus Mode UI — Mode Switcher, Settings tab, OpusStageShell & Playback Continuity', () => {
+  const originalFetch = globalThis.fetch;
+
   beforeEach(() => {
     window.localStorage.clear();
     __resetClassicalPrefsForTest();
+    __resetComposerPortraitCacheForTest();
+    __resetWikimediaMediaCacheForTest();
     resetMockFbSdk(fbMock);
     fbMock.isAvailable.mockReturnValue(true);
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValue({ ok: false, status: 404 }) as unknown as typeof fetch;
     playbackClock.sync({ playing: false, position: 0, duration: 0 });
     syncVolumeState({ volume: 100, volumeDb: 0, isMuted: false });
   });
 
   afterEach(() => {
     __resetClassicalPrefsForTest();
+    __resetComposerPortraitCacheForTest();
+    __resetWikimediaMediaCacheForTest();
     window.localStorage.clear();
+    globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
   });
 

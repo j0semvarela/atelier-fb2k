@@ -6,6 +6,7 @@ import {
   SHUFFLE_PAUSED_TOAST,
   formatClassicalTechSpec,
   formatRecordingCredits,
+  isShuffleOrder,
   playClassicalWork,
   playClassicalWorkNext,
   pluralizeClassical,
@@ -34,7 +35,12 @@ import { OpusPerformersView } from '@/components/classical/OpusPerformersView';
 import { OpusWorkDetailView } from '@/components/classical/OpusWorkDetailView';
 import { OpusWorksView, type OpusWorkFilter } from '@/components/classical/OpusWorksView';
 import { useSmoothWheelScroll } from '@/hooks/useSmoothWheelScroll';
-import { playAlbumTracks, queueTracks } from '@/services/fbActions';
+import {
+  getPlaybackOrder,
+  playAlbumTracks,
+  queueTracks,
+  setPlaybackOrder,
+} from '@/services/fbActions';
 import { formatDuration, trackKey } from '@/utils/format';
 
 export type { OpusWorkFilter };
@@ -308,6 +314,37 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
       [onToast],
     );
 
+    const handlePlayComposerAll = useCallback(
+      (composerWorks: readonly ClassicalWorkEntry[]) => {
+        const seen = new Set<string>();
+        const orderedTracks: Track[] = [];
+        for (let i = 0; i < composerWorks.length; i++) {
+          const primary = composerWorks[i].recordings[0];
+          if (!primary) continue;
+          for (let m = 0; m < primary.movements.length; m++) {
+            const mov = primary.movements[m];
+            if (seen.has(mov.trackKey)) continue;
+            seen.add(mov.trackKey);
+            orderedTracks.push(mov.track.track);
+          }
+        }
+        if (orderedTracks.length === 0) return;
+
+        void (async () => {
+          let shuffleDisabled = false;
+          const currentOrder = await getPlaybackOrder();
+          if (currentOrder && isShuffleOrder(currentOrder)) {
+            shuffleDisabled = await setPlaybackOrder('default');
+          }
+          const ok = await playAlbumTracks(orderedTracks, 0);
+          if (ok && shuffleDisabled) {
+            onToast?.(SHUFFLE_PAUSED_TOAST);
+          }
+        })();
+      },
+      [onToast],
+    );
+
     const handlePlayRecordingNext = useCallback(
       (recording: ClassicalRecordingEntry) => {
         void playClassicalWorkNext(recording).then((ok) => {
@@ -534,6 +571,9 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
     const isEmpty = classicalIndex.trackCount === 0;
     const isSearching = Boolean(!isEmpty && trimmedQuery && searchResult);
     const isExploreHome = !isEmpty && !isSearching && effectiveSection === 'explore';
+    const isComposerDetailOpen = Boolean(
+      !isEmpty && !isSearching && effectiveSection === 'composers' && selectedComposer,
+    );
     const isWorkDetailOpen = Boolean(
       !isEmpty && !isSearching && effectiveSection === 'works' && selectedWork,
     );
@@ -760,13 +800,44 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                 classicalIndex={classicalIndex}
                 playingWorkKey={playingWorkKey}
                 playingRecordingId={playingRecordingId}
+                playingAlbumId={playingAlbumId}
                 isPlaying={isPlaying}
                 cacheVersion={cacheVersion}
                 onPlayRecording={handlePlayRecording}
+                onPlayAlbum={handlePlayAlbum}
                 onSelectWork={handleSelectWork}
                 onSelectComposer={handleSelectComposer}
+                onSelectAlbum={handleSelectAlbum}
                 onBrowsePeriod={handleBrowsePeriod}
                 onBrowseForm={handleBrowseForm}
+              />
+            </>
+          ) : isComposerDetailOpen && selectedComposer ? (
+            <>
+              {isHydrating && (
+                <div className="opus-hydrating-strip" role="status">
+                  <RefreshCw size={12} className="spin-icon" aria-hidden="true" />
+                  <span>Indexing classical metadata…</span>
+                </div>
+              )}
+              <OpusComposerDetailView
+                composer={selectedComposer}
+                works={selectedComposerWorks}
+                classicalIndex={classicalIndex}
+                playingWorkKey={playingWorkKey}
+                isPlaying={isPlaying}
+                cacheVersion={cacheVersion}
+                onBack={() => setSelectedComposerId(null)}
+                onSelectWork={(workKey, opts) =>
+                  handleSelectWork(workKey, {
+                    ...opts,
+                    origin: { kind: 'composer', id: selectedComposer.id },
+                  })
+                }
+                onSelectAlbum={handleSelectAlbum}
+                onSelectPerformer={handleSelectPerformer}
+                onPlayRecording={handlePlayRecording}
+                onPlayAll={handlePlayComposerAll}
               />
             </>
           ) : isWorkDetailOpen && selectedWork ? (
@@ -779,6 +850,7 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
               )}
               <OpusWorkDetailView
                 work={selectedWork}
+                classicalIndex={classicalIndex}
                 compareMode={compareMode}
                 backLabel={workBackLabel}
                 currentTrackKey={currentKey}
@@ -787,6 +859,7 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                 cacheVersion={cacheVersion}
                 onBack={handleBackFromWork}
                 onSelectComposer={handleSelectComposer}
+                onSelectPerformer={handleSelectPerformer}
                 onPlayRecording={handlePlayRecording}
                 onPlayNext={handlePlayRecordingNext}
                 onQueueRecording={handleQueueRecording}
@@ -846,29 +919,12 @@ export const OpusStageShell: React.FC<OpusStageShellProps> = React.memo(
                 </div>
               )}
 
-              {effectiveSection === 'composers' &&
-                (selectedComposer ? (
-                  <OpusComposerDetailView
-                    composer={selectedComposer}
-                    works={selectedComposerWorks}
-                    playingWorkKey={playingWorkKey}
-                    isPlaying={isPlaying}
-                    cacheVersion={cacheVersion}
-                    onBack={() => setSelectedComposerId(null)}
-                    onSelectWork={(workKey, opts) =>
-                      handleSelectWork(workKey, {
-                        ...opts,
-                        origin: { kind: 'composer', id: selectedComposer.id },
-                      })
-                    }
-                    onPlayRecording={handlePlayRecording}
-                  />
-                ) : (
-                  <OpusComposersView
-                    classicalIndex={classicalIndex}
-                    onSelectComposer={handleSelectComposer}
-                  />
-                ))}
+              {effectiveSection === 'composers' && !selectedComposer && (
+                <OpusComposersView
+                  classicalIndex={classicalIndex}
+                  onSelectComposer={handleSelectComposer}
+                />
+              )}
 
               {effectiveSection === 'works' && (
                 <OpusWorksView
