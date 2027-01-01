@@ -172,6 +172,17 @@
       ],
       "maxRetries": 2,
       "pauseAfter": true
+    },
+    {
+      "id": "ola-8f",
+      "name": "In-app GitHub Releases update checker, verified SHA-256 updater flow, and Settings/PlayerBar update UI",
+      "allowPaths": [
+        "ui-src/src/**",
+        "docs/v1.9/STATE.md",
+        "docs/v1.9/CONTRACTS.md"
+      ],
+      "maxRetries": 2,
+      "pauseAfter": true
     }
   ]
 }
