@@ -23,6 +23,7 @@ import { useLibrary } from '@/hooks/useLibrary';
 import { useLibraryDerived } from '@/hooks/useLibraryDerived';
 import { usePlayback } from '@/hooks/usePlayback';
 import { useArtwork } from '@/hooks/useArtwork';
+import { useAppUpdates } from '@/hooks/useAppUpdates';
 import { useGlobalShortcuts } from '@/hooks/useGlobalShortcuts';
 import { useFileDrop } from '@/hooks/useFileDrop';
 import { useAnimatedPresence, useRetainedValue } from '@/hooks/useAnimatedPresence';
@@ -198,6 +199,7 @@ export const App: React.FC = () => {
     partitionConfig: classicalPrefs.partition,
   });
   const player = usePlayback(library.cacheVersion);
+  const appUpdates = useAppUpdates();
   useWindowsIntegration(player.playback, uiPrefs.taskbarProgress);
 
   const refreshSidebarPlaylists = useCallback(async () => {
@@ -491,9 +493,9 @@ export const App: React.FC = () => {
   const handleOpenStudioAnalyzer = useCallback(() => setStudioOpen(true), []);
   const handleCloseStudioAnalyzer = useCallback(() => setStudioOpen(false), []);
   const handleOpenSettings = useCallback(() => {
-    setSettingsInitialTab('interface');
+    setSettingsInitialTab(appUpdates.hasUnseenUpdate ? 'tools' : 'interface');
     setSettingsOpen(true);
-  }, []);
+  }, [appUpdates.hasUnseenUpdate]);
   const handleOpenOpusSettings = useCallback(() => {
     setSettingsInitialTab('opus');
     setSettingsOpen(true);
@@ -946,6 +948,8 @@ export const App: React.FC = () => {
             onOpenSettings={handleOpenSettings}
             onToast={showToast}
             classicalMeta={activeClassicalMeta}
+            hasUnseenUpdate={appUpdates.hasUnseenUpdate}
+            availableUpdateVersion={appUpdates.release?.version ?? null}
           />
         )}
 
@@ -977,6 +981,7 @@ export const App: React.FC = () => {
                   classicalCount: classicalLibrary.classicalTrackCount,
                   standardCount: classicalLibrary.standardTrackCount,
                 }}
+                updates={appUpdates}
                 onClose={handleCloseSettings}
                 onOpenMetadata={handleOpenMetadata}
                 onClearCaches={handleClearCaches}

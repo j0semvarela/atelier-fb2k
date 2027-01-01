@@ -1466,6 +1466,177 @@ export const OpusTopBar: React.NamedExoticComponent<OpusTopBarProps>;
 - Calcula `const isCompactBoxSet = album.discCount >= 4 || album.trackCount >= 28;` y aplica `.is-compact-boxset` únicamente a box sets grandes.
 - Álbumes estándar (`!isCompactBoxSet`): encabezados de obra en `Newsreader` (`21px`, `margin-top: 38px` + divisor superior sutil en obras consecutivas `.has-prev-work`, `margin-bottom: 12px`) y filas de pista en `Source Sans 3` (`15.5px`, `min-height: 46px`, `padding: 12px 10px`, `tabular-nums`).
 
+---
+
+## 19. Verificación y Actualización de Versiones (`ola-8f`)
+
+### `ui-src/src/services/updateChecker.ts`
+Persistencia local en `localStorage` (`'atelier.updateCheck.v1'` con TTL de 6 horas, `'atelier.autoCheckUpdates.v1'` por defecto `true`, `'atelier.dismissedUpdateTag.v1'`). Versión instalada leída dinámicamente desde `ui-src/package.json`.
+```ts
+export const UPDATE_REPO = 'j0semvarela/atelier-fb2k';
+export const GITHUB_LATEST_RELEASE_URL =
+  'https://api.github.com/repos/j0semvarela/atelier-fb2k/releases/latest';
+export const GITHUB_RELEASES_PAGE_URL =
+  'https://github.com/j0semvarela/atelier-fb2k/releases/latest';
+export const UPDATE_CACHE_KEY = 'atelier.updateCheck.v1';
+export const AUTO_CHECK_UPDATES_KEY = 'atelier.autoCheckUpdates.v1';
+export const DISMISSED_UPDATE_TAG_KEY = 'atelier.dismissedUpdateTag.v1';
+export const UPDATE_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+export const UPDATE_REQUEST_TIMEOUT_MS = 10_000;
+export const MAX_RELEASE_HIGHLIGHTS = 8;
+export const APP_VERSION: string;
+
+export interface ReleaseAssetInfo {
+  name: string;
+  downloadUrl: string;
+  size: number;
+  contentType?: string;
+  digest?: string;
+}
+
+export interface AppReleaseInfo {
+  tagName: string;
+  version: string;
+  name: string;
+  htmlUrl: string;
+  publishedAt: string;
+  prerelease: boolean;
+  highlights: string[];
+  themeZip: ReleaseAssetInfo | null;
+  installerZip: ReleaseAssetInfo | null;
+  checksumsFile: ReleaseAssetInfo | null;
+  expectedSha256?: string | null;
+}
+
+export interface UpdateCheckResult {
+  status: 'up-to-date' | 'available' | 'error';
+  currentVersion: string;
+  release: AppReleaseInfo | null;
+  expectedSha256: string | null;
+  checkedAt: number;
+  fromCache: boolean;
+  errorMessage?: string;
+}
+
+export interface CheckForUpdatesOptions {
+  force?: boolean;
+  signal?: AbortSignal;
+  currentVersion?: string;
+  now?: number;
+}
+
+export function getCurrentAppVersion(): string;
+export function compareSemver(a: string, b: string): -1 | 0 | 1;
+export function isTrustedReleaseUrl(url: string): boolean;
+export function parseSha256ForAsset(content: string, filename: string): string | null;
+export function extractDigestSha256(digest: string | null | undefined): string | null;
+export function parseReleaseHighlights(body: string): string[];
+export function resolveReleaseAssets(assets: readonly ReleaseAssetInfo[]): {
+  themeZip: ReleaseAssetInfo | null;
+  installerZip: ReleaseAssetInfo | null;
+  checksumsFile: ReleaseAssetInfo | null;
+};
+export function readCachedUpdateCheck(
+  currentVersion?: string,
+  now?: number,
+): UpdateCheckResult | null;
+export function clearUpdateCheckCache(): void;
+export function getAutoCheckUpdates(): boolean;
+export function setAutoCheckUpdates(enabled: boolean): void;
+export function getDismissedUpdateTag(): string | null;
+export function setDismissedUpdateTag(tag: string | null): void;
+export function checkForUpdates(options?: CheckForUpdatesOptions): Promise<UpdateCheckResult>;
+```
+
+### `ui-src/src/services/updateInstaller.ts`
+Soporta detección honesta de capacidades sobre `foo-webview-sdk@2.2.0` (`fb.webview.getSource`, `fb.misc.getProfilePath`, `fb.http.download`, `fb.shell.spawn`, `fb.shell.openExternal`, `fb.shell.showInExplorer`).
+```ts
+export type UpdateInstallMode = 'native' | 'assisted';
+export type NativeInstallStage = 'downloading' | 'verifying' | 'installing';
+
+export interface UpdateCapabilities {
+  mode: UpdateInstallMode;
+  canInstallNatively: boolean;
+  canOpenThemeFolder: boolean;
+  themeDirectory: string | null;
+  themeSlot: string;
+  source: string;
+}
+
+export interface BuildPowerShellCommandOptions {
+  themeSlot?: string;
+  expectedSha256?: string | null;
+  targetDirectory?: string | null;
+}
+
+export interface NativeInstallOptions {
+  themeDirectory?: string;
+  reload?: () => void;
+  onProgress?: (stage: NativeInstallStage) => void;
+}
+
+export interface NativeInstallResult {
+  ok: boolean;
+  reloaded: boolean;
+  backupDirectory?: string;
+  error?: string;
+}
+
+export function isValidSha256(hash: string | null | undefined): hash is string;
+export function isValidThemeSlot(slot: string): boolean;
+export function sanitizeThemeSlot(slot: string | null | undefined): string;
+export function isSafeThemeDirectory(
+  dir: string | null | undefined,
+  templatesDir?: string | null,
+): dir is string;
+export function detectUpdateCapabilities(): Promise<UpdateCapabilities>;
+export function openTrustedUrl(url: string): Promise<boolean>;
+export function openThemeFolder(themeDirectory?: string | null): Promise<boolean>;
+export function buildPowerShellUpdateCommand(
+  release: AppReleaseInfo,
+  themeSlotOrOptions?: string | BuildPowerShellCommandOptions,
+): string;
+export function installReleaseUpdate(
+  release: AppReleaseInfo,
+  expectedSha256: string | null,
+  opts?: NativeInstallOptions,
+): Promise<NativeInstallResult>;
+```
+
+### `ui-src/src/hooks/useAppUpdates.ts`
+```ts
+export type AppUpdateStatus = 'idle' | 'checking' | 'up-to-date' | 'available' | 'error';
+
+export interface AppUpdatesState {
+  currentVersion: string;
+  status: AppUpdateStatus;
+  release: AppReleaseInfo | null;
+  expectedSha256: string | null;
+  errorMessage: string | null;
+  lastCheckedAt: number | null;
+  autoCheckEnabled: boolean;
+  setAutoCheckEnabled: (enabled: boolean) => void;
+  hasUnseenUpdate: boolean;
+  checkForUpdates: (force?: boolean) => Promise<void>;
+  markUpdateSeen: () => void;
+}
+
+export const STARTUP_UPDATE_CHECK_DELAY_MS = 3_000;
+export function useAppUpdates(): AppUpdatesState;
+```
+
+### Nuevas Props Retrocompatibles Añadidas en `ola-8f`
+- **`ui-src/src/components/SettingsModal.tsx` (`SettingsModalProps`):**
+  ```ts
+  updates?: AppUpdatesState;
+  ```
+- **`ui-src/src/components/PlayerBar.tsx` (`PlayerBarProps`):**
+  ```ts
+  hasUnseenUpdate?: boolean;
+  availableUpdateVersion?: string | null;
+  ```
+
+
 
 
 

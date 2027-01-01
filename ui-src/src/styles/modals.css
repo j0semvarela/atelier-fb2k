@@ -402,6 +402,14 @@
   background: var(--text-primary);
 }
 
+.modal-tab-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--bitperfect);
+  flex-shrink: 0;
+}
+
 /* Segmented Control & Switch (single plane, zero double borders, GPU-only thumb) */
 .settings-modal-card .floating-seg {
   gap: 2px;
@@ -612,6 +620,233 @@
   padding-top: 2px;
   font-size: 11px;
   color: color-mix(in srgb, var(--text-primary) 58%, transparent);
+}
+
+/* ==================== Settings Updates Subsection (Hairline Smoked-Glass) ==================== */
+
+.settings-updates-section {
+  display: flex;
+  flex-direction: column;
+  padding-top: 6px;
+}
+
+.settings-updates-heading {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: color-mix(in srgb, var(--text-primary) 72%, transparent);
+  padding: 2px 2px 6px;
+}
+
+.settings-updates-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 2px 12px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.settings-updates-status-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.settings-updates-status-text.is-available {
+  color: var(--tone-gold);
+}
+
+.settings-updates-status-text.is-error {
+  color: var(--tone-warn);
+}
+
+.settings-updates-checked-at {
+  color: color-mix(in srgb, var(--text-primary) 48%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-updates-toggle-row {
+  padding-top: 11px;
+  padding-bottom: 11px;
+}
+
+.settings-updates-release {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 2px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+.settings-updates-release-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.settings-updates-release-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-updates-release-date {
+  font-size: 11px;
+  color: color-mix(in srgb, var(--text-primary) 52%, transparent);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.settings-updates-highlights {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.42;
+  color: var(--text-secondary);
+}
+
+.settings-updates-highlights li {
+  padding-left: 2px;
+}
+
+.settings-updates-checksum {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: color-mix(in srgb, var(--text-primary) 52%, transparent);
+  width: fit-content;
+}
+
+.settings-updates-checksum-label {
+  font-weight: 500;
+}
+
+.settings-updates-checksum-value {
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: 10.5px;
+  color: color-mix(in srgb, var(--text-primary) 72%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-updates-inline-error {
+  font-size: 11.5px;
+  color: var(--tone-warn);
+  line-height: 1.35;
+}
+
+.settings-updates-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.settings-update-btn-primary,
+.settings-update-btn-secondary,
+.settings-update-btn-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 29px;
+  border-radius: 7px;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    opacity var(--motion-fast) var(--ease-silky),
+    background-color var(--motion-fast) var(--ease-silky),
+    color var(--motion-fast) var(--ease-silky),
+    transform var(--motion-fast) var(--ease-silky);
+}
+
+.settings-update-btn-primary {
+  padding: 0 12px;
+  border: none;
+  background: var(--text-primary);
+  color: var(--bg-base);
+  font-weight: 600;
+}
+
+.settings-update-btn-primary:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.settings-update-btn-primary:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.settings-update-btn-primary:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.settings-update-btn-secondary {
+  padding: 0 10px;
+  border: 1px solid var(--border-hairline);
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  color: var(--text-primary);
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.settings-update-btn-secondary:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.settings-update-btn-secondary:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.settings-update-btn-secondary:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.settings-update-btn-link {
+  padding: 0 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.settings-update-btn-link:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.settings-update-btn-link:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.settings-update-btn-link:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.settings-update-btn-secondary .is-spinning {
+  animation: settingsUpdateSpin 0.9s linear infinite;
+}
+
+@keyframes settingsUpdateSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .settings-host-status.is-live {
@@ -1106,8 +1341,15 @@
   .metadata-btn-danger,
   .metadata-modal-card .btn-primary-sm,
   .metadata-modal-card .btn-secondary-sm,
-  .metadata-modal-card .btn-ghost-sm {
+  .metadata-modal-card .btn-ghost-sm,
+  .settings-update-btn-primary,
+  .settings-update-btn-secondary,
+  .settings-update-btn-link {
     transition: none;
+  }
+
+  .settings-update-btn-secondary .is-spinning {
+    animation: none;
   }
 
   .metadata-confirm-inline {
@@ -1123,7 +1365,10 @@
   .metadata-btn-danger:active,
   .metadata-modal-card .btn-primary-sm:active:not(:disabled),
   .metadata-modal-card .btn-secondary-sm:active:not(:disabled),
-  .metadata-modal-card .btn-ghost-sm:active:not(:disabled) {
+  .metadata-modal-card .btn-ghost-sm:active:not(:disabled),
+  .settings-update-btn-primary:active:not(:disabled),
+  .settings-update-btn-secondary:active:not(:disabled),
+  .settings-update-btn-link:active:not(:disabled) {
     transform: none;
   }
 }

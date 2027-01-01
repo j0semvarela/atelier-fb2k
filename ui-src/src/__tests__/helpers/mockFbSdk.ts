@@ -98,6 +98,8 @@ type HttpRequestMock = Mock<
   (url: string, opts?: HttpRequestOptions) => Promise<MockResponse<HttpGetSuccess>>
 >;
 
+type HttpDownloadMock = MockedMethod<FbSdk['http']['download']>;
+
 type HttpAbortMock = Mock<
   (
     requestId: string,
@@ -201,17 +203,19 @@ export interface MockFbSdk {
     | 'replaceAllAndPlay'
   >;
   metadata: MockedNamespace<'metadata', 'read' | 'write' | 'writeBatch'>;
-  shell: MockedNamespace<'shell', 'showInExplorer' | 'openWith'>;
-  file: MockedNamespace<'file', 'read' | 'list'>;
+  shell: MockedNamespace<'shell', 'showInExplorer' | 'openWith' | 'openExternal' | 'spawn'>;
+  file: MockedNamespace<'file', 'read' | 'list' | 'delete'>;
   dialog: MockedNamespace<'dialog', 'openFolder'>;
   lyrics: MockedNamespace<'lyrics', 'get' | 'exists' | 'save'>;
   http: {
     get: HttpGetMock;
     request: HttpRequestMock;
+    download: HttpDownloadMock;
     abort: HttpAbortMock;
   };
   menu: MockedNamespace<'menu', 'showNativePopup'>;
-  misc: MockedNamespace<'misc', 'showPreferences'>;
+  misc: MockedNamespace<'misc', 'showPreferences' | 'getProfilePath'>;
+  webview: MockedNamespace<'webview', 'getSource'>;
   ui: MockedNamespace<
     'ui',
     | 'startDrag'
@@ -883,12 +887,24 @@ function wireDefaultImplementations(sdk: MockFbSdk): void {
   sdk.shell.openWith.mockImplementation(
     gated('shell.openWith', () => ({ success: true as const })),
   );
+  sdk.shell.openExternal.mockImplementation(
+    gated('shell.openExternal', () => ({ success: true as const })),
+  );
+  sdk.shell.spawn.mockImplementation(
+    gated('shell.spawn', () => ({
+      success: true as const,
+      processId: 1234,
+      exited: true,
+      exitCode: 0,
+    })),
+  );
   sdk.file.read.mockImplementation(
     gated('file.read', () => ({ success: false as const, error: 'Not found' })),
   );
   sdk.file.list.mockImplementation(
     gated('file.list', () => ({ success: true as const, files: [], directories: [], items: [] })),
   );
+  sdk.file.delete.mockImplementation(gated('file.delete', () => ({ success: true as const })));
   sdk.dialog.openFolder.mockImplementation(
     gated('dialog.openFolder', () => ({
       success: true as const,
@@ -917,6 +933,14 @@ function wireDefaultImplementations(sdk: MockFbSdk): void {
     }),
   );
   sdk.http.request.mockImplementation(createHttpRequestImpl(sdk));
+  sdk.http.download.mockImplementation(
+    gated('http.download', (_url: string, saveTo: string) => ({
+      success: true as const,
+      status: 200,
+      bytesWritten: 1024,
+      path: saveTo,
+    })),
+  );
   sdk.http.abort.mockImplementation(gated('http.abort', () => ({ success: true as const })));
 
   sdk.menu.showNativePopup.mockImplementation(
@@ -924,6 +948,18 @@ function wireDefaultImplementations(sdk: MockFbSdk): void {
   );
   sdk.misc.showPreferences.mockImplementation(
     gated('misc.showPreferences', () => ({ success: true as const })),
+  );
+  sdk.misc.getProfilePath.mockImplementation(
+    gated('misc.getProfilePath', () => ({
+      success: false as const,
+      error: 'Profile path not mocked',
+    })),
+  );
+  sdk.webview.getSource.mockImplementation(
+    gated('webview.getSource', () => ({
+      success: false as const,
+      error: 'Webview source not mocked',
+    })),
   );
 
   sdk.ui.startDrag.mockImplementation(gated('ui.startDrag', () => ({ success: true as const })));
@@ -1296,10 +1332,13 @@ export function createMockFbSdk(): MockFbSdk {
     shell: {
       showInExplorer: vi.fn(),
       openWith: vi.fn(),
+      openExternal: vi.fn(),
+      spawn: vi.fn(),
     },
     file: {
       read: vi.fn(),
       list: vi.fn(),
+      delete: vi.fn(),
     },
     dialog: {
       openFolder: vi.fn(),
@@ -1312,6 +1351,7 @@ export function createMockFbSdk(): MockFbSdk {
     http: {
       get: vi.fn(),
       request: vi.fn(),
+      download: vi.fn(),
       abort: vi.fn(),
     },
     menu: {
@@ -1319,6 +1359,10 @@ export function createMockFbSdk(): MockFbSdk {
     },
     misc: {
       showPreferences: vi.fn(),
+      getProfilePath: vi.fn(),
+    },
+    webview: {
+      getSource: vi.fn(),
     },
     ui: {
       startDrag: vi.fn(),

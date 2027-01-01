@@ -38,6 +38,8 @@ export interface PlayerBarProps {
   onOpenSettings: () => void;
   onToast?: (msg: string) => void;
   classicalMeta?: ClassicalPlaybackMeta | null;
+  hasUnseenUpdate?: boolean;
+  availableUpdateVersion?: string | null;
 }
 
 export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
@@ -54,6 +56,8 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
     onOpenSettings,
     onToast,
     classicalMeta,
+    hasUnseenUpdate = false,
+    availableUpdateVersion,
   }) => {
     const { playback, coverUrl, outputState, refreshOutputDevices, selectOutputDevice } = player;
     const volumeState = useVolumeState();
@@ -516,7 +520,7 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
 
           <button
             type="button"
-            className="pb-ctrl-btn sm"
+            className={`pb-ctrl-btn sm pb-settings-btn ${hasUnseenUpdate ? 'has-update' : ''}`}
             onClick={(e) => {
               if (e.shiftKey) void openPreferences();
               else onOpenSettings();
@@ -525,10 +529,23 @@ export const PlayerBar: React.FC<PlayerBarProps> = React.memo(
               e.preventDefault();
               void openPreferences();
             }}
-            title="UI Settings & Shortcuts (Right-click or Shift+Click for native foobar2000 Preferences)"
-            aria-label="Open Settings"
+            title={
+              hasUnseenUpdate
+                ? availableUpdateVersion
+                  ? `Settings (Update v${availableUpdateVersion} available)`
+                  : 'Settings (Update available)'
+                : 'UI Settings & Shortcuts (Right-click or Shift+Click for native foobar2000 Preferences)'
+            }
+            aria-label={
+              hasUnseenUpdate
+                ? availableUpdateVersion
+                  ? `Settings (Update v${availableUpdateVersion} available)`
+                  : 'Settings (Update available)'
+                : 'Open Settings'
+            }
           >
             <Settings size={15} />
+            {hasUnseenUpdate && <span className="pb-update-dot" aria-hidden="true" />}
           </button>
         </div>
       </footer>
