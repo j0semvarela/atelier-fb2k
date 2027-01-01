@@ -1,25 +1,23 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="./docs/brand/header-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="./docs/brand/header-light.svg" />
-  <img src="./docs/brand/header-dark.svg" alt="Atelier — Monochrome WebView2 Interface for foobar2000 v2 (x64)" width="880" />
-</picture>
+[![CI](https://img.shields.io/github/actions/workflow/status/j0semvarela/atelier-fb2k/ci.yml?branch=main&style=for-the-badge&label=CI&labelColor=141417)](https://github.com/j0semvarela/atelier-fb2k/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/j0semvarela/atelier-fb2k?style=for-the-badge&label=release&color=27272a&labelColor=141417)](https://github.com/j0semvarela/atelier-fb2k/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-27272a?style=for-the-badge&labelColor=141417)](./LICENSE)
 
 <br/>
 
-[![CI](https://img.shields.io/github/actions/workflow/status/j0semvarela/atelier-fb2k/ci.yml?branch=main&style=flat-square&label=CI&labelColor=09090b)](https://github.com/j0semvarela/atelier-fb2k/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/j0semvarela/atelier-fb2k?style=flat-square&label=release&color=18181b&labelColor=09090b)](https://github.com/j0semvarela/atelier-fb2k/releases/latest)
-[![License: MIT](https://img.shields.io/badge/license-MIT-18181b?style=flat-square&labelColor=09090b)](./LICENSE)
-[![foobar2000](https://img.shields.io/badge/foobar2000-v2.x%20x64-18181b?style=flat-square&labelColor=09090b)](https://www.foobar2000.org/download)
-[![foo_ui_webview2](https://img.shields.io/badge/foo__ui__webview2-2.2%2B-18181b?style=flat-square&labelColor=09090b)](https://github.com/NereaFantasia/foo_ui_webview2)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./docs/brand/atelier-opus-light.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="./docs/brand/atelier-opus-dark.svg" />
+  <img src="./docs/brand/atelier-opus-light.svg" alt="Atelier / Opus — Monochrome WebView2 Interface for foobar2000 v2 (x64)" width="290" />
+</picture>
 
 <br/>
 
 Built with **React 19**, **TypeScript**, and [`foo_ui_webview2`](https://github.com/NereaFantasia/foo_ui_webview2) for large local lossless libraries —<br/>
 combining Swiss editorial typography, a dedicated **Opus Classical Mode**, artwork-calibrated dark atmosphere, and off-main-thread forensic audio inspection.
 
-[Screenshots](#screenshots) · [Highlights](#highlights) · [Installation](#installation) · [Shortcuts](#keyboard-shortcuts) · [Development](#development) · [Changelog](./CHANGELOG.md)
+[<kbd>&nbsp;Screenshots&nbsp;</kbd>](#screenshots)&nbsp;&nbsp;[<kbd>&nbsp;Highlights&nbsp;</kbd>](#highlights)&nbsp;&nbsp;[<kbd>&nbsp;Installation&nbsp;</kbd>](#installation)&nbsp;&nbsp;[<kbd>&nbsp;Shortcuts&nbsp;</kbd>](#keyboard-shortcuts)&nbsp;&nbsp;[<kbd>&nbsp;Changelog&nbsp;</kbd>](./CHANGELOG.md)
 
 <br/>
 
