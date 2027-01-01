@@ -21,7 +21,6 @@
   },
   "dependencies": {
     "@fontsource-variable/newsreader": "^6.0.3",
-    "@fontsource/plus-jakarta-sans": "^6.0.2",
     "@fontsource/source-sans-3": "^6.0.2",
     "@tanstack/react-virtual": "^3.13.6",
     "foo-webview-sdk": "2.2.0",

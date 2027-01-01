@@ -161,6 +161,17 @@
       ],
       "maxRetries": 2,
       "pauseAfter": true
+    },
+    {
+      "id": "ola-8e",
+      "name": "Newsreader composer typography, unified Opus card typography, borderless Atelier/Opus wordmark, top-bar Opus navigation without left sidebar, and larger Album Detail tracklist scale",
+      "allowPaths": [
+        "ui-src/src/**",
+        "docs/v1.9/STATE.md",
+        "docs/v1.9/CONTRACTS.md"
+      ],
+      "maxRetries": 2,
+      "pauseAfter": true
     }
   ]
 }
